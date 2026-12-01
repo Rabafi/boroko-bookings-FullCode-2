@@ -7,8 +7,9 @@ import { AlertTriangle, RefreshCw } from 'lucide-react'
  * here; financial evidence lives in the consolidated report with source +
  * completeness certification.
  */
-/** @param {{outletId?: string | null}} props */
-export default function FnbTodayView({ outletId }) {
+/** @param {{outletId?: string | null, modules?: any}} props */
+export default function FnbTodayView({ outletId, modules }) {
+  const isModuleEnabled = (key) => !modules || modules?.get?.(key)?.enabled === true
   const [data, setData] = useState(/** @type {unknown} */ (null))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(/** @type {unknown} */ (''))
@@ -52,9 +53,9 @@ export default function FnbTodayView({ outletId }) {
   const cards = [
     { key: 'open_checks', label: 'Open checks', to: withOutlet('/food-beverage/floor?tab=live'), hint: 'Collect or close running tabs.' },
     { key: 'waiting_tickets', label: 'Waiting tickets', to: withOutlet('/food-beverage/kitchen'), hint: 'Move kitchen work to ready.' },
-    { key: 'reservations_due', label: 'Reservations due', to: withOutlet('/food-beverage/floor?tab=reservations'), hint: 'Confirm, seat, or release tables.' },
+    ...(isModuleEnabled('reservations') ? [{ key: 'reservations_due', label: 'Reservations due', to: withOutlet('/food-beverage/floor?tab=reservations'), hint: 'Confirm, seat, or release tables.' }] : []),
     { key: 'low_stock', label: 'Low stock signals', to: withOutlet('/inventory?scope=food-beverage&from=food-beverage'), hint: 'Review before service is affected.' },
-    { key: 'room_service_open', label: 'Room-service queue', to: withOutlet('/food-beverage/room-service'), hint: 'Prepare, dispatch, deliver.' }
+    ...(isModuleEnabled('room-service') ? [{ key: 'room_service_open', label: 'Room-service queue', to: withOutlet('/food-beverage/room-service'), hint: 'Prepare, dispatch, deliver.' }] : [])
   ]
 
   return (
@@ -94,7 +95,6 @@ export default function FnbTodayView({ outletId }) {
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 transition hover:border-emerald-300 hover:bg-emerald-50/60"
             >
               <dt className="text-xs font-semibold text-slate-500">{card.label}</dt>
-              <dd className="mt-1 text-2xl font-black tabular-nums text-slate-900">{counts[card.key] ?? '—'}</dd>
               <dd className="mt-1 text-[11px] leading-4 text-slate-500">{card.hint}</dd>
             </NavLink>
           ))}

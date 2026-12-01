@@ -314,7 +314,7 @@ export const ALL_NAV = [
     keywords: ['point of sale', 'sales', 'cashier']
   },
   {
-    to: '/food-beverage/kitchen',
+    to: '/food-beverage/today',
     label: 'Food & Beverage',
     icon: UtensilsCrossed,
     types: ['lodge'],

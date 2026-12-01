@@ -1,6 +1,9 @@
 // @ts-check
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Clock, AlertTriangle, RefreshCw, CalendarDays } from 'lucide-react'
+import { useAuth } from '../../app-context'
+import { createLocalHposKitchenApi } from '../hospitality-pos/bar-local/hposKitchenApi.js'
+import { createLocalHposStationsApi } from '../hospitality-pos/bar-local/hposStationsApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 const STATUSES = ['all', 'pending', 'preparing', 'ready', 'served']
@@ -24,7 +27,11 @@ function pressureColor(minutes) {
   return 'text-emerald-600 bg-emerald-50 border-emerald-200'
 }
 
-export default function RestaurantKitchen() {
+export default function RestaurantKitchen({ outletId = null } = {}) {
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localKitchenApi = useMemo(() => localAuthority ? createLocalHposKitchenApi(window.api.barLocal) : null, [localAuthority])
+  const localStationsApi = useMemo(() => localAuthority ? createLocalHposStationsApi(window.api.barLocal) : null, [localAuthority])
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
   const [station, setStation] = useState('all')
@@ -42,12 +49,14 @@ export default function RestaurantKitchen() {
       const start = new Date(`${selectedDate}T00:00:00`)
       const end = new Date(start)
       end.setDate(end.getDate() + 1)
-      const filters = {
-        ...(station !== 'all' ? { station } : {}),
-        createdFrom: start.toISOString(),
-        createdTo: end.toISOString()
-      }
-      const data = await window.api.pos.getTickets(filters)
+      const data = localAuthority
+        ? await localKitchenApi.listTickets({ station, from: selectedDate, to: selectedDate })
+        : await window.api.pos.getTickets({
+            ...(outletId ? { outlet: outletId } : {}),
+            ...(station !== 'all' ? { station } : {}),
+            createdFrom: start.toISOString(),
+            createdTo: end.toISOString()
+          })
       setTickets(Array.isArray(data) ? data : [])
     } catch (err) {
       console.error('Failed to load tickets:', err)
@@ -55,7 +64,7 @@ export default function RestaurantKitchen() {
     } finally {
       setLoading(false)
     }
-  }, [serviceDate, station])
+  }, [serviceDate, station, localAuthority, localKitchenApi, outletId])
 
   useEffect(() => {
     loadTickets()
@@ -73,7 +82,8 @@ export default function RestaurantKitchen() {
   }, [loadTickets])
 
   useEffect(() => {
-    window.api.pos.getStations?.()
+    const read = localAuthority ? localStationsApi.listStations() : window.api.pos.getStations?.()
+    Promise.resolve(read)
       .then((rows) => {
         const enabled = (Array.isArray(rows) ? rows : []).filter((row) => row.enabled !== false)
         const builtIns = [{ id: 'all', name: 'All stations' }, { id: 'kitchen', name: 'Kitchen' }, { id: 'bar', name: 'Bar' }]
@@ -82,7 +92,7 @@ export default function RestaurantKitchen() {
         setStations([...merged.values()])
       })
       .catch(() => {})
-  }, [])
+  }, [localAuthority, localStationsApi])
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 30000)
@@ -93,7 +103,10 @@ export default function RestaurantKitchen() {
     try {
       setUpdatingId(ticketId)
       setError('')
-      const result = await window.api.pos.updateTicketStatus(ticketId, newStatus)
+      const current = tickets.find((ticket) => ticket.id === ticketId)
+      const result = localAuthority
+        ? await localKitchenApi.setTicketStatus({ ticketId, status: newStatus, expectedVersion: current?.version ?? null })
+        : await window.api.pos.updateTicketStatus(ticketId, newStatus)
       if (result?.success === false) throw new Error(result.error || 'Could not update ticket.')
       await loadTickets()
     } catch (err) {
