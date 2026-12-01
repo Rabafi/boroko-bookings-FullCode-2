@@ -1,0 +1,177 @@
+{
+  "nonce": "1794521428606-d650f08a1c",
+  "version": "PostgreSQL 17.6 on x86_64-windows, compiled by msvc-19.44.35213, 64-bit",
+  "results": [
+    {
+      "name": "server authority draft installs on an isolated PostgreSQL 17.6 schema",
+      "status": "PASS",
+      "sql": "20261111120000_day_use_server_authority.sql"
+    },
+    {
+      "name": "config compare-and-swap draft installs on the isolated schema",
+      "status": "PASS",
+      "sql": "20261111160000_day_use_config_compare_and_swap.sql"
+    },
+    {
+      "name": "shared resource contract draft installs on the isolated schema",
+      "status": "PASS",
+      "sql": "20261111180000_day_use_shared_resource_contract.sql"
+    },
+    {
+      "name": "config compare-and-swap serializes first creation and same-revision saves; unauthorized edits fail closed",
+      "status": "PASS",
+      "first_creation": "one winner",
+      "same_revision": "one winner",
+      "unauthorized": "rejected"
+    },
+    {
+      "name": "create exact replay at a full session is accepted; changed financial/status/hourly/duration fields are rejected; stock is consumed once",
+      "status": "PASS",
+      "total": 50,
+      "stock_after_replay": 8
+    },
+    {
+      "name": "exact create replay after deletion returns the tombstone and cannot recreate the entry or consume stock",
+      "status": "PASS",
+      "deleted": true,
+      "resurrected_entries": 0,
+      "stock_before_replay": 8,
+      "stock_after_replay": 8
+    },
+    {
+      "name": "saved template identity merges name-only and keyed capacity across both orderings and concurrency while distinct activities remain independent",
+      "status": "PASS",
+      "orderings": 2,
+      "concurrent_mixed_winners": 1,
+      "distinct_activity": "accepted"
+    },
+    {
+      "name": "insufficient stock rolls back the movement and Day Use entry atomically",
+      "status": "PASS",
+      "stock_before": 8,
+      "stock_after": 8,
+      "movements_before": 3,
+      "movements_after": 3
+    },
+    {
+      "name": "concurrent same-operation retries return one commit plus one exact replay",
+      "status": "PASS",
+      "results": [
+        {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "total": 30,
+          "deleted": false,
+          "success": true,
+          "idempotent": true,
+          "balance_due": 30
+        },
+        {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "total": 30,
+          "success": true,
+          "balance_due": 30
+        }
+      ]
+    },
+    {
+      "name": "concurrent exact create replay and delete serialize to one tombstone with no resurrection and one stock reversal",
+      "status": "PASS",
+      "outcomes": [
+        "fulfilled",
+        "fulfilled"
+      ],
+      "remaining_entries": 0,
+      "deleted_receipt": true,
+      "stock_before_race": 5,
+      "stock_after_race": 6,
+      "movements": [
+        {
+          "movement_type": "day_use",
+          "count": 1
+        },
+        {
+          "movement_type": "day_use_reversal",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "update replay returns the original receipt and changed operation-key reuse is rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "reopening respects current closed dates, seasons, operating days and archive rules without changing the cancelled entry",
+      "status": "PASS",
+      "rejected_rule_variants": 6
+    },
+    {
+      "name": "internal Day Use and shared-resource helpers are not executable by client roles; guarded desktop RPC remains granted",
+      "status": "PASS"
+    },
+    {
+      "name": "a removed saved activity key fails closed instead of inheriting a matching name or becoming an unrestricted one-off",
+      "status": "PASS"
+    },
+    {
+      "name": "create waits for a concurrent activity-rule edit and enforces the committed closure",
+      "status": "PASS"
+    },
+    {
+      "name": "concurrent last-place create yields one winner",
+      "status": "PASS",
+      "outcomes": [
+        "rejected",
+        "fulfilled"
+      ]
+    },
+    {
+      "name": "shared resource trigger rejects overlap across surfaces and permits adjacent intervals",
+      "status": "PASS",
+      "day_use_overlap": "rejected",
+      "adjacent_event_interval": "accepted"
+    },
+    {
+      "name": "event resource allocations follow the whole event span; conflicting extension fails atomically and later extension/start changes reconcile",
+      "status": "PASS",
+      "extension_conflict": "rejected",
+      "end_extension": "reconciled",
+      "start_and_shrink": "reconciled"
+    },
+    {
+      "name": "event reschedule conflict, cancellation release and conflicting reactivation are enforced",
+      "status": "PASS",
+      "reschedule": "rejected",
+      "cancellation": "released",
+      "reactivation": "rejected atomically"
+    },
+    {
+      "name": "concurrent Lodge Event and Day Use writers yield exactly one shared-resource winner",
+      "status": "PASS",
+      "outcomes": [
+        "rejected",
+        "fulfilled"
+      ]
+    },
+    {
+      "name": "resource identity must exist in the shared lodge catalogue and active allocations block its removal",
+      "status": "PASS"
+    },
+    {
+      "name": "shared resource identity is lodge scoped",
+      "status": "PASS",
+      "second_lodge": "22222222-2222-4222-8222-222222222222"
+    },
+    {
+      "name": "role and lodge scope guards reject unauthorized and cross-lodge creates",
+      "status": "PASS"
+    },
+    {
+      "name": "delete replay returns the receipt; cancelled deletion preserves stock policy and active deletion reverses once at original inventory cost",
+      "status": "PASS",
+      "stock_after_cancelled_delete": 6,
+      "stock_after_active_delete": 6,
+      "catalogue_unit_cost": 19,
+      "reversed_unit_cost": 7.25
+    }
+  ]
+}

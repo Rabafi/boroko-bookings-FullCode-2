@@ -14,8 +14,8 @@ export default function GuestMessages() {
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [text, setText] = useState('')
-  const [error, setError] = useState(/** @type {string|null} */ (null))
-  const [sendError, setSendError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {unknown} */ (null))
+  const [sendError, setSendError] = useState(/** @type {unknown} */ (null))
   const listEndRef = useRef(/** @type {HTMLDivElement|null} */ (null))
   const inputRef = useRef(/** @type {HTMLInputElement|null} */ (null))
 
@@ -87,7 +87,7 @@ export default function GuestMessages() {
   if (error && messages.length === 0) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
@@ -124,8 +124,8 @@ export default function GuestMessages() {
         <div ref={listEndRef} />
       </div>
 
-      {sendError && (
-        <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{sendError}</p>
+      {/** @type {string} */ (sendError) && (
+        <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{/* Expected display text only; this does not validate unknown error data. */}{/** @type {string} */ (sendError)}</p>
       )}
 
       <form onSubmit={handleSend} className="flex gap-3">

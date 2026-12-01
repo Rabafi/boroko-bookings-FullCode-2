@@ -5,6 +5,18 @@ import tsaBonnoHospitalityLogo from '../assets/tsa-bonno-hospitalityos-logo.png'
 const LEGACY_POS_REMEMBERED_EMAILS_KEY = 'boroko.legacyPos.rememberedEmails';
 const MAX_REMEMBERED_EMAILS = 8;
 
+// Expected consumer views of the concrete main/update producers; IPC payloads are not runtime-validated here.
+/** @typedef {{lodge_id: string, lodge_display_name: string, property_type?: string|null, role: string}} LoginCompanyChoiceExpectedView */
+/** @typedef {{code: 'company_selection_required', memberships: LoginCompanyChoiceExpectedView[]}|{code?: never, user: {id?: string|null, name?: string|null, email?: string|null, role?: string|null}, lodgeId: string|null}} LoginResultExpectedView */
+/** @typedef {{phase?: string, version?: string}} LoginUpdateStateExpectedView */
+/** @typedef {{blocked?: boolean, safety?: {blockers?: string[]}, state?: LoginUpdateStateExpectedView|null}} LoginUpdateActionExpectedView */
+/** @param {unknown} cause @param {string} fallback */
+function errorMessage(cause, fallback) {
+  const errorView = /** @type {{message?: unknown}|null|undefined} */ (cause);
+  return /** @type {string} */ (errorView?.message || fallback);
+}
+
+/** @param {unknown} value */
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
 }
@@ -21,6 +33,7 @@ function readRememberedEmails() {
   }
 }
 
+/** @param {string} email */
 function saveRememberedEmail(email) {
   const normalized = normalizeEmail(email);
   if (!normalized) return readRememberedEmails();
@@ -34,46 +47,49 @@ function saveRememberedEmail(email) {
   return next;
 }
 
+/** @param {{onLogin: (email: string, password: string, lodgeId?: string|null) => Promise<LoginResultExpectedView>, onOfflineUnlock?: (email: string, password: string, lodgeId?: string|null) => Promise<LoginResultExpectedView>}} props */
 export default function Login({ onLogin, onOfflineUnlock }) {
   const [rememberedEmails, setRememberedEmails] = useState(() => readRememberedEmails());
   const [email, setEmail] = useState(() => readRememberedEmails()[0] || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [companyChoices, setCompanyChoices] = useState([]);
+  const [companyChoices, setCompanyChoices] = useState(/** @type {LoginCompanyChoiceExpectedView[]} */ ([]));
   const [companyMode, setCompanyMode] = useState('online');
   const [loading, setLoading] = useState(false);
-  const [configured, setConfigured] = useState(null);
+  const [configured, setConfigured] = useState(/** @type {boolean|null} */ (null));
   const [hasSavedSession, setHasSavedSession] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateInfo, setUpdateInfo] = useState(/** @type {LoginUpdateStateExpectedView|null} */ (null));
   const [updateBusy, setUpdateBusy] = useState(false);
 
   useEffect(() => {
-    window.api.pos.getConfig().then((config) => {
+    window.api.pos.getConfig().then((rawConfig) => {
+      const config = /** @type {{configured: boolean}} */ (rawConfig);
       setConfigured(config.configured);
     }).catch(() => setConfigured(false));
-    window.api.pos.updates?.getState?.().then(setUpdateInfo).catch(() => {});
+    window.api.pos.updates?.getState?.().then((state) => setUpdateInfo(/** @type {LoginUpdateStateExpectedView} */ (state))).catch(() => {});
   }, []);
 
   const handleUpdateAction = async () => {
     setUpdateBusy(true);
     try {
       const phase = updateInfo?.phase;
-      const result = phase === 'available'
+      const result = /** @type {LoginUpdateActionExpectedView} */ (phase === 'available'
         ? await window.api.pos.updates.download()
         : phase === 'ready'
           ? await window.api.pos.updates.install()
-          : await window.api.pos.updates.check();
+          : await window.api.pos.updates.check());
       if (result?.blocked) {
         setError(`Finish sync or close shifts before installing: ${(result.safety?.blockers || []).join(', ')}`);
       }
       if (result?.state) setUpdateInfo(result.state);
-      else await window.api.pos.updates?.getState?.().then(setUpdateInfo).catch(() => {});
+      else await window.api.pos.updates?.getState?.().then((state) => setUpdateInfo(/** @type {LoginUpdateStateExpectedView} */ (state))).catch(() => {});
     } finally {
       setUpdateBusy(false);
     }
   };
 
+  /** @param {string} emailValue */
   const checkTrustedSession = useCallback(async (emailValue) => {
     if (!emailValue) { setHasSavedSession(false); return; }
     try {
@@ -88,6 +104,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     checkTrustedSession(normalizeEmail(email));
   }, [email, checkTrustedSession]);
 
+  /** @param {import('react').FormEvent<HTMLFormElement>|import('react').MouseEvent<HTMLButtonElement>} e @param {string|null} [lodgeId] */
   const handleSubmit = async (e, lodgeId = null) => {
     e.preventDefault();
     setCompanyMode('online');
@@ -108,7 +125,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
       setEmail(loginEmail);
       setRememberedEmails(saveRememberedEmail(loginEmail));
     } catch (err) {
-      const msg = err?.message || 'Login failed.';
+      const msg = errorMessage(err, 'Login failed.');
       if (msg.includes('not configured') || msg.includes('Supabase')) {
         setError(msg);
       } else {
@@ -119,6 +136,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>|import('react').MouseEvent<HTMLButtonElement>} e @param {string|null} [lodgeId] */
   const handleOfflineUnlock = async (e, lodgeId = null) => {
     e.preventDefault();
     setCompanyMode('offline');
@@ -132,7 +150,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     try {
       const result = onOfflineUnlock
         ? await onOfflineUnlock(loginEmail, password, lodgeId)
-        : await window.api.pos.restoreSession({ email: loginEmail, password, lodgeId });
+        : /** @type {LoginResultExpectedView|null} */ (await window.api.pos.restoreSession({ email: loginEmail, password, lodgeId }));
       if (result?.code === 'company_selection_required') {
         setCompanyChoices(result.memberships || []);
         return;
@@ -141,7 +159,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
       setEmail(loginEmail);
       setRememberedEmails(saveRememberedEmail(loginEmail));
     } catch (err) {
-      setError(err?.message || 'Offline unlock failed.');
+      setError(errorMessage(err, 'Offline unlock failed.'));
     } finally {
       setLoading(false);
     }

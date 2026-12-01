@@ -61,7 +61,7 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost'])
  * @property {string} outlet_id
  * @property {string} schema_version
  * @property {number} commit_sequence
- * @property {string[]} blockers
+ * @property {readonly string[]} blockers
  * @property {'integration_disabled'} cloud_export
  */
 
@@ -564,7 +564,7 @@ export function createAuthorityRouter(config, options = {}) {
       }
       const message = requireString(reason, 'reason', { max: 500 })
       const blockers = Object.freeze([message])
-      readiness = Object.freeze({
+      const unavailableReadiness = Object.freeze({
         ready: false,
         authority_id: /** @type {string} */ (committed.authority_id),
         authority_epoch: /** @type {number} */ (committed.authority_epoch),
@@ -575,7 +575,8 @@ export function createAuthorityRouter(config, options = {}) {
         blockers,
         cloud_export: 'integration_disabled'
       })
-      return readiness
+      readiness = unavailableReadiness
+      return unavailableReadiness
     },
     /**
      * Switches the committed outlet only when it is already allowed. The

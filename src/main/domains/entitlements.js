@@ -31,7 +31,8 @@ import { getCommercialFeatureSet } from '../../shared/commercialAccess.js';
  *   commercial_package_key?: unknown, commercial_catalog_version?: unknown,
  *   commercial_pricing_snapshot?: unknown, enterprise_addons?: unknown,
  *   plan_version_code?: unknown, grace_period_days?: unknown, grace_period_ends_at?: unknown,
- *   offline_lease_days?: unknown, effective_features?: unknown, success?: unknown, error?: unknown
+ *   offline_lease_days?: unknown, effective_features?: unknown, success?: unknown, error?: unknown,
+ *   trial_started_at?: string|number|null
  * }} EntitlementExpectedView
  */
 /** @typedef {{feature_name?: unknown, enabled?: unknown}} EntitlementFeatureOverrideExpectedView */
@@ -364,6 +365,7 @@ export { coerceEntitlementResponse as coerceEntitlementResponseForTenant };
  * fallback. Use this for provisioning high-risk access where a stale offline
  * lease must never authorize a new capability.
  */
+/** @param {string|null} [lodgeId] */
 export async function getAuthoritativeTrialStatus(lodgeId) {
   const targetLodgeId = lodgeId || await getActiveProfileLodgeId();
   if (!targetLodgeId || state.isOnline !== true || !state.supabase) {
@@ -523,7 +525,10 @@ export async function activateLicenseKey(lodgeId, licenseKey) {
     });
     if (error) throw error;
     const normalized = coerceEntitlementResponse(data, lodgeId);
-    if (normalized?.success === false) throw new Error(normalized.error || 'Activation failed');
+    if (normalized?.success === false) {
+      // Keep the RPC error unvalidated; this assertion preserves Error's existing coercion at the constructor boundary.
+      throw new Error(/** @type {string} */ (normalized.error || 'Activation failed'));
+    }
     if (normalized) {
       _entitlementCache.delete(lodgeId);
       cacheEntitlement(lodgeId, normalized);

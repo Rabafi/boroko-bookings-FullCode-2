@@ -147,6 +147,13 @@ export default function HposLayout() {
   )], [access?.entitlement]);
   const { user, logout } = useAuth();
   const isLocalBarAuthority = user?.localAuthority === true;
+  const manageUnlockStorageKey = [
+    MANAGE_UNLOCK_STORAGE_KEY,
+    isLocalBarAuthority ? 'local' : 'cloud',
+    String(settings?.id || user?.lodge_id || ''),
+    String(settings?.outlet_id || ''),
+    String(user?.id || ''),
+  ].map((part) => encodeURIComponent(part)).join(':');
   const [syncStatus, setSyncStatus] = useState({
     pending: 0,
     failed: 0,
@@ -162,7 +169,34 @@ export default function HposLayout() {
   // deep link — requires the same unlock. Verification is server-enforced
   // (staff.manage capability) via pos:verifyManagerPin; this state only
   // remembers a successful verification timestamp, never the PIN.
-  const [manageUnlockAt, setManageUnlockAt] = useState(() => Number(sessionStorage.getItem(MANAGE_UNLOCK_STORAGE_KEY) || 0));
+  const [manageUnlockState, setManageUnlockState] = useState(() => {
+    const savedAt = Number(sessionStorage.getItem(manageUnlockStorageKey) || 0);
+    return { scopeKey: manageUnlockStorageKey, unlockedAt: Number.isFinite(savedAt) ? savedAt : 0 };
+  });
+  const manageUnlockAt = manageUnlockState.scopeKey === manageUnlockStorageKey ? manageUnlockState.unlockedAt : 0;
+  const setManageUnlockAt = useCallback((value) => {
+    const unlockedAt = Number(value) || 0;
+    setManageUnlockState({ scopeKey: manageUnlockStorageKey, unlockedAt });
+    try {
+      if (unlockedAt > 0) sessionStorage.setItem(manageUnlockStorageKey, String(unlockedAt));
+      else sessionStorage.removeItem(manageUnlockStorageKey);
+    } catch {}
+  }, [manageUnlockStorageKey]);
+  const previousManageUnlockScopeRef = useRef(manageUnlockStorageKey);
+  useEffect(() => {
+    const previousScope = previousManageUnlockScopeRef.current;
+    if (previousScope === manageUnlockStorageKey) return;
+    previousManageUnlockScopeRef.current = manageUnlockStorageKey;
+    setManageUnlockState({ scopeKey: manageUnlockStorageKey, unlockedAt: 0 });
+    try {
+      sessionStorage.removeItem(previousScope);
+      sessionStorage.removeItem(manageUnlockStorageKey);
+    } catch {}
+    setManagePinOpen(false);
+    setManagePin('');
+    setManagePinError('');
+    setPendingManageRoute(null);
+  }, [manageUnlockStorageKey]);
   const [managePinOpen, setManagePinOpen] = useState(false);
   const [managePin, setManagePin] = useState('');
   const [managePinError, setManagePinError] = useState('');
@@ -307,6 +341,16 @@ export default function HposLayout() {
   }, [isLocalBarAuthority]);
 
   const role = String(access?.role || user?.role || '').toLowerCase();
+  // Local Bar staff capabilities come from the local authority session. Use
+  // that authenticated capability for the original Manage entry instead of
+  // relying on cloud-role labels, which may not match the local role name.
+  const canOpenManage = isLocalBarAuthority
+    // The original owner role may have Settings administration even when a
+    // legacy local profile's POS capability snapshot is incomplete. Showing
+    // the existing hub is navigation only; PIN and destination permissions
+    // remain enforced by the local service.
+    ? canAccessCapability(access, 'pos.manage') || canAccessCapability(access, 'settings.manage') || ['owner', 'manager', 'admin', 'super_admin'].includes(role)
+    : !['cashier', 'supervisor'].includes(role);
   const dockItems = useMemo(
     () => {
       const serviceShift = { route: '/hpos/my-shift', label: 'My Shift', iconKey: 'shift' };
@@ -391,7 +435,6 @@ export default function HposLayout() {
         if (result?.success === true) {
           const unlockedAt = Date.now();
           setManageUnlockAt(unlockedAt);
-          try { sessionStorage.setItem(MANAGE_UNLOCK_STORAGE_KEY, String(unlockedAt)); } catch {}
           const destination = pendingManageRoute || '/hpos/manage';
           closeManagePin();
           navigate(destination);
@@ -411,7 +454,6 @@ export default function HposLayout() {
       if (result?.success) {
         const unlockedAt = Date.now();
         setManageUnlockAt(unlockedAt);
-        try { sessionStorage.setItem(MANAGE_UNLOCK_STORAGE_KEY, String(unlockedAt)); } catch {}
         const destination = pendingManageRoute || '/hpos/manage';
         closeManagePin();
         navigate(destination);
@@ -479,15 +521,13 @@ export default function HposLayout() {
     const remaining = HPOS_MANAGER_PIN_UNLOCK_TIMEOUT_MS - (Date.now() - Number(manageUnlockAt));
     if (remaining <= 0) {
       setManageUnlockAt(0);
-      try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
       return undefined;
     }
     const timer = setTimeout(() => {
       setManageUnlockAt(0);
-      try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
     }, remaining);
     return () => clearTimeout(timer);
-  }, [manageUnlockAt]);
+  }, [manageUnlockAt, setManageUnlockAt]);
 
   // Clear the unlock when the signed-in staff member changes.
   const prevUserIdRef = useRef(user?.id);
@@ -495,7 +535,6 @@ export default function HposLayout() {
     if (prevUserIdRef.current !== user?.id) {
       prevUserIdRef.current = user?.id;
       setManageUnlockAt(0);
-      try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
       setManagePinOpen(false);
       setManagePin('');
       setManagePinError('');
@@ -681,13 +720,13 @@ export default function HposLayout() {
           group: 'Business',
           keywords: 'template excel backup',
         },
-        !['cashier', 'supervisor'].includes(role) && {
+        canOpenManage && {
           route: '/hpos/manage',
           label: 'Manage workspace',
           group: 'Business',
         },
       ].filter(Boolean),
-    [access, barOnly, dockItems, isLocalBarAuthority, liveCounts, role, searchActions],
+    [access, barOnly, canOpenManage, dockItems, isLocalBarAuthority, liveCounts, searchActions],
   );
 
   return (
@@ -758,7 +797,7 @@ export default function HposLayout() {
             );
           })}
           <span className="hpos-rail-spacer" />
-          {!['cashier', 'supervisor'].includes(role) && (
+          {canOpenManage && (
             <button
               type="button"
               className={`hpos-manage-trigger ${currentPath === '/hpos/manage' ? 'is-active' : ''}`}

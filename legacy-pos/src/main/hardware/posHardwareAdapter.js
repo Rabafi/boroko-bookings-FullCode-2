@@ -10,7 +10,7 @@ import net from 'net';
  * @typedef {Record<string, unknown>} ReceiptBusinessExpectedView
  * @typedef {Record<string, unknown>} ReceiptItemExpectedView
  * @typedef {Record<string, unknown>} ReceiptPaymentExpectedView
- * @typedef {{openDrawer?: unknown}} ReceiptBuildOptionsExpectedView
+ * @typedef {{openDrawer?: unknown, includeWebsite?: unknown, defaultFooter?: unknown}} ReceiptBuildOptionsExpectedView
  * @typedef {{
  *   receipt_printer_name: string,
  *   receipt_paper_width: unknown,
@@ -362,6 +362,9 @@ export function buildEscPosReceipt(order = {}, business = {}, settings = {}, opt
   for (const line of [business.company_name, business.address, business.city, business.country].filter(Boolean)) {
     for (const wrapped of wrapText(line, width)) pushText(buffers, wrapped);
   }
+  if (options.includeWebsite === true && business.website) {
+    for (const wrapped of wrapText(business.website, width)) pushText(buffers, wrapped);
+  }
   if (business.phone || business.email) {
     for (const wrapped of wrapText([business.phone, business.email].filter(Boolean).join(' / '), width)) {
       pushText(buffers, wrapped);
@@ -404,11 +407,18 @@ export function buildEscPosReceipt(order = {}, business = {}, settings = {}, opt
   }
 
   pushRule(buffers, width);
+  const localBarAuthority = order._authority_mode === 'bar_local' || order.authority_mode === 'bar_local';
+  const inclusiveTax = localBarAuthority && order.tax_mode === 'inclusive';
+  const taxLabel = inclusiveTax
+    ? 'Tax included'
+    : localBarAuthority && order.tax_mode !== 'exclusive'
+      ? 'Recorded tax (mode unavailable)'
+      : 'Tax/VAT';
   /** @type {[string, unknown][]} */
   const totals = [
-    ['Gross', order.gross_total],
+    [inclusiveTax ? 'Items before discount' : 'Gross', order.gross_total],
     ['Discount', recordedMoney(order.discount_total) !== null && Number(order.discount_total) > 0 ? -Math.abs(Number(order.discount_total)) : null],
-    ['Tax/VAT', order.tax_total],
+    [taxLabel, order.tax_total],
     ['Tip', order.tip_total]
   ].filter(([, v]) => recordedMoney(v) !== null && Number(v) !== 0);
   for (const [label, value] of totals) {
@@ -436,8 +446,13 @@ export function buildEscPosReceipt(order = {}, business = {}, settings = {}, opt
 
   pushRule(buffers, width);
   pushAlign(buffers, 'center');
-  pushText(buffers, 'Thank you for your business');
-  pushText(buffers, 'Tsa Bonno POS Legacy');
+  const receiptFooter = stripControl(business.receipt_footer);
+  if (receiptFooter) {
+    for (const line of wrapText(receiptFooter, width)) pushText(buffers, line);
+  } else if (options.defaultFooter !== false) {
+    pushText(buffers, 'Thank you for your business');
+    pushText(buffers, 'Tsa Bonno POS Legacy');
+  }
   pushAlign(buffers, 'left');
   buffers.push(textBuffer('\n\n\n'));
 
@@ -507,13 +522,15 @@ function sendPath(targetPath, payload) {
   });
 }
 
-/** @param {{order?: ReceiptOrderExpectedView, business?: ReceiptBusinessExpectedView, settings?: HardwareSettingsExpectedData, openDrawer?: boolean}} [request] */
-export async function printEscPosReceipt({ order = {}, business = {}, settings = {}, openDrawer = false } = {}) {
+/** @param {{order?: ReceiptOrderExpectedView, business?: ReceiptBusinessExpectedView, settings?: HardwareSettingsExpectedData, openDrawer?: boolean, includeWebsite?: boolean, defaultFooter?: boolean}} [request] */
+export async function printEscPosReceipt({ order = {}, business = {}, settings = {}, openDrawer = false, includeWebsite = false, defaultFooter = true } = {}) {
   const normalized = normalizePosHardwareSettings(settings);
   const drawerTiming = openDrawer && normalized.cash_drawer_enabled && isCashOrder(order)
     ? normalized.cash_drawer_open_timing : null;
   const receipt = buildEscPosReceipt(order, business, normalized, {
-    openDrawer: drawerTiming === 'before_receipt' ? 'before' : null
+    openDrawer: drawerTiming === 'before_receipt' ? 'before' : null,
+    includeWebsite,
+    defaultFooter
   });
   const payload = drawerTiming === 'after_payment'
     ? Buffer.concat([receipt, buildCashDrawerPulse(normalized)])

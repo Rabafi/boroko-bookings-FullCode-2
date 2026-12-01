@@ -843,7 +843,8 @@ async function buildStarterBackupPayload(options = {}) {
   if (context.isOnline && context.supabaseClient) {
     try {
       for (const key of ['bookings', 'signed_payment_ledger']) {
-        const spec = CORE_TABLE_SPECS.find((entry) => entry.key === key)
+        // Both requested keys are present in the fixed CORE_TABLE_SPECS list above.
+        const spec = /** @type {typeof CORE_TABLE_SPECS[number]} */ (CORE_TABLE_SPECS.find((entry) => entry.key === key))
         const { count, error } = await (/** @type {StarterBackupSupabaseClientReadView} */ (context.supabaseClient)).from(spec.table).select('id', { count: 'exact', head: true }).eq('lodge_id', lodgeId)
         if (!error && typeof count === 'number' && count !== rowsByTable[key].length) {
           driftDetected = true
@@ -1348,7 +1349,7 @@ export function recordStarterBackupHistory(historyPath, entry = {}) {
  */
 export function getStarterBackupReminder(historyPath, options = {}) {
   const history = getStarterBackupHistory(historyPath, options), latest = history[0] || null, now = options.now ? new Date(options.now).getTime() : Date.now(), ageDays = latest?.at ? Math.max(0, (now - new Date(latest.at).getTime()) / 86400000) : null
-  return { lastBackupAt: latest?.at || null, lastBackupFileName: latest?.fileName || null, lastBackupComplete: latest ? latest.complete === true : null, ageDays, state: !latest ? 'never' : latest.complete !== true ? 'incomplete' : ageDays > 7 ? 'due' : 'current', reminderDays: 7, history }
+  return { lastBackupAt: latest?.at || null, lastBackupFileName: latest?.fileName || null, lastBackupComplete: latest ? latest.complete === true : null, ageDays, state: !latest ? 'never' : latest.complete !== true ? 'incomplete' : ageDays !== null && ageDays > 7 ? 'due' : 'current', reminderDays: 7, history }
 }
 /**
  * @param {unknown} sourcePath

@@ -274,9 +274,9 @@ export interface RestoreAuthorization {
 }
 
 export interface RestoreRuntimeSecurityOptions {
-  readonly readOnlySnapshot?: boolean
+  readonly readOnlySnapshot?: boolean | undefined
   readonly runtimeRole?: string
-  readonly migrationOwner?: string
+  readonly migrationOwner?: string | undefined
   readonly schema?: string
   readonly runtimeProbe?: RuntimeProbeOptions | null
 }
@@ -391,6 +391,10 @@ function fingerprintKey(material: Buffer): string {
 
 function decodeKeyMaterial(raw: string): { material: Buffer; kdf: 'raw' | 'scrypt' } {
   const value = raw.trim()
+  const portableScrypt = /^scrypt:([0-9a-f]{32,8192})$/i.exec(value)
+  if (portableScrypt && portableScrypt[1].length % 2 === 0) {
+    return { material: Buffer.from(portableScrypt[1], 'hex'), kdf: 'scrypt' }
+  }
   if (value.length < 16) {
     throw new BackupToolError('ENCRYPTION_KEY_INVALID', 'The backup encryption key material is too short.')
   }
@@ -567,7 +571,7 @@ interface EncryptReadableOptions {
   readonly input: Readable
   readonly outputPath: string
   readonly key: EncryptionKey
-  readonly mode?: number
+  readonly mode?: number | undefined
 }
 
 async function encryptReadableToFile(options: EncryptReadableOptions): Promise<{
@@ -2083,7 +2087,7 @@ export async function verifyRuntimeSecurity(
 export function createPgRestoreSpec(
   target: PostgresTarget,
   dumpPath: string,
-  options: { timeoutMs?: number; command?: string } = {}
+  options: { timeoutMs?: number | undefined; command?: string | undefined } = {}
 ): CommandSpec {
   return {
     command: options.command ?? 'pg_restore',

@@ -1,8 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { barLocalNetworkRows } from './barLocalAdminResponse.js';
 
+/** @typedef {{service: Record<string, unknown>, database: Record<string, unknown>, devices: Record<string, unknown>, replication: Record<string, unknown>, backup: Record<string, unknown> & {schedule?: Record<string, unknown>}, update: Record<string, unknown>, network: Record<string, unknown>}} BarLocalAdminStatusExpectedView */
+/** @typedef {{configured?: unknown, destination?: unknown, retention?: unknown, packages?: Array<{file_name: string, created_at?: string, bytes?: number, label?: string|null}>}} BarLocalBackupListExpectedView */
+/** @typedef {{replication?: {role?: unknown, in_recovery?: unknown, current_lsn?: unknown, synchronous_commit?: unknown, synchronous_standby_names?: unknown, replay_lag_bytes?: unknown, streaming_standbys?: Array<{application_name?: string, state?: string}>, automatic_failover?: {verified?: boolean, detail?: string}, limitations?: unknown[]}, config?: Record<string, unknown>}} BarLocalReplicationStatusExpectedView */
+/** @typedef {{service_version?: string, update_available?: boolean, automatic_install_supported?: boolean, availability_checked?: unknown, contract_version?: unknown, message?: unknown, schema_migration?: unknown, staging_dir?: unknown}} BarLocalUpdateStatusExpectedView */
+/** @typedef {{batch_id: string, integrity_valid: boolean, acknowledged_at?: string|null}} BarLocalExportBatchExpectedView */
+/** @typedef {{pending_events?: number, exported_unacknowledged?: number, exported_watermark?: number|null, acknowledged_watermark?: number|null, batches?: BarLocalExportBatchExpectedView[], batches_truncated?: boolean}} BarLocalExportStatusExpectedView */
+/** @typedef {{program_id: string, name: string, outlet_id?: string|null, earn_rate: number|string, redeem_value: number|string, min_redeem_points: number|string, active: boolean, version: number}} BarLocalLoyaltyProgramExpectedView */
+/** @typedef {{available?: boolean, transport?: string, configured?: boolean, enabled?: boolean, signing_secret_configured?: boolean, schedule_mode?: string, daily_at?: string, batch_limit?: number, pending_events?: number, prepared_batches?: number, failed_batches?: number, acknowledged_watermark?: number|null, last_success_at?: string|null, last_check_at?: string|null, next_due_at?: string|null, last_final_sync_state?: string|null, last_final_sync_at?: string|null, last_error_code?: string|null, last_error_message?: string|null, latest_batch?: {batch_id?: string, status?: string, transport_status?: string, attempts?: number, acknowledged_at?: string|null}|null, receiver_url?: string|null, signing_key_id?: string|null}} BarLocalCloudSyncExpectedView */
+/** @typedef {{complete?: boolean, data?: unknown, unavailable?: unknown[]}} BarLocalQueryResponseExpectedView */
+/** @typedef {{operation_id: string, command: string, payload: Record<string, unknown>, state?: string, attempts?: number, recovered?: boolean}} BarLocalPendingOperationView */
+/** @typedef {{code: string, message: string, retry_same_operation?: boolean, requires_manager?: boolean}} BarLocalCommandErrorExpectedView */
+/** @typedef {{outcome?: string, operation_id?: string, result?: (Record<string, unknown> & {batch_id?: unknown})|null, error?: BarLocalCommandErrorExpectedView}} BarLocalCommandResultExpectedView */
+/** @param {unknown} cause */
 function getMessage(cause) {
-  return cause && typeof cause.message === 'string' ? cause.message : 'The local Bar operation could not be completed.';
+  if (!cause) return 'The local Bar operation could not be completed.';
+  // Preserve the existing property lookup for every truthy thrown value; errors are not normalized here.
+  const causeView = /** @type {{message?: unknown}} */ (cause);
+  return typeof causeView.message === 'string' ? causeView.message : 'The local Bar operation could not be completed.';
 }
 
 function bridge() {
@@ -15,6 +31,7 @@ function displayValue(value) {
   return String(value);
 }
 
+/** @param {{title: string, children: import('react').ReactNode, error?: string}} props */
 function Panel({ title, children, error }) {
   return (
     <section className="rounded-xl border border-slate-700 bg-slate-900 p-4">
@@ -25,13 +42,14 @@ function Panel({ title, children, error }) {
   );
 }
 
+/** @param {{busy: boolean, pending: unknown, localReady: boolean, canManageBackup?: boolean, canExport?: boolean, refreshKey?: number, onCommand: (command: string, payload: Record<string, unknown>, prior?: BarLocalPendingOperationView|null, afterCommit?: ((result: BarLocalCommandResultExpectedView) => void|Promise<void>)|null, operationIdOverride?: string|null, allowBusy?: boolean) => Promise<unknown>}} props */
 export default function BarLocalAdminPanel({ busy, pending, localReady, canManageBackup = false, canExport = false, refreshKey = 0, onCommand }) {
-  const [status, setStatus] = useState(null);
-  const [backups, setBackups] = useState(null);
-  const [replication, setReplication] = useState(null);
-  const [update, setUpdate] = useState(null);
-  const [exportStatus, setExportStatus] = useState(null);
-  const [loyaltyPrograms, setLoyaltyPrograms] = useState([]);
+  const [status, setStatus] = useState(/** @type {BarLocalAdminStatusExpectedView | null} */ (null));
+  const [backups, setBackups] = useState(/** @type {BarLocalBackupListExpectedView | null} */ (null));
+  const [replication, setReplication] = useState(/** @type {BarLocalReplicationStatusExpectedView | null} */ (null));
+  const [update, setUpdate] = useState(/** @type {BarLocalUpdateStatusExpectedView | null} */ (null));
+  const [exportStatus, setExportStatus] = useState(/** @type {BarLocalExportStatusExpectedView | null} */ (null));
+  const [loyaltyPrograms, setLoyaltyPrograms] = useState(/** @type {BarLocalLoyaltyProgramExpectedView[]} */ ([]));
   const [loyaltyOutletId, setLoyaltyOutletId] = useState('');
   const [loyaltyProgramId, setLoyaltyProgramId] = useState('');
   const [loyaltyName, setLoyaltyName] = useState('');
@@ -39,24 +57,34 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
   const [loyaltyRedeemValue, setLoyaltyRedeemValue] = useState('0');
   const [loyaltyMinimum, setLoyaltyMinimum] = useState('0');
   const [loyaltyActive, setLoyaltyActive] = useState(true);
-  const [errors, setErrors] = useState({});
+  const [errors, setErrors] = useState(/** @type {Record<string, string>} */ ({}));
   const [loading, setLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [backupLabel, setBackupLabel] = useState('');
+  const [journalExportReason, setJournalExportReason] = useState('');
+  const [journalExport, setJournalExport] = useState(null);
+  const [recoveryOperationsExport, setRecoveryOperationsExport] = useState(null);
+  const [recoveryOperationsKey, setRecoveryOperationsKey] = useState('');
+  const [ownerRecoveryCandidateId, setOwnerRecoveryCandidateId] = useState('');
+  const [ownerRecoveryKeyBundle, setOwnerRecoveryKeyBundle] = useState(null);
+  const [ownerRecoveryKeyFileName, setOwnerRecoveryKeyFileName] = useState('');
+  const [ownerRecoveryKeyPassphrase, setOwnerRecoveryKeyPassphrase] = useState('');
+  const [runtimeStatus, setRuntimeStatus] = useState(null);
+  const ownerRecoveryKeyInput = useRef(null);
   const [verifyName, setVerifyName] = useState('');
   const [drillFileName, setDrillFileName] = useState('');
   const [drillAuthorizedBy, setDrillAuthorizedBy] = useState('');
   const [drillReason, setDrillReason] = useState('');
   const [drillConfirm, setDrillConfirm] = useState('');
-  const [drillResult, setDrillResult] = useState(null);
+  const [drillResult, setDrillResult] = useState(/** @type {{message?: string, checks?: {passed?: number, total?: number}, completed_at?: string, evidence_path?: string, cleanup?: {cluster_stopped?: boolean, data_removed?: boolean}} | null} */ (null));
   const [durability, setDurability] = useState('single_host');
   const [switchReason, setSwitchReason] = useState('');
   const [switchConfirm, setSwitchConfirm] = useState('');
   const [switchAcknowledged, setSwitchAcknowledged] = useState(false);
   const [exportBatchId, setExportBatchId] = useState('');
-  const [cloudSync, setCloudSync] = useState(null);
+  const [cloudSync, setCloudSync] = useState(/** @type {BarLocalCloudSyncExpectedView | null} */ (null));
   const [cloudEnabled, setCloudEnabled] = useState(false);
   const [cloudReceiverUrl, setCloudReceiverUrl] = useState('');
   const [cloudScheduleMode, setCloudScheduleMode] = useState('fifteen_minutes');
@@ -77,25 +105,45 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       api.adminUpdateStatus(),
       canExport ? api.query('outbox.status', {}) : Promise.resolve(null),
       api.query('loyalty.programs.list', {}),
-      api.adminCloudSyncStatus()
+      api.adminCloudSyncStatus(),
+      api.getStatus()
     ]);
-    const nextErrors = {};
-    const [statusResult, backupsResult, replicationResult, updateResult, exportStatusResult, loyaltyResult, cloudResult] = results;
-    if (statusResult.status === 'fulfilled') setStatus(statusResult.value.status);
+    const nextErrors = /** @type {Record<string, string>} */ ({});
+    const [statusResult, backupsResult, replicationResult, updateResult, exportStatusResult, loyaltyResult, cloudResult, runtimeStatusResult] = results;
+    if (statusResult.status === 'fulfilled') {
+      // adminStatus checks that the named status sections are plain objects and that database.reachable is boolean; nested fields remain expected data.
+      setStatus(/** @type {{status: BarLocalAdminStatusExpectedView}} */ (statusResult.value).status);
+    }
     else nextErrors.status = getMessage(statusResult.reason);
     if (!canManageBackup) setBackups(null);
-    else if (backupsResult.status === 'fulfilled') setBackups(backupsResult.value);
+    else if (backupsResult.status === 'fulfilled') {
+      // adminBackups rejects incomplete package-list envelopes; the package row fields remain expected data.
+      setBackups(/** @type {BarLocalBackupListExpectedView} */ (backupsResult.value));
+    }
     else nextErrors.backups = getMessage(backupsResult.reason);
-    if (replicationResult.status === 'fulfilled') setReplication(replicationResult.value);
+    if (replicationResult.status === 'fulfilled') {
+      // The local service verifies the replication/config envelopes; detailed fields remain expected data.
+      setReplication(/** @type {BarLocalReplicationStatusExpectedView} */ (replicationResult.value));
+    }
     else nextErrors.replication = getMessage(replicationResult.reason);
-    if (updateResult.status === 'fulfilled') setUpdate(updateResult.value);
+    if (updateResult.status === 'fulfilled') {
+      // adminUpdateStatus checks command and required version/update fields before returning.
+      setUpdate(/** @type {BarLocalUpdateStatusExpectedView} */ (updateResult.value));
+    }
     else nextErrors.update = getMessage(updateResult.reason);
     if (!canExport) setExportStatus(null);
-    else if (exportStatusResult.status === 'fulfilled') setExportStatus(exportStatusResult.value?.data || null);
+    else if (exportStatusResult.status === 'fulfilled') {
+      // Query responses are not validated by IPC; this is only the expected outbox.status view.
+      setExportStatus(/** @type {{data?: BarLocalExportStatusExpectedView|null}} */ (exportStatusResult.value)?.data || null);
+    }
     else { setExportStatus(null); nextErrors.exportStatus = getMessage(exportStatusResult.reason); }
-    const programs = loyaltyResult.status === 'fulfilled' ? loyaltyResult.value?.data : null;
-    setLoyaltyPrograms(Array.isArray(programs) ? programs : []);
-    setLoyaltyOutletId(String(loyaltyResult.status === 'fulfilled' ? loyaltyResult.value?.scope?.outlet_id || '' : ''));
+    const loyaltyResponse = loyaltyResult.status === 'fulfilled'
+      ? /** @type {{data?: unknown, scope?: {outlet_id?: unknown}}} */ (loyaltyResult.value)
+      : null;
+    const programs = loyaltyResponse?.data;
+    // Array presence is checked, but individual IPC row fields are still expected data, not runtime-validated.
+    setLoyaltyPrograms(Array.isArray(programs) ? /** @type {BarLocalLoyaltyProgramExpectedView[]} */ (programs) : []);
+    setLoyaltyOutletId(String(loyaltyResponse?.scope?.outlet_id || ''));
     if (loyaltyResult.status === 'rejected') nextErrors.loyalty = getMessage(loyaltyResult.reason);
     else if (!Array.isArray(programs)) nextErrors.loyalty = 'The local authority returned an invalid programme list. Refresh before changing loyalty settings.';
     if (Array.isArray(programs)) {
@@ -110,16 +158,18 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       }
     }
     if (cloudResult.status === 'fulfilled') {
-      const cloud = cloudResult.value?.status;
+      const cloud = /** @type {{status?: unknown}} */ (cloudResult.value).status;
       if (!cloud || typeof cloud !== 'object' || Array.isArray(cloud)) {
         setCloudSync(null);
         nextErrors.cloudSync = 'The local authority returned an unverified cloud synchronisation status.';
       } else {
-        setCloudSync(cloud);
-        setCloudEnabled(cloud.enabled === true);
-        setCloudScheduleMode(cloud.schedule_mode === 'daily' ? 'daily' : 'fifteen_minutes');
-        setCloudDailyAt(typeof cloud.daily_at === 'string' && /^\d{2}:\d{2}$/.test(cloud.daily_at) ? cloud.daily_at : '23:30');
-        const limit = Number(cloud.batch_limit);
+        // The Bar client checks availability, transport, required flags, and integer count/watermark fields; the remaining display fields are expected data.
+        const cloudView = /** @type {BarLocalCloudSyncExpectedView} */ (cloud);
+        setCloudSync(cloudView);
+        setCloudEnabled(cloudView.enabled === true);
+        setCloudScheduleMode(cloudView.schedule_mode === 'daily' ? 'daily' : 'fifteen_minutes');
+        setCloudDailyAt(typeof cloudView.daily_at === 'string' && /^\d{2}:\d{2}$/.test(cloudView.daily_at) ? cloudView.daily_at : '23:30');
+        const limit = Number(cloudView.batch_limit);
         setCloudBatchLimit(Number.isSafeInteger(limit) && limit > 0 ? String(limit) : '200');
         // Receiver URL and signing key are only entered when changing them;
         // the committed values stay on the Bar server and are shown in the
@@ -131,6 +181,8 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       setCloudSync(null);
       nextErrors.cloudSync = getMessage(cloudResult.reason);
     }
+    if (runtimeStatusResult.status === 'fulfilled') setRuntimeStatus(runtimeStatusResult.value);
+    else { setRuntimeStatus(null); nextErrors.runtimeStatus = getMessage(runtimeStatusResult.reason); }
     setErrors(nextErrors);
     setLoading(false);
   };
@@ -139,6 +191,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     void load();
   }, [canExport, canManageBackup, refreshKey]);
 
+  /** @param {string} name @param {() => Promise<unknown>} action @param {string} successMessage @param {string} failureGuidance */
   const run = async (name, action, successMessage, failureGuidance) => {
     if (blocked || actionBusy) return;
     setActionBusy(name);
@@ -155,6 +208,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const runBackup = (event) => {
     event.preventDefault();
     const request = backupLabel.trim() ? { label: backupLabel.trim() } : {};
@@ -167,6 +221,59 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       'Refresh the backup list before retrying; the authority may already have created a package.');
   };
 
+  const exportTillJournal = async () => {
+    if (!canManageBackup || busy || actionBusy) return;
+    if (journalExportReason.trim().length < 8) { setError('Enter a reason of at least eight characters for the till journal export.'); return; }
+    setActionBusy('journal-export'); setError(''); setNotice(''); setJournalExport(null);
+    try {
+      const result = await bridge().adminExportDeviceJournal({ reason: journalExportReason.trim() });
+      if (result?.canceled) return;
+      if (result?.saved !== true || !result?.sequence) throw new Error('The signed till-journal export was not confirmed. Keep the original journal unchanged.');
+      setJournalExport(result);
+      setNotice(`Signed redacted journal headers saved for this till through sequence ${result.sequence.last}. The original journal remains on this device.`);
+    } catch (cause) {
+      setError(`${getMessage(cause)} Keep the original protected journal and do not use an unsigned export.`);
+    } finally { setActionBusy(''); }
+  };
+
+  const exportRecoveryOperations = async () => {
+    if (busy || actionBusy) return;
+    if (journalExportReason.trim().length < 8) { setError('Enter a reason of at least eight characters for the recovery package.'); return; }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ownerRecoveryCandidateId.trim())) {
+      setError('Enter the exact replacement candidate ID shown by the recovery setup.'); return;
+    }
+    if (!ownerRecoveryKeyBundle || !ownerRecoveryKeyPassphrase) {
+      setError('Choose the owner RecoveryKeyBundle file and enter its passphrase. These are used only in memory for this export.'); return;
+    }
+    setActionBusy('recovery-operations-export'); setError(''); setNotice('');
+    setRecoveryOperationsExport(null); setRecoveryOperationsKey('');
+    try {
+      const result = await bridge().adminExportRecoveryOperations({ reason: journalExportReason.trim(),
+        candidate_id: ownerRecoveryCandidateId.trim(), recovery_key_bundle: ownerRecoveryKeyBundle,
+        recovery_key_passphrase: ownerRecoveryKeyPassphrase });
+      if (result?.canceled) return;
+      if (result?.saved !== true || !result?.sequence || typeof result?.recovery_key !== 'string' || !/^[0-9a-f]{64}$/.test(result.recovery_key)) {
+        throw new Error('The encrypted recovery package was not confirmed. Keep the original protected till journal unchanged.');
+      }
+      setRecoveryOperationsExport({ file_name: result.file_name, device_id: result.device_id, sequence: result.sequence });
+      setRecoveryOperationsKey(result.recovery_key);
+      setNotice(result.offline_owner_authorized === true
+        ? 'Encrypted exact-operation package saved using the owner recovery key. This till is now paused until it rejoins the verified replacement. Record the package recovery key separately.'
+        : 'Encrypted exact-operation package saved after local authority approval. Record the separate package recovery key now; it is not included in the package and cannot be recovered if lost.');
+      await load();
+    } catch (cause) {
+      setError(`${getMessage(cause)} Keep the original protected journal and do not use an unsigned or unencrypted export.`);
+    } finally {
+      setOwnerRecoveryCandidateId('');
+      setOwnerRecoveryKeyBundle(null);
+      setOwnerRecoveryKeyFileName('');
+      setOwnerRecoveryKeyPassphrase('');
+      if (ownerRecoveryKeyInput.current) ownerRecoveryKeyInput.current.value = '';
+      setActionBusy('');
+    }
+  };
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const verifyBackup = (event) => {
     event.preventDefault();
     if (!verifyName.trim()) {
@@ -178,6 +285,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       'The verification result may be unknown. Refresh the backup list before retrying.');
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const runRestoreDrill = (event) => {
     event.preventDefault();
     const fileName = drillFileName.trim();
@@ -207,12 +315,14 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
         authorized_by: authorizedBy,
         reason
       });
-      setDrillResult(result);
+      // The client checks the command, verified status, requested file name, verification object, evidence path, and PITR flag; detail fields remain expected data.
+      setDrillResult(/** @type {NonNullable<typeof drillResult>} */ (result));
     },
       'Restore drill passed in an isolated same-PC cluster. The live database, the package and the backup folder were not replaced.',
       'Keep the package and correct the reported cause before repeating the drill. The live database was not rolled back.');
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const applyDurability = (event) => {
     event.preventDefault();
     void run('durability', () => bridge().adminSetDurability({ profile: durability }),
@@ -220,6 +330,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       'Refresh replication status before retrying; the database setting may already have changed.');
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const switchOver = (event) => {
     event.preventDefault();
     if (switchConfirm !== 'SWITCHOVER' || !switchAcknowledged || switchReason.trim().length < 3) {
@@ -231,6 +342,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
       'Do not repeat the switchover. Keep all tills stopped and verify replication status before any manual recovery.');
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const saveCloudSyncConfig = (event) => {
     event.preventDefault();
     const limit = Number(cloudBatchLimit);
@@ -274,6 +386,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     } finally { setActionBusy(''); }
   };
 
+  /** @param {string} id */
   const chooseLoyaltyProgram = (id) => {
     setLoyaltyProgramId(id);
     if (id === '' || id === 'new-outlet') {
@@ -292,6 +405,8 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     setLoyaltyActive(selected?.active !== false);
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  /** @param {import('react').MouseEvent<HTMLButtonElement>} event */
   const saveLoyaltyProgram = (event) => {
     event.preventDefault();
     const name = loyaltyName.trim();
@@ -319,19 +434,21 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     if ((blocked && !allowBusy) || (actionBusy && !allowBusy) || !canExport || !batchId) return;
     setActionBusy('export-save'); setError(''); setNotice('');
     try {
-      const response = await bridge().query('outbox.bundle.get', { batch_id: batchId });
-      const bundle = response?.data;
-      if (response?.complete !== true || !bundle || typeof bundle !== 'object' || Array.isArray(bundle)
+      const response = /** @type {BarLocalQueryResponseExpectedView} */ (await bridge().query('outbox.bundle.get', { batch_id: batchId }));
+      const rawBundle = response?.data;
+      if (response?.complete !== true || !rawBundle || typeof rawBundle !== 'object' || Array.isArray(rawBundle)
         || (Array.isArray(response.unavailable) && response.unavailable.length > 0)
-        || bundle.batch_id !== batchId || bundle.schema !== 'bar-local-export-bundle'
-        || bundle.signature !== null || bundle.signature_key_id !== null
-        || (bundle.signature_algorithm !== undefined && bundle.signature_algorithm !== null)
-        || bundle.signature_status !== 'unavailable'
-        || bundle.transport_status !== 'integration_disabled' || bundle.status !== 'integration_disabled'
-        || !Array.isArray(bundle.events) || bundle.event_count !== bundle.events.length
-        || !Number.isSafeInteger(bundle.checkpoint) || !Number.isSafeInteger(bundle.event_count)) {
+        || /** @type {Record<string, unknown>} */ (rawBundle).batch_id !== batchId || /** @type {Record<string, unknown>} */ (rawBundle).schema !== 'bar-local-export-bundle'
+        || /** @type {Record<string, unknown>} */ (rawBundle).signature !== null || /** @type {Record<string, unknown>} */ (rawBundle).signature_key_id !== null
+        || (/** @type {Record<string, unknown>} */ (rawBundle).signature_algorithm !== undefined && /** @type {Record<string, unknown>} */ (rawBundle).signature_algorithm !== null)
+        || /** @type {Record<string, unknown>} */ (rawBundle).signature_status !== 'unavailable'
+        || /** @type {Record<string, unknown>} */ (rawBundle).transport_status !== 'integration_disabled' || /** @type {Record<string, unknown>} */ (rawBundle).status !== 'integration_disabled'
+        || !Array.isArray(/** @type {Record<string, unknown>} */ (rawBundle).events) || /** @type {Record<string, unknown>} */ (rawBundle).event_count !== (/** @type {unknown[]} */ (/** @type {Record<string, unknown>} */ (rawBundle).events)).length
+        || !Number.isSafeInteger(/** @type {Record<string, unknown>} */ (rawBundle).checkpoint) || !Number.isSafeInteger(/** @type {Record<string, unknown>} */ (rawBundle).event_count)) {
         throw new Error('The local authority did not return a complete, unsigned bundle for this batch. Keep the batch ID and refresh the authority status before retrying.');
       }
+      // The checks above validate this exact unsigned export-bundle contract.
+      const bundle = /** @type {Record<string, unknown>} */ (rawBundle);
       const file = new Blob([`${JSON.stringify(bundle, null, 2)}\n`], { type: 'application/json' });
       const objectUrl = URL.createObjectURL(file);
       const link = document.createElement('a');
@@ -353,7 +470,8 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     if (blocked || actionBusy || !canExport || !statusHealthy || typeof onCommand !== 'function') return;
     setActionBusy('export-create'); setError(''); setNotice('');
     try {
-      const result = await onCommand('export.bundle.create', { limit: 200 });
+      // runCommand returns the local authority's command envelope; its transport value is not runtime-validated here.
+      const result = /** @type {BarLocalCommandResultExpectedView|null} */ (await onCommand('export.bundle.create', { limit: 200 }));
       const batchId = result?.outcome === 'committed_local' && result.result?.batch_id;
       if (typeof batchId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) {
         setError('The export command did not return a confirmed batch ID. Resolve any pending operation using its original operation ID before creating another export.');
@@ -364,6 +482,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
     } finally { setActionBusy(''); }
   };
 
+  /** @type {Partial<BarLocalAdminStatusExpectedView>} */
   const statusBody = status || {};
   const backupBody = backups || {};
   const replicationBody = replication?.replication || null;
@@ -434,7 +553,7 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
             <p>Devices {displayValue(statusBody.devices?.active)} active / {displayValue(statusBody.devices?.count)} total</p>
             <p>Replication role {displayValue(statusBody.replication?.role)} · caught-up standbys {displayValue(statusBody.replication?.caught_up_standbys)}</p>
             <p>Backup configured {displayValue(statusBody.backup?.configured)} · key configured {displayValue(statusBody.backup?.key_configured)} · schedule installed {displayValue(statusBody.backup?.schedule_installed)}</p>
-            {statusBody.backup?.copy_destination_status && statusBody.backup.copy_destination_status !== 'not_configured' && <p>Secondary copy {displayValue(statusBody.backup.copy_destination_status)} · {displayValue(statusBody.backup.copy_destination)}. A second folder on the same physical drive is not an independent backup.</p>}
+            {statusBody.backup?.copy_destination_status && statusBody.backup.copy_destination_status !== 'not_configured' ? <p>Secondary copy {displayValue(statusBody.backup.copy_destination_status)} · {displayValue(statusBody.backup.copy_destination)}. A second folder on the same physical drive is not an independent backup.</p> : null}
             <p>Schema {displayValue(statusBody.update?.schema_migration)} · contract {displayValue(statusBody.update?.contract_version)}</p>
             <div aria-label="Local Bar network diagnostics" className="rounded border border-slate-700 bg-slate-950/60 p-2 text-xs text-slate-300">
               <p className="font-semibold">Network diagnostics</p>
@@ -444,6 +563,38 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
           </div>}
         </Panel>
 
+        <Panel title="Till journal for replacement recovery">
+          <p className="mt-2 text-xs text-slate-300">The encrypted package preserves exact saved operations for a verified replacement Bar. Choose the owner RecoveryKeyBundle and enter its passphrase and the replacement candidate ID. The passphrase and key bundle are used only for this export and cleared when it finishes. If the local service is reachable, it must also approve the export. If it is unreachable, the owner recovery key authorizes it and this till pauses until verified rejoin.</p>
+          {runtimeStatus?.recovery_export_hold?.active === true && <p role="alert" className="mt-2 rounded border border-amber-700 bg-amber-950/40 p-2 text-xs text-amber-100">Offline recovery hold is active for candidate {String(runtimeStatus.recovery_export_hold.candidate_id || 'unknown')}. This till cannot create or retry operations until it reconnects to the verified replacement.</p>}
+          {errors.runtimeStatus && <p role="alert" className="mt-2 rounded border border-amber-700 bg-amber-950/40 p-2 text-xs text-amber-100">The protected till hold could not be checked: {errors.runtimeStatus}. Do not assume this till can safely continue after an offline export.</p>}
+          <label className="mt-2 block text-xs">Reason<input value={journalExportReason} onChange={(event) => setJournalExportReason(event.target.value)} maxLength={500} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm" /></label>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label className="block text-xs">Replacement candidate ID<input value={ownerRecoveryCandidateId} onChange={(event) => setOwnerRecoveryCandidateId(event.target.value.trim().toLowerCase())} autoComplete="off" spellCheck={false} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm font-mono" /></label>
+            <label className="block text-xs">Owner RecoveryKeyBundle JSON<input ref={ownerRecoveryKeyInput} type="file" accept=".json,application/json" onChange={async (event) => {
+              const input = event.currentTarget;
+              const file = input.files?.[0];
+              setOwnerRecoveryKeyBundle(null); setOwnerRecoveryKeyFileName('');
+              if (!file) return;
+              if (file.size > 24 * 1024) { setError('The RecoveryKeyBundle file is larger than the supported size.'); input.value = ''; return; }
+              try {
+                const parsed = JSON.parse(await file.text());
+                setOwnerRecoveryKeyBundle(parsed);
+                setOwnerRecoveryKeyFileName(file.name);
+                setError('');
+              } catch { setError('The selected RecoveryKeyBundle is not valid JSON.'); input.value = ''; }
+            }} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm" /></label>
+          </div>
+          <label className="mt-2 block text-xs">Recovery-key passphrase<input type="password" value={ownerRecoveryKeyPassphrase} onChange={(event) => setOwnerRecoveryKeyPassphrase(event.target.value)} autoComplete="new-password" spellCheck={false} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm" /></label>
+          {ownerRecoveryKeyFileName && <p className="mt-1 text-xs text-slate-400">Selected in memory: {ownerRecoveryKeyFileName}</p>}
+          <button type="button" disabled={busy || Boolean(actionBusy) || journalExportReason.trim().length < 8 || !ownerRecoveryCandidateId || !ownerRecoveryKeyBundle || !ownerRecoveryKeyPassphrase} onClick={() => void exportRecoveryOperations()} className="mt-3 rounded border border-emerald-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">{actionBusy === 'recovery-operations-export' ? 'Encrypting recovery package…' : 'Save encrypted recovery operations…'}</button>
+          {recoveryOperationsExport && <div className="mt-2 rounded border border-emerald-700 bg-emerald-950/40 p-2 text-xs">
+            <p role="status" className="break-all text-emerald-100">Encrypted package saved: {String(recoveryOperationsExport.file_name)} · till {String(recoveryOperationsExport.device_id)} · {String(recoveryOperationsExport.sequence?.row_count)} operation snapshots.</p>
+            <p className="mt-2 text-amber-100">Separate package-encryption recovery key — save it securely away from this file. It cannot be recovered after you dismiss it.</p>
+            <output aria-label="One-time package recovery key" className="mt-1 block select-all break-all rounded bg-slate-950 p-2 font-mono text-sm text-white">{recoveryOperationsKey}</output>
+            <button type="button" onClick={() => { setRecoveryOperationsKey(''); setRecoveryOperationsExport(null); }} className="mt-2 rounded border border-slate-400 px-2 py-1 font-semibold">Dismiss and clear package key</button>
+            <p className="mt-2 text-slate-300">Keep this till and its original profile unchanged until replacement recovery is verified.</p>
+          </div>}
+        </Panel>
         <Panel title="Backup packages" error={errors.backups}>
           {!canManageBackup ? <p className="mt-2 text-sm text-amber-100">Your role can inspect authority status but does not hold the backup.manage capability. Ask the Bar owner or an administrator with backup authority to create and verify backup packages.</p> : <>
           <form onSubmit={runBackup} className="mt-3 flex flex-wrap items-end gap-2">
@@ -451,6 +602,11 @@ export default function BarLocalAdminPanel({ busy, pending, localReady, canManag
             <button type="submit" disabled={blocked || Boolean(actionBusy)} className="rounded bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 disabled:opacity-40">{actionBusy === 'backup' ? 'Creating…' : 'Create encrypted backup'}</button>
           </form>
           <p className="mt-2 text-xs text-slate-400">Configured {displayValue(backupBody.configured)} · destination {displayValue(backupBody.destination)} · retention {displayValue(backupBody.retention)} day(s).</p>
+          <div className="mt-4 rounded border border-amber-800 bg-amber-950/30 p-3">
+            <p className="text-xs text-slate-300">The signed till journal contains redacted operation headers for reconciliation. It does not include exact saved operation payloads and is not sent to the cloud.</p>
+            <button type="button" disabled={!canManageBackup || busy || Boolean(actionBusy) || journalExportReason.trim().length < 8} onClick={() => void exportTillJournal()} className="mt-2 rounded border border-amber-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">{actionBusy === 'journal-export' ? 'Saving signed till journal…' : 'Save signed till journal…'}</button>
+            {journalExport && <p role="status" className="mt-2 break-all text-xs text-emerald-200">{String(journalExport.file_name)} · till {String(journalExport.device_id)} · sequence {String(journalExport.sequence?.first)}–{String(journalExport.sequence?.last)} ({String(journalExport.sequence?.row_count)} rows)</p>}
+          </div>
           {statusBody.backup?.destination_status === 'unavailable' && <p role="alert" className="mt-2 rounded border border-amber-700 bg-amber-950/40 p-2 text-xs text-amber-100">The backup destination is unavailable{statusBody.backup?.destination_error ? ` (${String(statusBody.backup.destination_error)})` : ''}. The package list may be incomplete. Check the configured backup folder and service permissions, then refresh before creating or relying on a backup.</p>}
           {statusBody.backup?.copy_destination_status === 'unavailable' && <p role="alert" className="mt-2 rounded border border-amber-700 bg-amber-950/40 p-2 text-xs text-amber-100">The configured secondary backup copy cannot be read. Reconnect the destination and confirm the Bar service account can write there before relying on it.</p>}
           <div className="mt-3 rounded border border-slate-700 bg-slate-950/60 p-2 text-xs">

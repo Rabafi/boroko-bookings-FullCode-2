@@ -1,4 +1,5 @@
-/** @typedef {{created_at?: string|null, check_in?: string|null, room_number?: string|number|null, invoice_number?: string|null, _local_invoice_number?: string|null, id?: string|null}} BookingSortRow */
+// @ts-check
+/** @typedef {{created_at?: string|null, check_in?: string|null, room_number?: string|number|null, invoice_number?: string|null, _local_invoice_number?: unknown, id?: string|null}} BookingSortRow */
 
 /** @param {string|null|undefined} value */
 function timestamp(value) {
@@ -15,10 +16,13 @@ function safeText(value) {
  * Sort booking rows by the selected primary field. Tied rows use their issued
  * invoice number (natural numeric order), then immutable booking ID so results
  * do not depend on backend/input order.
- * @param {BookingSortRow[]} rows
+ * @template {BookingSortRow} Row
+ * @param {Row[]} rows
  * @param {string} sortBy
+ * @returns {Row[]}
  */
 export function sortBookingRows(rows, sortBy) {
+  /** @param {Row} left @param {Row} right */
   const primary = (left, right) => {
     switch (sortBy) {
       case 'created_asc':

@@ -1,0 +1,12 @@
+
+> tsa-bonno-hospitalityos@1.5.7 typecheck:day-use
+> npm run typecheck:day-use-shared && npm run typecheck:day-use-marker-cache
+
+
+> tsa-bonno-hospitalityos@1.5.7 typecheck:day-use-shared
+> tsc --project tsconfig.typecheck-dayuse-shared.json --pretty false
+
+
+> tsa-bonno-hospitalityos@1.5.7 typecheck:day-use-marker-cache
+> tsc --project tsconfig.typecheck-dayuse-main.json --pretty false
+

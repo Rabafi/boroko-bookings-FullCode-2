@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSheetDismiss } from '../lib/useSheetDismiss'
 import { CreditCard, ReceiptText, RefreshCw, X } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { FRONT_DESK_ONLY_MESSAGE, getBookingPayments, getEventInvoicePayments, listInvoices } from '../lib/api'
@@ -9,14 +10,22 @@ import { money, paymentStatusClass, shortDate, shortDateTime, titleCase } from '
 
 /** @param {{lodgeId: string, invoice: InvoiceExpectedView, onClose: () => void}} props */
 function LedgerSheet({ lodgeId, invoice, onClose }) {
+  useSheetDismiss(true, onClose)
+  const [paymentError, setPaymentError] = useState(false)
+  const [paymentLoading, setPaymentLoading] = useState(true)
+  const [paymentAttempt, setPaymentAttempt] = useState(0)
   const [payments, setPayments] = useState(/** @type {InvoicePaymentExpectedView[]} */ ([]))
 
   useEffect(() => {
+    let active = true
+    setPaymentError(false)
+    setPaymentLoading(true)
     const request = String(invoice.invoice_kind || '').startsWith('event') && invoice.event_booking_id
       ? getEventInvoicePayments(lodgeId, invoice.event_booking_id)
       : getBookingPayments(lodgeId, invoice.booking_id)
-    request.then((rows) => setPayments(/** @type {InvoicePaymentExpectedView[]} */ (rows))).catch(() => setPayments([]))
-  }, [invoice.booking_id, lodgeId])
+    request.then((rows) => { if (active) setPayments(/** @type {InvoicePaymentExpectedView[]} */ (rows)) }).catch(() => { if (active) setPaymentError(true) }).finally(() => { if (active) setPaymentLoading(false) })
+    return () => { active = false }
+  }, [invoice.booking_id, invoice.event_booking_id, invoice.invoice_kind, lodgeId, paymentAttempt])
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end bg-black/60" onClick={onClose}>
@@ -31,7 +40,7 @@ function LedgerSheet({ lodgeId, invoice, onClose }) {
           <button onClick={onClose} className="text-gray-500"><X size={20} /></button>
         </div>
         <div className="space-y-2">
-          {payments.map((payment) => (
+          {paymentLoading && <p role="status">Loading payment history…</p>}{paymentError && <p role="alert">Payment history could not load. <button type="button" onClick={() => setPaymentAttempt((attempt) => attempt + 1)}>Retry</button></p>}{!paymentLoading && !paymentError && payments.map((payment) => (
             <div key={payment.id || `${payment.amount}-${payment.paid_at}`} className="bg-gray-800 rounded-xl p-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -43,7 +52,7 @@ function LedgerSheet({ lodgeId, invoice, onClose }) {
               {(payment.voided_at || payment.notes) && <p className="text-xs text-gray-500 mt-2">{payment.voided_at ? `Cash-neutral duplicate correction · ${payment.void_reason || 'Reason unavailable'} · receipt retained` : payment.notes}</p>}
             </div>
           ))}
-          {payments.length === 0 && <p className="text-sm text-gray-500">No payment history found for this booking.</p>}
+          {!paymentLoading && !paymentError && payments.length === 0 && <p className="text-sm text-gray-500">No payment history found for this booking.</p>}
         </div>
       </div>
     </div>

@@ -78,7 +78,7 @@ function normalizeFeatureKey(featureKey) {
  * snapshot from another executable. Server/RBAC/outlet checks remain the
  * final authority for every action.
  */
-/** @param {unknown} entitlement @param {unknown} expectedProductId @param {string | null} [expectedPackageKey] @param {string | null} [expectedLodgeId] */
+/** @param {unknown} entitlement @param {unknown} expectedProductId @param {unknown} [expectedPackageKey] @param {unknown} [expectedLodgeId] */
 export function isCommercialEntitlementContextValid(entitlement, expectedProductId, expectedPackageKey = null, expectedLodgeId = null) {
   if (!isPlainRecord(entitlement)) return false
 
@@ -142,7 +142,7 @@ export function isCommercialEntitlementContextValid(entitlement, expectedProduct
  * @returns {boolean|null} true/false for an explicit active override, null
  * when there is no trusted override for this feature.
  */
-/** @param {unknown} entitlement @param {unknown} expectedProductId @param {string} featureKey @param {string | null} [expectedPackageKey] @param {string | null} [expectedLodgeId] @returns {boolean | null} */
+/** @param {unknown} entitlement @param {unknown} expectedProductId @param {string} featureKey @param {unknown} [expectedPackageKey] @param {unknown} [expectedLodgeId] @returns {boolean | null} */
 export function getCommercialFeatureOverride(entitlement, expectedProductId, featureKey, expectedPackageKey = null, expectedLodgeId = null) {
   if (!isCommercialEntitlementContextValid(entitlement, expectedProductId, expectedPackageKey, expectedLodgeId)) return null
   if (!isPlainRecord(entitlement)) return null
@@ -171,7 +171,7 @@ export function getCommercialFeatureOverride(entitlement, expectedProductId, fea
  * override is evaluated before that package boundary; no other entitlement
  * field can manufacture a feature.
  */
-/** @param {unknown} productId @param {string | null} commercialPackageKey @param {string} featureKey @param {unknown} [selectedAddonKeys] @param {unknown} [commercialEntitlement] @param {string | null} [expectedLodgeId] */
+/** @param {unknown} productId @param {unknown} commercialPackageKey @param {string} featureKey @param {unknown} [selectedAddonKeys] @param {unknown} [commercialEntitlement] @param {unknown} [expectedLodgeId] */
 export function isCommercialFeatureIncluded(productId, commercialPackageKey, featureKey, selectedAddonKeys = [], commercialEntitlement = null, expectedLodgeId = null) {
   const normalizedProductId = normalizeProductId(productId)
   if (normalizedProductId !== COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS) return true
@@ -200,7 +200,9 @@ export function isCommercialFeatureIncluded(productId, commercialPackageKey, fea
   if (offer.includedFeatures.includes(normalizedFeature)) return true
   return [...new Set(Array.isArray(selectedAddonKeys) ? selectedAddonKeys : [])].some((addonKey) => {
     const addon = getCommercialAddon(normalizedProductId, addonKey)
-    const eligible = !addon?.eligiblePackageKeys || addon.eligiblePackageKeys.includes(commercialPackageKey)
+    // A found offer matched this input by strict equality against the fixed
+    // catalog's string package keys; this view preserves that existing value.
+    const eligible = !addon?.eligiblePackageKeys || addon.eligiblePackageKeys.includes(/** @type {string} */ (commercialPackageKey))
     return eligible && addon?.includedFeatures?.includes(normalizedFeature) === true
   })
 }

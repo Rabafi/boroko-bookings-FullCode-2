@@ -10,6 +10,13 @@ const SETUP_PHASES = new Set(['prepared', 'installing', 'installed', 'owner_pend
 const PROFILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const SUMMARY_NAME = 'chooser-summary.json'
 
+/**
+ * Expected fields read from the locally persisted profile registry. Parsing
+ * JSON does not validate this shape; each consumer below keeps its existing
+ * checks for the fields it uses.
+ * @typedef {{lodge_id?: unknown, label?: unknown, status?: unknown, last_used_at?: unknown}} LocalProfileRegistryEntryExpectedData
+ */
+
 /** @param {unknown} value */
 function safeLabel(value) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : null
@@ -114,6 +121,33 @@ export function readLocalBarChooserEntry({ userDataPath, safeStorage }) {
   return { status: 'none', label: null, origin_profile_id: null }
 }
 
+/** Read only the existing profile-card metadata; never initialize cloud data. @param {string} userDataPath */
+export function readChooserProfiles(userDataPath) {
+  const file = join(userDataPath, 'profiles.json')
+  if (!existsSync(file)) return { profiles: [], status: 'available' }
+  try {
+    const registry = /** @type {unknown} */ (JSON.parse(readFileSync(file, 'utf8')))
+    if (!registry || typeof registry !== 'object' || Array.isArray(registry)
+      || !Array.isArray(/** @type {Record<string, unknown>} */ (registry).profiles)) {
+      throw new Error('Invalid profile registry')
+    }
+    const registryRecord = /** @type {Record<string, unknown>} */ (registry)
+    const registryProfiles = /** @type {unknown[]} */ (registryRecord.profiles)
+    let valid = true
+    const profiles = registryProfiles.flatMap((rawProfile) => {
+      if (!rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)) { valid = false; return [] }
+      const profile = /** @type {LocalProfileRegistryEntryExpectedData} */ (rawProfile)
+      const lodgeId = profile.lodge_id
+      const statusValue = profile.status
+      if (!isLocalProfileId(lodgeId) || !['ready', 'draft'].includes(/** @type {string} */ (statusValue))) { valid = false; return [] }
+      return [{ lodge_id: lodgeId, label: safeLabel(profile.label) || 'Saved business',
+        status: /** @type {'ready'|'draft'} */ (statusValue),
+        last_used_at: typeof profile.last_used_at === 'string' ? profile.last_used_at : null, active: false }]
+    })
+    return { profiles, status: valid ? 'available' : 'unavailable' }
+  } catch { return { profiles: [], status: 'unavailable' } }
+}
+
 /** @param {unknown} value */
 export function isLocalProfileId(value) {
   return typeof value === 'string' && PROFILE_ID.test(value)
@@ -131,10 +165,18 @@ export function linkLocalBarChooserDraft({ userDataPath, safeStorage, profileId 
   if (entry.status === 'none') throw new Error('No saved local Bar setup was found. The profile was not changed.')
   const registryPath = join(userDataPath, 'profiles.json')
   let registry
-  try { registry = JSON.parse(readFileSync(registryPath, 'utf8')) }
+  try { registry = /** @type {unknown} */ (JSON.parse(readFileSync(registryPath, 'utf8'))) }
   catch { throw new Error('Saved business profiles could not be checked. Nothing was linked.') }
-  const profile = Array.isArray(registry?.profiles)
-    ? registry.profiles.find((item) => item && item.lodge_id === profileId && item.status === 'draft')
+  const registryRecord = registry && typeof registry === 'object' && !Array.isArray(registry)
+    ? /** @type {Record<string, unknown>} */ (registry)
+    : null
+  const registryProfiles = registryRecord?.profiles
+  const profile = Array.isArray(registryProfiles)
+    ? registryProfiles.find((rawProfile) => {
+      if (!rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)) return false
+      const item = /** @type {LocalProfileRegistryEntryExpectedData} */ (rawProfile)
+      return item.lodge_id === profileId && item.status === 'draft'
+    })
     : null
   if (!profile) throw new Error('That saved draft was not found. Nothing was linked.')
   if (entry.origin_profile_id && entry.origin_profile_id !== profileId) {

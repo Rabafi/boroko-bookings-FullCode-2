@@ -522,7 +522,7 @@ export function buildLocalOperationsBundle(extra = {}) {
   const healthFaults = readHealthFaults();
   let cacheFreshness = {};
   try {
-    cacheFreshness = JSON.parse(fs.readFileSync(path.join(state.cacheDir, 'cache-freshness.json'), 'utf-8')) || {};
+    cacheFreshness = JSON.parse(fs.readFileSync(path.join(String(state.cacheDir || ''), 'cache-freshness.json'), 'utf-8')) || {};
   } catch {}
   return {
     schemaVersion: 1,
@@ -804,7 +804,7 @@ export function readHealthFaults() {
       try {
         fs.writeFileSync(filePath, JSON.stringify(next, null, 2), 'utf-8');
       } catch (writeError) {
-        console.warn('[Health Fault] Could not prune benign booking drift faults:', writeError?.message || writeError);
+        console.warn('[Health Fault] Could not prune benign booking drift faults:', /** @type {{message?: unknown}} */ (writeError)?.message || writeError);
       }
     }
     return next;

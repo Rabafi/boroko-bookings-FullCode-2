@@ -56,7 +56,8 @@ import {
   writeCache,
   dedupePromise
 } from './cacheStore.js';
-import { getAuthRequestContext, reportAuthRequestFailure } from './authSession.js'
+import { reconcileQueuedDayUseCharge } from './dayUseChargeMarkers.js';
+import { getAuthRequestContext, reportAuthRequestFailure, verifyCloudBarBusinessAdmission } from './authSession.js'
 import {
   buildSupabaseClient
 } from './authClients.js';
@@ -779,6 +780,9 @@ function releaseChildrenWaitingOnCompletedParent(pending = [], parentQueueId = '
 }
 
 export async function processSyncQueue() {
+  if (state.backgroundWorkSuspended) {
+    return { success: false, skipped: true, error: 'Cloud replay is paused while another business workspace is active.' };
+  }
   if (state.syncQueuePromise) return state.syncQueuePromise;
   // P0-5: Never replay queued operations before a real user session is confirmed.
   // Offline financial RPCs carry lodge-scoped auth; replaying them before the
@@ -788,11 +792,26 @@ export async function processSyncQueue() {
     writeSyncMeta({ replayAuthNotReadyAt: new Date().toISOString() });
     return { success: false, skipped: true, error: 'No authenticated session — please log in first.' };
   }
+  const businessAdmission = await verifyCloudBarBusinessAdmission(state.lodgeId);
+  if (businessAdmission !== 'allowed') {
+    const queued = readSyncQueue()[0] || {};
+    appendOperationJournalEntry('replay_paused_business_admission', queued, {
+      message: businessAdmission === 'bar_only'
+        ? 'Cloud queue replay was stopped because this business requires the dedicated local Bar authority. Existing queued work is preserved for approved reconciliation.'
+        : 'Cloud queue replay was stopped because this business could not be verified for this product. Existing queued work is preserved.'
+    });
+    writeSyncMeta({
+      replayBusinessAdmission: businessAdmission,
+      replayBusinessAdmissionCheckedAt: new Date().toISOString()
+    });
+    return { success: false, skipped: true, error: businessAdmission === 'bar_only'
+      ? 'This business requires the dedicated local Bar authority. Its queued work was preserved.'
+      : 'This business could not be verified. Its queued work was preserved.' };
+  }
   state.syncInProgress = true;
   state.syncQueuePromise = (async () => {
     try {
-      await _runSyncQueue();
-      return { success: true };
+      return await _runSyncQueue() || { success: true };
     } catch (error) {
       const message = getErrorMessage(error);
       console.error('[Sync] Fatal sync loop error:', error);
@@ -888,6 +907,10 @@ async function _runSyncQueue() {
   let shouldRefreshRateOverrides = false;
 
   while (pending.length > 0) {
+    if (state.backgroundWorkSuspended) {
+      writeReplayQueue(pending, { completedQueueIds, deadLetter });
+      break;
+    }
     if (!state.replayAuthReady) {
       appendOperationJournalEntry('replay_paused_auth_unverified', pending[0] || {}, {
         message: 'Financial sync paused because server access is no longer verified. The operation and its stable key remain queued.'
@@ -904,6 +927,26 @@ async function _runSyncQueue() {
       });
       writeReplayQueue(pending, { completedQueueIds, deadLetter });
       break;
+    }
+    const businessAdmission = await verifyCloudBarBusinessAdmission(state.lodgeId);
+    if (businessAdmission !== 'allowed') {
+      appendOperationJournalEntry('replay_paused_business_admission', pending[0] || {}, {
+        message: businessAdmission === 'bar_only'
+          ? 'Cloud queue replay paused because this business now requires the dedicated local Bar authority. The current and remaining operations keep their original IDs and payloads.'
+          : 'Cloud queue replay paused because this business could not be verified. The current and remaining operations keep their original IDs and payloads.'
+      });
+      writeSyncMeta({
+        replayBusinessAdmission: businessAdmission,
+        replayBusinessAdmissionCheckedAt: new Date().toISOString()
+      });
+      writeReplayQueue(pending, { completedQueueIds, deadLetter });
+      return {
+        success: false,
+        skipped: true,
+        error: businessAdmission === 'bar_only'
+          ? 'This business requires the dedicated local Bar authority. Its queued work was preserved.'
+          : 'This business could not be verified. Its queued work was preserved.'
+      };
     }
     const nextIndex = pickNextReadySyncItemIndex(
       pending,
@@ -968,6 +1011,8 @@ async function _runSyncQueue() {
     const failedDependencyId = dependencyIds.find((dependencyId) => failedQueueIds.has(dependencyId) && !completedQueueIds.has(dependencyId));
     if (failedDependencyId) {
       console.warn('[SYNC SKIPPED DEPENDENT]', { operation: item.table, queueId: item._queue_id, dependsOn: failedDependencyId });
+      // A skipped operation is itself an unresolved prerequisite for its own children.
+      if (item?._queue_id) failedQueueIds.add(item._queue_id);
       // A skip behind a parent that can never replay again is permanent: the
       // parent dead-lettered manual-only in this run, was already
       // manual-only from a prior run, or is gone entirely (e.g. cleared by a
@@ -1282,6 +1327,27 @@ async function _runSyncQueue() {
       }
     } catch (e) {
       supabaseError = { message: /** @type {{message?: unknown}} */ (e).message };
+    }
+
+    const deletedDayUseReceipt = item.type === 'rpc' && item.table === 'add_pool_day_use'
+      ? /** @type {{success?: unknown, deleted?: unknown, id?: unknown}|null} */ (rpcResultData)
+      : null
+    if (!supabaseError && deletedDayUseReceipt?.success === true && deletedDayUseReceipt.deleted === true) {
+      const dayUseId = String(deletedDayUseReceipt.id || item.data?.payload?.id || item.id || '').trim()
+      if (dayUseId) {
+        const cachedDayUseRows = /** @type {Array<Record<string, unknown>>} */ (readCache('pool-day-use'))
+        if (cachedDayUseRows.some((row) => String(row?.id || '') === dayUseId)) {
+          writeCache('pool-day-use', cachedDayUseRows.filter((row) => String(row?.id || '') !== dayUseId), { source: 'local' })
+        }
+      }
+      shouldRefreshPoolDayUse = true
+      shouldRefreshInventory = shouldRefreshInventory || queueItemNeedsInventoryRefresh(item)
+      supabaseError = {
+        code: 'DAY_USE_CREATE_DELETED',
+        manual_review_required: true,
+        serverData: deletedDayUseReceipt,
+        message: 'The original Day Use create receipt says this entry was deleted. The saved operation is parked for review; dependent charges and updates remain blocked. Check Sync and the booking ledger before creating a new entry.'
+      }
     }
 
     if (supabaseError) {
@@ -1942,6 +2008,17 @@ async function _runSyncQueue() {
         'void_event_line_item'
       ].includes(item.table)) shouldRefreshConference = true;
       if ((item.type === 'rpc' && ['add_pool_day_use', 'update_pool_day_use', 'delete_pool_day_use'].includes(item.table)) || (item.type === 'update' && item.table === 'pool_day_use')) shouldRefreshPoolDayUse = true;
+      if (item?.type === 'rpc' && item?.table === 'add_booking_charge' && item?._local_charge_id) {
+        reconcileQueuedDayUseCharge(String(item._local_charge_id), 'posted', String(item?._depends_on || ''));
+      }
+      if (item?.type === 'rpc' && item?.table === 'update_pool_day_use' && String(item?._queue_id || '').startsWith('dayuse-charge-apply-')) {
+        const applyEntryId = getQueuedDayUseEntryId(item);
+        if (applyEntryId) {
+          const markers = readCache('day-use-charge-markers');
+          const marker = Array.isArray(markers) ? markers.find((row) => row?.entryId === applyEntryId) : null;
+          reconcileQueuedDayUseCharge(String(marker?.queuedChargeId || ''), 'entry-updated', applyEntryId);
+        }
+      }
       // Phase 1: persist committed state before removing from queue file.
       // Crash here → restart sees 'committed' → skips RPC without retrying.
       // Mark completed first so the stale on-disk in-flight copy of this same
@@ -2337,6 +2414,57 @@ export function queueOperation(type, table, data, id = null, meta = {}) {
 }
 state.queueOperation = queueOperation;
 
+/** Save an RPC dependency graph in one durable queue snapshot. Existing rows
+ * must carry the same payload and dependencies; retries cannot rewrite work.
+ * @param {{table: string, data: Record<string, unknown>, meta: Record<string, unknown>}[]} operations
+ */
+export function queueRpcGraph(operations) {
+  const queue = readSyncQueue().map((item) => ensureQueuedItem(item, String(item?.type || 'op')));
+  const failed = readFailedSyncQueue();
+  /** @param {unknown} value @returns {string} */
+  const canonical = (value) => {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+    if (value && typeof value === 'object') {
+      // Object.keys supplies the exact own keys read below; this view adds no
+      // validation and preserves the existing recursive serialization.
+      const record = /** @type {Record<string, unknown>} */ (value);
+      return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value);
+  };
+  const added = [];
+  for (const operation of operations) {
+    const queueId = String(operation.meta._queue_id || '').trim();
+    if (!queueId) throw new Error('A stable queue identity is required for every linked operation.');
+    if (failed.some((item) => item?._queue_id === queueId)) throw new Error('This original operation needs recovery in Sync before it can be retried. Do not create a replacement charge.');
+    const existing = queue.find((item) => item._queue_id === queueId ||
+      (operation.data.p_idempotency_key && item.table === operation.table &&
+        /** Queue payloads are persisted unvalidated; this expected view only types the existing optional field read. */
+        (/** @type {Record<string, unknown>|null|undefined} */ (item.data))?.p_idempotency_key === operation.data.p_idempotency_key));
+    if (existing) {
+      if (existing._queue_id !== queueId || existing.table !== operation.table || canonical(existing.data) !== canonical(operation.data) ||
+          canonical(existing._depends_on || null) !== canonical(operation.meta._depends_on || null) ||
+          canonical(existing._depends_on_all || null) !== canonical(operation.meta._depends_on_all || null)) {
+        throw new Error('This saved operation has different details. Recover the original operation in Sync before continuing.');
+      }
+      continue;
+    }
+    const item = ensureQueuedItem({
+      type: 'rpc', table: operation.table, data: protectQueuedRpcData(operation.data), id: null,
+      timestamp: new Date().toISOString(), _origin_device_id: state.deviceId || null,
+      _origin_user_id: state.currentUser?.id || null, _origin_lodge_id: state.lodgeId || null,
+      ...operation.meta
+    }, 'rpc');
+    queue.push(item);
+    added.push(item);
+  }
+  if (added.length) writeSyncQueue(queue);
+  for (const item of added) appendOperationJournalEntry('queued', item, {
+    financial: isFinancialSyncItem(item), message: 'Linked operations saved together for authoritative RPC replay.'
+  });
+  return operations.map((operation) => String(operation.meta._queue_id));
+}
+
 /**
  * Mark an RPC queue row committed after its exact online RPC returned a
  * success or a definitive application rejection. Normal replay cleanup will
@@ -2406,6 +2534,20 @@ export function createBackup() {
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Suspend or resume cloud-mode background timers when the single window moves
+ * between the local Bar workspace, the neutral chooser and Restaurant. The
+ * cloud session, caches and queue files stay untouched; only automatic work is
+ * paused, so local Bar operations can never race a cloud replay, backup or
+ * connectivity probe.
+ * @param {boolean} suspended
+ */
+export function setBackgroundWorkSuspended(suspended) {
+  state.backgroundWorkSuspended = suspended === true
+  try { console.log(`[DB] Background cloud work ${state.backgroundWorkSuspended ? 'suspended' : 'resumed'}`) } catch {}
+  return state.backgroundWorkSuspended
+}
 
 export async function initDatabase() {
   if (state._initialized) {
@@ -2481,6 +2623,7 @@ export async function initDatabase() {
     // runs after the window is up instead of blocking first paint. The hourly
     // interval below is unchanged.
     setTimeout(() => {
+      if (state.backgroundWorkSuspended) return
       const bootBackupAt = Date.now();
       try {
         createBackup();
@@ -2493,11 +2636,13 @@ export async function initDatabase() {
 
     // Reconnect detection: fires sync on network return
     setInterval(async () => {
+      if (state.backgroundWorkSuspended) return;
       if (state.connectivityCheckInProgress) return;
       state.connectivityCheckInProgress = true;
       try {
         const wasOffline = !state.isOnline;
         const nowOnline = await checkOnline();
+        if (state.backgroundWorkSuspended) return;
         // Persisted failed rows are expected to carry the replay metadata
         // written by the queue producer; this view does not validate JSON.
         const hasPendingSync = readSyncQueue().length > 0 || readFailedSyncQueue().some((item) => /** @type {{manualRetryOnly?: unknown}} */ (item)?.manualRetryOnly !== true);
@@ -2531,6 +2676,7 @@ export async function initDatabase() {
     // the app never transitions offline→online (i.e., stays continuously online).
     setInterval(async () => {
       try {
+        if (state.backgroundWorkSuspended) return;
         if (!state.isOnline || !state.lodgeId || !state.replayAuthReady) return;
         await requeueEligibleFailedSyncItems();
         if (readSyncQueue().length > 0) {

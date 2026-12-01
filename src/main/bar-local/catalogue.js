@@ -534,6 +534,8 @@ export async function loadCatalogueSnapshot(queryFn, options = {}) {
   const pages = []
   let cursor = null
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    /** The cursor is added only after a validated page supplies one. */
+    /** @type {Record<string, unknown>} */
     const pageFilters = { ...filters, limit: pageSize }
     if (cursor !== null) pageFilters.cursor = cursor
     const result = await queryFn(queryName, pageFilters)

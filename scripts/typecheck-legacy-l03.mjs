@@ -123,7 +123,7 @@ function assertStandardLibraryProvenance(sourcePaths, sourceFiles, profile) {
     const unsupported = libPaths.filter((path) => /lib\.(?:esnext|webworker|scripthost)/i.test(path.split(sep).at(-1) ?? ''))
     if (unsupported.length) throw new Error(`${profile.name}: unexpected standard-library family in Node16 program: ${unsupported.map(toRepoPath).join(', ')}`)
   } else {
-    const allowed = new Set(['es2020', 'dom', 'dom.iterable'])
+    const allowed = new Set(['es2020', 'es2021', 'es2022', 'dom', 'dom.iterable'])
     const unexpected = references.filter(({ file, name }) => !isTypeScriptLib(file) && !allowed.has(name))
     const unsupported = libPaths.filter((path) => /lib\.(?:esnext|webworker|scripthost)/i.test(path.split(sep).at(-1) ?? ''))
     if (unexpected.length || unsupported.length) throw new Error(`${profile.name}: unexpected standard-library reference: ${[...unexpected.map(({ file, name }) => `${toRepoPath(file)} -> ${name}`), ...unsupported.map(toRepoPath)].join(', ')}`)
@@ -131,7 +131,7 @@ function assertStandardLibraryProvenance(sourcePaths, sourceFiles, profile) {
 }
 
 function assertLegacyRendererOptions(options, label) {
-  if (options.strict !== true || options.noEmit !== true || options.allowJs !== true || options.checkJs !== true || options.skipLibCheck !== false || options.target !== ts.ScriptTarget.ES2020) {
+  if (options.strict !== true || options.noEmit !== true || options.allowJs !== true || options.checkJs !== true || options.skipLibCheck !== false || options.target !== ts.ScriptTarget.ES2022) {
     throw new Error(`${label}: Legacy renderer strict profile options failed enforcement`)
   }
   assertStrictSuboptions(options, label)
@@ -140,12 +140,21 @@ function assertLegacyRendererOptions(options, label) {
   }
   if (options.forceConsistentCasingInFileNames !== true) throw new Error(`${label}: renderer casing enforcement is required`)
   const libs = (options.lib ?? []).map((entry) => String(entry).split(/[\\/]/).pop().toLowerCase())
-  const expectedLibs = ['lib.es2020.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts']
-  if (JSON.stringify(libs) !== JSON.stringify(expectedLibs)) throw new Error(`${label}: renderer libs must be exactly ES2020, DOM and DOM.Iterable`)
-  if (JSON.stringify(options.types) !== JSON.stringify(['vite/client', 'react', 'react-dom'])) throw new Error(`${label}: renderer ambient types must be exactly vite/client, react and react-dom`)
-  if (options.typeRoots !== undefined) {
-    const typeRoots = options.typeRoots.map((path) => resolve(path))
-    if (typeRoots.length !== 1 || typeRoots[0] !== legacyRendererTypesRoot) throw new Error(`${label}: renderer typeRoots must resolve to the Legacy-local @types tree`)
+  const expectedLibs = ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts']
+  if (JSON.stringify(libs) !== JSON.stringify(expectedLibs)) throw new Error(`${label}: renderer libs must be exactly ES2022, DOM and DOM.Iterable`)
+  if (JSON.stringify(options.types) !== JSON.stringify(['react', 'react-dom'])) throw new Error(`${label}: renderer ambient types must be exactly React and ReactDOM from the isolated Legacy @types root`)
+  const typeRoots = (options.typeRoots ?? []).map((path) => resolve(path))
+  if (typeRoots.length !== 1 || typeRoots[0] !== legacyRendererTypesRoot) throw new Error(`${label}: renderer typeRoots must resolve to the Legacy-local @types tree`)
+  const expectedPaths = {
+    react: './node_modules/@types/react/index.d.ts',
+    'react/*': './node_modules/@types/react/*',
+    'react-dom': './node_modules/@types/react-dom/index.d.ts',
+    'react-dom/*': './node_modules/@types/react-dom/*',
+  }
+  for (const [name, target] of Object.entries(expectedPaths)) {
+    if (JSON.stringify(options.paths?.[name]) !== JSON.stringify([target])) {
+      throw new Error(`${label}: renderer ${name} must resolve to Legacy-local runtime declarations`)
+    }
   }
 }
 
@@ -230,7 +239,7 @@ function latestPriorSidecar(profileName) {
 }
 
 function assertLegacyNodeOptions(options, label, resolvedNodeTypesPath) {
-  if (options.strict !== true || options.noEmit !== true || options.allowJs !== true || options.checkJs !== true || options.skipLibCheck !== false || options.target !== ts.ScriptTarget.ES2020) {
+  if (options.strict !== true || options.noEmit !== true || options.allowJs !== true || options.checkJs !== true || options.skipLibCheck !== false || options.target !== ts.ScriptTarget.ES2022) {
     throw new Error(`${label}: Legacy strict profile options failed enforcement`)
   }
   assertStrictSuboptions(options, label)
@@ -238,9 +247,9 @@ function assertLegacyNodeOptions(options, label, resolvedNodeTypesPath) {
   if (options.module !== ts.ModuleKind.Node16 || options.moduleResolution !== ts.ModuleResolutionKind.Node16) {
     throw new Error(`${label}: main/preload must retain Node16 module and resolution settings`)
   }
-  const expectedLibs = label.includes('preload') ? ['lib.es2020.d.ts', 'lib.dom.d.ts'] : ['lib.es2020.d.ts']
+  const expectedLibs = label.includes('preload') ? ['lib.es2022.d.ts', 'lib.dom.d.ts'] : ['lib.es2022.d.ts']
   if (JSON.stringify(options.lib) !== JSON.stringify(expectedLibs)) {
-    throw new Error(`${label}: ${label.includes('preload') ? 'preload must use ES2020 plus the Electron renderer DOM library' : 'main must use only the ES2020 standard library'}`)
+    throw new Error(`${label}: ${label.includes('preload') ? 'preload must use ES2022 plus the Electron renderer DOM library' : 'main must use only the ES2022 standard library'}`)
   }
   if (JSON.stringify(options.types) !== JSON.stringify(['node'])) {
     throw new Error(`${label}: main/preload ambient types must contain only node`)
@@ -279,29 +288,50 @@ function assertProfileGuardSensitivity() {
     allowJs: true,
     checkJs: true,
     skipLibCheck: false,
-    target: ts.ScriptTarget.ES2020,
+    target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.Node16,
     moduleResolution: ts.ModuleResolutionKind.Node16,
-    lib: ['lib.es2020.d.ts'],
+    lib: ['lib.es2022.d.ts'],
     types: ['node'],
     typeRoots: [legacyNodeTypesRoot],
     forceConsistentCasingInFileNames: true,
   }
   const nodeEntry = resolve(legacyNodeTypesRoot, 'node/index.d.ts')
   assertLegacyNodeOptions(baseline, 'guard baseline', nodeEntry)
-  const preloadBaseline = { ...baseline, lib: ['lib.es2020.d.ts', 'lib.dom.d.ts'] }
+  let nodeTargetDowngradeRejected = false
+  try { assertLegacyNodeOptions({ ...baseline, target: ts.ScriptTarget.ES2020 }, 'guard Node target downgrade', nodeEntry) } catch (error) { nodeTargetDowngradeRejected = String(error).includes('Legacy strict profile options failed enforcement') }
+  if (!nodeTargetDowngradeRejected) throw new Error('Legacy checker guard failed sensitivity case: Node target downgrade')
+  let nodeLibraryDowngradeRejected = false
+  try { assertLegacyNodeOptions({ ...baseline, lib: ['lib.es2020.d.ts'] }, 'guard Node library downgrade', nodeEntry) } catch (error) { nodeLibraryDowngradeRejected = String(error).includes('main must use only the ES2022 standard library') }
+  if (!nodeLibraryDowngradeRejected) throw new Error('Legacy checker guard failed sensitivity case: Node standard library downgrade')
+  const preloadBaseline = { ...baseline, lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] }
   assertLegacyNodeOptions(preloadBaseline, 'guard preload baseline', nodeEntry)
   let missingPreloadDomRejected = false
-  try { assertLegacyNodeOptions({ ...preloadBaseline, lib: ['lib.es2020.d.ts'] }, 'guard preload missing DOM', nodeEntry) } catch (error) { missingPreloadDomRejected = String(error).includes('preload must use ES2020 plus the Electron renderer DOM library') }
+  try { assertLegacyNodeOptions({ ...preloadBaseline, lib: ['lib.es2022.d.ts'] }, 'guard preload missing DOM', nodeEntry) } catch (error) { missingPreloadDomRejected = String(error).includes('preload must use ES2022 plus the Electron renderer DOM library') }
   if (!missingPreloadDomRejected) throw new Error('Legacy checker guard failed sensitivity case: preload DOM declarations were omitted')
   const rendererBaseline = {
     strict: true, noEmit: true, allowJs: true, checkJs: true, skipLibCheck: false,
-    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext,
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.ReactJSX,
-    forceConsistentCasingInFileNames: true, lib: ['lib.es2020.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
-    types: ['vite/client', 'react', 'react-dom'], typeRoots: [legacyRendererTypesRoot],
+    forceConsistentCasingInFileNames: true, lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+    types: ['react', 'react-dom'], typeRoots: [legacyRendererTypesRoot],
+    paths: { react: ['./node_modules/@types/react/index.d.ts'], 'react/*': ['./node_modules/@types/react/*'], 'react-dom': ['./node_modules/@types/react-dom/index.d.ts'], 'react-dom/*': ['./node_modules/@types/react-dom/*'] },
   }
   assertLegacyRendererOptions(rendererBaseline, 'guard renderer baseline')
+  let rendererTargetDowngradeRejected = false
+  try { assertLegacyRendererOptions({ ...rendererBaseline, target: ts.ScriptTarget.ES2020 }, 'guard renderer target downgrade') } catch (error) { rendererTargetDowngradeRejected = String(error).includes('Legacy renderer strict profile options failed enforcement') }
+  if (!rendererTargetDowngradeRejected) throw new Error('Legacy checker guard failed sensitivity case: renderer target downgrade')
+  let rendererLibraryDowngradeRejected = false
+  try { assertLegacyRendererOptions({ ...rendererBaseline, lib: ['lib.es2020.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'] }, 'guard renderer library downgrade') } catch (error) { rendererLibraryDowngradeRejected = String(error).includes('renderer libs must be exactly ES2022, DOM and DOM.Iterable') }
+  if (!rendererLibraryDowngradeRejected) throw new Error('Legacy checker guard failed sensitivity case: renderer standard library downgrade')
+  let rendererTypeRootsOmissionRejected = false
+  try { assertLegacyRendererOptions({ ...rendererBaseline, typeRoots: undefined }, 'guard renderer missing typeRoots') } catch (error) { rendererTypeRootsOmissionRejected = String(error).includes('renderer typeRoots must resolve to the Legacy-local @types tree') }
+  if (!rendererTypeRootsOmissionRejected) throw new Error('Legacy checker guard failed sensitivity case: renderer typeRoots omission')
+  let rendererReactWildcardOmissionRejected = false
+  try {
+    assertLegacyRendererOptions({ ...rendererBaseline, paths: { ...rendererBaseline.paths, 'react/*': undefined } }, 'guard renderer missing React wildcard')
+  } catch (error) { rendererReactWildcardOmissionRejected = String(error).includes('renderer react/* must resolve to Legacy-local runtime declarations') }
+  if (!rendererReactWildcardOmissionRejected) throw new Error('Legacy checker guard failed sensitivity case: renderer React wildcard mapping omission')
   for (const name of strictSuboptions) {
     let nodeRejected = false
     try { assertLegacyNodeOptions({ ...baseline, [name]: false }, `guard strict ${name}`, nodeEntry) } catch (error) { nodeRejected = String(error).includes(`${name}=false`) }
@@ -396,7 +426,7 @@ function assertProfileGuardSensitivity() {
   const cases = [
     ['wrong-module', { ...baseline, module: ts.ModuleKind.CommonJS }],
     ['wrong-moduleResolution', { ...baseline, moduleResolution: ts.ModuleResolutionKind.Node10 }],
-    ['extra-lib', { ...baseline, lib: ['lib.es2020.d.ts', 'lib.dom.d.ts'] }],
+    ['extra-lib', { ...baseline, lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] }],
     ['extra-ambient-types', { ...baseline, types: ['node', 'react'] }],
     ['wrong-typeRoots', { ...baseline, typeRoots: [resolve(legacyRoot, 'node_modules/@types')] }],
   ]
@@ -482,8 +512,11 @@ for (const profile of profiles) {
   const expected = profile.dirs.flatMap((dir) => filesUnder(resolve(legacyRoot, dir))).sort()
   const supportDirectories = profile.dirs.map((dir) => resolve(legacyRoot, dir))
   const expectedSupport = supportDirectories.flatMap((directory) => declarationFilesUnder(directory)).sort()
-  const expectedConfiguredSupport = profile.name === 'renderer' ? expectedSupport : []
-  const expectedProgramSupport = profile.name === 'main' ? [] : expectedSupport
+  const viteSupport = profile.name === 'renderer' ? [resolve(legacyRoot, 'node_modules/vite/client.d.ts'), resolve(legacyRoot, 'node_modules/vite/types/importMeta.d.ts')] : []
+  const viteTransitiveSupport = profile.name === 'renderer' ? ['hmrPayload.d.ts', 'customEvent.d.ts', 'hot.d.ts', 'importGlob.d.ts'].map((name) => resolve(legacyRoot, 'node_modules/vite/types', name)) : []
+  const allSupportDirectories = profile.name === 'renderer' ? [...supportDirectories, resolve(legacyRoot, 'node_modules/vite')] : supportDirectories
+  const expectedConfiguredSupport = profile.name === 'renderer' ? [...expectedSupport, ...viteSupport] : []
+  const expectedProgramSupport = profile.name === 'main' ? [] : [...expectedSupport, ...viteSupport, ...viteTransitiveSupport]
   assertConfiguredInventory(configuredPaths, expected, expectedConfiguredSupport, profile.name)
   const roots = configuredPaths.filter((path) => !path.endsWith('.d.ts'))
   const program = ts.createProgram({ rootNames: configuredPaths, options })
@@ -491,7 +524,7 @@ for (const profile of profiles) {
   const actualPaths = actual.map((sourceFile) => resolve(sourceFile.fileName))
   const actualSet = new Set(actual.map((sourceFile) => resolve(sourceFile.fileName)))
   assertProductionInventory(roots, actualPaths, expected, profile.name)
-  assertProgramSupportInventory(actualPaths, expectedProgramSupport, supportDirectories, profile.name)
+  assertProgramSupportInventory(actualPaths, expectedProgramSupport, allSupportDirectories, profile.name)
   assertNoSuppressions(expected, actual, profile.name)
   assertStandardLibraryProvenance(actualPaths, actual, profile)
   if (profile.name === 'main' || profile.name === 'preload') {

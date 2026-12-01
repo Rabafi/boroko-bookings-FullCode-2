@@ -1,4 +1,5 @@
 // @ts-check
+import { useSheetDismiss } from '../lib/useSheetDismiss'
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { createMaintenanceTicket, normalizeMaintenanceTicket } from '../lib/maintenance'
@@ -44,6 +45,7 @@ function matchesRoomFilter(item, filter) {
 
 /** @param {{room: RoomExpectedView, booking: RoomBookingExpectedView|null, maintenanceItems?: RoomMaintenanceExpectedView[], onClose: () => void, onUpdate?: () => void}} props */
 function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) {
+  useSheetDismiss(true, onClose)
   const { showToast } = useToast()
   const [maint, setMaint] = useState('')
   const [saving, setSaving] = useState(false)
@@ -96,7 +98,7 @@ function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) 
             <h2 className="text-lg font-bold text-white">Room {room.room_number}</h2>
             <p className="text-xs text-gray-400">{room.room_type || 'Room'}{room.name ? ` · ${room.name}` : ''}</p>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-500"><X size={20} /></button>
+          <button type="button" aria-label="Close details" onClick={onClose} className="p-2 text-gray-500"><X size={20} /></button>
         </div>
 
         {booking && (
@@ -170,9 +172,9 @@ export default function Rooms() {
     setLoadError('')
     try {
       const [roomRows, bookingRows, maintenanceRows] = await Promise.all([
-        listRooms(user.lodge_id).catch(() => []),
-        listBookings(user.lodge_id).catch(() => []),
-        listMaintenanceTickets(user.lodge_id).catch(() => [])
+        listRooms(user.lodge_id),
+        listBookings(user.lodge_id),
+        listMaintenanceTickets(user.lodge_id)
       ])
       // These query/cache values are consumed as their existing SELECT views; persisted JSON is not validated here.
       setRooms(/** @type {RoomExpectedView[]} */ (roomRows || []))
@@ -183,7 +185,7 @@ export default function Rooms() {
         (/** @type {{updatedAt?: string|null} | null} */ (readCacheEntry(user.lodge_id, 'bookings', null)))?.updatedAt,
         (/** @type {{updatedAt?: string|null} | null} */ (readCacheEntry(user.lodge_id, 'maintenance', null)))?.updatedAt
       ].filter(Boolean).sort()
-      setLastUpdated(cacheTimes.at(-1) || null)
+      setLastUpdated(cacheTimes.length === 3 ? cacheTimes[0] ?? null : null)
     } catch (error) {
       setLoadError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Rooms could not load.')
     } finally {
@@ -194,7 +196,7 @@ export default function Rooms() {
   useEffect(() => { load() }, [load])
 
   const roomItems = useMemo(() => rooms.map((room) => {
-    const booking = bookings.find((row) => row.room_id === room.id) || null
+    const booking = bookings.find((row) => String(row.room_id || "") === String(room.id)) || null
     const maintenanceItems = maintenance.filter((ticket) => ticket.room_id === room.id || String(ticket.room_id || '') === String(room.id))
     const status = maintenanceItems.length > 0 || room.status === 'maintenance'
       ? 'maintenance'
@@ -224,7 +226,7 @@ export default function Rooms() {
       <div className="bg-gray-900 px-4 pt-12 pb-4 flex items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-white">Rooms</h1>
-          <p className="text-xs text-gray-400">{summary.total} total · {summary.occupied} occupied · {summary.maintenance} maintenance</p>
+          <p className="text-xs text-gray-400">{loading ? 'Updating room status…' : loadError ? 'Room status unverified' : `${summary.total} total · ${summary.occupied} occupied · ${summary.maintenance} maintenance`}</p>
           <DataFreshness updatedAt={lastUpdated} loading={loading} error={loadError} className="mt-1" />
         </div>
         <button onClick={load} className="p-2 text-gray-400 hover:text-white">
@@ -281,7 +283,7 @@ export default function Rooms() {
           />
         ) : (
           <div className="grid grid-cols-3 gap-3">
-            {filteredRooms.map((item) => {
+            {(!loadError ? filteredRooms : []).map((item) => {
               const cfg = STATUS_CONFIG[item.status] || STATUS_CONFIG.clean
               return (
                 <button

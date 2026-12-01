@@ -1,0 +1,9 @@
+{
+  "nonce": "1794469424701-e3661e8d0b",
+  "results": [
+    {
+      "status": "FAIL",
+      "error": "Error: initdb failed (null): spawnSync C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\services\\bar-local\\.local\\pg17runtime\\pgsql\\bin\\initdb.exe ETIMEDOUT\n    at run (file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/day-use-disposable-sql-20261112.mjs:34:34)\n    at file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/day-use-disposable-sql-20261112.mjs:51:3\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    }
+  ]
+}

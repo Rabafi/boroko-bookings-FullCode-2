@@ -38,6 +38,10 @@ export async function importUpdatePackageDirectory({ sourceDir, inboxDir }) {
   let fileCount = 0
   let totalBytes = 0
 
+  /**
+   * @param {string} from
+   * @param {string} to
+   */
   async function copyTree(from, to) {
     const entries = await readdir(from, { withFileTypes: true })
     await mkdir(to, { recursive: false, mode: 0o700 })

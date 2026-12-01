@@ -9,6 +9,15 @@ import { formatLocalDate, localDateStringFromOffset, localToday } from '../utils
 import { StatusBadge } from './shared/StatusBadge'
 import { ErrorNotice } from './shared/ErrorNotice'
 
+/** @typedef {'clean'|'dirty'|'in_progress'|'inspected'} HousekeepingStateKey */
+/** @typedef {{label: string, icon: typeof CheckCircle, badge: string, row: string}} HousekeepingStatusConfig */
+/** @typedef {{key: HousekeepingStateKey, label: string, icon: typeof CheckCircle, tone: string}} HousekeepingStateOption */
+/** Caught IPC failures are expected to expose a string message; this view preserves each original read and does not validate the rejection. */
+/** @typedef {{message?: string}} HousekeepingErrorExpectedView */
+/** @typedef {HousekeepingErrorExpectedView|null|undefined} HousekeepingOptionalErrorExpectedView */
+/** @typedef {{room_id: string|null, room_number: string, room_type: string, total_cost: number, total_units: number, item_count: number}} HousekeepingRoomSupplySummaryExpectedView */
+
+/** @type {Record<HousekeepingStateKey, HousekeepingStatusConfig>} */
 const STATUS_CONFIG = {
   clean: {
     label: 'Clean',
@@ -36,6 +45,7 @@ const STATUS_CONFIG = {
   }
 }
 
+/** @type {HousekeepingStateOption[]} */
 const HOUSEKEEPING_STATES = [
   { key: 'dirty', label: 'Dirty', icon: ShowerHead, tone: 'bg-amber-100 text-amber-700 border-amber-200' },
   { key: 'in_progress', label: 'In Progress', icon: Clock, tone: 'bg-blue-100 text-blue-700 border-blue-200' },
@@ -47,7 +57,8 @@ const HOUSEKEEPING_STATES = [
 /** @typedef {{id: string, room_number?: string|null, room_type?: string|null, status?: string|null, housekeeping_status?: string|null, housekeeping_notes?: string|null, accommodation_kind?: string|null, lodge_id?: string|null, rate_per_night?: number|string|null}} HousekeepingRoomExpectedView */
 /** Booking rows consumed by the arrival-priority view; the date-range handler joins cached booking, room and guest fields without schema validation. */
 /** @typedef {{id: string, room_id?: string|null, room_number?: string|null, room_type?: string|null, check_in?: string|null, check_out?: string|null, status?: string|null, customer_name?: string|null}} HousekeepingBookingExpectedView */
-/** The current dashboard RPC returns counters, assignments and inspections; its result may be null and is not validated here. */
+/** This locally constructed row is emitted or null by the map below; Boolean filtering removes its null branches without validating IPC input. @typedef {{booking: HousekeepingBookingExpectedView, room: HousekeepingRoomExpectedView, housekeepingStatus: string}} HousekeepingArrivalAttentionExpectedView */
+/** The later repository definition returns success, counters, assignments, inspections and date; an earlier definition also returned turnarounds. IPC data remains unvalidated. */
 /** @typedef {{success?: boolean, dirty_rooms?: number|null, clean_rooms?: number|null, available_rooms?: number|null, date?: string|null, assignments?: HousekeepingAssignmentExpectedView[], inspections?: HousekeepingInspectionExpectedView[]}} HousekeepingDashboardExpectedView */
 /** @typedef {{id: string, room_id?: string|null, room_number?: string|null, assigned_to?: string|null, assigned_name?: string|null, assignment_date?: string|null, shift?: string|null, status?: string|null, notes?: string|null}} HousekeepingAssignmentExpectedView */
 /** @typedef {{id: string, room_id?: string|null, room_number?: string|null, inspector_name?: string|null, status?: string|null, failed_items?: string[]|null}} HousekeepingInspectionExpectedView */
@@ -81,7 +92,8 @@ export default function Housekeeping() {
     if (tabParam) setActiveTab(tabParam)
   }, [searchParams])
 
-  const TABS = [
+  // This fixed tab list is local UI data; its tuple assertion preserves existing labels and order.
+  const TABS = /** @type {Array<[string, string]>} */ ([
     ['board', 'Board'],
     ...(isEnterprise ? [
       ['turnover', 'Turnover'],
@@ -89,7 +101,7 @@ export default function Housekeeping() {
       ['inspection', 'Inspection']
     ] : []),
     ['supplies', 'Supplies']
-  ]
+  ])
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-3">
@@ -170,7 +182,7 @@ function BoardTab() {
         try {
           return await promise
         } catch (e) {
-          warnings.push(`${label}: ${e?.message || 'failed'}`)
+          warnings.push(`${label}: ${(/** @type {HousekeepingOptionalErrorExpectedView} */ (e))?.message || 'failed'}`)
           return null
         }
       }
@@ -193,7 +205,7 @@ function BoardTab() {
         setError(`Partial load: ${warnings.join(' · ')}`)
       }
     } catch (e) {
-      setError(e.message || 'Could not load housekeeping overview.')
+      setError((/** @type {HousekeepingErrorExpectedView} */ (e)).message || 'Could not load housekeeping overview.')
       setRooms([])
       setTodayBookings([])
     } finally {
@@ -201,6 +213,7 @@ function BoardTab() {
     }
   }
 
+  /** @param {HousekeepingRoomExpectedView} room @param {HousekeepingStateKey} newStatus */
   const updateStatus = async (room, newStatus) => {
     setError('')
     setRooms((prev) =>
@@ -218,7 +231,7 @@ function BoardTab() {
       }
       await loadRooms()
     } catch (e) {
-      setError(e.message || 'Update failed')
+      setError((/** @type {HousekeepingErrorExpectedView} */ (e)).message || 'Update failed')
       setRooms((prev) =>
         prev.map((r) => r.id === room.id ? { ...r, housekeeping_status: room.housekeeping_status } : r)
       )
@@ -227,6 +240,7 @@ function BoardTab() {
     }
   }
 
+  /** @param {HousekeepingRoomExpectedView} room */
   const saveNotes = async (room) => {
     setSaving(room.id)
     const notes = noteEdits[room.id] ?? room.housekeeping_notes ?? ''
@@ -253,7 +267,8 @@ function BoardTab() {
   const notesNeedingAttention = rooms.filter((room) => String(room.housekeeping_notes || '').trim()).length
   const dirtyOrInProgress = counts.dirty + counts.in_progress
   const arrivingToday = todayBookings.filter((booking) => booking.check_in === today && booking.status !== 'cancelled')
-  const arrivalAttention = arrivingToday
+  const arrivalAttention = /** @type {HousekeepingArrivalAttentionExpectedView[]} */ (
+    arrivingToday
     .map((booking) => {
       const room = rooms.find((entry) => String(entry.id) === String(booking.room_id))
       if (!room) return null
@@ -262,6 +277,10 @@ function BoardTab() {
       return { booking, room, housekeepingStatus }
     })
     .filter(Boolean)
+  )
+
+  // Object.entries widens the exact own keys authored in STATUS_CONFIG above.
+  const statusEntries = /** @type {Array<[HousekeepingStateKey, HousekeepingStatusConfig]>} */ (Object.entries(STATUS_CONFIG))
 
   return (
     <>
@@ -275,7 +294,7 @@ function BoardTab() {
       </div>
 
       <div className="bb-compact-stat-grid">
-        {Object.entries(STATUS_CONFIG).map(([key, cfg]) => {
+        {statusEntries.map(([key, cfg]) => {
           const Icon = cfg.icon
           return (
             <div key={key} className="bb-compact-stat flex items-center gap-2.5">
@@ -414,7 +433,8 @@ function BoardTab() {
                     <button
                       key={key}
                       disabled={isSaving || status === key}
-                      onClick={() => updateStatus(room, key)}
+                      // Object.entries enumerates own keys of this local literal, whose defined keys are HousekeepingStateKey values.
+                      onClick={() => updateStatus(room, /** @type {HousekeepingStateKey} */ (key))}
                       className={`min-w-[4.5rem] flex-1 text-xs py-1.5 rounded-lg font-medium transition-colors ${
                         status === key
                           ? `${c.badge} cursor-default`
@@ -485,7 +505,7 @@ function TurnoverTab() {
       setArrivals(Array.isArray(arrivalRows) ? /** @type {HousekeepingBookingExpectedView[]} */ (/** @type {unknown} */ (arrivalRows)) : [])
       setDepartures(Array.isArray(departureRows) ? /** @type {HousekeepingBookingExpectedView[]} */ (/** @type {unknown} */ (departureRows)) : [])
     } catch (err) {
-      setError(err?.message || 'Could not load turnover board.')
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message || 'Could not load turnover board.')
     } finally {
       setLoading(false)
     }
@@ -524,11 +544,13 @@ function TurnoverTab() {
     }
   })()
 
+  // This local accumulator is filled by the four fixed housekeeping state entries below.
   const counts = HOUSEKEEPING_STATES.reduce((acc, entry) => {
     acc[entry.key] = rooms.filter((room) => (room.housekeeping_status || 'clean') === entry.key).length
     return acc
-  }, {})
+  }, /** @type {Partial<Record<HousekeepingStateKey, number>>} */ ({}))
 
+  /** @param {HousekeepingRoomExpectedView} room @param {HousekeepingStateKey} nextStatus */
   const saveStatus = async (room, nextStatus) => {
     setSavingRoomId(room.id)
     setError('')
@@ -544,7 +566,7 @@ function TurnoverTab() {
       setRooms((current) => current.map((entry) => (
         entry.id === room.id ? { ...entry, housekeeping_status: previousStatus } : entry
       )))
-      setError(err?.message || 'Housekeeping update failed')
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message || 'Housekeeping update failed')
     } finally {
       setSavingRoomId(null)
     }
@@ -660,7 +682,7 @@ function TurnoverTab() {
 
 function AssignmentsTab() {
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {string|null|undefined} */ (null))
   const [dashboard, setDashboard] = useState(/** @type {HousekeepingDashboardExpectedView|null} */ (null))
   const [activeTab, setActiveTab] = useState('board')
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10))
@@ -676,7 +698,7 @@ function AssignmentsTab() {
       const dash = await window.api.housekeepingCommandCenter.getDashboard(selectedDate)
       setDashboard(/** @type {HousekeepingDashboardExpectedView|null} */ (/** @type {unknown} */ (dash)))
     } catch (err) {
-      setError(err?.message || 'Failed to load assignments')
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message || 'Failed to load assignments')
     } finally {
       setLoading(false)
     }
@@ -702,20 +724,22 @@ function AssignmentsTab() {
       setNotes('Assignment created')
       await loadData()
     } catch (err) {
-      setError(err?.message)
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message)
     }
   }
 
+  /** @param {string} id @param {string} status @param {string|null} [refuseNote] */
   const handleUpdateStatus = async (id, status, refuseNote = null) => {
     try {
       const payloadNotes = refuseNote != null ? refuseNote : notes
       await window.api.housekeepingCommandCenter.updateAssignmentStatus(id, status, payloadNotes || null)
       await loadData()
     } catch (err) {
-      setError(err?.message)
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message)
     }
   }
 
+  /** @param {HousekeepingAssignmentExpectedView} assignment */
   const handleRefuseService = async (assignment) => {
     const refuseReason = window.prompt(
       `Refuse service for room ${assignment.room_number || assignment.room_id}? Enter reason (stored on assignment via skipped status).`,
@@ -759,7 +783,8 @@ function AssignmentsTab() {
       )}
 
       <div className="flex gap-1 border-b border-slate-200">
-        {[['board', 'Board'], ['assign', 'Create Assignment']].map(([key, label]) => (
+        {/* These fixed local tab tuples keep the existing menu order and labels. */}
+        {/** @type {Array<[string, string]>} */ ([['board', 'Board'], ['assign', 'Create Assignment']]).map(([key, label]) => (
           <button
             key={key}
             onClick={() => setActiveTab(key)}
@@ -806,8 +831,8 @@ function AssignmentsTab() {
                     <tr key={a.id} className="hover:bg-slate-50/50 transition-colors">
                       <td className="px-5 py-3 font-medium text-slate-800">{a.room_number || a.room_id}</td>
                       <td className="px-5 py-3 text-slate-600">{a.assigned_name || 'Unassigned'}</td>
-                      <td className="px-5 py-3"><StatusBadge status={a.shift} size="sm" /></td>
-                      <td className="px-5 py-3"><StatusBadge status={a.status} size="sm" /></td>
+                      <td className="px-5 py-3"><StatusBadge status={a.shift} /></td>
+                      <td className="px-5 py-3"><StatusBadge status={a.status} /></td>
                       <td className="px-5 py-3">
                         <div className="flex flex-wrap gap-1">
                           {ASSIGNMENT_STATUS_OPTIONS.map((s) => (
@@ -873,7 +898,7 @@ function AssignmentsTab() {
 
 function InspectionTab() {
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {string|null|undefined} */ (null))
   const [dashboard, setDashboard] = useState(/** @type {HousekeepingDashboardExpectedView|null} */ (null))
   const [checklistItems, setChecklistItems] = useState(/** @type {HousekeepingChecklistExpectedView[]} */ ([]))
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10))
@@ -887,15 +912,15 @@ function InspectionTab() {
       }
       const dash = await window.api.housekeepingCommandCenter.getDashboard(selectedDate)
       setDashboard(/** @type {HousekeepingDashboardExpectedView|null} */ (/** @type {unknown} */ (dash)))
-      let items = []
+      let items = /** @type {unknown} */ ([])
       try {
         items = await window.api.housekeepingCommandCenter.getChecklistItems()
       } catch (itemsErr) {
-        setError(`Dashboard loaded; checklist items failed: ${itemsErr?.message || 'unknown error'}`)
+        setError(`Dashboard loaded; checklist items failed: ${(/** @type {HousekeepingOptionalErrorExpectedView} */ (itemsErr))?.message || 'unknown error'}`)
       }
       setChecklistItems(Array.isArray(items) ? /** @type {HousekeepingChecklistExpectedView[]} */ (/** @type {unknown} */ (items)) : [])
     } catch (err) {
-      setError(err?.message || 'Failed to load inspection data')
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message || 'Failed to load inspection data')
       setDashboard(null)
       setChecklistItems([])
     } finally {
@@ -905,12 +930,13 @@ function InspectionTab() {
 
   useEffect(() => { loadData() }, [loadData])
 
+  /** @param {string} turnaroundId */
   const handleCompleteTurnaround = async (turnaroundId) => {
     try {
       await window.api.housekeepingCommandCenter.completeTurnaround(turnaroundId)
       await loadData()
     } catch (err) {
-      setError(err?.message)
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (err))?.message)
     }
   }
 
@@ -965,7 +991,7 @@ function InspectionTab() {
                   <tr key={i.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-5 py-3 font-medium text-slate-800">{i.room_number || i.room_id}</td>
                     <td className="px-5 py-3 text-slate-600">{i.inspector_name || 'Unknown'}</td>
-                    <td className="px-5 py-3"><StatusBadge status={i.status} size="sm" /></td>
+                    <td className="px-5 py-3"><StatusBadge status={i.status} /></td>
                     <td className="px-5 py-3 text-slate-500">{(i.failed_items || []).join(', ') || 'None'}</td>
                   </tr>
                 ))
@@ -997,7 +1023,7 @@ function InspectionTab() {
                 dashboard?.turnarounds?.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-5 py-3 font-medium text-slate-800">{t.room_number || t.room_id}</td>
-                    <td className="px-5 py-3"><StatusBadge status={t.status} size="sm" /></td>
+                    <td className="px-5 py-3"><StatusBadge status={t.status} /></td>
                     <td className="px-5 py-3 text-slate-500">{t.dirty_at ? new Date(t.dirty_at).toLocaleTimeString() : '—'}</td>
                     <td className="px-5 py-3">
                       {t.status === 'dirty' && (
@@ -1081,7 +1107,7 @@ function SuppliesTab() {
         try {
           return await promise
         } catch (e) {
-          warn.push(`${label}: ${e?.message || 'failed'}`)
+          warn.push(`${label}: ${(/** @type {HousekeepingOptionalErrorExpectedView} */ (e))?.message || 'failed'}`)
           return null
         }
       }
@@ -1107,7 +1133,7 @@ function SuppliesTab() {
       setWeekAllocations(Array.isArray(allocationData) ? /** @type {HousekeepingSupplyAllocationExpectedView[]} */ (/** @type {unknown} */ (allocationData)) : [])
       if (warn.length) setError(`Partial load: ${warn.join(' · ')}`)
     } catch (e) {
-      setError(e?.message || 'Could not load supplies board.')
+      setError((/** @type {HousekeepingOptionalErrorExpectedView} */ (e))?.message || 'Could not load supplies board.')
       setRooms([])
       setSupplyItems([])
       setWeekAllocations([])
@@ -1116,29 +1142,33 @@ function SuppliesTab() {
     }
   }
 
+  /** @type {Record<string, HousekeepingRoomExpectedView>} */
   const roomMap = useMemo(() => Object.fromEntries(rooms.map((r) => [r.id, r])), [rooms])
+  /** @type {Record<string, HousekeepingSupplyItemExpectedView>} */
   const itemMap = useMemo(() => Object.fromEntries(supplyItems.map((i) => [i.id, i])), [supplyItems])
 
   const supplySummary = useMemo(() => {
+    /** @type {Record<string, HousekeepingRoomSupplySummaryExpectedView>} */
     const roomTotals = {}
     const itemTotals = {}
     let totalCost = 0
     let totalUnits = 0
 
     for (const row of weekAllocations) {
-      const room = roomMap[row.room_id]
+      // This keeps the original bracket-key coercion: null still indexes the string key "null".
+      const room = roomMap[row.room_id === null ? 'null' : row.room_id]
       const item = itemMap[row.supply_item_id]
       const cost = Number(row.total_cost || 0)
       const units = Number(row.units_used || 0)
       totalCost += cost
       totalUnits += units
 
-      if (!roomTotals[row.room_id]) {
-        roomTotals[row.room_id] = { room_id: row.room_id, room_number: room?.room_number || '—', room_type: room?.room_type || '', total_cost: 0, total_units: 0, item_count: 0 }
+      if (!roomTotals[row.room_id === null ? 'null' : row.room_id]) {
+        roomTotals[row.room_id === null ? 'null' : row.room_id] = { room_id: row.room_id, room_number: room?.room_number || '—', room_type: room?.room_type || '', total_cost: 0, total_units: 0, item_count: 0 }
       }
-      roomTotals[row.room_id].total_cost += cost
-      roomTotals[row.room_id].total_units += units
-      roomTotals[row.room_id].item_count += 1
+      roomTotals[row.room_id === null ? 'null' : row.room_id].total_cost += cost
+      roomTotals[row.room_id === null ? 'null' : row.room_id].total_units += units
+      roomTotals[row.room_id === null ? 'null' : row.room_id].item_count += 1
 
       if (!itemTotals[row.supply_item_id]) {
         itemTotals[row.supply_item_id] = { supply_item_id: row.supply_item_id, name: item?.name || 'Unknown', unit: item?.unit || '', total_cost: 0, total_units: 0, room_count: 0 }

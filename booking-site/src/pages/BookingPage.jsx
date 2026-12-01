@@ -293,7 +293,9 @@ export default function BookingPage() {
 
   useEffect(() => {
     if (hasState) {
-      trackBeginCheckout(slug, room.id, room.total_price)
+      // The rendered checkout state is produced only with a lodge and representative room.
+      const checkoutRoom = /** @type {BookingRoomExpectedView} */ (room)
+      trackBeginCheckout(/** @type {string} */ (slug), checkoutRoom.id, checkoutRoom.total_price)
     }
   }, [slug, hasState, room?.id, room?.total_price])
 
@@ -328,7 +330,7 @@ export default function BookingPage() {
     async function fetchRoomMedia() {
       const { data, error: mediaError } = await /** @type {Promise<{data: PublicRoomMediaResponseExpectedView|null, error: BookingRpcErrorExpectedView|null}>} */ (rpc(
         'get_public_room_media',
-        { p_slug: slug, p_room_id: room.id },
+        { p_slug: slug, p_room_id: /** @type {BookingRoomExpectedView} */ (room).id },
         { signal: controller.signal }
       ))
 
@@ -400,6 +402,7 @@ export default function BookingPage() {
     setFieldErrors((prev) => ({ ...prev, [name]: validateField(name, value) }))
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   async function handleSubmit(event) {
     event.preventDefault()
     setError(null)
@@ -440,7 +443,7 @@ export default function BookingPage() {
     const bookingPayload = /** @type {PublicBookingRequestExpectedView} */ ({
       idempotency_key: idempotencyKey,
       booking_type: effectiveBookingType,
-      room_id: selectedRooms[0]?.id || room.id,
+      room_id: selectedRooms[0]?.id || /** @type {BookingRoomExpectedView} */ (room).id,
       check_in: checkIn,
       check_out: checkOut,
       guest_first_name: form.guest_first_name.trim(),
@@ -463,10 +466,11 @@ export default function BookingPage() {
 
     if (rpcError || !data?.success) {
       setSubmitting(false)
-      const errMsg = data?.error || rpcError?.message
-      captureException(new Error(errMsg || 'Booking RPC failed'), { slug, roomId: room.id, bookingType: effectiveBookingType })
+      const errMsg = (/** @type {(PublicBookingCreateResponseExpectedView & {error?: string|null})|null} */ (data))?.error || rpcError?.message
+      // The native Error constructor coerces its argument with ToString; the standard TS signature models only string input.
+      captureException(new Error(/** @type {string} */ (errMsg || 'Booking RPC failed')), { slug, roomId: /** @type {BookingRoomExpectedView} */ (room).id, bookingType: effectiveBookingType })
       setError(toGuestBookingError(errMsg))
-      if (data?.success === false && !['idempotency_conflict', 'manual_recovery_required'].includes(data.code)) {
+      if (data?.success === false && !['idempotency_conflict', 'manual_recovery_required'].includes(data.code || '')) {
         setRejectedIntentFingerprint(bookingIntentFingerprint)
       }
       return
@@ -487,7 +491,7 @@ export default function BookingPage() {
     clearSessionState(BOOKING_REJECTED_INTENT_KEY)
     setRejectedIntentFingerprint(null)
 
-    trackBookingRequest(slug, room.id, data.booking_id, data.total_amount)
+    trackBookingRequest(/** @type {string} */ (slug), /** @type {BookingRoomExpectedView} */ (room).id, data.booking_id, data.total_amount)
     navigate(`/${slug}/success`, { state: { booking: data }, replace: true })
   }
 
@@ -499,7 +503,7 @@ export default function BookingPage() {
     }
   }, [])
 
-  if (!hasState) {
+  if (!lodge || !room || selectedRooms.length === 0) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4">
         <div className="surface-card max-w-sm rounded-[30px] p-8 text-center">
@@ -676,7 +680,7 @@ export default function BookingPage() {
                       <div className="mt-2 space-y-2">
                         {publicDraft.lineEstimates.map((line) => (
                           <div key={line.roomId} className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
-                            <span className="font-semibold text-[var(--text)]">{line.label}: {line.adults} adult{line.adults === 1 ? '' : 's'}, {line.children} child{line.children === 1 ? '' : 'ren'}{line.tents ? `, ${line.tents} tent${line.tents === 1 ? '' : 's'}` : ''}{line.vehicles ? `, ${line.vehicles} vehicle${line.vehicles === 1 ? '' : 's'}` : ''}</span>
+                            <span className="font-semibold text-[var(--text)]">{/** @type {import('react').ReactNode} */ (line.label)}: {line.adults} adult{line.adults === 1 ? '' : 's'}, {line.children} child{line.children === 1 ? '' : 'ren'}{line.tents ? `, ${line.tents} tent${line.tents === 1 ? '' : 's'}` : ''}{line.vehicles ? `, ${line.vehicles} vehicle${line.vehicles === 1 ? '' : 's'}` : ''}</span>
                             <span className="text-[var(--muted)]">{lodge.currency}{Number(line.total || 0).toLocaleString()}</span>
                           </div>
                         ))}

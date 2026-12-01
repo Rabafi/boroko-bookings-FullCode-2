@@ -34,16 +34,18 @@ function GuestStatusBadge({ status }) {
 /** @param {{guest: GuestExpectedView, isExpanded: boolean, onToggle: () => void}} props */
 function GuestSummaryCard({ guest, isExpanded, onToggle }) {
   const [history, setHistory] = useState(/** @type {GuestBookingHistoryExpectedView[]} */ ([]))
+  const [historyError, setHistoryError] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
 
   const loadHistory = useCallback(async () => {
     if (isExpanded && history.length === 0) {
+      setHistoryError(false)
       setHistoryLoading(true)
       try {
         const rows = await getGuestHistory(guest.lodge_id || '', guest.customer_id)
         setHistory(/** @type {GuestBookingHistoryExpectedView[]} */ (rows))
       } catch {
-        setHistory([])
+        setHistoryError(true)
       }
       setHistoryLoading(false)
     }
@@ -142,7 +144,7 @@ function GuestSummaryCard({ guest, isExpanded, onToggle }) {
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-gray-500">No booking history found.</p>
+              historyError ? <p role="alert" className="text-xs text-red-300">Booking history could not load. <button type="button" onClick={loadHistory}>Retry</button></p> : <p className="text-xs text-gray-500">No booking history found.</p>
             )}
           </div>
         </div>

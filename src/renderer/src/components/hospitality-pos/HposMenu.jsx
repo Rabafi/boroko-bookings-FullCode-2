@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Plus,
+  RefreshCw,
   ScanLine,
   Search,
   Tag,
@@ -26,7 +27,7 @@ import {
   getBarModeProfile,
 } from "../../../../shared/barModeProfile";
 import { getCommercialFeatureSet } from "../../../../shared/commercialAccess";
-import { createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
+import { BARCODE_SCANNER_DEFAULTS, createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
 import HposProductWizard from "./HposProductWizard";
 import BarLocalModifierManager from "./BarLocalModifierManager.jsx";
 
@@ -36,7 +37,24 @@ import BarLocalModifierManager from "./BarLocalModifierManager.jsx";
 /** @typedef {{id: string, name: string, barcode?: string|null, current_stock?: number|string|null, unit?: string|null, reorder_level?: number|string|null, is_active?: boolean, outlet_id?: string|null, type?: string|null, latest_unit_cost?: number|string|null, selling_price?: number|string|null, updated_at?: string|null}} HposInventoryItemExpectedView */
 /** @typedef {{id: string, name?: string, is_active?: boolean, type?: string|null}} HposOutletExpectedView */
 /** @typedef {{id: string, name: string, applies_to_categories: string[], min_selections: number, max_selections: number, options: {name: string, price_delta: number}[], active?: boolean}} HposModifierGroupExpectedView */
-/** @typedef {{menu_item_id: string, ingredients?: {quantity: number|string|null}[]}} HposRecipeExpectedView */
+/** Recipe ids and ingredient quantities are expected query/cache values; this view does not validate them.
+ * `nativeHposMenu.js` emits ids and recipe-line records after its existing object/array guards.
+ * @typedef {{menu_item_id?: unknown, ingredients?: {quantity?: unknown}[]}} HposRecipeExpectedView
+ */
+/** The manager-enabled modifiers producer returns these fields; query payloads remain expected data.
+ * @typedef {import('../../types/desktop-api').LocalHposReadResult & {complete: true, snapshot: string, groups: unknown[], recipes: unknown[], config: Record<string, unknown>}} HposMenuLocalModifierVerifiedReadExpectedView
+ */
+/** The non-manager Promise.allSettled branch supplies this empty fallback without a snapshot.
+ * @typedef {{groups: never[], recipes: never[], config: null, complete: boolean}} HposMenuNonManagerModifierFallbackExpectedView
+ */
+/** @typedef {HposMenuLocalModifierVerifiedReadExpectedView|HposMenuNonManagerModifierFallbackExpectedView} HposMenuLocalModifierReadExpectedView
+ */
+/** The existing catch branches read `.message` without coercing or validating thrown values.
+ * @typedef {{message?: string}|null|undefined} HposMenuCaughtMessageExpectedView
+ */
+/** `barLocal.command` and `retryOperation` return the local authority's outcome envelope; this view does not validate it.
+ * @typedef {{outcome: string, error?: {message: string}|null}} HposMenuLocalCommandExpectedView
+ */
 /** @typedef {{operation_key: string, name: string, state: string, publication?: string|null, error?: string|null, outlet_id?: string|null, saved_at?: string|null}} HposPendingProductRequestExpectedView */
 /** @typedef {{name: string, category: string, price: string, barcode: string, inventory_item_id: string, depletion_qty: string, stock_method: string, pack6: boolean, pack12: boolean, pack24: boolean, pack6Barcode: string, pack12Barcode: string, pack24Barcode: string, [field: string]: string|boolean}} HposLegacyDraftExpectedView */
 /** @typedef {{pack6: boolean, pack12: boolean, pack24: boolean, pack6Barcode: string, pack12Barcode: string, pack24Barcode: string}} HposPackFlagsExpectedView */
@@ -44,11 +62,11 @@ import BarLocalModifierManager from "./BarLocalModifierManager.jsx";
 /** The literal new-entry sentinel keeps direct property reads matching their original JavaScript behavior. */
 /** @typedef {HposMenuItemExpectedView | ('new' & {id?: string, inventory_item_id?: string|null})} HposEditingExpectedView */
 /** @typedef {{qty: number, unit: string, reorder: number}} HposStockQuantityExpectedView */
-/** @typedef {'direct'|'recipe'|'non_stock'|'conflict'|'missing'} HposStockMethodExpectedView */
+/** @typedef {'direct'|'recipe'|'non_stock'|'conflict'|'missing'|'unknown'} HposStockMethodExpectedView */
 /** @typedef {{product_id?: string|null, commercial_package_key?: string|null, enterprise_addons?: string[]|null, lodge_id?: string|null}} HposEntitlementExpectedView */
 /** @typedef {{success: true, id?: string, publication?: string, replayed?: boolean}|{success: false, error?: string}} HposMenuMutationExpectedView */
 /** @typedef {HposMenuMutationExpectedView|undefined} HposProductRequestRetryExpectedView */
-/** @typedef {{success: true, soft_deleted?: boolean, stock_delisted?: boolean}|{success: false, error?: string}} HposMenuDeleteExpectedView */
+/** Main returns the delete outcome flags on successful results and `{success:false,error}` on caught errors; IPC data is not validated. @typedef {{success: boolean, soft_deleted?: boolean, stock_delisted?: boolean, error?: string}} HposMenuDeleteExpectedView */
 /** @typedef {{success: true, requests: HposPendingProductRequestExpectedView[]}|{success: false, error?: string, requests?: HposPendingProductRequestExpectedView[]}} HposProductRequestStatusExpectedView */
 /** @typedef {HposProductRequestStatusExpectedView|undefined} HposProductRequestStatusResultExpectedView */
 /** @typedef {{success: true, purged?: {menu?: number, stock?: number}}|{success: false, error?: string}} HposProductRequestDiscardExpectedView */
@@ -105,6 +123,7 @@ function MenuItemCard({
   const isArchived = Boolean(item.archived_at);
   const needsStockSetup =
     !isArchived &&
+    stockMethod !== 'unknown' &&
     !isAvailable &&
     ["missing", "conflict"].includes(stockMethod);
   const rawDepletionQty = Number(item.depletion_qty);
@@ -119,8 +138,8 @@ function MenuItemCard({
   const lowStock =
     countedQty !== null &&
     countedQty > 0 &&
-    Number(stockQty.reorder) > 0 &&
-    countedQty <= Number(stockQty.reorder);
+    Number(stockQty?.reorder) > 0 &&
+    countedQty <= Number(stockQty?.reorder);
 
   return (
     <article
@@ -159,6 +178,7 @@ function MenuItemCard({
             {stockMethod === "missing" && (
               <span className="is-info">Stock setup required</span>
             )}
+            {stockMethod === "unknown" && <span className="is-info">Stock details not verified</span>}
             {item._pending_sync === true && item._operation_key && (
               <span
                 role="status"
@@ -192,7 +212,7 @@ function MenuItemCard({
                   fontWeight: 800,
                 }}
               >
-                Only {countedQty} {stockQty.unit} left
+                Only {countedQty} {stockQty?.unit} left
               </span>
             )}
           </div>
@@ -239,7 +259,7 @@ function MenuItemCard({
         <div className="hpos-service-menu-archive">
           <Boxes size={14} />
           Uses {depletionQty.toLocaleString(undefined, { maximumFractionDigits: 6 })} stock unit{depletionQty === 1 ? "" : "s"} per sale
-          {countedQty !== null && ` · ${countedQty} ${stockQty.unit} on hand`}
+          {countedQty !== null && ` · ${countedQty} ${stockQty?.unit} on hand`}
         </div>
       )}
       {isArchived ? (
@@ -320,7 +340,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     () =>
       getCommercialFeatureSet(
         access?.entitlement?.product_id || "hospitality-pos",
-        access?.entitlement?.commercial_package_key,
+        access?.entitlement?.commercial_package_key ?? null,
         access?.entitlement?.enterprise_addons || [],
         access?.entitlement,
         access?.entitlement?.lodge_id || null
@@ -336,11 +356,15 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   const [items, setItems] = useState(/** @type {HposMenuItemExpectedView[]} */ ([]));
   const [inventoryItems, setInventoryItems] = useState(/** @type {HposInventoryItemExpectedView[]} */ ([]));
   const [outlets, setOutlets] = useState(/** @type {HposOutletExpectedView[]} */ ([]));
-  const [recipeMenuItemIds, setRecipeMenuItemIds] = useState(() => /** @type {Set<string>} */ (new Set()));
+  const [recipeMenuItemIds, setRecipeMenuItemIds] = useState(() => /** @type {Set<unknown>} */ (new Set()));
   const [categories, setCategories] = useState(/** @type {string[]} */ ([]));
   const [activeCategory, setActiveCategory] = useState("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [menuReadVerified, setMenuReadVerified] = useState(false);
+  const [stockReadVerified, setStockReadVerified] = useState(false);
+  const [modifierReadVerified, setModifierReadVerified] = useState(false);
+  const [auxiliaryReadError, setAuxiliaryReadError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [editing, setEditing] = useState(/** @type {HposEditingExpectedView|null} */ (null));
   const [draft, setDraft] = useState(/** @type {HposLegacyDraftExpectedView} */ (emptyDraft()));
@@ -351,7 +375,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   const [barcodeCaptureTarget, setBarcodeCaptureTarget] = useState("menu");
   const [barcodeScanStatus, setBarcodeScanStatus] = useState("");
   const [barcodeTouched, setBarcodeTouched] = useState(false);
-  const barcodeInputRef = useRef(null);
+  const barcodeInputRef = useRef(/** @type {HTMLInputElement|null} */ (null));
   const packBarcodeInputRefs = useRef(/** @type {Record<string, HTMLInputElement|null>} */ ({}));
   const [availabilityBusyId, setAvailabilityBusyId] = useState(/** @type {string|null} */ (null));
   // Unified wizard (Bar): same flow as Stock. Legacy editor stays for
@@ -455,7 +479,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       await loadMenu();
       await refreshPendingRequests();
     } catch (error) {
-      setSaveError(error?.message || "Retry did not complete.");
+      setSaveError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "Retry did not complete.");
       await refreshPendingRequests();
     }
   };
@@ -474,7 +498,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       await loadMenu();
       await refreshPendingRequests();
     } catch (error) {
-      setSaveError(error?.message || "Discard did not complete.");
+      setSaveError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "Discard did not complete.");
       await refreshPendingRequests();
     }
   };
@@ -536,7 +560,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         idleTimer = setTimeout(() => {
           const flushed = decoder.flush();
           if (flushed.type === "completed") completeScan(flushed.result);
-        }, decoder.getOptions().idleCompleteMs);
+        }, BARCODE_SCANNER_DEFAULTS.idleCompleteMs);
         return;
       }
       if (outcome.type === "completed") completeScan(outcome.result);
@@ -546,55 +570,85 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   }, [editing, barcodeCaptureActive, barcodeCaptureTarget]);
 
   const loadMenu = async () => {
+    setMenuReadVerified(false);
+    setStockReadVerified(false);
+    setModifierReadVerified(false);
+    setAuxiliaryReadError("");
+    setLoadError("");
     try {
-      const [localResult, localStockResult, localModifierResult] = localAuthority
-        ? await Promise.all([
+      const [menuSettled, stockSettled, modifierSettled] = localAuthority
+        ? await Promise.allSettled([
           window.api.barLocal.readHposMenu('menu'), window.api.barLocal.readHposMenu('stock'),
           canManageMenu ? window.api.barLocal.readHposMenu('modifiers') : Promise.resolve(null)
         ])
         : [null, null, null];
-      if (localAuthority && localResult?.complete !== true) throw new Error('The local Bar menu read was incomplete. Refresh before selling.');
-      if (localAuthority && localStockResult?.complete !== true) throw new Error('The local Bar stock read was incomplete. Refresh before linking products.');
-      if (localAuthority && localModifierResult?.complete === true && localResult?.snapshot !== localModifierResult.snapshot) throw new Error('The local Bar menu changed while its recipe links were being checked. Refresh before editing.');
-      const menuData = /** @type {HposMenuReadExpectedView} */ (/** @type {unknown} */ (localAuthority ? localResult.rows : ((await window.api?.pos?.getMenuItems?.()) ?? [])));
+      const localResult = localAuthority && menuSettled?.status === 'fulfilled' ? menuSettled.value : null;
+      const localStockResult = localAuthority && stockSettled?.status === 'fulfilled' ? stockSettled.value : null;
+      const localModifierResult = localAuthority && modifierSettled?.status === 'fulfilled'
+        ? /** @type {HposMenuLocalModifierVerifiedReadExpectedView|null} */ (modifierSettled.value)
+        : null;
+      if (localAuthority && menuSettled?.status === 'rejected') throw new Error(menuSettled.reason?.message || 'The local product catalogue could not be read. Refresh before editing.');
+      if (localAuthority && localResult?.complete !== true) throw new Error('The local Bar product list is incomplete. Refresh before treating it as empty.');
+      if (localAuthority && localModifierResult?.complete === true && localResult?.snapshot !== localModifierResult.snapshot) throw new Error('The local Bar menu changed while modifier details were being checked. Refresh before editing.');
+      const menuData = /** @type {HposMenuReadExpectedView} */ (localAuthority ? localResult?.rows : ((await window.api?.pos?.getMenuItems?.()) ?? []));
       if (menuData?._available === false) throw new Error(menuData._error || 'The product catalogue could not be verified. Refresh before selling.');
       const rows = /** @type {HposMenuItemExpectedView[]} */ (Array.isArray(menuData) ? menuData : []);
       setItems(rows);
+      setMenuReadVerified(true);
+      const sideErrors = [];
+      const stockVerified = !localAuthority || (stockSettled?.status === 'fulfilled' && localStockResult?.complete === true);
+      setStockReadVerified(stockVerified);
+      if (!stockVerified) sideErrors.push(stockSettled?.status === 'rejected' ? `Stock details could not be verified: ${stockSettled.reason?.message || 'local stock read failed'}.` : 'Stock details are incomplete.');
+      const modifiersVerified = !localAuthority || !canManageMenu || (modifierSettled?.status === 'fulfilled' && localModifierResult?.complete === true);
+      setModifierReadVerified(modifiersVerified);
+      if (localAuthority && canManageMenu && !modifiersVerified) sideErrors.push(modifierSettled?.status === 'rejected' ? `Modifier and recipe details could not be verified: ${modifierSettled.reason?.message || 'local configuration read failed'}.` : 'Modifier and recipe details are incomplete.');
+      setAuxiliaryReadError(sideErrors.join(' '));
       if (localModifierResult?.complete === true) {
         setLocalModifierConfig(localModifierResult.config || null);
-        setModifierGroups(/** @type {HposModifierGroupExpectedView[]} */ (/** @type {unknown} */ (localModifierResult.groups || [])));
-        setRecipeMenuItemIds(new Set((Array.isArray(localModifierResult.recipes) ? localModifierResult.recipes : [])
+        setModifierGroups(/** @type {HposModifierGroupExpectedView[]} */ (localModifierResult.groups || []));
+        const recipes = Array.isArray(localModifierResult.recipes)
+          ? /** @type {HposRecipeExpectedView[]} */ (localModifierResult.recipes)
+          : [];
+        setRecipeMenuItemIds(new Set(recipes
           .filter((recipe) => recipe?.menu_item_id && Array.isArray(recipe.ingredients) && recipe.ingredients.some((line) => Number(line.quantity || 0) > 0))
           .map((recipe) => recipe.menu_item_id)));
       }
       // Stock counts refresh with the catalogue so out-of-stock badges never
       // go stale after a save; failures keep the last counts silently.
-      const inventoryRows = /** @type {HposInventoryItemExpectedView[]|null|undefined} */ (/** @type {unknown} */ (localAuthority
+      const inventoryRows = /** @type {HposInventoryItemExpectedView[]|null|undefined} */ (localAuthority
         ? localStockResult?.rows
-        : (await window.api?.inventory?.getItems?.().catch(() => null))));
+        : (await window.api?.inventory?.getItems?.().catch(() => null)));
       if (Array.isArray(inventoryRows)) {
         setInventoryItems(inventoryRows.filter((row) => row?.is_active !== false));
       }
       setLoadError("");
       setCategories([...new Set(rows.map((item) => item.category).filter(Boolean))]);
     } catch (error) {
-      setLoadError(error?.message || "The catalogue could not be verified. Refresh before selling.");
+      setMenuReadVerified(false);
+      setLoadError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "The catalogue could not be verified. Refresh before selling.");
     }
   };
 
   useEffect(() => {
     let active = true;
     const load = async () => {
+      setMenuReadVerified(false);
+      setStockReadVerified(false);
+      setModifierReadVerified(false);
+      setAuxiliaryReadError("");
       try {
-        const localResults = localAuthority ? await Promise.all([
+        const localResults = localAuthority ? await Promise.allSettled([
           window.api.barLocal.readHposMenu('menu'), window.api.barLocal.readHposMenu('stock'),
           canManageMenu ? window.api.barLocal.readHposMenu('modifiers') : Promise.resolve({ groups: [], recipes: [], config: null, complete: true }),
           window.api.barLocal.readHposMenu('outlets')
         ]) : null;
-        if (localAuthority && localResults.some((result) => result?.complete !== true)) throw new Error('The local Bar Menu data is incomplete. Refresh before editing or selling.');
-        if (localAuthority && canManageMenu && localResults[0].snapshot !== localResults[2].snapshot) throw new Error('The local Bar menu changed while its recipe links were being checked. Refresh before editing.');
+        const localValues = localResults?.map((result) => result.status === 'fulfilled' ? result.value : null) ?? null;
+        const localModifierValue = /** @type {HposMenuLocalModifierReadExpectedView|null|undefined} */ (localValues?.[2]);
+        if (localAuthority && localResults?.[0]?.status === 'rejected') throw new Error(localResults?.[0]?.reason?.message || 'The local product list could not be read. Refresh before editing.');
+        if (localAuthority && localValues?.[0]?.complete !== true) throw new Error('The local Bar product list is incomplete. Refresh before treating it as empty.');
+        if (localAuthority && canManageMenu && localModifierValue?.complete === true && localValues?.[0]?.snapshot !== (/** @type {HposMenuLocalModifierVerifiedReadExpectedView} */ (localModifierValue)).snapshot) throw new Error('The local Bar menu changed while modifier details were being checked. Refresh before editing.');
         const [menuResult, inventoryResult, modifierResult, recipeResult, outletResult] = localAuthority
-          ? [localResults[0].rows, localResults[1].rows, localResults[2].groups, localResults[2].recipes, localResults[3].rows]
+          ? [localValues?.[0]?.rows, localValues?.[1]?.rows, localModifierValue?.groups, localModifierValue?.recipes, localValues?.[3]?.rows]
           : await Promise.all([
             window.api?.pos?.getMenuItems?.() ?? [],
             window.api?.inventory?.getItems?.() ?? [],
@@ -603,14 +657,25 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
             window.api?.outlets?.getAll?.() ?? [],
           ]);
         if (!active) return;
-        const menuData = /** @type {HposMenuReadExpectedView} */ (/** @type {unknown} */ (menuResult));
-        const inventoryRows = /** @type {HposInventoryItemExpectedView[]} */ (/** @type {unknown} */ (inventoryResult));
-        const modifierRows = /** @type {HposModifierGroupExpectedView[]} */ (/** @type {unknown} */ (modifierResult));
-        const recipeRows = /** @type {HposRecipeExpectedView[]} */ (/** @type {unknown} */ (recipeResult));
-        const outletRows = /** @type {HposOutletExpectedView[]} */ (/** @type {unknown} */ (outletResult));
+        // IPC and local cache leaves remain unvalidated; these consumer views follow the current producers.
+        const menuData = /** @type {HposMenuReadExpectedView} */ (menuResult);
+        const inventoryRows = /** @type {HposInventoryItemExpectedView[]} */ (inventoryResult);
+        const modifierRows = /** @type {HposModifierGroupExpectedView[]} */ (modifierResult);
+        const recipeRows = /** @type {HposRecipeExpectedView[]} */ (recipeResult);
+        const outletRows = /** @type {HposOutletExpectedView[]} */ (outletResult);
         if (menuData?._available === false) throw new Error(menuData._error || 'The product catalogue could not be verified. Refresh before selling.');
         const menuRows = /** @type {HposMenuItemExpectedView[]} */ (Array.isArray(menuData) ? menuData : []);
         setItems(menuRows);
+        setMenuReadVerified(true);
+        const sideErrors = [];
+        const stockVerified = !localAuthority || (localResults?.[1]?.status === 'fulfilled' && localValues?.[1]?.complete === true);
+        setStockReadVerified(stockVerified);
+        if (!stockVerified) sideErrors.push('Stock details could not be verified. Refresh before relying on stock badges or product-to-stock links.');
+        const modifiersVerified = !localAuthority || !canManageMenu || (localResults?.[2]?.status === 'fulfilled' && localModifierValue?.complete === true);
+        setModifierReadVerified(modifiersVerified);
+        if (localAuthority && canManageMenu && !modifiersVerified) sideErrors.push('Modifier and recipe details could not be verified. Refresh after the local menu configuration read is restored.');
+        if (localAuthority && (localResults?.[3]?.status !== 'fulfilled' || localValues?.[3]?.complete !== true)) sideErrors.push('Outlet details could not be verified.');
+        setAuxiliaryReadError(sideErrors.join(' '));
         // Delisted stock (product deleted, nothing else references it) stays
         // out of link/edit pickers; its rows and history remain server-side.
         setInventoryItems(
@@ -621,10 +686,10 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         setOutlets(/** @type {HposOutletExpectedView[]} */ (Array.isArray(outletRows) ? outletRows : []));
         setModifierGroups(/** @type {HposModifierGroupExpectedView[]} */ (Array.isArray(modifierRows) ? modifierRows : []));
         if (localAuthority) {
-          const localResultsView = /** @type {Array<{config?:Record<string,unknown>}>} */ (/** @type {unknown} */ (localResults));
-          setLocalModifierConfig(localResultsView[2]?.config || null);
+          setLocalModifierConfig(localModifierValue?.config || null);
           if (canManageMenu) {
             const openIntents = await window.api.barLocal.getOpenIntents();
+            if (!active) return;
             const modifierCommands = new Set(['catalogue.modifier_group.upsert','catalogue.modifier_option.upsert','catalogue.product_modifier.set','catalogue.recipe.set','promotion.upsert']);
             const pendingModifier = Array.isArray(openIntents) ? openIntents.find((intent) => modifierCommands.has(String(intent?.command))) : null;
             setLocalModifierPending(pendingModifier ? { operationId: String(pendingModifier.operation_id), command: String(pendingModifier.command) } : null);
@@ -653,7 +718,10 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           ),
         ]);
       } catch (error) {
-        if (active) setLoadError(error?.message || "The catalogue could not be verified. Refresh before selling.");
+        if (active) {
+          setMenuReadVerified(false);
+          setLoadError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "The catalogue could not be verified. Refresh before selling.");
+        }
       }
       if (active) setLoading(false);
     };
@@ -804,7 +872,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           ? /** @type {HposMenuMutationExpectedView} */ (/** @type {unknown} */ (await window.api.pos.createMenuItem(payload)))
           : /** @type {HposMenuMutationExpectedView} */ (/** @type {unknown} */ (await window.api.pos.updateMenuItem(editingProduct.id, payload)));
       }
-      const menuItemId = editingProduct === "new" ? saved?.id : editingProduct.id;
+      const menuItemId = editingProduct === "new" && saved?.success === true ? saved.id : editingProduct === "new" ? undefined : editingProduct.id;
 
       if (invId && barOnly && !(isDirect && window.api?.pos?.saveBarProductWithPacks)) {
         await applyPackTemplates(invId, draft);
@@ -817,7 +885,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         navigate(`${recipeBase}&menu_item_id=${encodeURIComponent(menuItemId)}&recipe_name=${encodeURIComponent(draft.name.trim())}`);
       }
     } catch (error) {
-      setSaveError(error?.message || "Could not save this product.");
+      setSaveError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "Could not save this product.");
     } finally {
       setPackBusy(false);
     }
@@ -828,7 +896,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     const storageKey = `hpos:bar-local-menu:${slot}`;
     const operationId = localStorage.getItem(storageKey) || crypto.randomUUID();
     localStorage.setItem(storageKey, operationId);
-    const result = await window.api.barLocal.command({ command, payload, operation_id: operationId });
+    const result = /** @type {HposMenuLocalCommandExpectedView} */ (await window.api.barLocal.command({ command, payload, operation_id: operationId }));
     if (result?.outcome === 'committed_local') {
       localStorage.removeItem(storageKey);
       return result;
@@ -841,15 +909,19 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   };
 
   const reloadLocalModifierConfig = async () => {
-    const result = await window.api.barLocal.readHposMenu('modifiers');
+    const result = /** @type {HposMenuLocalModifierReadExpectedView} */ (await window.api.barLocal.readHposMenu('modifiers'));
     if (result?.complete !== true) throw new Error('Local modifier settings could not be verified. Refresh before editing.');
     setLocalModifierConfig(result.config || null);
-    setModifierGroups(/** @type {HposModifierGroupExpectedView[]} */ (/** @type {unknown} */ (result.groups || [])));
-    setRecipeMenuItemIds(new Set((Array.isArray(result.recipes) ? result.recipes : [])
+    setModifierGroups(/** @type {HposModifierGroupExpectedView[]} */ (result.groups || []));
+    const recipes = Array.isArray(result.recipes)
+      ? /** @type {HposRecipeExpectedView[]} */ (result.recipes)
+      : [];
+    setRecipeMenuItemIds(new Set(recipes
       .filter((recipe) => recipe?.menu_item_id && Array.isArray(recipe.ingredients) && recipe.ingredients.some((line) => Number(line.quantity || 0) > 0))
       .map((recipe) => recipe.menu_item_id)));
   };
 
+  /** @param {string} command @param {Record<string, unknown>} payload */
   const sendLocalModifierCommand = async (command, payload) => {
     if (localModifierPending) {
       setModifierError(`Resolve saved local operation ${localModifierPending.operationId} before starting another modifier change.`);
@@ -860,7 +932,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     setModifierBusy(true);
     setModifierError('');
     try {
-      const result = await window.api.barLocal.command({ command, payload, operation_id: operationId });
+      const result = /** @type {HposMenuLocalCommandExpectedView} */ (await window.api.barLocal.command({ command, payload, operation_id: operationId }));
       if (result?.outcome === 'committed_local') {
         setLocalModifierPending(null);
         setModifierError('');
@@ -868,7 +940,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           await reloadLocalModifierConfig();
           await loadMenu();
         } catch (refreshError) {
-          setModifierError(`The local change committed, but the follow-up refresh failed: ${refreshError?.message || 'refresh unavailable'}. Refresh before continuing.`);
+          setModifierError(`The local change committed, but the follow-up refresh failed: ${(/** @type {HposMenuCaughtMessageExpectedView} */ (refreshError))?.message || 'refresh unavailable'}. Refresh before continuing.`);
         }
         return result;
       }
@@ -880,7 +952,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       setModifierError(result?.error?.message || 'The local Bar authority refused this modifier change. Nothing was committed.');
       return result;
     } catch (error) {
-      setModifierError(`${error?.message || 'The modifier change could not be confirmed.'} Check its saved operation before retrying.`);
+      setModifierError(`${(/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || 'The modifier change could not be confirmed.'} Check its saved operation before retrying.`);
       return { outcome: 'unknown' };
     } finally { setModifierBusy(false); }
   };
@@ -890,7 +962,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     setModifierBusy(true);
     setModifierError('');
     try {
-      const result = await window.api.barLocal.retryOperation(localModifierPending.operationId);
+      const result = /** @type {HposMenuLocalCommandExpectedView} */ (await window.api.barLocal.retryOperation(localModifierPending.operationId));
       if (result?.outcome === 'committed_local') {
         setLocalModifierPending(null);
         try {
@@ -898,7 +970,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           await loadMenu();
           setModifierError('');
         } catch (refreshError) {
-          setModifierError(`The saved change is committed, but the follow-up refresh failed: ${refreshError?.message || 'refresh unavailable'}. Refresh before continuing.`);
+          setModifierError(`The saved change is committed, but the follow-up refresh failed: ${(/** @type {HposMenuCaughtMessageExpectedView} */ (refreshError))?.message || 'refresh unavailable'}. Refresh before continuing.`);
         }
         return;
       }
@@ -907,7 +979,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         ? `${result.error?.message || 'The local result remains unknown.'} Retry this same saved operation.`
         : result?.error?.message || 'The local Bar authority refused the saved modifier change.');
     } catch (error) {
-      setModifierError(`${error?.message || 'The saved modifier change could not be confirmed.'} Retry the same operation ID.`);
+      setModifierError(`${(/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || 'The saved modifier change could not be confirmed.'} Retry the same operation ID.`);
     } finally { setModifierBusy(false); }
   };
 
@@ -942,7 +1014,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       );
       await loadMenu();
     } catch (error) {
-      setSaveError(error?.message || "Could not remove this product.");
+      setSaveError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "Could not remove this product.");
     }
   };
 
@@ -987,7 +1059,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         ),
       );
     } catch (error) {
-      setSaveError(error?.message || "Could not update item availability.");
+      setSaveError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "Could not update item availability.");
     } finally {
       setAvailabilityBusyId(null);
     }
@@ -1040,7 +1112,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         applies_to_categories: "All",
       });
     } catch (error) {
-      setModifierError(error?.message || "Could not save modifier group.");
+      setModifierError((/** @type {HposMenuCaughtMessageExpectedView} */ (error))?.message || "Could not save modifier group.");
     } finally {
       setModifierBusy(false);
     }
@@ -1072,8 +1144,9 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       item.available !== false,
   ).length;
   /** @param {HposMenuItemExpectedView} item @returns {HposStockMethodExpectedView} */
-  const stockMethodFor = (item) =>
-    item.stock_method === "non_stock"
+  const stockMethodFor = (item) => !stockReadVerified || !modifierReadVerified
+    ? "unknown"
+    : item.stock_method === "non_stock"
       ? "non_stock"
       : item.inventory_item_id && recipeMenuItemIds.has(item.id)
       ? "conflict"
@@ -1113,6 +1186,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       return stock !== null && stock.qty <= 0;
     },
   ).length;
+  const stockReadinessVerified = stockReadVerified && modifierReadVerified;
   const editingStockMethod = editing ? draft.stock_method || (editing !== "new" ? stockMethodFor(editing) : "direct") : null;
 
   return (
@@ -1134,14 +1208,18 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
               setModifierError("");
               setShowModifiers(true);
             }}
+            disabled={localAuthority && !modifierReadVerified}
+            title={localAuthority && !modifierReadVerified ? "Refresh the local modifier and recipe read before managing those settings." : undefined}
           >
             <UtensilsCrossed size={17} />
-            Modifiers <span>{modifierGroups.length}</span>
+            Modifiers <span>{modifierReadVerified ? modifierGroups.length : "—"}</span>
           </button>
           <button
             type="button"
             className="hpos-primary-action"
             onClick={openCreate}
+            disabled={localAuthority && !menuReadVerified}
+            title={localAuthority && !menuReadVerified ? "Refresh and verify the local catalogue before adding products." : undefined}
           >
             <Plus size={17} />
             {barOnly ? "Add product" : "Add menu item"}
@@ -1150,30 +1228,32 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         <div className="hpos-service-dark-summary">
           <div>
             <span>Total items</span>
-            <strong>{items.length}</strong>
+            <strong>{menuReadVerified ? items.length : "—"}</strong>
           </div>
           <div>
             <span>Available</span>
-            <strong>{availableCount}</strong>
+            <strong>{menuReadVerified ? availableCount : "—"}</strong>
           </div>
           <div className={soldOutCount ? "is-warning" : ""}>
             <span>Sold out</span>
-            <strong>{soldOutCount}</strong>
+            <strong>{menuReadVerified ? soldOutCount : "—"}</strong>
           </div>
           <div className={outOfStockCount ? "is-warning" : ""}>
             <span>Out of stock</span>
-            <strong>{outOfStockCount}</strong>
+            <strong>{stockReadinessVerified ? outOfStockCount : "—"}</strong>
           </div>
           <div className={setupRequiredCount ? "is-warning" : ""}>
             <span>Needs stock setup</span>
-            <strong>{setupRequiredCount}</strong>
+            <strong>{stockReadinessVerified ? setupRequiredCount : "—"}</strong>
           </div>
           <div>
             <span>Archived</span>
-            <strong>{archivedCount}</strong>
+            <strong>{menuReadVerified ? archivedCount : "—"}</strong>
           </div>
         </div>
       </header>
+
+      {auxiliaryReadError && <div className="hpos-inline-error" role="alert">{auxiliaryReadError} The product list is shown only when its own complete local read succeeds; refresh to retry the unavailable details.</div>}
 
       {loadError && <ErrorNotice className="hpos-inline-error">{loadError} No catalogue read is treated as an empty or sellable catalogue.</ErrorNotice>}
 
@@ -1212,18 +1292,18 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           className={activeCategory === "all" ? "is-active" : ""}
           onClick={() => setActiveCategory("all")}
         >
-          All <span>{items.length}</span>
+          All <span>{menuReadVerified ? items.length : "—"}</span>
         </button>
         {categories.map((category) => (
           <button
             type="button"
-            key={category.name || category}
+            key={category}
             className={
-              activeCategory === (category.name || category) ? "is-active" : ""
+              activeCategory === category ? "is-active" : ""
             }
-            onClick={() => setActiveCategory(category.name || category)}
+            onClick={() => setActiveCategory(category)}
           >
-            {category.name || category}
+            {category}
           </button>
         ))}
       </nav>
@@ -1293,11 +1373,22 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         <div className="hpos-service-loading">
           <span>{barOnly ? "Loading products…" : "Loading menu…"}</span>
         </div>
+      ) : !menuReadVerified ? (
+        <div className="hpos-empty-state" role="status">
+          <UtensilsCrossed size={28} />
+          <h2>{barOnly ? "Products not verified" : "Menu not verified"}</h2>
+          <p>{loadError || "The latest catalogue read did not complete. No empty-catalogue conclusion is available."}</p>
+          <button type="button" className="hpos-primary-action" onClick={() => void loadMenu()}>
+            <RefreshCw size={15} /> Refresh catalogue
+          </button>
+        </div>
       ) : !filtered.length ? (
         <div className="hpos-empty-state">
           <UtensilsCrossed size={28} />
-          <h2>No matching menu items</h2>
-          <p>Change the search or section, or add a new item.</p>
+          <h2>{barOnly && items.length === 0 ? "No products yet" : "No matching menu items"}</h2>
+          <p>{barOnly && items.length === 0
+            ? "The local catalogue is verified and empty. Add your first drink or other product, then record opening stock for stock-tracked items before selling."
+            : "Change the search or section, or add a new item."}</p>
         </div>
       ) : (
         <section className="hpos-service-menu-grid">
@@ -1316,8 +1407,8 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
               availabilityBusy={availabilityBusyId === item.id}
               barOnly={barOnly}
               stockMethod={stockMethodFor(item)}
-              stockQty={stockQtyFor(item)}
-              canEdit={canManageMenu}
+              stockQty={stockReadinessVerified ? stockQtyFor(item) : null}
+              canEdit={canManageMenu && (!stockReadinessVerified && items.length > 0 ? false : true)}
             />
           ))}
         </section>
@@ -1605,7 +1696,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
                           <input
                             ref={(node) => { packBarcodeInputRefs.current[size] = node; }}
                             type="text"
-                            value={draft[barcodeKey] || ""}
+                            value={typeof draft[barcodeKey] === "string" ? draft[barcodeKey] : ""}
                             onChange={(event) => {
                               setBarcodeTouched(true);
                               setBarcodeScanStatus("");
@@ -1761,7 +1852,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
                 <label className="is-wide">
                   Options <span>one per line; price after |</span>
                   <textarea
-                    rows="4"
+                    rows={4}
                     value={modifierDraft.options}
                     onChange={(event) =>
                       setModifierDraft({

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildApprovedDisposableRestaurantRunnerEnvironment } from '../scripts/approved-disposable-restaurant-runner-env.mjs'
@@ -43,9 +43,7 @@ describe('Bar and Accounting financial-truth remediation evidence', () => {
     assert.match(disposableHarness, /no child process or database connection was started/)
   })
 
-  it('fails the disposal guard closed for unapproved or incomplete targets without contacting a database', (t) => {
-    const realReadFileSync = fs.readFileSync.bind(fs)
-    t.mock.method(fs, 'readFileSync', (file, ...args) => String(file).replaceAll('\\', '/') === 'supabase/.temp/project-ref' ? 'oicgpknsmtvcsjacymum' : realReadFileSync(file, ...args))
+  it('fails the disposal guard closed for unapproved or incomplete targets without contacting a database', () => {
     // A marker that does not identify the approved disposable target is rejected.
     assert.throws(
       () => buildApprovedDisposableRestaurantRunnerEnvironment({ LUNA_REMEDIATION_TARGET_MARKER: 'not-the-approved-marker' }),

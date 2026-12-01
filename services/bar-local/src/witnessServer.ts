@@ -1,11 +1,14 @@
 import http from 'node:http'
 import https from 'node:https'
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { loadWitnessConfig } from './config.js'
 import type { WitnessServerSettings } from './config.js'
 import { createWitnessRequestHandler, WitnessStore } from './operations/witness.js'
+import type { WitnessPromotionFenceVerifier } from './operations/witness.js'
 
 export interface WitnessLogger {
   info?(record: Record<string, unknown>): void
@@ -91,21 +94,59 @@ export interface StartWitnessOptions {
   store?: WitnessStore
   logger?: WitnessLogger
   port?: number
+  /** Explicit deployment trust hook. Omission keeps authority transfer denied. */
+  verifyPromotionFenceProof?: WitnessPromotionFenceVerifier
 }
 
 export async function startWitnessServer(options: StartWitnessOptions = {}) {
   const config = options.config ?? loadWitnessConfig()
   const logger = options.logger ?? console
-  const store = options.store ?? WitnessStore.open(config.stateFile, config.clusterId as string)
-  const server = createWitnessServer(config, store, logger)
-  const port = options.port ?? config.http.port
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, config.http.host, () => {
-      server.off('error', reject)
-      resolve()
+  const lockTarget = options.store?.file ?? config.stateFile
+  mkdirSync(path.dirname(lockTarget), { recursive: true, mode: 0o700 })
+  const lockFile = `${lockTarget}.lock`
+  const lockToken = `${process.pid}:${randomUUID()}`
+  let lockFd: number
+  try {
+    lockFd = openSync(lockFile, 'wx', 0o600)
+    writeFileSync(lockFd, lockToken, 'utf8')
+    fsyncSync(lockFd)
+  } catch (error) {
+    throw new Error(`Another witness may already own this state file, or an earlier witness stopped without releasing its lock (${lockFile}). Refusing concurrent witness startup: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const releaseLock = (): void => {
+    try { closeSync(lockFd) } catch { /* already closed */ }
+    try {
+      if (readFileSync(lockFile, 'utf8') === lockToken) unlinkSync(lockFile)
+    } catch { /* keep a stale lock if ownership cannot be verified */ }
+  }
+  let store: WitnessStore
+  let server: http.Server | https.Server
+  try {
+    store = options.store ?? WitnessStore.open(config.stateFile, config.clusterId as string, {
+      maxLeaseTtlMs: config.maxLeaseTtlMs,
+      ...(options.verifyPromotionFenceProof ? { verifyPromotionFenceProof: options.verifyPromotionFenceProof } : {})
     })
-  })
+    if (options.store && options.verifyPromotionFenceProof) {
+      store.setPromotionFenceVerifier(options.verifyPromotionFenceProof)
+    }
+    server = createWitnessServer(config, store, logger)
+  } catch (error) {
+    releaseLock()
+    throw error
+  }
+  const port = options.port ?? config.http.port
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, config.http.host, () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+  } catch (error) {
+    releaseLock()
+    throw error
+  }
   logger.info?.({
     event: 'bar_local.witness.started',
     host: config.http.host,
@@ -119,7 +160,10 @@ export async function startWitnessServer(options: StartWitnessOptions = {}) {
     store,
     config,
     async close(): Promise<void> {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+      server.closeIdleConnections?.()
+      await closed
+      releaseLock()
     }
   }
 }

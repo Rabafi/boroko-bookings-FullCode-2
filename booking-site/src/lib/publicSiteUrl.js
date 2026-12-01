@@ -1,5 +1,7 @@
+// @ts-check
 import { PUBLIC_BOOKING_ORIGIN } from '../../../src/shared/publicEndpoints.js'
 
+/** @param {unknown} value */
 export function normalizePublicBookingOrigin(value) {
   if (typeof value !== 'string') return PUBLIC_BOOKING_ORIGIN
   const candidate = value.trim()

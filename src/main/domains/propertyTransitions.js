@@ -43,6 +43,10 @@ function assertLodgeSelected() {
   }
 }
 
+// These existing RPC paths dereference the shared client directly. The
+// assertion records that call-site expectation only; if the client is absent,
+// the same runtime TypeError/rejection path remains in effect.
+
 /** @param {unknown} targetType @returns {string} */
 function assertSupportedTarget(targetType) {
   const normalized = normalizeTargetType(targetType);
@@ -107,7 +111,7 @@ function unwrapRpcResult(payload, rpcName) {
 export async function refreshSettingsCache() {
   const lodgeId = state.lodgeId;
   try {
-    const { data, error } = await state.supabase.from('settings').select('*').eq('lodge_id', lodgeId).maybeSingle();
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('settings').select('*').eq('lodge_id', lodgeId).maybeSingle();
     if (error) {
       console.warn('[PROPERTY_TRANSITION] settings refresh delayed:', error?.message || error);
       return { ok: false, reason: 'rpc-error', detail: error?.message || String(error) };
@@ -143,7 +147,7 @@ export async function refreshSettingsCache() {
 export async function refreshSettingsFromServer() {
   const lodgeId = state.lodgeId;
   try {
-    const { data, error } = await state.supabase.from('settings').select('*').eq('lodge_id', lodgeId).maybeSingle();
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('settings').select('*').eq('lodge_id', lodgeId).maybeSingle();
     if (error) {
       return { ok: false, reason: 'rpc-error', detail: error?.message || String(error) };
     }
@@ -171,7 +175,7 @@ export async function previewPropertyTypeChange(targetType) {
   assertLodgeSelected();
   const normalized = assertSupportedTarget(targetType);
   const { expectedPropertyType, expectedUpdatedAt } = readCachedExpectations();
-  const { data, error } = await state.supabase.rpc('preview_property_type_change', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('preview_property_type_change', {
     p_lodge_id: state.lodgeId,
     p_target_type: normalized,
     p_expected_property_type: expectedPropertyType,
@@ -190,7 +194,7 @@ export async function commitPropertyTypeChange({ targetType, expectedPropertyTyp
   const cached = readCachedExpectations();
   // The caller-supplied key passes through unchanged on every retry, including
   // after an ambiguous timeout (recover via getPropertyTypeTransitionStatus).
-  const { data, error } = await state.supabase.rpc('commit_property_type_change', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('commit_property_type_change', {
     p_lodge_id: state.lodgeId,
     p_target_type: normalized,
     p_expected_property_type: expectedPropertyType ?? cached.expectedPropertyType,
@@ -229,7 +233,7 @@ export async function getPropertyTypeTransitionStatus(idempotencyKey) {
   assertOnline();
   assertLodgeSelected();
   assertIdempotencyKey(idempotencyKey);
-  const { data, error } = await state.supabase.rpc('get_property_type_transition_status', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_property_type_transition_status', {
     p_lodge_id: state.lodgeId,
     p_idempotency_key: idempotencyKey
   });

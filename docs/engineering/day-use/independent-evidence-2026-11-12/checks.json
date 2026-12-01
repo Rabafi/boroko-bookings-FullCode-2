@@ -1,0 +1,50 @@
+{
+  "reviewedAt": "2026-11-12T08:33:51.780Z",
+  "checks": {
+    "dayUse": {
+      "pass": 194,
+      "fail": 0
+    },
+    "dayUseTypecheck": "pass: shared/marker-cache scope",
+    "mainTypecheck": "pass: existing project scope",
+    "offlineQueue": "pass",
+    "inventoryOffline": "pass",
+    "financialIntegrity": "pass",
+    "lodgeBuild": "pass",
+    "managerPwaBuild": "pass",
+    "suppliedSqlCases": 20,
+    "additionalSqlDefects": [
+      "N01",
+      "N02",
+      "N03",
+      "N04"
+    ]
+  },
+  "files": [
+    {
+      "path": "src/main/domains/pool.js",
+      "sha256": "bd5f261b48c1e191ce58f00e4b0b086f37a405b187022ac443bddeaa1b713c3c"
+    },
+    {
+      "path": "src/main/domains/bookings.js",
+      "sha256": "cd7f99ac7bce13220a413a46f4802dcd37b47f2035b837d42178e173cc8e83de"
+    },
+    {
+      "path": "src/main/domains/infrastructure.js",
+      "sha256": "96b1bbb619bfd37fc33b5295f52fb6c3fc7f3e50bc09ae86f0b38d7a7b6888b5"
+    },
+    {
+      "path": "src/main/domains/syncStore.js",
+      "sha256": "0346aa18034e2595cebf6c19213c6dd04134058e7056e62ba98a03d25845f3e1"
+    },
+    {
+      "path": "src/main/domains/dayUseChargeMarkers.js",
+      "sha256": "9d05caae83fb9ef7b5d3135f1c5c31e16280c5ad4c52062743415c68e708daf2"
+    },
+    {
+      "path": "src/shared/dayUseReporting.js",
+      "sha256": "00fbf826024eef46ffcc9c0e84bac33a645cbb4bea6562bd66cd179b0cab9f0d"
+    }
+  ],
+  "sourceCapture": "Main module texts captured at review start; browser evidence separately identifies its rendered component. Later implementation edits require a new review."
+}

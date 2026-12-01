@@ -5,7 +5,7 @@ import test from 'node:test'
 // Exercise the real async screen loader with synthetic IPC responses. No
 // customer files, network, database or payment commands are used.
 const source = fs.readFileSync('src/renderer/src/components/BookingInvoices.jsx', 'utf8')
-const start = source.indexOf('  const retryAfterObservedRecovery = (')
+const start = source.indexOf('  const loadInvoices = async () => {')
 const end = source.indexOf('\n  useEffect(', start)
 assert.ok(start >= 0 && end > start)
 const loaderSource = source.slice(start, end)
@@ -16,11 +16,6 @@ function fixture(readInvoices) {
   const request = { current: 0 }
   const deps = {
     invoiceLoadRequestRef: request,
-    loadInvoicesRef: { current: null },
-    syncRecoveryVersionRef: { current: 0 },
-    lastRecoveryRetryVersionRef: { current: 0 },
-    invoiceReadFailedRef: { current: false },
-    invoices: previous,
     setLoading: value => { state.loading = value },
     setLoadError: value => { state.error = value },
     setIsOffline: () => {},

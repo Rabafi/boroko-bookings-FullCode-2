@@ -1,18 +1,23 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, LayoutGrid, MapPinned, Plus, RefreshCw, Trash2, X } from 'lucide-react'
-import { useAccess } from '../../app-context'
+import { useAccess, useAuth } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
+import { createLocalHposFloorApi } from '../hospitality-pos/bar-local/hposFloorApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 const EMPTY_DRAFT = { name: '', seats: '4', area: 'Main dining' }
 
 export default function RestaurantTables() {
   const access = useAccess()
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localFloorApi = useMemo(() => localAuthority ? createLocalHposFloorApi(window.api.barLocal) : null, [localAuthority])
   const canManageTables = canAccessCapability(access, 'pos.manage')
   const [tables, setTables] = useState([])
   const [viewMode, setViewMode] = useState('grid')
   const [loading, setLoading] = useState(true)
+  const [readFailed, setReadFailed] = useState(false)
   const [editing, setEditing] = useState(null)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
@@ -20,11 +25,15 @@ export default function RestaurantTables() {
   const [notice, setNotice] = useState('')
 
   const loadTables = useCallback(async () => {
-    setLoading(true); setError('')
-    try { setTables(await window.api?.pos?.getTablesWithStatus?.() || []) }
-    catch (cause) { setError(cause?.message || 'Could not load the table setup.') }
+    setLoading(true); setError(''); setReadFailed(false)
+    try {
+      const rows = localAuthority ? await localFloorApi.listTables() : await window.api?.pos?.getTablesWithStatus?.()
+      if (!Array.isArray(rows)) throw new Error('The table list could not be verified. Refresh before treating it as empty.')
+      setTables(rows)
+    }
+    catch (cause) { setReadFailed(true); setError(cause?.message || 'Could not load the table setup.') }
     finally { setLoading(false) }
-  }, [])
+  }, [localAuthority, localFloorApi])
   useEffect(() => { loadTables() }, [loadTables])
 
   const startCreate = () => { setEditing({}); setDraft(EMPTY_DRAFT); setError(''); setNotice('') }
@@ -35,7 +44,10 @@ export default function RestaurantTables() {
     if (!Number.isInteger(Number(draft.seats)) || Number(draft.seats) < 1) return setError('Seats must be a whole number of at least 1.')
     setSaving(true); setError('')
     try {
-      const result = await window.api?.pos?.saveTable?.({ id: editing?.id, name: draft.name.trim(), table_number: draft.name.trim(), seats: Number(draft.seats), area: draft.area.trim() || null, active: true })
+      const payload = { id: editing?.id, name: draft.name.trim(), table_number: draft.name.trim(), seats: Number(draft.seats), area: draft.area.trim() || null, active: true, version: editing?.version }
+      const result = localAuthority
+        ? await localFloorApi.saveTable(payload)
+        : await window.api?.pos?.saveTable?.(payload)
       if (!result?.success) throw new Error(result?.error || 'Could not save this table.')
       setEditing(null); setNotice(`${draft.name.trim()} is ready for the live floor.`); await loadTables()
     } catch (cause) { setError(cause?.message || 'Could not save this table.') }
@@ -46,7 +58,9 @@ export default function RestaurantTables() {
     if (!window.confirm(`Archive ${table.name || table.table_number}? It will not be available for new transactions.`)) return
     setSaving(true); setError(''); setNotice('')
     try {
-      const result = await window.api?.pos?.saveTable?.({ ...table, name: table.name || table.table_number, active: false })
+      const result = localAuthority
+        ? await localFloorApi.archiveTable(table)
+        : await window.api?.pos?.saveTable?.({ ...table, name: table.name || table.table_number, active: false })
       if (!result?.success) throw new Error(result?.error || 'Could not archive this table.')
       setNotice(`${table.name || table.table_number} was archived.`); await loadTables()
     } catch (cause) { setError(cause?.message || 'Could not archive this table.') }
@@ -68,7 +82,7 @@ export default function RestaurantTables() {
     <div className="restaurant-native-hero"><div><h1 className="text-2xl font-bold text-gray-900">Table setup</h1><p className="mt-1 text-sm text-gray-500">Name tables, set seats and organise service areas. Day-to-day transactions happen from the live Floor plan in the sidebar.</p></div><div className="flex gap-2"><div className="flex rounded-lg bg-gray-100 p-1" role="group" aria-label="Table layout view"><button type="button" onClick={() => setViewMode('grid')} className={`rounded-md px-3 py-1.5 text-sm font-medium ${viewMode === 'grid' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>Grid</button><button type="button" onClick={() => setViewMode('area')} className={`rounded-md px-3 py-1.5 text-sm font-medium ${viewMode === 'area' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>By Area</button></div><button onClick={loadTables} className="bb-btn-outline text-sm flex items-center gap-1.5" disabled={loading}><RefreshCw size={14}/>Refresh</button>{canManageTables && <button onClick={startCreate} className="bb-btn-primary text-sm flex items-center gap-1.5"><Plus size={14}/>Add table</button>}</div></div>
     {error && <ErrorNotice className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</ErrorNotice>}{notice && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
     {!canManageTables && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Your role can view this configuration but cannot change tables. Ask a manager to update the floor setup.</div>}
-    {loading ? <div className="restaurant-native-loading"><div className="h-8 w-8 animate-spin rounded-full border-2 border-[#174c3a] border-t-transparent"/></div> : tables.length === 0 ? <div className="restaurant-native-empty"><MapPinned size={28} className="mx-auto mb-3 text-slate-400"/><p className="text-lg text-gray-600">No tables configured</p><p className="mt-1 text-sm text-gray-400">Add the first table here, then it will appear on the live Floor plan.</p></div> : viewMode === 'area' ? <div className="space-y-5">{tablesByArea.map(([area, areaTables]) => <section key={area}><h2 className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-700"><LayoutGrid size={15}/> {area} · {areaTables.length} table{areaTables.length === 1 ? '' : 's'}</h2><div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{areaTables.map((table) => renderTableCard(table))}</div></section>)}</div> : <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{tables.map((table) => renderTableCard(table))}</div>}
+    {loading ? <div className="restaurant-native-loading"><div className="h-8 w-8 animate-spin rounded-full border-2 border-[#174c3a] border-t-transparent"/></div> : readFailed ? <div role="status" className="restaurant-native-empty"><p className="text-lg text-gray-600">Table setup is unavailable</p><p className="mt-1 text-sm text-gray-500">Refresh after resolving the error above. No empty table list is confirmed.</p></div> : tables.length === 0 ? <div className="restaurant-native-empty"><MapPinned size={28} className="mx-auto mb-3 text-slate-400"/><p className="text-lg text-gray-600">No tables configured</p><p className="mt-1 text-sm text-gray-400">Add the first table here, then it will appear on the live Floor plan.</p></div> : viewMode === 'area' ? <div className="space-y-5">{tablesByArea.map(([area, areaTables]) => <section key={area}><h2 className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-700"><LayoutGrid size={15}/> {area} · {areaTables.length} table{areaTables.length === 1 ? '' : 's'}</h2><div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{areaTables.map((table) => renderTableCard(table))}</div></section>)}</div> : <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{tables.map((table) => renderTableCard(table))}</div>}
     {editing && <div className="hpos-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeEditor()}><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="table-setup-title"><button type="button" className="hpos-service-dialog__close" onClick={closeEditor} disabled={saving} aria-label="Close"><X size={18}/></button><p className="hpos-eyebrow">Manager configuration</p><h2 id="table-setup-title">{editing.id ? 'Edit table' : 'Add table'}</h2><p>These details control how the table appears to staff on the live Floor plan.</p><div className="hpos-service-form"><label>Table name<input autoFocus value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="For example, Patio 4"/></label><label>Seats<input type="number" min="1" step="1" value={draft.seats} onChange={(event) => setDraft({ ...draft, seats: event.target.value })}/></label><label>Service area<input value={draft.area} onChange={(event) => setDraft({ ...draft, area: event.target.value })} placeholder="Main dining"/></label></div><footer><button className="bb-btn-outline" onClick={closeEditor} disabled={saving}>Cancel</button><button className="bb-btn-primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save table'}</button></footer></section></div>}
   </div>
 }

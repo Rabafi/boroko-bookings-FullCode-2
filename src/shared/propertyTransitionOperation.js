@@ -30,6 +30,12 @@
 /** @typedef {'guest_house' | 'bnb' | 'lodge' | 'camp' | 'motel'} PropertyTransitionType */
 /** @typedef {'idle' | 'pending' | 'awaiting-outcome' | 'preview-required' | 'committed'} PropertyTransitionPhase */
 /** @typedef {Error & { code?: string, details?: unknown }} PropertyTransitionError */
+/** @typedef {{ getItem(key: string): string | null, setItem(key: string, value: string): void, removeItem(key: string): void }} PropertyTransitionStorageExpectedView */
+/** Existing RPC property reads; this expected-data view does not validate the response. @typedef {{success?: unknown, code?: unknown, error?: unknown, message?: unknown, ok?: unknown, reason?: unknown, detail?: unknown, data?: unknown, lodge_id?: unknown, idempotency_key?: unknown, idempotencyKey?: unknown}} PropertyTransitionRpcExpectedView */
+/** @typedef {{code?: unknown, message?: unknown}} PropertyTransitionFailureExpectedView */
+/** @typedef {{outcome: string, at: string, reason?: string}} PropertyTransitionTerminalInfo */
+/** @typedef {{targetType?: string, expectedPropertyType?: string, expectedUpdatedAt?: unknown, reason?: string}} PropertyTransitionBeginInput */
+/** @typedef {{op?: unknown}} PropertyTransitionArchiveEntryExpectedView */
 /** @typedef {{ version: string, idempotencyKey: string, lodgeId: string, userId: string | null, targetType: string, expectedPropertyType: string, expectedUpdatedAt: unknown, reason: string, capturedAt: string | null }} CapturedPropertyTransitionOperation */
 /** @typedef {{ targetType: string, expectedPropertyType: string, expectedUpdatedAt: unknown, idempotencyKey: string, reason: string }} PropertyTransitionCommitPayload */
 /** @typedef {'none' | 'same-scope-pending' | 'foreign-scope'} PropertyTransitionRecoveryState */
@@ -578,10 +584,11 @@ export class TransitionStorageError extends Error {
 /**
  * @param {unknown} storage localStorage-compatible adapter (or null when absent)
  * @param {unknown} storageKey scoped key being accessed
- * @returns {asserts storage is { getItem: Function, setItem: Function, removeItem: Function }}
+ * @returns {asserts storage is PropertyTransitionStorageExpectedView}
  */
 function assertUsableStorage(storage, storageKey) {
-  if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') {
+  const expectedStorage = /** @type {Partial<PropertyTransitionStorageExpectedView>} */ (storage)
+  if (!storage || typeof expectedStorage.getItem !== 'function' || typeof expectedStorage.setItem !== 'function' || typeof expectedStorage.removeItem !== 'function') {
     throw new TransitionStorageError(
       'Local recovery storage is unavailable, so the property-type change was NOT submitted. Enable local storage for this app (or free device space) and try again — nothing was sent to the server.',
       { scope: null, key: typeof storageKey === 'string' ? storageKey : null, cause: 'missing-or-blocked-storage' }
@@ -856,6 +863,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
   let inflight = null
   let epoch = 0
 
+  /** @param {string} name @param {unknown} detail */
   const emit = (name, detail) => {
     try {
       if (typeof onEvent === 'function') onEvent(name, detail)
@@ -864,6 +872,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
     }
   }
 
+  /** @param {string|null} lodgeId @param {string|null} userId */
   const storageKeyFor = (lodgeId, userId) => {
     try {
       return buildStorageKey({ lodgeId, userId })
@@ -874,7 +883,9 @@ export function createTransitionController({ storage = null, api = {}, timers = 
 
   const currentKey = () => storageKeyFor(scopeLodgeId, scopeUserId === '' ? null : scopeUserId)
   const currentScope = () => ({ lodgeId: scopeLodgeId, userId: scopeUserId === '' ? null : scopeUserId })
+  /** @param {CapturedPropertyTransitionOperation|null} op */
   const ticketFor = (op) => `${currentKey() || ''}::${op ? cleanText(op.idempotencyKey) : ''}::${epoch}`
+  /** @param {string} ticket */
   const isCurrentTicket = (ticket) => stored != null && ticket === ticketFor(stored)
 
   const commitTimeoutMs = Number(timers.commitTimeoutMs ?? 20000) > 0 ? Number(timers.commitTimeoutMs ?? 20000) : 20000
@@ -899,18 +910,24 @@ export function createTransitionController({ storage = null, api = {}, timers = 
    * a classified failure. Returns { ok, result?, error?, kind? } where kind is
    * one of 'committed' | 'stale' | 'conflict' | 'timeout' | 'unknown'.
    */
+  /** @param {unknown} res */
   const readOutcome = (res) => {
-    if (res && typeof res === 'object' && res.success === true) return { ok: true, result: res }
-    const code = typeof res?.code === 'string' ? res.code : ''
-    const message = res?.error || res?.message || 'The property-type service rejected this request.'
-    const error = new Error(message)
-    error.code = /expected_state|stale/i.test(code + message) ? 'expected_state_conflict' : (code || 'property_transition_rejected')
-    return { ok: false, error }
+    // Existing property reads are retained; the RPC response is not validated.
+    const expectedResult = /** @type {PropertyTransitionRpcExpectedView|null|undefined} */ (res)
+    if (res && typeof res === 'object' && expectedResult?.success === true) return { ok: true, result: res }
+    const code = typeof expectedResult?.code === 'string' ? expectedResult.code : ''
+    const message = expectedResult?.error || expectedResult?.message || 'The property-type service rejected this request.'
+    const error = new Error(/** @type {string} */ (message))
+    const transitionError = /** @type {PropertyTransitionError} */ (error)
+    transitionError.code = /expected_state|stale/i.test(code + message) ? 'expected_state_conflict' : (code || 'property_transition_rejected')
+    return { ok: false, error: transitionError }
   }
 
+  /** @param {unknown} error */
   const classifyFailure = (error) => {
-    const code = String(error?.code || '')
-    const message = String(error?.message || '')
+    const expectedError = /** @type {PropertyTransitionFailureExpectedView|null|undefined} */ (error)
+    const code = String(expectedError?.code || '')
+    const message = String(expectedError?.message || '')
     if (/ETIMEDOUT|timeout|socket hang up|settings_save_timeout|timed out/i.test(code + ' ' + message)) return 'timeout'
     if (/expected_state_conflict|stale/i.test(code + ' ' + message)) return 'stale'
     if (/idempotency_key_reuse_mismatch|payload.*mismatch|already.*different|23505/i.test(code + ' ' + message)) return 'conflict'
@@ -920,6 +937,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
   }
 
   /** Retire + archive the current op. Only call with a fenced ticket. */
+  /** @param {PropertyTransitionTerminalInfo} terminalInfo */
   const retireCurrent = (terminalInfo) => {
     const retired = stored
     if (!retired) return null
@@ -932,7 +950,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
       const key = currentKey()
       if (key) {
         try {
-          storage?.removeItem?.(key)
+          /** @type {PropertyTransitionStorageExpectedView|null} */ (storage)?.removeItem?.(key)
         } catch {}
       }
       stored = null
@@ -963,12 +981,14 @@ export function createTransitionController({ storage = null, api = {}, timers = 
         refreshState = { ok: false, reason: 'refresh-failed' }
       }
     } catch (error) {
-      refreshState = { ok: false, reason: 'exception', detail: error?.message || String(error) }
+      const expectedError = /** @type {PropertyTransitionFailureExpectedView|null|undefined} */ (error)
+      refreshState = { ok: false, reason: 'exception', detail: expectedError?.message || String(error) }
     }
     return refreshState
   }
 
   /** Settle a fenced commit resolution (success path shared by submit + late). */
+  /** @param {string} ticket @param {unknown} result @param {{late?: boolean}} [options] */
   const settleCommitSuccess = async (ticket, result, { late = false } = {}) => {
     if (!isCurrentTicket(ticket)) {
       emit('stale-ignored', { late })
@@ -1024,6 +1044,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
      * Persist + verify by re-read. Throws TransitionStorageError before any
      * submit when storage is missing, blocked or failing.
      */
+    /** @param {CapturedPropertyTransitionOperation} op */
     ensureDurable(op) {
       const key = currentKey()
       const saved = saveStoredTransitionOp(storage, key, op)
@@ -1038,6 +1059,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
      * checkOutcome, or archiveAndSupersede for an explicit archived
      * replacement). Mints a FRESH key; the retired key is never reused.
      */
+    /** @param {PropertyTransitionBeginInput} [input] */
     beginNew({ targetType, expectedPropertyType, expectedUpdatedAt, reason } = {}) {
       if (stored) {
         throw transitionError(
@@ -1081,7 +1103,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
       const timeoutPromise = new Promise((_, reject) => {
         if (typeof setTimeoutFn !== 'function') return
         timer = setTimeoutFn(() => {
-          const error = new Error('The property-type request timed out with an unknown outcome. The operation is kept — check its outcome before retrying. No duplicate was submitted.')
+          const error = /** @type {PropertyTransitionError} */ (new Error('The property-type request timed out with an unknown outcome. The operation is kept — check its outcome before retrying. No duplicate was submitted.'))
           error.code = 'property_transition_timeout'
           reject(error)
         }, commitTimeoutMs)
@@ -1174,8 +1196,12 @@ export function createTransitionController({ storage = null, api = {}, timers = 
         emit('status-failed', { op, error: read.error })
         throw read.error
       }
-      const outcome = read.result && typeof read.result === 'object' ? read.result : {}
-      const data = outcome.data && typeof outcome.data === 'object' ? outcome.data : outcome
+      const outcome = read.result && typeof read.result === 'object'
+        ? /** @type {PropertyTransitionRpcExpectedView} */ (read.result)
+        : /** @type {PropertyTransitionRpcExpectedView} */ ({})
+      const data = outcome.data && typeof outcome.data === 'object'
+        ? /** @type {PropertyTransitionRpcExpectedView} */ (outcome.data)
+        : outcome
       const resultLodge = cleanText(outcome.lodge_id ?? data.lodge_id ?? '')
       const resultKey = cleanText(outcome.idempotency_key ?? outcome.idempotencyKey ?? data.idempotency_key ?? '')
       if (resultLodge !== '' && resultLodge !== cleanText(op.lodgeId)) {
@@ -1249,9 +1275,9 @@ export function createTransitionController({ storage = null, api = {}, timers = 
       }
       const archived = entries.find((entry) => entry
         && typeof entry === 'object'
-        && entry.op
-        && typeof entry.op === 'object'
-        && cleanText(entry.op.idempotencyKey) === key) || null
+        && /** @type {PropertyTransitionArchiveEntryExpectedView} */ (entry).op
+        && typeof /** @type {PropertyTransitionArchiveEntryExpectedView} */ (entry).op === 'object'
+        && cleanText(/** @type {{idempotencyKey?: unknown}} */ (/** @type {PropertyTransitionArchiveEntryExpectedView} */ (entry).op).idempotencyKey) === key) || null
       if (!archived) {
         throw transitionError(
           'property_transition_archive_unknown_key',
@@ -1276,11 +1302,16 @@ export function createTransitionController({ storage = null, api = {}, timers = 
         emit('archive-status-failed', { key, error: read.error })
         throw read.error
       }
-      const outcome = read.result && typeof read.result === 'object' ? read.result : {}
-      const data = outcome.data && typeof outcome.data === 'object' ? outcome.data : outcome
+      const outcome = read.result && typeof read.result === 'object'
+        ? /** @type {PropertyTransitionRpcExpectedView} */ (read.result)
+        : /** @type {PropertyTransitionRpcExpectedView} */ ({})
+      const data = outcome.data && typeof outcome.data === 'object'
+        ? /** @type {PropertyTransitionRpcExpectedView} */ (outcome.data)
+        : outcome
       const resultLodge = cleanText(outcome.lodge_id ?? data.lodge_id ?? '')
       const resultKey = cleanText(outcome.idempotency_key ?? outcome.idempotencyKey ?? data.idempotency_key ?? '')
-      if (resultLodge !== cleanText(archived.op.lodgeId)
+      const archivedOperation = /** @type {{lodgeId?: unknown}} */ (/** @type {PropertyTransitionArchiveEntryExpectedView} */ (archived).op)
+      if (resultLodge !== cleanText(archivedOperation.lodgeId)
         || resultLodge !== cleanText(currentScope().lodgeId)
         || resultKey !== key) {
         // A mismatched receipt must never be displayed as this entry's
@@ -1315,6 +1346,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
       return { archived: true, op }
     },
     /** Scope switch (lodge/user change): memory clears, storage keys differ. */
+    /** @param {{lodgeId?: string|null, userId?: string|null}} [next] */
     setScope(next = {}) {
       epoch += 1
       if ('lodgeId' in next) scopeLodgeId = next.lodgeId == null || cleanText(next.lodgeId) === '' ? null : cleanText(next.lodgeId)
@@ -1330,8 +1362,8 @@ export function createTransitionController({ storage = null, api = {}, timers = 
   // Adopt any previously persisted scoped record without submitting.
   try {
     const key = currentKey()
-    if (key && storage && typeof storage.getItem === 'function') {
-      const found = parseOperation(storage.getItem(key))
+    if (key && storage && typeof /** @type {Partial<PropertyTransitionStorageExpectedView>} */ (storage).getItem === 'function') {
+      const found = parseOperation(/** @type {PropertyTransitionStorageExpectedView} */ (storage).getItem(key))
       if (found) {
         stored = found
         phase = 'pending'

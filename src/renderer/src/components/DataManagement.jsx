@@ -1,6 +1,6 @@
 // @ts-check
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { Database, Upload, Download, FileSpreadsheet, Users, BedDouble, Receipt, ShoppingCart, CheckCircle2, AlertCircle, Loader2, HardDrive, ShieldCheck, Clock, Wallet, ClipboardCheck, AlertTriangle } from 'lucide-react'
 import DataImport from './DataImport'
 import StarterBackup from './StarterBackup'
@@ -13,6 +13,18 @@ const RESTAURANT_TABS = ['Import Data', 'Export Data', 'Backups']
 /** @typedef {import('../../../shared/desktopIpcContracts.js').BackupInfoReadResult | {backups: never[], backupDir: string, policy: null}} BackupInfoUiExpectedView */
 /** The UI intentionally omits export_json when replacing policy state; the writer supplies its existing default. */
 /** @typedef {{enabled: boolean, target_dir: string, export_json?: boolean, export_excel: boolean, enforcement_level: string}} BackupPolicyFormState */
+/** Only fields rendered below are read; optional keys also describe the existing empty-object fallback. */
+/** @typedef {{compliance_state?: import('../../../shared/desktopIpcContracts.js').ManagedBackupStatusReadView['compliance_state'], last_success_at?: unknown, next_due_at?: string|null, requires_setup?: boolean, overdue?: boolean|null, last_error?: string}} BackupPolicyStatusRenderExpectedView */
+/** @typedef {{key: string, label: string, desc: string}} HposExportPresetReadView */
+/** @typedef {{icon: import('lucide-react').LucideIcon, label: string, desc: string}} HposExportSectionReadView */
+/** @typedef {{stage: string} | {stage: string, current: number|null, total: number|null}} HposExportProgressExpectedData */
+/** @typedef {{success: true, complete: boolean, filePath: string, sections: unknown[], exportManifest?: {errors?: unknown[]|null}|null, error?: never, canceled?: never} | {success: false, error?: string|null, complete?: never, filePath?: never, sections?: never, exportManifest?: never, canceled?: never} | {canceled: true, success?: never, error?: never, complete?: never, filePath?: never, sections?: never, exportManifest?: never}} HposDataExportResultExpectedData */
+/** Existing handlers expose Error.message; this expected view retains the existing direct reads and does not validate or coerce caught values. */
+/** @typedef {{message?: string|null}} HposCaughtErrorExpectedView */
+/** @typedef {{success: true, policy: import('../../../shared/desktopIpcContracts.js').ManagedBackupStatusReadView} | {success: false, error: string}} HposBackupPolicySaveResultExpectedView */
+/** @typedef {{success: true, path: string, canceled?: never} | {success: false, canceled?: true, error?: string|null}} HposBackupFolderChoiceResultExpectedView */
+/** @typedef {{success: true, skipped?: boolean, reason?: string, excelPath?: string} | {success: false, skipped?: boolean, reason?: string, error?: string, excelPath?: string}} HposManagedBackupRunResultExpectedView */
+/** @typedef {{success: true, message: string, error?: never} | {success: false, error: string}} HposBackupPolicyFeedbackView */
 
 const LODGE_EXPORT_PRESETS = [
   { key: 'full', label: 'Full Backup Export', desc: 'Everything needed for archiving and support-led recovery.' },
@@ -57,6 +69,7 @@ const RESTAURANT_EXPORT_SECTIONS = [
   { icon: ClipboardCheck,  label: 'Checklists',       desc: 'Daily opening, closing, and cleaning checklists' },
 ]
 
+/** @param {{restaurantMode: boolean, EXPORT_PRESETS: HposExportPresetReadView[], EXPORT_SECTIONS: HposExportSectionReadView[]}} props */
 function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
   const [loading, setLoading] = useState(false)
   // The main handler returns raw workbook-export helper results and multiple outcome variants.
@@ -65,8 +78,10 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [privacyMode, setPrivacyMode] = useState(false)
-  // Progress events are forwarded from the workbook writer without renderer validation.
+  // Progress events and export results are retained raw; these views only describe fields rendered from their documented producers.
   const [progress, setProgress] = useState(/** @type {unknown} */ (null))
+  const exportResult = /** @type {HposDataExportResultExpectedData|null|undefined} */ (result)
+  const exportProgress = /** @type {HposExportProgressExpectedData|null|undefined} */ (progress)
   const dataNoun = restaurantMode ? 'restaurant' : 'property'
 
   useEffect(() => {
@@ -78,7 +93,8 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
 
   useEffect(() => {
     if (!window.api.data.onExportProgress) return undefined
-    return window.api.data.onExportProgress((next) => setProgress(next))
+    // The preload cleanup function itself is returned; React ignores its return value.
+    return /** @type {() => void} */ (window.api.data.onExportProgress((next) => setProgress(next)))
   }, [])
 
   const handleExport = async () => {
@@ -94,7 +110,7 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
       })
       setResult(res)
     } catch (e) {
-      setResult({ success: false, error: e.message })
+      setResult({ success: false, error: (/** @type {HposCaughtErrorExpectedView} */ (e)).message })
     } finally {
       setLoading(false)
     }
@@ -108,7 +124,7 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
       </p>
 
       <div className="mb-6 grid gap-3 md:grid-cols-2">
-        {EXPORT_PRESETS.map((option) => (
+        {EXPORT_PRESETS.map((/** @type {HposExportPresetReadView} */ option) => (
           <label
             key={option.key}
             className={`rounded-xl border px-4 py-3 transition ${
@@ -121,7 +137,7 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
                 name="exportPreset"
                 value={option.key}
                 checked={preset === option.key}
-                onChange={(e) => setPreset(e.target.value)}
+                onChange={(/** @type {import('react').ChangeEvent<HTMLInputElement>} */ e) => setPreset(e.target.value)}
                 className="mt-1"
               />
               <div>
@@ -141,7 +157,7 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
             <input
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(/** @type {import('react').ChangeEvent<HTMLInputElement>} */ e) => setStartDate(e.target.value)}
               className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800"
             />
           </label>
@@ -150,7 +166,7 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
             <input
               type="date"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(/** @type {import('react').ChangeEvent<HTMLInputElement>} */ e) => setEndDate(e.target.value)}
               className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800"
             />
           </label>
@@ -159,7 +175,7 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
           <input
             type="checkbox"
             checked={privacyMode}
-            onChange={(e) => setPrivacyMode(e.target.checked)}
+            onChange={(/** @type {import('react').ChangeEvent<HTMLInputElement>} */ e) => setPrivacyMode(e.target.checked)}
             className="mt-1"
           />
           <span>Privacy mode: hide {restaurantMode ? 'customer' : 'guest'} email, phone, and ID/passport fields in the export.</span>
@@ -181,34 +197,34 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
       </div>
 
       {/* Result feedback */}
-      {result?.success && (
-        <div className={`flex items-start gap-3 rounded-lg px-4 py-3 mb-4 ${result.complete === false ? 'bg-amber-50 border border-amber-200' : 'bg-green-50 border border-green-200'}`}>
-          {result.complete === false
+      {exportResult?.success && (
+        <div className={`flex items-start gap-3 rounded-lg px-4 py-3 mb-4 ${exportResult.complete === false ? 'bg-amber-50 border border-amber-200' : 'bg-green-50 border border-green-200'}`}>
+          {exportResult.complete === false
             ? <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
             : <CheckCircle2 size={18} className="text-green-600 shrink-0 mt-0.5" />}
           <div>
-            <p className={`text-sm font-medium ${result.complete === false ? 'text-amber-800' : 'text-green-800'}`}>
-              {result.complete === false ? 'Export incomplete — review the Export Manifest sheet' : 'Export complete'}
+            <p className={`text-sm font-medium ${exportResult.complete === false ? 'text-amber-800' : 'text-green-800'}`}>
+              {exportResult.complete === false ? 'Export incomplete — review the Export Manifest sheet' : 'Export complete'}
             </p>
-            <p className={`text-xs mt-0.5 break-all ${result.complete === false ? 'text-amber-700' : 'text-green-600'}`}>{result.filePath}</p>
-            {Array.isArray(result.sections) && (
-              <p className={`mt-1 text-xs ${result.complete === false ? 'text-amber-700' : 'text-green-700'}`}>
-                {result.sections.length} workbook section{result.sections.length === 1 ? '' : 's'} exported.
-                {result.exportManifest?.errors?.length ? ` ${result.exportManifest.errors.length} source issue${result.exportManifest.errors.length === 1 ? '' : 's'} recorded.` : ''}
+            <p className={`text-xs mt-0.5 break-all ${exportResult.complete === false ? 'text-amber-700' : 'text-green-600'}`}>{exportResult.filePath}</p>
+            {Array.isArray(exportResult.sections) && (
+              <p className={`mt-1 text-xs ${exportResult.complete === false ? 'text-amber-700' : 'text-green-700'}`}>
+                {exportResult.sections.length} workbook section{exportResult.sections.length === 1 ? '' : 's'} exported.
+                {exportResult.exportManifest?.errors?.length ? ` ${exportResult.exportManifest.errors.length} source issue${exportResult.exportManifest.errors.length === 1 ? '' : 's'} recorded.` : ''}
               </p>
             )}
           </div>
         </div>
       )}
-      {result?.error && (
+      {exportResult?.error && (
         <div className="flex items-start gap-3 bg-red-50 border border-red-200 rounded-lg px-4 py-3 mb-4">
           <AlertCircle size={18} className="text-red-600 shrink-0 mt-0.5" />
-          <p className="text-sm text-red-700">{result.error}</p>
+          <p className="text-sm text-red-700">{exportResult.error}</p>
         </div>
       )}
-      {loading && progress?.stage && (
+      {loading && exportProgress?.stage && (
         <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700">
-          Export progress: {progress.stage}
+          Export progress: {exportProgress.stage}
         </div>
       )}
 
@@ -226,11 +242,12 @@ function ExportTab({ restaurantMode, EXPORT_PRESETS, EXPORT_SECTIONS }) {
   )
 }
 
+/** @param {{restaurantMode: boolean}} props */
 function BackupsTab({ restaurantMode }) {
   const [info, setInfo] = useState(/** @type {BackupInfoUiExpectedView} */ ({ backups: [], backupDir: '', policy: null }))
   const [policySaving, setPolicySaving] = useState(false)
   const [policyRunning, setPolicyRunning] = useState(false)
-  const [policyResult, setPolicyResult] = useState(null)
+  const [policyResult, setPolicyResult] = useState(/** @type {HposBackupPolicyFeedbackView|null} */ (null))
   const [policy, setPolicy] = useState(/** @type {BackupPolicyFormState} */ ({
     enabled: false,
     target_dir: '',
@@ -257,12 +274,14 @@ function BackupsTab({ restaurantMode }) {
     loadInfo()
   }, [])
 
+  /** @param {Partial<BackupPolicyFormState>} updates */
   const savePolicy = async (updates) => {
     setPolicySaving(true)
     setPolicyResult(null)
     try {
       const nextPolicy = { ...policy, ...updates }
-      const res = await window.api.backup.savePolicy(nextPolicy)
+      // The main handler returns success with the normalized policy or a failure message; this is an expected-data view, not IPC validation.
+      const res = /** @type {HposBackupPolicySaveResultExpectedView} */ (await window.api.backup.savePolicy(nextPolicy))
       if (!res?.success) throw new Error(res?.error || 'Could not save backup policy.')
       setPolicy({
         enabled: res.policy.enabled === true,
@@ -273,7 +292,7 @@ function BackupsTab({ restaurantMode }) {
       setPolicyResult({ success: true, message: 'Managed weekly export policy updated.' })
       await loadInfo()
     } catch (e) {
-      setPolicyResult({ success: false, error: e.message || 'Could not save backup policy.' })
+      setPolicyResult({ success: false, error: (/** @type {HposCaughtErrorExpectedView} */ (e)).message || 'Could not save backup policy.' })
     } finally {
       setPolicySaving(false)
     }
@@ -281,7 +300,7 @@ function BackupsTab({ restaurantMode }) {
 
   const chooseTargetFolder = async () => {
     setPolicyResult(null)
-    const res = await window.api.backup.chooseTargetFolder().catch((e) => ({ success: false, error: e.message }))
+    const res = /** @type {HposBackupFolderChoiceResultExpectedView} */ (await window.api.backup.chooseTargetFolder().catch((e) => ({ success: false, error: (/** @type {HposCaughtErrorExpectedView} */ (e)).message })))
     if (res?.canceled) return
     if (!res?.success) {
       setPolicyResult({ success: false, error: res?.error || 'Could not choose backup folder.' })
@@ -294,7 +313,7 @@ function BackupsTab({ restaurantMode }) {
     setPolicyRunning(true)
     setPolicyResult(null)
     try {
-      const res = await window.api.backup.runManagedNow()
+      const res = /** @type {HposManagedBackupRunResultExpectedView} */ (await window.api.backup.runManagedNow())
       if (!res?.success) throw new Error(res?.error || 'Managed weekly export failed.')
       setPolicyResult({
         success: true,
@@ -304,13 +323,13 @@ function BackupsTab({ restaurantMode }) {
       })
       await loadInfo()
     } catch (e) {
-      setPolicyResult({ success: false, error: e.message || 'Managed weekly export failed.' })
+      setPolicyResult({ success: false, error: (/** @type {HposCaughtErrorExpectedView} */ (e)).message || 'Managed weekly export failed.' })
     } finally {
       setPolicyRunning(false)
     }
   }
 
-  const policyStatus = info.policy || {}
+  const policyStatus = /** @type {BackupPolicyStatusRenderExpectedView} */ (info.policy || {})
   const statusTone =
     policyStatus.compliance_state === 'healthy' ? 'green' :
     policyStatus.compliance_state === 'disabled' ? 'slate' :
@@ -354,7 +373,7 @@ function BackupsTab({ restaurantMode }) {
                 type="checkbox"
                 className="h-4 w-4"
                 checked={policy.enabled}
-                onChange={(e) => savePolicy({ enabled: e.target.checked })}
+                onChange={(/** @type {import('react').ChangeEvent<HTMLInputElement>} */ e) => savePolicy({ enabled: e.target.checked })}
                 disabled={policySaving}
               />
             </div>
@@ -375,7 +394,7 @@ function BackupsTab({ restaurantMode }) {
           </label>
           <select
             value={policy.enforcement_level || 'reminder'}
-            onChange={(e) => savePolicy({ enforcement_level: e.target.value })}
+            onChange={(/** @type {import('react').ChangeEvent<HTMLSelectElement>} */ e) => savePolicy({ enforcement_level: e.target.value })}
             disabled={policySaving}
             className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800"
           >
@@ -428,7 +447,8 @@ function BackupsTab({ restaurantMode }) {
           <div className="rounded-xl bg-gray-50 px-4 py-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Last successful export</p>
             <p className="mt-2 text-sm font-semibold text-gray-900">
-              {policyStatus.last_success_at ? new Date(policyStatus.last_success_at).toLocaleString('en-GB') : 'Not yet completed'}
+              {/* The main policy builder also passes this unvalidated stored timestamp through Date; retain that existing coercion. */}
+              {policyStatus.last_success_at ? new Date(/** @type {string|number} */ (policyStatus.last_success_at)).toLocaleString('en-GB') : 'Not yet completed'}
             </p>
           </div>
           <div className="rounded-xl bg-gray-50 px-4 py-3">
@@ -479,19 +499,22 @@ export default function DataManagement() {
   const propertyType = settings?.property_type || settings?.business_type || 'lodge'
   const normalizedPropertyType = String(propertyType || '').trim().toLowerCase()
   const restaurantMode = isRestaurantOnly(propertyType) || ['bar', 'bar_only'].includes(normalizedPropertyType) || isBarOnlyMode(settings)
+  const localBarAuthority = settings?.authority_mode === 'bar_local'
   const TABS = restaurantMode ? RESTAURANT_TABS : LODGE_TABS
   const roleMap = access?.allowedByRole || {}
   const roleMapReady = Object.keys(roleMap).length > 0
+  /** @param {string} capability */
   const roleAllows = (capability) => !roleMapReady || roleMap[capability] === true
   const canImportData = roleAllows('data.import')
   const canExportData = roleAllows('data.export')
   const canCoreBackup = roleAllows('backup.starter_export')
   const canManageBackups = roleAllows('backup.manage')
-  const visibleTabs = [
+  // Each candidate is a tab record or null, so Boolean removes only the null entries.
+  const visibleTabs = /** @type {{key: string, label: string}[]} */ ([
     canImportData ? { key: 'import', label: TABS[0] } : null,
     canExportData ? { key: 'export', label: TABS[1] } : null,
     (canManageBackups || (!restaurantMode && canCoreBackup)) ? { key: 'backups', label: TABS[2] } : null
-  ].filter(Boolean)
+  ].filter(Boolean))
   const visibleTabKeys = visibleTabs.map((item) => item.key).join('|')
   const EXPORT_PRESETS = restaurantMode ? RESTAURANT_EXPORT_PRESETS : LODGE_EXPORT_PRESETS
   const EXPORT_SECTIONS = restaurantMode ? RESTAURANT_EXPORT_SECTIONS : LODGE_EXPORT_SECTIONS
@@ -508,6 +531,40 @@ export default function DataManagement() {
   }, [visibleTabKeys, visibleTabs.length])
 
   const activeTab = visibleTabs[tab] || null
+
+  if (localBarAuthority) return (
+    <div className="hpos-data-workspace">
+      <div className="hpos-data-hero">
+        <div className="hpos-data-hero-icon"><Database size={20} /></div>
+        <div>
+          <p className="hpos-eyebrow">Business continuity</p>
+          <h1 className="text-2xl font-bold text-gray-800">Data &amp; backups</h1>
+          <p className="text-gray-500 text-sm mt-0.5">Protect and recover this Bar using its local PostgreSQL authority.</p>
+        </div>
+      </div>
+
+      <section className="hpos-data-panel space-y-5" aria-label="Local Bar data and backup actions">
+        <article className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm">
+          <div className="flex items-start gap-3">
+            <span className="hpos-import-mark mt-0.5"><ShieldCheck size={20} /></span>
+            <div>
+              <h2 className="text-lg font-bold text-gray-800">Local Bar data authority</h2>
+              <p className="mt-1 text-sm text-gray-600">Sales and business records stay on this Bar’s local database. The existing Data &amp; backup workspace includes local catalogue spreadsheet transfer and the encrypted backup, verification and isolated restore controls.</p>
+            </div>
+          </div>
+          <Link className="hpos-primary-action mt-5" to="/hpos/system-health?source=data-management">
+            <HardDrive size={16} /> Open Data &amp; backup tools
+          </Link>
+        </article>
+
+        <article className="rounded-2xl border border-gray-200 bg-white p-5">
+          <h2 className="font-bold text-gray-800">Import and spreadsheet export</h2>
+          <p className="mt-1 text-sm text-gray-600">Cloud workbook import/export is not available for local Bar data. The local catalogue spreadsheet transfer stays inside the Bar authority, and a spreadsheet export is not a recovery backup.</p>
+          <p className="mt-3 text-sm text-gray-600">Open the Data &amp; backup tools to transfer the verified local catalogue or use encrypted database backup and isolated restore. Service status and authorization determine which actions are available.</p>
+        </article>
+      </section>
+    </div>
+  )
 
   return (
     <div className={restaurantMode ? 'hpos-data-workspace' : 'p-6 max-w-5xl'}>

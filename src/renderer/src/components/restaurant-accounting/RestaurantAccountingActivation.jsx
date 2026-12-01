@@ -17,7 +17,7 @@
 /** @typedef {{accountId: string, equityAccountId: string, entryDate: string, amount: string}} OpeningBalanceDraftExpectedView */
 /** @typedef {NonNullable<ReturnType<typeof snapshotReviewedEvidence>>} AccountingReviewSnapshot */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { NavLink, useSearchParams } from 'react-router'
 import { useAccess, useAuth, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
@@ -33,6 +33,8 @@ import {
   AccountingButton, AccountingLoading, AccountingNotice, AccountingPanel, EmptyState,
   accountingInvoke, inputClass, labelClass, runIdempotent, today, unwrap
 } from './RestaurantAccountingUi'
+import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'
+import { createBarLocalGeneralLedgerApi } from './barLocalGeneralLedgerApi.js'
 
 // Activation input contracts mirror the server RPCs exactly:
 // prepare_restaurant_historical_cutover(p_cutover_date, p_opening_balances,
@@ -69,7 +71,7 @@ export function validateOpeningBalances(rows = []) {
   return errors
 }
 
-export default function RestaurantAccountingActivation() {
+function CloudRestaurantAccountingActivation() {
   const access = useAccess()
   const { user } = useAuth()
   const { settings } = useSettings()
@@ -816,4 +818,136 @@ export default function RestaurantAccountingActivation() {
       </AccountingPanel>
     </div>
   )
+}
+
+/** Existing Accounting Pro setup route, backed only by local Bar authority. */
+function LocalBarAccountingActivation() {
+  const { user } = useAuth()
+  const { settings } = useSettings()
+  const access = useAccess()
+  const canManage = canAccessCapability(access, 'accounting.manage')
+  const api = useMemo(() => {
+    try {
+      return createBarLocalAccountingApi(window.api?.barLocal, {
+        businessId: settings?.lodge_id || settings?.id || user?.lodge_id,
+        outletId: settings?.outlet_id,
+        staffId: user?.id
+      })
+    } catch { return null }
+  }, [settings?.lodge_id, settings?.id, settings?.outlet_id, user?.id, user?.lodge_id])
+  const [accounts, setAccounts] = useState(/** @type {AccountingAccountExpectedView[]} */ ([]))
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  /** The local API only returns a pending intent after its JSON envelope, operation ID and payload have passed its existing guards. */
+  /** @typedef {{command: unknown, operation_id: unknown, payload: Record<string, unknown>}} LocalAccountingPendingIntentExpectedView */
+  const [pending, setPending] = useState(/** @type {LocalAccountingPendingIntentExpectedView|null} */ (null))
+  const ledgerApi = useMemo(() => {
+    try {
+      return createBarLocalGeneralLedgerApi(window.api?.barLocal, {
+        businessId: settings?.lodge_id || settings?.id || user?.lodge_id,
+        outletId: settings?.outlet_id,
+        staffId: user?.id
+      })
+    } catch { return null }
+  }, [settings?.lodge_id, settings?.id, settings?.outlet_id, user?.id, user?.lodge_id])
+  const [mappings, setMappings] = useState(/** @type {Array<{id:string,mapping_type:string,source_key:string,account_code:string,active:boolean,version:number}>} */ ([]))
+  const [mapping, setMapping] = useState({ mappingType: 'tender', sourceKey: 'cash', accountId: '' })
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('')
+    try {
+      if (!api) throw new Error('Local Accounting scope is unavailable. Sign in again before continuing.')
+      const rows = await api.list(true)
+      setAccounts(rows)
+      setPending(api.hasPending(window.localStorage))
+      if (ledgerApi) setMappings(await ledgerApi.listMappings())
+    } catch (loadError) { setError(loadError?.message || 'Local Accounting setup could not be loaded.') }
+    finally { setLoading(false) }
+  }, [api, ledgerApi])
+  useEffect(() => { void load() }, [load])
+
+  const requiredAccounts = [
+    ['1000', 'asset'], ['1010', 'asset'], ['1020', 'asset'], ['1030', 'asset'], ['1040', 'asset'],
+    ['1100', 'asset'], ['2100', 'liability'], ['2200', 'liability'], ['2300', 'liability'], ['4000', 'revenue']
+  ]
+  const missing = requiredAccounts.filter(([code, type]) => !accounts.some((account) => account.code === code && account.is_active && account.account_type === type))
+    .map(([code, type]) => `${code} (${type})`)
+  const seed = async () => {
+    setBusy('seed'); setError(''); setNotice('')
+    try {
+      if (!canManage || !api) throw new Error('Accounting management permission and an active local session are required.')
+      const result = await api.seedDefaults(window.localStorage)
+      setNotice(`Local chart setup saved. Added ${result.inserted} accounts; existing codes were left unchanged.`)
+      await load()
+    } catch (actionError) { setError(actionError?.message || 'Local chart setup was not completed.'); setPending(api?.hasPending(window.localStorage) || null) }
+    finally { setBusy('') }
+  }
+  const retry = async () => {
+    setBusy('retry'); setError('')
+    try { if (!api) throw new Error('Local Accounting scope is unavailable.'); await api.retry(window.localStorage); setNotice('The saved Accounting operation was confirmed by the local authority.'); await load() }
+    catch (retryError) { setError(retryError?.message || 'The saved Accounting operation is still unresolved.'); setPending(api?.hasPending(window.localStorage) || null) }
+    finally { setBusy('') }
+  }
+  const saveLocalMapping = async (event) => {
+    event.preventDefault()
+    setBusy('mapping'); setError(''); setNotice('')
+    try {
+      if (!canManage || !ledgerApi || Boolean(pending)) throw new Error('Accounting management permission and an active local session are required.')
+      if (!mapping.accountId) throw new Error('Choose the ledger account for this mapping.')
+      const current = mappings.find((row) => row.mapping_type === mapping.mappingType && row.source_key === mapping.sourceKey)
+      await runIdempotent(`setup-pos-mapping:${mapping.mappingType}:${mapping.sourceKey}`,
+        (/** @param {string} operationKey */ operationKey) => ledgerApi.saveMapping(
+          { ...mapping, ...(current ? { expectedVersion: current.version } : {}) }, operationKey))
+      setMapping({ ...mapping, sourceKey: '', accountId: '' })
+      setNotice('POS mapping saved by the local authority. Future order postings use this account.')
+      await load()
+    } catch (mappingError) { setError(mappingError?.message || 'Saving the local POS mapping failed.') }
+    finally { setBusy('') }
+  }
+
+  return <AccountingPage localAuthorityReady title="Accounting Pro setup" description="Prepare the existing Accounting Pro workspace against this Bar’s local database. No hosted request is used.">
+    <AccountingNotice>Local Bar uses its own journal and approval contracts. This page checks the chart accounts required by local sales and tender posting; it does not run hosted Accounting activation or historical cloud cutover.</AccountingNotice>
+    {error && <AccountingNotice type="error">{error}</AccountingNotice>}{notice && <AccountingNotice type="success">{notice}</AccountingNotice>}
+    {pending !== null && <AccountingNotice type="warning">A local Accounting operation has an unresolved result. Retry its saved operation before making another change. <button type="button" className="ml-2 underline" disabled={busy === 'retry'} onClick={() => void retry()}>Retry saved operation</button></AccountingNotice>}
+    {loading ? <AccountingLoading/> : <div className="space-y-4">
+      <AccountingPanel title="Local posting readiness" description="Required chart codes for the local Bar sale-to-ledger contract.">
+        {missing.length === 0
+          ? <AccountingNotice type="success">The required local posting accounts are active. Sales posting can use the configured cash, tender clearing, receivable, liability and revenue accounts.</AccountingNotice>
+          : <AccountingNotice type="warning">Missing, inactive or incorrectly typed source accounts: {missing.join(', ')}. Seed missing neutral defaults, reactivate an account, or correct the chart before relying on source journals.</AccountingNotice>}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {canManage && <AccountingButton busy={busy === 'seed'} disabled={Boolean(pending)} onClick={() => void seed()}>Seed default chart</AccountingButton>}
+          <NavLink className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" to="/restaurant/chart-of-accounts">Open Chart of Accounts</NavLink>
+          <NavLink className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" to="/restaurant/general-ledger">Open General Ledger</NavLink>
+        </div>
+        {!canManage && <p className="mt-3 text-sm text-slate-600">Accounting management permission is required to seed or configure chart accounts.</p>}
+      </AccountingPanel>
+      <AccountingPanel title="POS ledger mappings" description="Map local tenders and sale categories to active chart accounts. When a key is unmapped, the neutral local source-posting rule applies.">
+        {!canManage && <AccountingNotice type="warning">Accounting management permission is required to save a mapping.</AccountingNotice>}
+        <form onSubmit={saveLocalMapping} className="mt-2 grid gap-3 md:grid-cols-[1fr_1fr_1.4fr_auto] md:items-end">
+          <label className={labelClass}>Mapping type<select value={mapping.mappingType} onChange={(event) => setMapping({ ...mapping, mappingType: event.target.value })} className={inputClass}>{['tender', 'category', 'discount', 'tax', 'tips'].map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+          <label className={labelClass}>Source key<input required value={mapping.sourceKey} onChange={(event) => setMapping({ ...mapping, sourceKey: event.target.value })} className={inputClass} placeholder="e.g. cash, Beer, vat" /></label>
+          <label className={labelClass}>Ledger account<select required value={mapping.accountId} onChange={(event) => setMapping({ ...mapping, accountId: event.target.value })} className={inputClass}><option value="">Select</option>{accounts.filter((row) => row.is_active).map((row) => <option key={row.id} value={row.id}>{row.code} — {row.name}</option>)}</select></label>
+          <AccountingButton busy={busy === 'mapping'} disabled={!canManage || Boolean(pending)} type="submit">Save mapping</AccountingButton>
+        </form>
+        <p className="mt-2 text-xs text-slate-500">{mappings.length} local mapping(s) configured for this outlet.</p>
+        {mappings.length > 0 && <div className="mt-2 divide-y divide-slate-100">{mappings.map((row) => <div key={row.id} className="flex justify-between gap-4 py-1.5 text-sm"><span><b>{row.mapping_type}</b> · {row.source_key} → {row.account_code}</span><span className="text-slate-500">v{row.version}{row.active ? '' : ' · inactive'}</span></div>)}</div>}
+      </AccountingPanel>
+      <AccountingPanel title="Opening balances and review" description="Opening values are submitted as balanced, dated local journals with evidence and independent approval.">
+        <p className="text-sm text-slate-700">Use Chart of Accounts to submit source-referenced opening balances. Use General Ledger to review, approve, and post them under the local authority’s journal workflow.</p>
+      </AccountingPanel>
+      <AccountingPanel title="Account list" description={`${accounts.length} local account record(s), including inactive accounts.`}>
+        {accounts.length === 0 ? <EmptyState title="No local accounts yet" description="Seed the neutral default chart or create accounts directly."/> : <div className="divide-y divide-slate-100">{accounts.map((account) => <div key={account.code} className="flex justify-between gap-4 py-2 text-sm"><span><b className="font-mono">{account.code}</b> — {account.name}</span><span className={account.is_active ? 'text-emerald-700' : 'text-slate-500'}>{account.is_active ? 'Active' : 'Inactive'}</span></div>)}</div>}
+      </AccountingPanel>
+    </div>}
+  </AccountingPage>
+}
+
+export default function RestaurantAccountingActivation() {
+  const { user } = useAuth()
+  const { settings } = useSettings()
+  return user?.localAuthority === true || settings?.authority_mode === 'bar_local'
+    ? <LocalBarAccountingActivation />
+    : <CloudRestaurantAccountingActivation />
 }

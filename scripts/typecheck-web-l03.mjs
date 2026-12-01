@@ -3,18 +3,30 @@ import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname, extname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyManagerBrowserSdkTypePatches, assertPatchSensitivity } from './patch-manager-browser-sdk-types.mjs'
 
 const require = createRequire(import.meta.url)
 const ts = require('typescript')
 if (ts.version !== '5.9.3') throw new Error(`Expected TypeScript 5.9.3, got ${ts.version}`)
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const evidenceDir = resolve(repoRoot, 'docs/engineering/typescript-migration/evidence')
+const patchedManagerDeclarations = applyManagerBrowserSdkTypePatches(repoRoot)
+assertPatchSensitivity(repoRoot)
+console.log(`[typecheck-l03] Manager browser SDK declaration patches: ${patchedManagerDeclarations.join('; ')}; sensitivity passed`)
 const apps = [
   { name: 'manager-pwa', config: 'manager-pwa/tsconfig.typecheck-l03.json' },
   { name: 'booking-site', config: 'booking-site/tsconfig.typecheck-l03.json' },
 ]
 const sourceExtensions = new Set(['.js', '.jsx', '.ts', '.tsx'])
 const toRepoPath = (path) => relative(repoRoot, path).split(sep).join('/')
+
+function assertNoNodeAmbientProvenance(programSourceFiles, label) {
+  const nodeAmbientFiles = programSourceFiles.map((file) => resolve(file))
+    .filter((file) => /[\\/]node_modules[\\/]@types[\\/]node(?:[\\/]|$)/i.test(file))
+  if (nodeAmbientFiles.length) {
+    throw new Error(`${label}: Node declarations entered the browser program: ${nodeAmbientFiles.map(toRepoPath).join(', ')}`)
+  }
+}
 
 function productionInventory(appRoot) {
   const found = []
@@ -77,6 +89,17 @@ for (const app of apps) {
 
   const program = ts.createProgram({ rootNames: roots, options })
   const actual = program.getSourceFiles()
+  const actualSourcePaths = actual.map((sourceFile) => sourceFile.fileName)
+  assertNoNodeAmbientProvenance(actualSourcePaths, app.name)
+  for (const nodeRoot of [resolve(repoRoot, 'node_modules/@types/node/index.d.ts'), resolve(repoRoot, app.name, 'node_modules/@types/node/index.d.ts')]) {
+    let rejectedProbe = false
+    try {
+      assertNoNodeAmbientProvenance([...actualSourcePaths, nodeRoot], app.name)
+    } catch (error) {
+      rejectedProbe = error instanceof Error && error.message.includes('Node declarations entered the browser program')
+    }
+    if (!rejectedProbe) throw new Error(`${app.name}: Node declaration-origin sensitivity failed for ${toRepoPath(nodeRoot)}`)
+  }
   const actualSet = new Set(actual.map((sourceFile) => resolve(sourceFile.fileName)))
   const missingActual = expected.filter((path) => !actualSet.has(path))
   if (missingActual.length) throw new Error(`${app.name}: configured production roots missing from program.getSourceFiles(): ${missingActual.map(toRepoPath).join(', ')}`)

@@ -15,14 +15,17 @@ import { ErrorNotice } from './shared/ErrorNotice'
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const IS_HOTEL_PRODUCT = BUILD_PRODUCT.id === 'hotel'
 
+/** The component constructs warning notices with removable add-ons and info notices without them. */
+/** @typedef {{type: 'warning', message: string, removeKeys: string[]} | {type: 'info', message: string, removeKeys?: never}} AddonNoticeExpectedView */
+
 export default function SubscriptionPackageBuilder() {
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
   const [selectedPackageKey, setSelectedPackageKey] = useState(
     IS_HOTEL_PRODUCT ? 'hotel_core' : BUILD_PRODUCT.id === 'hospitality-pos' ? (barOnly ? 'bar_pos' : 'restaurant_growth') : 'pro'
   )
-  const [selectedAddons, setSelectedAddons] = useState([])
-  const [addonNotice, setAddonNotice] = useState(null)
+  const [selectedAddons, setSelectedAddons] = useState(/** @type {string[]} */ ([]))
+  const [addonNotice, setAddonNotice] = useState(/** @type {AddonNoticeExpectedView|null} */ (null))
   const [roomCount, setRoomCount] = useState('')
   const [userCount, setUserCount] = useState('')
   const [expectedBookings, setExpectedBookings] = useState('')
@@ -78,6 +81,7 @@ export default function SubscriptionPackageBuilder() {
     ? Object.fromEntries([...getCommercialFeatureSet(BUILD_PRODUCT.id, selectedPackageKey, selectedAddons)].map((feature) => [feature, true]))
     : computeEffectiveFeatures(settings?.subscription_plan || 'Starter', selectedAddons)
 
+  /** @param {string} key */
   const toggleAddon = (key) => {
     const addon = getCommercialAddon(BUILD_PRODUCT.id, key)
     if (selectedAddons.includes(key)) {

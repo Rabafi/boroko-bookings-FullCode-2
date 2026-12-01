@@ -20,6 +20,13 @@ Tsa Bonno HospitalityOS is a financial-grade hospitality operations ecosystem. I
 
 Correctness means preserving financial and operational truth under concurrency, retries, offline operation, and partial failure.
 
+### Configurable product design
+
+- Use customer operations as benchmarks for reusable capabilities. Keep customer names and industry-specific service catalogues out of product names, required fields, enums and bundled presets.
+- Businesses own their activity, space, accommodation, package and resource names and rules. Do not ship customer examples such as “Rhino Tracking” as default activities. Internal research and isolated test fixtures may use clearly identified examples.
+- Configuration must control behavior as well as wording: sessions/capacity, shared or exclusive resources, staff/equipment assignment, pricing/eligibility and whole-unit/room/bed allocation where supported. Changing a label does not establish the underlying booking contract.
+- Keep optional detail out of routine workflows until enabled, and connect Day Use, Events & Venues, Bookings, Customers, POS/Inventory and billing through shared authoritative contracts rather than duplicating records or concentrating every feature in Day Use.
+
 ## Current application surfaces
 
 - Desktop Electron app: renderer -> preload/IPC -> `src/main/database.js` facade -> `src/main/domains/*` -> Supabase.

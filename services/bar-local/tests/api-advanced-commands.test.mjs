@@ -39,7 +39,7 @@ async function bootstrap(t) {
   const auth = { token: login.body.session_token, deviceId: setup.device_id }
   await h.migrator.query(
     'SELECT bar_local.service_set_entitlement($1,$2,$3,$4,$5)',
-    [sha256Text(auth.token), setup.device_id, 1, ['bar_growth_multi_outlet', 'bar_accounting_workforce'], 'test-key']
+    [sha256Text(auth.token), setup.device_id, 1, ['bar_growth_multi_outlet', 'bar_accounting_workforce', 'inventory_advanced'], 'test-key']
   )
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type) VALUES

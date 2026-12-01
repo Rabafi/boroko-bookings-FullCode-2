@@ -2,22 +2,33 @@ import { useState, useEffect, useCallback } from 'react';
 import { Plus, Unlock } from 'lucide-react';
 
 const CURRENCY = 'P';
+/** @param {number|string|null|undefined} v */
 const fmt = (v) => Number(v || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** @typedef {{id: string, status: string, cashier_name?: string|null, opened_at?: string|null, closed_at?: string|null, outlet_id?: string|null, opening_float?: number|string|null, closing_cash?: number|string|null}} PosShiftExpectedView */
+/** @typedef {{id: string|number|null, name: string}} PosOutletExpectedView */
+/** @typedef {{currency?: string|null}} ShiftsSettingsExpectedView */
+/** @param {unknown} cause @param {string} fallback */
+function errorMessage(cause, fallback) {
+  const errorView = /** @type {{message?: unknown}|null|undefined} */ (cause);
+  return /** @type {string} */ (errorView?.message || fallback);
+}
+/** @param {{user?: unknown, settings: ShiftsSettingsExpectedView|null, isOnline: boolean}} props */
 export default function Shifts({ user, settings, isOnline }) {
-  const [shifts, setShifts] = useState([]);
+  const [shifts, setShifts] = useState(/** @type {PosShiftExpectedView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [showOpen, setShowOpen] = useState(false);
   const [float, setFloat] = useState('');
-  const [outlets, setOutlets] = useState([]);
-  const [selectedOutletId, setSelectedOutletId] = useState('');
+  const [outlets, setOutlets] = useState(/** @type {Array<PosOutletExpectedView & {id: string|number}>} */ ([]));
+  const [selectedOutletId, setSelectedOutletId] = useState(/** @type {string|number} */ (''));
   const [saving, setSaving] = useState(false);
   const currency = settings?.currency || CURRENCY;
 
   const loadShifts = useCallback(async () => {
     try {
       const data = await window.api.pos.getShifts();
-      setShifts(data || []);
+      // Expected row view from the get_pos_shifts RPC/cache; renderer does not validate returned data.
+      setShifts(/** @type {PosShiftExpectedView[]} */ (data || []));
     } catch (e) { console.error('Failed to load shifts:', e); }
     finally { setLoading(false); }
   }, []);
@@ -28,13 +39,19 @@ export default function Shifts({ user, settings, isOnline }) {
       window.api.pos.getOutlets().catch(() => []),
       window.api.pos.getUserPosAccess().catch(() => ({ outletFilter: [] }))
     ]).then(([rows, access]) => {
-      const allowed = access?.outletFilter;
+      // The main outlet/access RPC-cache views are not runtime-validated at this renderer boundary.
+      const outletRows = /** @type {PosOutletExpectedView[]} */ (rows || []);
+      const accessView = /** @type {{outletFilter: unknown[]|null}} */ (access);
+      const allowed = accessView?.outletFilter;
       const visible = allowed === null
-        ? (rows || [])
-        : (rows || []).filter((outlet) => Array.isArray(allowed) && allowed.includes(outlet.id));
-      setOutlets(visible.filter((outlet) => outlet?.id));
-      if (visible.filter((outlet) => outlet?.id).length === 1) {
-        setSelectedOutletId(visible.find((outlet) => outlet?.id)?.id || '');
+        ? outletRows
+        : outletRows.filter((outlet) => Array.isArray(allowed) && allowed.includes(outlet.id));
+      /** @param {PosOutletExpectedView} outlet @returns {outlet is PosOutletExpectedView & {id: string|number}} */
+      const hasTruthyId = (outlet) => Boolean(outlet?.id);
+      const selectableOutlets = visible.filter(hasTruthyId);
+      setOutlets(selectableOutlets);
+      if (selectableOutlets.length === 1) {
+        setSelectedOutletId(selectableOutlets.find(hasTruthyId)?.id || '');
       }
     });
   }, []);
@@ -49,7 +66,7 @@ export default function Shifts({ user, settings, isOnline }) {
       await window.api.pos.openShift({ opening_float: Number(float) || 0, outlet_id: selectedOutletId });
       setFloat(''); setShowOpen(false);
       await loadShifts();
-    } catch (e) { alert(e?.message || 'Failed to open shift.'); }
+    } catch (e) { alert(errorMessage(e, 'Failed to open shift.')); }
     finally { setSaving(false); }
   };
 

@@ -60,7 +60,7 @@ test('split-tender penny refunds allocate every cent and repeated partial return
 })
 
 test('recipe restock reverses only original ingredient depletion', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'inventory_advanced'] })
   const shiftId = await h.openShift()
   const dish = await product(h, 'RECIPE-RETURN-DISH', '10.00')
   const ingredient = await product(h, 'RECIPE-RETURN-INGREDIENT', '1.00', { track: true })

@@ -37,6 +37,7 @@ export function randomUuid() {
  * @param {string} text
  * @returns {boolean}
  */
+/** @param {string} text */
 function hasUnpairedSurrogate(text) {
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
@@ -102,8 +103,9 @@ function canonicalValue(value, location, seen) {
     if (proto !== Object.prototype && proto !== null) {
       throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', `${location} must be a plain object`);
     }
-    const keys = Object.keys(value).sort();
-    const parts = keys.map((key) => `${JSON.stringify(key)}:${canonicalValue(value[key], `${location}.${key}`, seen)}`);
+    const record = /** @type {Record<string, unknown>} */ (value);
+    const keys = Object.keys(record).sort();
+    const parts = keys.map((key) => `${JSON.stringify(key)}:${canonicalValue(record[key], `${location}.${key}`, seen)}`);
     return `{${parts.join(',')}}`;
   } finally {
     seen.delete(value);
@@ -127,6 +129,7 @@ export function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
 }
 
+/** @param {Record<string, unknown>} envelope */
 export function operationPayloadHash(envelope) {
   return sha256Hex(canonicalJson({
     contract_version: envelope && envelope.contract_version,
@@ -141,7 +144,17 @@ export function operationPayloadHash(envelope) {
   }));
 }
 
+/** @param {Record<string, unknown>} envelope */
+export function approvalPayloadHash(envelope) {
+  const payload = envelope && envelope.payload
+  const filtered = payload !== null && typeof payload === 'object' && !Array.isArray(payload)
+    ? Object.fromEntries(Object.entries(payload).filter(([key]) => key !== 'approval_id'))
+    : payload
+  return operationPayloadHash({ ...envelope, payload: filtered })
+}
+
 export class IntentJournalError extends Error {
+  /** @param {string} code @param {string} message @param {{details?: unknown, recovered?: boolean, cause?: unknown}|null} [options] */
   constructor(code, message, options) {
     super(message);
     this.name = 'IntentJournalError';
@@ -152,39 +165,45 @@ export class IntentJournalError extends Error {
   }
 }
 
+/** @param {Record<string, unknown>} record */
 function checksumFor(record) {
   const body = { ...record };
   delete body.checksum;
   return sha256Hex(canonicalJson(body));
 }
 
+/** @param {unknown} value @param {string} location @returns {Record<string, unknown>} */
 function assertObject(value, location) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new IntentJournalError('JOURNAL_CORRUPT', `${location} must be a JSON object`);
   }
-  return value;
+  // Callers use this for JSON-decoded objects; keys are dynamic and values
+  // remain unknown until validated by the record-specific checks.
+  return /** @type {Record<string, unknown>} */ (value);
 }
 
+/** @param {Record<string, unknown>} intent @param {Record<string, unknown>} outcome */
 function assertCommittedOutcome(intent, outcome) {
   const receipt = outcome && outcome.receipt;
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
     throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'A committed local intent requires its verified service receipt');
   }
-  if (receipt.outcome !== 'committed_local' || receipt.operation_id !== intent.operation_id) {
+  const receiptRecord = /** @type {Record<string, unknown>} */ (receipt);
+  if (receiptRecord.outcome !== 'committed_local' || receiptRecord.operation_id !== intent.operation_id) {
     throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'The service receipt does not belong to this local intent');
   }
   for (const field of ['authority_id', 'authority_epoch', 'business_id', 'outlet_id', 'device_id']) {
-    if (receipt[field] !== intent[field]) {
+    if (receiptRecord[field] !== intent[field]) {
       throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', `The service receipt does not match the intent ${field}`);
     }
   }
-  if (!Number.isSafeInteger(receipt.commit_sequence) || receipt.commit_sequence < 1) {
+  if (!Number.isSafeInteger(receiptRecord.commit_sequence) || /** @type {number} */ (receiptRecord.commit_sequence) < 1) {
     throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'The service receipt has no valid commit sequence');
   }
-  if (!isUuid(receipt.actor_staff_id) || typeof receipt.business_date !== 'string'
-    || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.business_date)
-    || typeof receipt.server_committed_at !== 'string'
-    || receipt.cloud_status !== 'integration_disabled') {
+  if (!isUuid(receiptRecord.actor_staff_id) || typeof receiptRecord.business_date !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}$/.test(receiptRecord.business_date)
+    || typeof receiptRecord.server_committed_at !== 'string'
+    || receiptRecord.cloud_status !== 'integration_disabled') {
     throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'The service receipt is incomplete');
   }
   const result = outcome.result;
@@ -193,15 +212,22 @@ function assertCommittedOutcome(intent, outcome) {
   }
 }
 
+/** @param {unknown} error */
 function assertRefusal(error) {
-  if (!error || typeof error !== 'object' || Array.isArray(error)
-    || typeof error.code !== 'string' || error.code.length < 1
-    || typeof error.message !== 'string' || error.message.length < 1
-    || error.retry_same_operation === true) {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) {
+    throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'A terminal refusal requires a code, message and false retry flag');
+  }
+  // This function accepts an expected service refusal shape and checks every
+  // field it reads; values remain untrusted until those checks pass.
+  const refusal = /** @type {Record<string, unknown>} */ (error);
+  if (typeof refusal.code !== 'string' || refusal.code.length < 1
+    || typeof refusal.message !== 'string' || refusal.message.length < 1
+    || refusal.retry_same_operation === true) {
     throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'A terminal refusal requires a code, message and false retry flag');
   }
 }
 
+/** @param {unknown} value @param {string} location */
 function validateJournalRecord(value, location) {
   const record = assertObject(value, location);
   if (record.record_version !== INTENT_JOURNAL_VERSION) {
@@ -229,6 +255,13 @@ function validateJournalRecord(value, location) {
     if (typeof record.payload_hash !== 'string' || !HASH_RE.test(record.payload_hash)) {
       throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an invalid payload hash`);
     }
+    if (record.approval_hash !== undefined && record.approval_hash !== null
+      && (typeof record.approval_hash !== 'string' || !HASH_RE.test(record.approval_hash))) {
+      throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an invalid approval hash`);
+    }
+    if (record.actor_staff_id !== undefined && record.actor_staff_id !== null && !isUuid(record.actor_staff_id)) {
+      throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an invalid actor identity`);
+    }
     if (record.state !== 'pending') {
       throw new IntentJournalError('JOURNAL_CORRUPT', `${location} must start in the pending state`);
     }
@@ -238,7 +271,9 @@ function validateJournalRecord(value, location) {
     if (!isUuid(record.operation_id)) {
       throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an invalid operation identifier`);
     }
-    if (!Object.prototype.hasOwnProperty.call(ALLOWED_TRANSITIONS, record.state)) {
+    // Property access below used ordinary JS property-key coercion. Parsed
+    // JSON cannot contain symbols, so String preserves its key lookup behavior.
+    if (!Object.prototype.hasOwnProperty.call(ALLOWED_TRANSITIONS, String(record.state))) {
       throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an unsupported intent state`);
     }
     return record;
@@ -246,6 +281,7 @@ function validateJournalRecord(value, location) {
   throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an unknown record type`);
 }
 
+/** @param {string} filePath @param {number} length */
 function truncateDurably(filePath, length) {
   const fd = fs.openSync(filePath, 'r+');
   try {
@@ -256,6 +292,7 @@ function truncateDurably(filePath, length) {
   }
 }
 
+/** @param {string} filePath @param {string} text */
 function appendDurably(filePath, text) {
   const fd = fs.openSync(filePath, 'a');
   try {
@@ -272,11 +309,18 @@ function appendDurably(filePath, text) {
   }
 }
 
+/** @typedef {{encrypt(text: string): string, decrypt(text: string): string}} LegacyJournalProtection */
+/**
+ * @param {string} filePath
+ * @param {LegacyJournalProtection|null} protection
+ * @returns {{records: Record<string, unknown>[], needs_protection?: boolean, truncated_bytes: number, recovered: boolean, repaired_newline: boolean}}
+ */
 function readJournal(filePath, protection = null) {
   if (!fs.existsSync(filePath)) {
     return { records: [], truncated_bytes: 0, recovered: false, repaired_newline: false };
   }
   const raw = fs.readFileSync(filePath);
+  /** @type {Record<string, unknown>[]} */
   const records = [];
   let offset = 0;
   let validEnd = 0;
@@ -352,6 +396,14 @@ function readJournal(filePath, protection = null) {
   };
 }
 
+/** @param {ReadonlySet<string>} allowed @param {unknown} state @returns {boolean} */
+function transitionAllowed(allowed, state) {
+  // Set.has accepts arbitrary runtime values; strict equality against the
+  // finite string states preserves its result without asserting input data.
+  return Array.from(allowed).some((candidate) => candidate === state);
+}
+
+/** @param {string} filePath @param {LegacyJournalProtection|null} protection */
 export function recoverIntentJournal(filePath, protection = null) {
   const result = readJournal(filePath, protection);
   const header = result.records.find((record) => record.record_type === 'journal') || null;
@@ -361,6 +413,7 @@ export function recoverIntentJournal(filePath, protection = null) {
   };
 }
 
+/** @param {string} journalId @param {string} operationId @param {string} state @param {Record<string, unknown>} fields */
 function stateRecord(journalId, operationId, state, fields) {
   return {
     record_version: INTENT_JOURNAL_VERSION,
@@ -442,6 +495,8 @@ export class IntentJournal {
         if (this.intents.has(record.operation_id)) {
           throw new IntentJournalError('JOURNAL_CORRUPT', `Operation ${record.operation_id} has duplicate intent records`);
         }
+        const envelope = record.envelope && typeof record.envelope === 'object' && !Array.isArray(record.envelope)
+          ? /** @type {Record<string, unknown>} */ (record.envelope) : null;
         this.intents.set(record.operation_id, {
           operation_id: record.operation_id,
           journal_id: this.journalId,
@@ -451,9 +506,11 @@ export class IntentJournal {
           business_id: record.business_id || null,
           outlet_id: record.outlet_id || null,
           device_id: record.device_id || null,
-          command: record.command || (record.envelope && record.envelope.command) || null,
+          command: record.command || (envelope && envelope.command) || null,
           payload_version: record.payload_version || null,
           payload_hash: record.payload_hash,
+          approval_hash: typeof record.approval_hash === 'string' ? record.approval_hash : null,
+          actor_staff_id: typeof record.actor_staff_id === 'string' && isUuid(record.actor_staff_id) ? record.actor_staff_id : null,
           envelope: record.envelope,
           state: 'pending',
           attempts: 0,
@@ -471,8 +528,8 @@ export class IntentJournal {
         if (TERMINAL_STATES.has(intent.state)) {
           throw new IntentJournalError('JOURNAL_CORRUPT', `Operation ${record.operation_id} has a state after a terminal state`);
         }
-        const allowed = ALLOWED_TRANSITIONS[intent.state];
-        if (!allowed || !allowed.has(record.state)) {
+        const allowed = ALLOWED_TRANSITIONS[/** @type {keyof typeof ALLOWED_TRANSITIONS} */ (intent.state)];
+        if (!allowed || !transitionAllowed(allowed, record.state)) {
           throw new IntentJournalError('JOURNAL_CORRUPT', `Operation ${record.operation_id} has an invalid transition ${intent.state} -> ${record.state}`);
         }
         intent.state = record.state;
@@ -491,6 +548,7 @@ export class IntentJournal {
     return randomUuid();
   }
 
+  /** @param {string} type @param {Record<string, unknown>} fields */
   _record(type, fields) {
     return {
       record_version: INTENT_JOURNAL_VERSION,
@@ -567,6 +625,13 @@ export class IntentJournal {
     if (options.authorityMode && options.authorityMode !== INTENT_AUTHORITY_MODE) {
       throw new IntentJournalError('LOCAL_INTENT_AUTHORITY_REQUIRED', 'Local intent journals only accept bar_local operations');
     }
+    const actorStaffId = options.actorStaffId === undefined || options.actorStaffId === null
+      ? null
+      : options.actorStaffId;
+    if (actorStaffId !== null && !isUuid(actorStaffId)) {
+      throw new IntentJournalError('JOURNAL_VALIDATION_FAILED', 'actor_staff_id must be a verified local staff identity');
+    }
+    const approvalHash = approvalPayloadHash(envelope);
 
     const record = this._record('intent', {
       operation_id: operationId,
@@ -579,6 +644,8 @@ export class IntentJournal {
       command: envelope.command || null,
       payload_version: envelope.payload_version || null,
       payload_hash: payloadHash,
+      approval_hash: approvalHash,
+      actor_staff_id: actorStaffId,
       envelope,
       state: 'pending'
     });
@@ -595,6 +662,8 @@ export class IntentJournal {
       command: envelope.command || null,
       payload_version: envelope.payload_version || null,
       payload_hash: payloadHash,
+      approval_hash: approvalHash,
+      actor_staff_id: actorStaffId,
       envelope,
       state: 'pending',
       attempts: 0,
@@ -607,6 +676,7 @@ export class IntentJournal {
     return this.getIntent(operationId);
   }
 
+  /** @param {string} operationId @param {string} state @param {Record<string, unknown>} fields */
   _transition(operationId, state, fields) {
     const intent = this.intents.get(operationId);
     if (!intent) {
@@ -615,7 +685,7 @@ export class IntentJournal {
     if (TERMINAL_STATES.has(intent.state)) {
       throw new IntentJournalError('JOURNAL_TERMINAL_STATE', `Operation ${operationId} is already ${intent.state}`);
     }
-    const allowed = ALLOWED_TRANSITIONS[intent.state];
+    const allowed = ALLOWED_TRANSITIONS[/** @type {keyof typeof ALLOWED_TRANSITIONS} */ (intent.state)];
     if (!allowed || !allowed.has(state)) {
       throw new IntentJournalError('JOURNAL_INVALID_TRANSITION', `Operation ${operationId} cannot move from ${intent.state} to ${state}`);
     }
@@ -637,6 +707,7 @@ export class IntentJournal {
     return this.getIntent(operationId);
   }
 
+  /** @param {string} operationId */
   beginAttempt(operationId) {
     const intent = this.intents.get(operationId);
     if (!intent) {
@@ -645,12 +716,14 @@ export class IntentJournal {
     return this._transition(operationId, 'submitting', { attempts: intent.attempts + 1 });
   }
 
+  /** @param {string} operationId @param {unknown} error */
   markUncertain(operationId, error) {
     const intent = this.intents.get(operationId);
     const attempts = intent ? intent.attempts : 0;
     return this._transition(operationId, 'uncertain', { attempts, error });
   }
 
+  /** @param {string} operationId @param {Record<string, unknown>} outcome */
   markCommitted(operationId, outcome) {
     const intent = this.intents.get(operationId);
     if (!intent) {
@@ -664,12 +737,14 @@ export class IntentJournal {
     });
   }
 
+  /** @param {string} operationId @param {unknown} error */
   markRefused(operationId, error) {
     assertRefusal(error);
     return this._transition(operationId, 'refused', { error });
   }
 }
 
+/** @param {unknown} item */
 export function classifyLegacyWorkItem(item) {
   if (!item || typeof item !== 'object') {
     return {
@@ -680,8 +755,11 @@ export function classifyLegacyWorkItem(item) {
       requires_manual_review: true
     };
   }
-  const mesh = Boolean(item._mesh_imported || item._mesh_source_node_id || item._mesh_imported_at
-    || item.transport === 'mesh' || item.origin === 'mesh' || item.source === 'mesh');
+  // Preserve the existing property reads for every object value, including
+  // arrays; this is a read view, not a claim that the item was validated.
+  const workItem = /** @type {Record<string, unknown>} */ (item);
+  const mesh = Boolean(workItem._mesh_imported || workItem._mesh_source_node_id || workItem._mesh_imported_at
+    || workItem.transport === 'mesh' || workItem.origin === 'mesh' || workItem.source === 'mesh');
   if (mesh) {
     return {
       accepted: false,
@@ -691,7 +769,7 @@ export function classifyLegacyWorkItem(item) {
       requires_manual_review: true
     };
   }
-  if (item.authority_mode === INTENT_AUTHORITY_MODE && item.journal_kind === 'bar_local_intent') {
+  if (workItem.authority_mode === INTENT_AUTHORITY_MODE && workItem.journal_kind === 'bar_local_intent') {
     return {
       accepted: true,
       code: 'LOCAL_BAR_INTENT',
@@ -700,7 +778,7 @@ export function classifyLegacyWorkItem(item) {
       requires_manual_review: false
     };
   }
-  if (item.type === 'rpc' || item.functionName || item.table || item.payload !== undefined) {
+  if (workItem.type === 'rpc' || workItem.functionName || workItem.table || workItem.payload !== undefined) {
     return {
       accepted: false,
       code: 'LEGACY_CLOUD_QUEUE_FENCED',
@@ -718,10 +796,12 @@ export function classifyLegacyWorkItem(item) {
   };
 }
 
+/** @param {unknown} item */
 export function fenceLegacyWorkItem(item) {
   return { item, ...classifyLegacyWorkItem(item) };
 }
 
+/** @param {unknown} items */
 export function fenceLegacyWorkItems(items) {
   return (Array.isArray(items) ? items : []).map((item) => fenceLegacyWorkItem(item));
 }

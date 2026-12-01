@@ -1,0 +1,64 @@
+✔ F03 an offline queued charge is queued, never posted (3.6109ms)
+✔ F03 a queued charge is still an unresolved charge for the operator (0.3719ms)
+✔ F08 the intent envelope carries the booking revision and is reused verbatim (1.9268ms)
+✔ F08 the intent envelope is derived deterministically (0.3698ms)
+✔ F05 a deposit cannot be combined with a booking charge (446.6966ms)
+✔ F05 a zero-value entry cannot be charged to a booking (375.0743ms)
+✔ F05 a booking-owned entry cannot be settled at the desk (408.3473ms)
+✔ R04 offline retry with one operation ID reserves linked stock once and rejects changed reuse (500.6623ms)
+✔ R04 an idempotent online receipt does not decrement local stock again (413.4666ms)
+✔ R02 a queued marker prevents tender reassignment at the main writer boundary (477.9305ms)
+Syncing 3 offline operation(s)...
+[SYNC PRELOAD FAILED IDS] []
+✅ RPC add_pool_day_use SUCCESS: {
+  success: true,
+  id: 'day-use-entry-8',
+  status: 'checked_in',
+  payment_method: 'Charge to booking',
+  updated_at: '2026-11-10T09:00:00Z'
+}
+✅ RPC add_booking_charge SUCCESS: { success: true, id: 'server-charge-8' }
+✅ RPC update_pool_day_use SUCCESS: {
+  success: true,
+  id: 'day-use-entry-8',
+  status: 'checked_in',
+  payment_method: 'Charge to booking',
+  updated_at: '2026-11-10T09:00:00Z'
+}
+✅ Sync complete: 3 success, 0 remaining
+[Sync] Done — 3 synced, 0 retrying, 0 dead-lettered
+✔ R06 the main writer binds its queued charge marker and dependent tender update before real replay (997.6119ms)
+[DAY_USE] slot capacity falling back to payload activity_rules (legacy row)
+[DAY_USE] slot capacity falling back to payload activity_rules (legacy row)
+✔ F06 reopening a cancelled entry rechecks the slot capacity (553.2982ms)
+[DAY_USE] slot capacity falling back to payload activity_rules (legacy row)
+✔ F08 one save attempt keeps one entry identity (389.6065ms)
+[APP booking.charge.add] This Day Use charge has different saved details. Recover the original operation before continuing. {
+  amount: 76,
+  booking_id: 'restart-booking',
+  description: 'Day Use — Activity — 2026-11-12'
+}
+[APP booking.charge.add] This original operation needs recovery in Sync before it can be retried. Do not create a replacement charge. {
+  amount: 75,
+  booking_id: 'restart-booking',
+  description: 'Day Use — Activity — 2026-11-12'
+}
+[APP booking.charge.add] This Day Use charge has different saved details. Recover the original operation before continuing. {
+  amount: 76,
+  booking_id: 'restart-booking',
+  description: 'Day Use — Activity — 2026-11-12'
+}
+[APP booking.charge.add] This original operation needs recovery in Sync before it can be retried. Do not create a replacement charge. {
+  amount: 75,
+  booking_id: 'restart-booking',
+  description: 'Day Use — Activity — 2026-11-12'
+}
+✔ R06 interrupted queue graph writes recover in a new process with one original charge and tender dependency (3022.1907ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7836.6385

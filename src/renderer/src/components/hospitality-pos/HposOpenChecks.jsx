@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock3,
   RefreshCw,
@@ -30,13 +30,16 @@ import {
 import { HposButton, HposEmptyState, HposNotice, HposPageHero } from "./HposUi";
 import { createLocalHposOpenChecksApi } from "./bar-local/hposOpenChecksApi.js";
 
+const BAR_LOCAL_RESUME_TAB_KEY = "hpos:bar-local:resume-tab:v1";
+
 /**
- * Consumer projection of main's getPosTabs rows (including local-cache rows).
- * The producer documents these fields, but IPC/cache payloads are not runtime-validated.
- * @typedef {{id: string, lodge_id: string | null, outlet_id: string | null, items: unknown, line_count?: number, created_at: string, updated_at: string, table_name?: string | null, tab_name?: string | null, customer_name?: string | null, waiter_name?: string | null, waiter_id?: string | null, opened_by_name?: string | null, status?: string, tab_version?: number | null, version?: number | null, expected_version?: number | null, financial_complete?: boolean, _financial_complete?: boolean, financial_snapshot?: {financial_complete?: unknown} | null, _pending_sync?: boolean, [field: string]: unknown}} HposOpenTabExpectedView
+ * Consumer projection of main getPosTabs rows and the local Open Checks adapter.
+ * IPC/cache payloads are not runtime-validated; optional line_count is supplied by the local adapter.
+ * @typedef {{id: string, outlet_id: string | null, items: unknown, line_count?: number, created_at: string, updated_at: string, table_name?: string | null, tab_name?: string | null, customer_name?: string | null, waiter_name?: string | null, waiter_id?: string | null, opened_by_name?: string | null, status?: string, tab_version?: number | null, version?: number | null, financial_complete?: boolean, _financial_complete?: boolean, financial_snapshot?: unknown, _pending_sync?: boolean, [field: string]: unknown}} HposOpenTabExpectedView
  * @typedef {{operationId: string | null, kind: 'split' | 'transfer', tenantId: string | null, outletId: string | null, sourceTabId: string | null, actorId: string | null, expectedVersion: unknown, payload: Record<string, unknown>, payloadFingerprint: string | undefined, request: Record<string, unknown> | null, createdAt: unknown, lastCheckedAt: unknown, outcome: unknown, authoritativeResult: unknown, lastCode: unknown, [field: string]: unknown}} HposRecoveryEnvelopeExpectedView
- * @typedef {{key: string, kind: 'split' | 'transfer', corrupt: true, raw: string} | {key: string, kind: 'split' | 'transfer', corrupt: false, legacy: boolean, envelope: HposRecoveryEnvelopeExpectedView}} HposRecoveryListItemExpectedView
- * @typedef {{staff_user_id?: string | null, staff_name?: string | null, pos_shift_id: string, pos_shift: {id: string, status?: string, outlet_id?: string | null}}} HposTransferChoiceExpectedView
+ * @typedef {{key: string, kind: 'split' | 'transfer', corrupt: true, raw: string, envelope?: undefined} | {key: string, kind: 'split' | 'transfer', corrupt: false, legacy: boolean, envelope: HposRecoveryEnvelopeExpectedView}} HposRecoveryListItemExpectedView
+ * @typedef {{outcome: 'needs_review', corrupt: true, operationId?: undefined, lastCode?: undefined, lastCheckedAt?: undefined}} HposCorruptRecoveryPendingExpectedView
+ * @typedef {{staff_user_id?: string | null, staff_name?: string | null, pos_shift_id?: string, pos_shift?: {id: string, status?: string, outlet_id?: string | null}}} HposTransferChoiceExpectedView
  */
 
 /** @param {string | number | null | undefined} value */
@@ -50,7 +53,8 @@ const age = (value) => {
 
 /** @param {HposOpenTabExpectedView | null | undefined} tab */
 const tabValue = (tab) => {
-  const financialComplete = tab?.financial_complete === true || tab?._financial_complete === true || tab?.financial_snapshot?.financial_complete === true;
+  // Type-only view for the existing optional property read; cached/RPC JSON is not validated here.
+  const financialComplete = tab?.financial_complete === true || tab?._financial_complete === true || (/** @type {{financial_complete?: unknown} | null | undefined} */ (tab?.financial_snapshot))?.financial_complete === true;
   if (!financialComplete) return null;
   if (tab?.total === null || tab?.total === undefined || tab?.total === "") return null;
   const value = Number(tab.total);
@@ -85,25 +89,38 @@ export default function HposOpenChecks() {
   const barOnly = isBarOnlyMode(settings);
   const localAuthority = user?.localAuthority === true;
   const localOpenChecksApi = useMemo(() => localAuthority
-    ? createLocalHposOpenChecksApi(window.api?.barLocal, { outletId: settings?.outlet_id || null })
-    : null, [localAuthority, settings?.outlet_id]);
-  const splitDispatcher = useCallback((args) => localAuthority
-    ? localOpenChecksApi?.splitBillEvenly(args)
-    : window.api?.pos?.splitBillEvenly?.(args), [localAuthority, localOpenChecksApi]);
-  const transferDispatcher = useCallback((args) => localAuthority
-    ? localOpenChecksApi?.transferTabWaiter(args)
-    : window.api?.pos?.transferTabWaiter?.(args), [localAuthority, localOpenChecksApi]);
+    ? createLocalHposOpenChecksApi(window.api?.barLocal, {
+      outletId: settings?.outlet_id || null,
+      businessId: settings?.lodge_id || settings?.business_id || null,
+      actorStaffId: user?.id || null,
+    })
+    : null, [localAuthority, settings?.outlet_id, settings?.lodge_id, settings?.business_id, user?.id]);
+  const [splitApprovalPin, setSplitApprovalPin] = useState("");
+  const splitDispatcher = useCallback(/** @param {Record<string, unknown>} args */ (args) => localAuthority
+    ? localOpenChecksApi?.splitTabLines(args, String(args.__local_approval_pin || splitApprovalPin))
+    : window.api?.pos?.splitBillEvenly?.(args), [localAuthority, localOpenChecksApi, splitApprovalPin]);
+  const [transferApprovalPin, setTransferApprovalPin] = useState("");
+  const transferDispatcher = useCallback(/** @param {Record<string, unknown>} args */ (args) => localAuthority
+    ? localOpenChecksApi?.transferTabWaiter(args, String(args.__local_approval_pin || transferApprovalPin))
+    : window.api?.pos?.transferTabWaiter?.(args), [localAuthority, localOpenChecksApi, transferApprovalPin]);
   const currency = settings?.currency || "P";
   const [tabs, setTabs] = useState(/** @type {HposOpenTabExpectedView[]} */ ([]));
+  const [tabsReadFailed, setTabsReadFailed] = useState(false);
+  const [unverifiedTabCount, setUnverifiedTabCount] = useState(0);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("newest");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const loadGenerationRef = useRef(0);
   const [splitTab, setSplitTab] = useState(/** @type {HposOpenTabExpectedView | null} */ (null));
   const [splitCount, setSplitCount] = useState(2);
+  const [splitLineChoices, setSplitLineChoices] = useState(/** @type {Array<{id: string, name: string, quantity: number, total: number}>} */ ([]));
+  const [splitLineIds, setSplitLineIds] = useState(/** @type {string[]} */ ([]));
+  const [splitLineLabel, setSplitLineLabel] = useState("");
+  const [splitLinesLoading, setSplitLinesLoading] = useState(false);
   const [splitBusy, setSplitBusy] = useState(false);
   const [splitError, setSplitError] = useState("");
-  const [splitPending, setSplitPending] = useState(/** @type {(HposRecoveryEnvelopeExpectedView & {corrupt?: false}) | {outcome: 'needs_review'; corrupt: true} | null} */ (null));
+  const [splitPending, setSplitPending] = useState(/** @type {(HposRecoveryEnvelopeExpectedView & {corrupt?: false}) | HposCorruptRecoveryPendingExpectedView | null} */ (null));
   const [splitQuarantine, setSplitQuarantine] = useState("");
   const [transferTab, setTransferTab] = useState(/** @type {HposOpenTabExpectedView | null} */ (null));
   const [transferChoices, setTransferChoices] = useState(/** @type {HposTransferChoiceExpectedView[]} */ ([]));
@@ -111,8 +128,17 @@ export default function HposOpenChecks() {
   const [transferNotes, setTransferNotes] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState("");
-  const [transferPending, setTransferPending] = useState(/** @type {(HposRecoveryEnvelopeExpectedView & {corrupt?: false}) | {outcome: 'needs_review'; corrupt: true} | null} */ (null));
+  const [transferPending, setTransferPending] = useState(/** @type {(HposRecoveryEnvelopeExpectedView & {corrupt?: false}) | HposCorruptRecoveryPendingExpectedView | null} */ (null));
   const [transferQuarantine, setTransferQuarantine] = useState("");
+  const [mergeTab, setMergeTab] = useState(/** @type {HposOpenTabExpectedView | null} */ (null));
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [mergeApprovalPin, setMergeApprovalPin] = useState("");
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergeError, setMergeError] = useState("");
+  const [mergePending, setMergePending] = useState(/** @type {Record<string, any> | null} */ (null));
+  const [mergeRecoveries, setMergeRecoveries] = useState(/** @type {Record<string, any>[]} */ ([]));
+  const [mergeRecoveryPin, setMergeRecoveryPin] = useState("");
+  const [mergeRecoveryBusyId, setMergeRecoveryBusyId] = useState("");
   const [sharedTillOperatorId, setSharedTillOperatorId] = useState(/** @type {string | null} */ (null));
   const tenantId = settings?.lodge_id || user?.lodge_id || null;
   const actorId = sharedTillOperatorId || user?.id || null;
@@ -125,7 +151,7 @@ export default function HposOpenChecks() {
   }, [tenantId]);
 
   /** @param {HposOpenTabExpectedView | null} tab */
-  const refreshSplitPending = useCallback((tab) => {
+  const refreshSplitPending = useCallback(/** @param {HposOpenTabExpectedView | null} tab */ (tab) => {
     if (!tab?.id) {
       setSplitPending(null);
       setSplitQuarantine("");
@@ -143,7 +169,7 @@ export default function HposOpenChecks() {
   }, [tenantId]);
 
   /** @param {HposOpenTabExpectedView | null} tab */
-  const refreshTransferPending = useCallback((tab) => {
+  const refreshTransferPending = useCallback(/** @param {HposOpenTabExpectedView | null} tab */ (tab) => {
     if (!tab?.id) {
       setTransferPending(null);
       setTransferQuarantine("");
@@ -186,15 +212,20 @@ export default function HposOpenChecks() {
   // counts as foreign: this screen only ever reads, never holds.
   const [settlingTabIds, setSettlingTabIds] = useState(/** @type {Set<string>} */ (new Set()));
   const load = useCallback(async ({ quiet = false } = {}) => {
+    const generation = ++loadGenerationRef.current;
     if (!quiet) setLoading(true);
     setError("");
     try {
       const [rows, mesh] = localAuthority
-        ? [await localOpenChecksApi?.listActiveTabs(), null]
+        ? [await localOpenChecksApi?.listActiveTabs({ allowVerifiedPartial: true }), null]
         : await Promise.all([
           window.api?.pos?.getTabs?.({ status: "active" }) || [],
           Promise.resolve(window.api?.mesh?.getDiagnostics?.()).catch(() => null) || null,
         ]);
+      if (generation !== loadGenerationRef.current) return;
+      const unverifiedCount = localAuthority && Number.isSafeInteger(rows?.unverifiedCount)
+        ? rows.unverifiedCount
+        : 0;
       // getTabs returns the domain's persisted tab-row projection; the main IPC
       // error envelope remains unvalidated and still follows the existing catch path.
       setTabs(
@@ -205,15 +236,31 @@ export default function HposOpenChecks() {
             ),
         ),
       );
+      setTabsReadFailed(false);
+      setUnverifiedTabCount(unverifiedCount);
+      if (localAuthority) {
+        try {
+          const recoveries = await localOpenChecksApi?.listPendingMerges() || [];
+          if (generation !== loadGenerationRef.current) return;
+          setMergeRecoveries(recoveries);
+        } catch (recoveryReadError) {
+          if (generation !== loadGenerationRef.current) return;
+          setMergeRecoveries([]);
+          setError(recoveryReadError?.message || "Saved local tab-merge recovery could not be read.");
+        }
+      } else setMergeRecoveries([]);
       const holds = new Set();
       for (const lock of mesh?.activeLocks || []) {
         if (lock?.resourceKind === 'pos-tab' && lock?.resourceId) holds.add(String(lock.resourceId));
       }
       setSettlingTabIds(holds);
     } catch (loadError) {
+      if (generation !== loadGenerationRef.current) return;
+      setTabsReadFailed(true);
+      setUnverifiedTabCount(0);
       setError(loadError?.message || "Open tabs could not be loaded.");
     } finally {
-      if (!quiet) setLoading(false);
+      if (generation === loadGenerationRef.current && !quiet) setLoading(false);
     }
   }, [localAuthority, localOpenChecksApi]);
 
@@ -228,26 +275,38 @@ export default function HposOpenChecks() {
     };
     document.addEventListener("visibilitychange", handleVisible);
     return () => {
+      loadGenerationRef.current += 1;
       clearInterval(id);
       document.removeEventListener("visibilitychange", handleVisible);
     };
   }, [load, refreshInbox]);
 
+  const localTabScopeMatches = (/** @type {HposOpenTabExpectedView | null | undefined} */ tab) => {
+    if (!localAuthority) return true;
+    const savedScope = /** @type {{business_id?: string, outlet_id?: string, actor_staff_id?: string} | null | undefined} */ (tab?._local_scope);
+    const expectedBusinessId = settings?.lodge_id || settings?.business_id || null;
+    return Boolean(savedScope && expectedBusinessId && settings?.outlet_id && user?.id
+      && savedScope.business_id === expectedBusinessId
+      && savedScope.outlet_id === settings.outlet_id
+      && savedScope.actor_staff_id === user.id);
+  };
+  const currentScopeTabs = localAuthority ? tabs.filter(localTabScopeMatches) : tabs;
+  const scopeMismatchCount = localAuthority ? tabs.length - currentScopeTabs.length : 0;
   const filtered = useMemo(
     () =>
-      tabs.filter((tab) =>
+      currentScopeTabs.filter((tab) =>
         `${tab.table_name || ""} ${tab.tab_name || ""} ${tab.customer_name || ""} ${tab.waiter_name || ""}`
           .toLowerCase()
           .includes(query.toLowerCase()),
       ),
-    [tabs, query],
+    [currentScopeTabs, query],
   );
   // Operator-chosen ordering over the filtered set; search matching above
   // is unchanged.
   const sorted = useMemo(() => {
     const rows = [...filtered];
-    const ageOf = (tab) => new Date(tab.updated_at || tab.created_at || 0).getTime();
-    const valueOf = (tab) => tabValue(tab);
+    const ageOf = (/** @type {HposOpenTabExpectedView} */ tab) => new Date(tab.updated_at || tab.created_at || 0).getTime();
+    const valueOf = (/** @type {HposOpenTabExpectedView} */ tab) => tabValue(tab);
     rows.sort((a, b) => {
       if (sort === "oldest") return ageOf(a) - ageOf(b);
       if (sort === "highest") return (valueOf(b) ?? -1) - (valueOf(a) ?? -1);
@@ -256,18 +315,24 @@ export default function HposOpenChecks() {
     });
     return rows;
   }, [filtered, sort]);
-  const tabTotalsComplete = tabs.every((tab) => tabValue(tab) !== null);
-  const total = tabTotalsComplete ? tabs.reduce((sum, tab) => sum + tabValue(tab), 0) : null;
+  const tabTotalsComplete = unverifiedTabCount === 0 && scopeMismatchCount === 0 && currentScopeTabs.every((tab) => tabValue(tab) !== null);
+  const total = tabTotalsComplete ? currentScopeTabs.reduce((sum, tab) => sum + tabValue(tab), 0) : null;
   const currentOwnerId = sharedTillOperatorId || user?.id || null;
-  const canControl = (tab) => !barOnly || Boolean(tab?.waiter_id && currentOwnerId && tab.waiter_id === currentOwnerId);
-  const ownerTitle = (tab) => canControl(tab)
-    ? "Only the assigned waiter or verified Till operator can change this tab."
-    : `Assigned to ${tab?.waiter_name || tab?.opened_by_name || "another waiter"}. Unlock that waiter or ask them to transfer it.`;
+  const canControl = (/** @type {HposOpenTabExpectedView | null | undefined} */ tab) =>
+    (!localAuthority || (!tabsReadFailed && localTabScopeMatches(tab)))
+    && (!barOnly || Boolean(tab?.waiter_id && currentOwnerId && tab.waiter_id === currentOwnerId));
+  const ownerTitle = (/** @type {HposOpenTabExpectedView | null | undefined} */ tab) => localAuthority && tabsReadFailed
+    ? "The latest local open-tab read failed. Refresh and verify this tab before changing it."
+    : localAuthority && !localTabScopeMatches(tab)
+      ? "This tab belongs to an earlier local business, outlet, or operator scope. Refresh before changing it."
+    : canControl(tab)
+      ? "Only the assigned waiter or verified Till operator can change this tab."
+      : `Assigned to ${tab?.waiter_name || tab?.opened_by_name || "another waiter"}. Unlock that waiter or ask them to transfer it.`;
   // Recovery inbox copy: envelopes carry only ids and keys, never tab or
   // waiter names, so rows resolve display names from the loaded tab list and
   // fall back to plain language. Raw key slices and server codes stay in the
   // title tooltip for support; the visible line is operator-readable.
-  const inboxStatusCopy = (row) => {
+  const inboxStatusCopy = (/** @type {HposRecoveryListItemExpectedView} */ row) => {
     if (row?.corrupt) return "Needs a look — the saved record can't be read";
     switch (row?.envelope?.outcome) {
       case TAB_RECOVERY_OUTCOMES.IN_FLIGHT: return "Sending…";
@@ -277,11 +342,11 @@ export default function HposOpenChecks() {
       default: return "Not confirmed yet";
     }
   };
-  const inboxTabLabel = (sourceTabId) => {
+  const inboxTabLabel = (/** @type {string | null | undefined} */ sourceTabId) => {
     const found = (tabs || []).find((entry) => String(entry?.id || "") === String(sourceTabId || ""));
     return found?.table_name || found?.tab_name || found?.customer_name || null;
   };
-  const inboxDetail = (row) => {
+  const inboxDetail = (/** @type {HposRecoveryListItemExpectedView} */ row) => {
     const envelope = row?.envelope || {};
     const bits = [];
     if (row?.kind === "split" && Number(envelope?.payload?.split_count) > 0) {
@@ -294,15 +359,36 @@ export default function HposOpenChecks() {
     }
     return bits.join(" · ");
   };
-  const inboxSupportTitle = (row) => {
+  const inboxSupportTitle = (/** @type {HposRecoveryListItemExpectedView} */ row) => {
     const envelope = row?.envelope || {};
     const key = envelope?.operationId ? `Operation ${envelope.operationId}` : "Operation key unavailable";
     const tab = envelope?.sourceTabId ? `Tab ${envelope.sourceTabId}` : "Tab unknown";
     const code = envelope?.lastCode ? `Last server code: ${envelope.lastCode}` : "No server code recorded";
     return `${key} · ${tab} · ${code}`;
   };
-  const resume = (tab) => {
+  const markLocalTabForResume = (/** @type {HposOpenTabExpectedView} */ tab) => {
+    if (!localAuthority) return true;
+    const version = Number(tab.tab_version ?? tab.version);
+    if (!tab.id || !tab.outlet_id || !Number.isSafeInteger(version) || version < 1) {
+      setError("This local tab is missing its verified outlet or version. Refresh Open tabs before continuing.");
+      return false;
+    }
+    try {
+      window.sessionStorage.setItem(BAR_LOCAL_RESUME_TAB_KEY, JSON.stringify({
+        schema: 1,
+        tab_id: tab.id,
+        outlet_id: tab.outlet_id,
+        expected_version: version,
+      }));
+      return true;
+    } catch {
+      setError("The local tab could not be marked for safe resume on this device. Check storage and try again.");
+      return false;
+    }
+  };
+  const resume = (/** @type {HposOpenTabExpectedView} */ tab) => {
     if (!canControl(tab)) return;
+    if (!markLocalTabForResume(tab)) return;
     return navigate("/hpos/pos", {
       state: {
         tableName: tab.table_name || "",
@@ -317,8 +403,9 @@ export default function HposOpenChecks() {
   // paying stay distinct actions: Resume tab = keep selling, Settle = pay now.
   // Certified totals are preferred; an uncertified local estimate (offline
   // tab) still settles, marked, with server pricing at replay.
-  const settle = (tab) => {
+  const settle = (/** @type {HposOpenTabExpectedView} */ tab) => {
     if (!canControl(tab) || tabSettleValue(tab) === null) return;
+    if (!markLocalTabForResume(tab)) return;
     return navigate("/hpos/pos", {
       state: {
         tableName: tab.table_name || "",
@@ -330,12 +417,34 @@ export default function HposOpenChecks() {
       },
     });
   };
-  const openSplit = (tab) => {
+  const openSplit = async (/** @type {HposOpenTabExpectedView} */ tab) => {
     if (!canControl(tab)) return;
     setSplitTab(tab);
     setSplitCount(2);
+    setSplitLineIds([]);
+    setSplitLineChoices([]);
+    setSplitLineLabel(`${tab.table_name || tab.tab_name || "Open tab"} - split`);
+    setSplitApprovalPin("");
     setSplitError("");
     refreshSplitPending(tab);
+    if (!localAuthority) return;
+    setSplitLinesLoading(true);
+    try {
+      const detail = await localOpenChecksApi?.getTabDetails(tab.id);
+      const version = Number(tab.tab_version ?? tab.version);
+      const lines = detail?.tab?.lines?.filter((line) => line?.status === "open") || [];
+      if (!detail || detail.tab.status !== "open" || Number(detail.tab.version) !== version
+        || lines.length !== Number(tab.line_count) || lines.length < 2
+        || lines.some((line) => typeof line.tab_line_id !== "string" || !Number.isFinite(Number(line.quantity)) || !Number.isFinite(Number(line.line_total)))) {
+        throw new Error("This tab changed or has fewer than two open lines. Refresh Open tabs before splitting.");
+      }
+      setSplitLineChoices(lines.map((line) => ({ id: String(line.tab_line_id), name: String(line.name || "Item"),
+        quantity: Number(line.quantity), total: Number(line.line_total) })))
+    } catch (detailError) {
+      setSplitError(detailError?.message || "The current tab lines could not be verified.");
+    } finally {
+      setSplitLinesLoading(false);
+    }
   };
   const applySplitOutcome = (out) => {
     setSplitPending(out.envelope);
@@ -355,18 +464,25 @@ export default function HposOpenChecks() {
     setSplitError("");
     try {
       // New-attempt entry path: intent comes from the visible form only.
-      const count = Number(splitCount);
       const version = splitTab.tab_version ?? splitTab.version ?? 1;
-      const payload = buildSplitPayload({ splitCount: count, sourceTabVersion: version });
+      const count = Number(splitCount);
+      const payload = localAuthority
+        ? { line_ids: [...splitLineIds].sort(), expected_version: Number(version), table_label: splitLineLabel.trim() || null }
+        : buildSplitPayload({ splitCount: count, sourceTabVersion: version });
+      if (localAuthority && (!splitLineIds.length || splitLineIds.length >= splitLineChoices.length || !/^\d{4,12}$/.test(splitApprovalPin))) {
+        throw new Error("Select at least one but not all open lines, then enter a different authorised manager’s PIN.");
+      }
       const out = await submitNewTabOperation({
         kind: "split",
         tenantId,
         sourceTabId: splitTab.id,
         outletId: splitTab.outlet_id || null,
-        actorId,
+        actorId: localAuthority ? user?.id || null : actorId,
         expectedVersion: version,
         payload,
-        request: { source_tab_id: splitTab.id, split_count: count, target_table_names: [], source_tab_version: version },
+        request: localAuthority
+          ? { __bar_local_authority: true, source_tab_id: splitTab.id, ...payload }
+          : { source_tab_id: splitTab.id, split_count: count, target_table_names: [], source_tab_version: version },
         corrected,
         dispatch: splitDispatcher,
       });
@@ -375,20 +491,28 @@ export default function HposOpenChecks() {
     } catch (splitFailure) {
       setSplitError(splitFailure?.message || "Could not split this check.");
     } finally {
+      setSplitApprovalPin("");
       setSplitBusy(false);
     }
   };
 
-  const openTransfer = async (tab) => {
+  const openTransfer = async (/** @type {HposOpenTabExpectedView} */ tab) => {
     if (!barOnly || !tab?.id || !canControl(tab)) return;
     setTransferTab(tab);
     setTransferTarget("");
     setTransferNotes("");
+    setTransferApprovalPin("");
     setTransferError("");
     refreshTransferPending(tab);
     if (localAuthority) {
-      setTransferChoices([]);
-      setTransferError("Waiter transfers are unavailable in this local build because the original transfer workflow is not yet connected to an atomic local command. No change was made.");
+      try {
+        const targets = await localOpenChecksApi?.listTransferTargets();
+        const choices = (targets || []).filter((row) => row.staff_user_id && row.staff_user_id !== tab.waiter_id);
+        setTransferChoices(/** @type {HposTransferChoiceExpectedView[]} */ (choices));
+        if (!choices.length) setTransferError("No other active staff members are available in this business.");
+      } catch (loadError) {
+        setTransferError(loadError?.message || "Active local staff could not be confirmed.");
+      }
       return;
     }
     try {
@@ -423,7 +547,11 @@ export default function HposOpenChecks() {
   const runTransfer = async ({ corrected = false } = {}) => {
     if (!transferTab?.id || !transferTarget || transferBusy || !canControl(transferTab)) return;
     const target = transferChoices.find((row) => row.staff_user_id === transferTarget);
-    if (!target?.pos_shift_id) return;
+    if (!target?.staff_user_id || (!localAuthority && !target.pos_shift_id)) return;
+    if (localAuthority && !/^\d{4,12}$/.test(transferApprovalPin)) {
+      setTransferError("Enter a different authorised manager’s 4–12 digit PIN to approve this transfer.");
+      return;
+    }
     setTransferBusy(true);
     setTransferError("");
     try {
@@ -432,7 +560,7 @@ export default function HposOpenChecks() {
       const notes = transferNotes.trim() || null;
       const payload = buildTransferPayload({
         targetWaiterId: target.staff_user_id,
-        targetShiftId: target.pos_shift_id,
+        targetShiftId: target.pos_shift_id || null,
         expectedTabVersion: version,
         notes
       });
@@ -441,13 +569,14 @@ export default function HposOpenChecks() {
         tenantId,
         sourceTabId: transferTab.id,
         outletId: transferTab.outlet_id || null,
-        actorId,
+        actorId: localAuthority ? user?.id || null : actorId,
         expectedVersion: version,
         payload,
         request: {
+          ...(localAuthority ? { __bar_local_authority: true } : {}),
           tab_id: transferTab.id,
           target_waiter_id: target.staff_user_id,
-          target_shift_id: target.pos_shift_id,
+          target_shift_id: target.pos_shift_id || null,
           expected_tab_version: version,
           notes,
         },
@@ -459,7 +588,97 @@ export default function HposOpenChecks() {
     } catch (transferFailure) {
       setTransferError(transferFailure?.message || "Could not confirm the waiter transfer.");
     } finally {
+      setTransferApprovalPin("");
       setTransferBusy(false);
+    }
+  };
+
+  const openMerge = async (/** @type {HposOpenTabExpectedView} */ tab) => {
+    if (!localAuthority || !canControl(tab)) return;
+    setMergeTab(tab);
+    setMergeTarget("");
+    setMergeApprovalPin("");
+    setMergeError("");
+    setMergePending(null);
+    try {
+      const pending = await localOpenChecksApi?.getPendingMerge(tab.id, tab.outlet_id);
+      if (pending) {
+        setMergePending(pending);
+        setMergeTarget(pending.payload.target_tab_id);
+        setMergeError("A previous merge is unresolved. Check its saved outcome before starting anything else.");
+      }
+    } catch (readError) {
+      setMergeError(readError?.message || "Saved merge recovery could not be read.");
+    }
+  };
+
+  const runMerge = async ({ retry = false } = {}) => {
+    if (!mergeTab || mergeBusy || (!retry && !mergeTarget)) return;
+    if (!retry && !/^\d{4,12}$/.test(mergeApprovalPin)) {
+      setMergeError("Enter a different authorised manager’s PIN to approve this merge.");
+      return;
+    }
+    const target = tabs.find((row) => row.id === mergeTarget);
+    if (!retry && (!target || target.status !== "open" || target.id === mergeTab.id || !canControl(mergeTab))) {
+      setMergeError("Choose a different tab that is still open, then refresh and try again.");
+      return;
+    }
+    setMergeBusy(true);
+    setMergeError("");
+    try {
+      const request = retry && mergePending
+        ? { ...mergePending.payload, operation_id: mergePending.operation_id, outlet_id: mergeTab.outlet_id, is_replay: true }
+        : { source_tab_id: mergeTab.id, target_tab_id: target.id,
+          source_expected_version: Number(mergeTab.tab_version ?? mergeTab.version),
+          target_expected_version: Number(target.tab_version ?? target.version),
+          outlet_id: mergeTab.outlet_id, operation_id: crypto.randomUUID() };
+      const result = await localOpenChecksApi?.mergeTabs(request, mergeApprovalPin);
+      if (result?.outcome === "committed_local") {
+        setMergeTab(null);
+        setMergePending(null);
+        await load({ quiet: true });
+        return;
+      }
+      if (result?.outcome === "unknown") {
+        const pending = { source_tab_id: request.source_tab_id, outlet_id: request.outlet_id,
+          operation_id: request.operation_id, payload: request, outcome: "unknown" };
+        setMergePending(pending);
+        setMergeRecoveries((current) => current.some((row) => row.operation_id === pending.operation_id) ? current : [...current, pending]);
+        setMergeError("The merge outcome is not confirmed. Retry the original operation; do not start a replacement merge.");
+        return;
+      }
+      if (result?.success === false) {
+        setMergePending(null);
+        setMergeRecoveries((current) => current.filter((row) => row.operation_id !== request.operation_id));
+        setMergeError(result.error || "The local Bar refused to merge these tabs. No merge was confirmed.");
+        return;
+      }
+      throw new Error("The local Bar returned no confirmed merge outcome. Check its saved operation before trying again.");
+    } catch (mergeFailure) {
+      setMergeError(mergeFailure?.message || "Could not confirm this tab merge.");
+    } finally {
+      setMergeApprovalPin("");
+      setMergeBusy(false);
+    }
+  };
+
+  const replayMergeRecovery = async (/** @type {Record<string, any>} */ record) => {
+    if (mergeRecoveryBusyId) return;
+    setMergeRecoveryBusyId(String(record.operation_id));
+    try {
+      const result = await localOpenChecksApi?.mergeTabs({ source_tab_id: record.source_tab_id,
+        outlet_id: record.outlet_id, is_replay: true }, mergeRecoveryPin);
+      if (result?.outcome === "committed_local" || result?.success === false) {
+        setMergeRecoveries((current) => current.filter((row) => row.operation_id !== record.operation_id));
+        setMergeRecoveryPin("");
+        await load({ quiet: true });
+        return;
+      }
+      setError(result?.error || "The saved merge is still unresolved. Retry the same operation after confirming the local service is available.");
+    } catch (replayError) {
+      setError(replayError?.message || "The saved merge outcome could not be checked. Keep its exact operation record.");
+    } finally {
+      setMergeRecoveryBusyId("");
     }
   };
 
@@ -474,7 +693,7 @@ export default function HposOpenChecks() {
         kind: "transfer",
         tenantId,
         sourceTabId: transferTab.id,
-        actorId,
+        actorId: localAuthority ? user?.id || null : actorId,
         actorRole,
         dispatch: transferDispatcher,
       });
@@ -501,7 +720,7 @@ export default function HposOpenChecks() {
         kind: "split",
         tenantId,
         sourceTabId: splitTab.id,
-        actorId,
+        actorId: localAuthority ? user?.id || null : actorId,
         actorRole,
         dispatch: splitDispatcher,
       });
@@ -539,7 +758,7 @@ export default function HposOpenChecks() {
   // (missing tab reference, unreadable record): archive keeps the envelope
   // in the resolved slot for audit instead of deleting evidence. Only after
   // support verifies whether the operation committed.
-  const archiveInboxItem = (row) => {
+  const archiveInboxItem = (/** @type {HposRecoveryListItemExpectedView} */ row) => {
     if (!row?.envelope || inboxBusyKey || !isManagerForRecovery) return;
     const label = row.kind === 'split' ? 'bill split' : 'waiter transfer';
     const confirmed = window.confirm(
@@ -563,24 +782,37 @@ export default function HposOpenChecks() {
     });
     refreshInbox();
   };
-  const replayInboxItem = async (row) => {
+  const replayInboxItem = async (/** @type {HposRecoveryListItemExpectedView} */ row) => {
     if (!row?.envelope || inboxBusyKey) return;
     const key = `${row.kind}:${row.envelope.operationId}`;
-    if (localAuthority) {
-      setInboxNotes((prev) => ({ ...prev, [key]: 'This saved check operation was created for the other authority and cannot be replayed into the local Bar database. Keep it for support review.' }));
+    const savedForLocal = row.envelope.request?.__bar_local_authority === true;
+    if ((localAuthority && (!savedForLocal || row.envelope.outletId !== settings?.outlet_id
+        || !defaultCanReplayOperation({ envelope: row.envelope, actorId: user?.id || null, actorRole })))
+      || (!localAuthority && savedForLocal)) {
+      setInboxNotes((prev) => ({ ...prev, [key]: 'This saved check change belongs to another authority, outlet, or operator. It was left untouched; ask the owner to reconcile it before replaying.' }));
       return;
     }
     setInboxBusyKey(key);
     try {
-      const out = await replaySavedTabOperation({
+      const replay = (approvalPin = '') => replaySavedTabOperation({
         kind: row.kind,
         tenantId,
         sourceTabId: row.envelope.sourceTabId,
-        actorId,
+        actorId: localAuthority ? user?.id || null : actorId,
         actorRole,
         storageKey: row.key,
-        dispatch: row.kind === 'split' ? splitDispatcher : transferDispatcher,
+        dispatch: (args) => (row.kind === 'split' ? splitDispatcher : transferDispatcher)(
+          approvalPin ? { ...args, __local_approval_pin: approvalPin } : args),
       });
+      let out = await replay();
+      if (localAuthority && out.result?.code === 'LOCAL_APPROVAL_REQUIRED') {
+        const approvalPin = window.prompt('The exact operation was not recorded by the local service. Enter a different authorised manager’s PIN to submit this same saved change:') || '';
+        if (!/^\d{4,12}$/.test(approvalPin)) {
+          setInboxNotes((prev) => ({ ...prev, [key]: 'The local service has no saved operation yet. Keep this recovery record and retry after an authorised manager is available.' }));
+          return;
+        }
+        out = await replay(approvalPin);
+      }
       if (out.classification.outcome === TAB_RECOVERY_OUTCOMES.COMMITTED) {
         setInboxNotes((prev) => {
           if (!(key in prev)) return prev;
@@ -621,8 +853,8 @@ export default function HposOpenChecks() {
       />
       <div className="hpos-summary-strip">
         <div>
-          <span>Open now</span>
-          <strong>{tabs.length}</strong>
+          <span>{unverifiedTabCount ? "Verified tabs shown" : "Open now"}</span>
+          <strong>{scopeMismatchCount ? "Refreshing scope" : unverifiedTabCount ? `${currentScopeTabs.length} shown · ${unverifiedTabCount} unavailable` : currentScopeTabs.length}</strong>
         </div>
         <div>
           <span>Value on open tabs</span>
@@ -657,14 +889,49 @@ export default function HposOpenChecks() {
         </label>
       </div>
       {error && <HposNotice tone="error">{error}</HposNotice>}
+      {localAuthority && unverifiedTabCount > 0 && (
+        <HposNotice tone="warning">
+          {unverifiedTabCount} open-tab record{unverifiedTabCount === 1 ? " could not" : "s could not"} be verified. The verified tabs below remain available, but do not assume any missing check is closed. Refresh; if the warning remains, ask a manager to reconcile the affected record.
+        </HposNotice>
+      )}
+      {localAuthority && scopeMismatchCount > 0 && (
+        <HposNotice tone="warning">
+          The active business, outlet, or operator changed. Earlier-scope tabs are hidden until the local read refreshes; no empty-list conclusion is available yet.
+        </HposNotice>
+      )}
+      {localAuthority && mergeRecoveries.length > 0 && (
+        <section className="hpos-service-inbox" aria-live="polite">
+          <h2>Saved tab merges needing a status check ({mergeRecoveries.length})</h2>
+          <p className="hpos-service-dialog__hint">A merge may have completed even if this till lost the reply. Status check reuses the saved operation and tab versions; never start a replacement while one is unresolved.</p>
+          <label className="hpos-form-field"><span>Manager PIN if the local authority asks for fresh approval</span>
+            <input type="password" inputMode="numeric" autoComplete="off" value={mergeRecoveryPin}
+              onChange={(event) => setMergeRecoveryPin(event.target.value.replace(/\D/g, "").slice(0, 12))} disabled={Boolean(mergeRecoveryBusyId)} />
+          </label>
+          {mergeRecoveries.map((record) => {
+            const source = tabs.find((row) => row.id === record.source_tab_id);
+            const target = tabs.find((row) => row.id === record.payload?.target_tab_id);
+            return <div key={record.operation_id} className="hpos-service-inbox__row">
+              <div><strong>Merge not confirmed</strong>
+                <span>{source?.table_name || source?.tab_name || `Source ${String(record.source_tab_id).slice(0, 8)}…`} → {target?.table_name || target?.tab_name || `target ${String(record.payload?.target_tab_id || "").slice(0, 8)}…`}</span>
+                <span>Saved versions {record.payload?.source_expected_version} and {record.payload?.target_expected_version} · operation {String(record.operation_id).slice(0, 8)}…</span>
+              </div>
+              <HposButton disabled={Boolean(mergeRecoveryBusyId)} onClick={() => replayMergeRecovery(record)}>
+                {mergeRecoveryBusyId === record.operation_id ? "Checking…" : "Check status / retry original"}
+              </HposButton>
+            </div>;
+          })}
+        </section>
+      )}
       {inbox.length > 0 && (
         <section className="hpos-service-inbox" data-testid="recovery-inbox" aria-live="polite">
           <h2>Unresolved operations ({inbox.length})</h2>
           <p className="hpos-service-dialog__hint">A bill split or waiter transfer was saved but the till never got a confirmed answer — even if the tab has since closed. Check status asks the server again with the same reference, so it can never post twice.</p>
           {inbox.map((row) => {
-            const allowed = row.corrupt
-              ? false
-              : defaultCanReplayOperation({ envelope: row.envelope, actorId, actorRole });
+            const savedForLocal = row.envelope?.request?.__bar_local_authority === true;
+            const allowed = row.corrupt ? false : localAuthority
+              ? savedForLocal && row.envelope.outletId === settings?.outlet_id
+                && defaultCanReplayOperation({ envelope: row.envelope, actorId: user?.id || null, actorRole })
+              : !savedForLocal && defaultCanReplayOperation({ envelope: row.envelope, actorId, actorRole });
             const noteKey = `${row.kind}:${row.envelope?.operationId || row.key}`;
             return (
               <div key={noteKey} className="hpos-service-inbox__row" title={inboxSupportTitle(row)}>
@@ -676,9 +943,9 @@ export default function HposOpenChecks() {
                   {!allowed && <span>Only the person who started it or a manager can check it.</span>}
                 </div>
                 <HposButton
-                  disabled={localAuthority || inboxBusyKey === `${row.kind}:${row.envelope?.operationId}` || !allowed}
+                  disabled={inboxBusyKey === `${row.kind}:${row.envelope?.operationId}` || !allowed}
                   onClick={() => replayInboxItem(row)}
-                  title={localAuthority ? 'This saved operation cannot be replayed across authorities.' : allowed ? 'Ask the server for the confirmed outcome of this saved operation' : 'Only the originating operator or a manager can replay this operation'}
+                  title={allowed ? 'Ask the local or cloud authority for the confirmed outcome of this saved operation' : 'Only the originating operator or a manager in the same authority and outlet can replay this operation'}
                 >
                   {inboxBusyKey === `${row.kind}:${row.envelope?.operationId}` ? 'Checking…' : 'Check status'}
                 </HposButton>
@@ -718,6 +985,9 @@ export default function HposOpenChecks() {
                 {tab._pending_sync === true ? " · Pending sync" : ""}
                 {tabSettleEstimated(tab) ? " · estimate" : ""}
               </p>
+              {localAuthority && tab._pending_local_add === true && (
+                <HposNotice tone="warning">A saved local line-add operation needs its original outcome checked. Resume this tab or retry its saved hold before starting a different change.</HposNotice>
+              )}
               <div>
                 <span>
                   <UserRound size={14} />
@@ -736,8 +1006,8 @@ export default function HposOpenChecks() {
                 <button
                   type="button"
                   onClick={() => openSplit(tab)}
-                  disabled={localAuthority || !canControl(tab) || (tab.items || []).length < 2 || tabValue(tab) === null}
-                  title={localAuthority ? "Evenly splitting tabs is not yet supported by the local atomic command contract." : !canControl(tab) ? ownerTitle(tab) : "Split this tab through the server-authoritative operation."}
+                  disabled={!canControl(tab) || (localAuthority ? Number(tab.line_count || 0) < 2 : (tab.items || []).length < 2 || tabValue(tab) === null)}
+                  title={!canControl(tab) ? ownerTitle(tab) : (localAuthority ? "Move selected open lines to a new tab with independent manager approval." : "Split this tab through the server-authoritative operation.")}
                 >
                   <Scissors size={14} />
                   Split
@@ -746,11 +1016,17 @@ export default function HposOpenChecks() {
                   <button
                     type="button"
                     onClick={() => openTransfer(tab)}
-                    disabled={localAuthority || !canControl(tab) || !tab.waiter_id}
-                    title={localAuthority ? "Waiter transfers are not yet connected to the local authority." : !canControl(tab) ? ownerTitle(tab) : (!tab.waiter_id ? "An assigned waiter is required before transfer." : "Transfer to another waiter with an active same-outlet shift.")}
+                    disabled={!canControl(tab) || !tab.waiter_id}
+                    title={!canControl(tab) ? ownerTitle(tab) : (!tab.waiter_id ? "An assigned waiter is required before transfer." : (localAuthority ? "Transfer this tab to an active local staff member with manager approval." : "Transfer to another waiter with an active same-outlet shift."))}
                   >
                     <UserRound size={14} />
                     Transfer waiter
+                  </button>
+                )}
+                {localAuthority && (
+                  <button type="button" onClick={() => openMerge(tab)} disabled={!canControl(tab) || tabs.filter((row) => row.id !== tab.id && row.status === "open").length === 0}
+                    title={!canControl(tab) ? ownerTitle(tab) : "Move all open lines to another tab with independent manager approval."}>
+                    Merge into…
                   </button>
                 )}
                 <button
@@ -778,7 +1054,28 @@ export default function HposOpenChecks() {
               </footer>
             </article>
           ))}
-          {!sorted.length && (
+          {!sorted.length && localAuthority && tabsReadFailed && (
+            <HposEmptyState
+              icon={WalletCards}
+              title="Open tabs unavailable"
+              description="The last local read failed, so this screen cannot confirm that there are no open tabs. Refresh before continuing."
+            />
+          )}
+          {!sorted.length && localAuthority && !tabsReadFailed && scopeMismatchCount > 0 && (
+            <HposEmptyState
+              icon={WalletCards}
+              title="Waiting for current outlet tabs"
+              description="The previous scope is no longer displayed. Refresh the current local outlet before treating this list as empty."
+            />
+          )}
+          {!sorted.length && localAuthority && !tabsReadFailed && scopeMismatchCount === 0 && unverifiedTabCount > 0 && (
+            <HposEmptyState
+              icon={WalletCards}
+              title="No tab records could be verified"
+              description="The service returned open-tab records that could not be read safely. Do not treat this as an empty list; refresh or ask a manager to reconcile the saved checks."
+            />
+          )}
+          {!sorted.length && (!localAuthority || (!tabsReadFailed && scopeMismatchCount === 0 && unverifiedTabCount === 0)) && (
             <HposEmptyState
               icon={WalletCards}
               title="No open tabs"
@@ -803,7 +1100,7 @@ export default function HposOpenChecks() {
             <button
               type="button"
               className="hpos-service-dialog__close"
-              onClick={() => setSplitTab(null)}
+              onClick={() => { setSplitApprovalPin(""); setSplitTab(null); }}
               disabled={splitBusy}
               aria-label="Close"
             >
@@ -811,32 +1108,38 @@ export default function HposOpenChecks() {
             </button>
             <p className="hpos-eyebrow">Open check control</p>
             <h2 id="split-check-title">
-              Split {splitTab.table_name || splitTab.tab_name || "check"} evenly
+              {localAuthority ? "Move lines from " : "Split "}{splitTab.table_name || splitTab.tab_name || "check"}{localAuthority ? " to a new tab" : " evenly"}
             </h2>
-            <p>
-              Create equal checks using the single authoritative split
-              operation. Item-by-item splitting is not offered here until its
-              server contract is atomic.
-            </p>
-            <label className="hpos-service-split-count">
-              Number of checks
-              <input
-                type="number"
-                min="2"
-                max="10"
-                value={splitCount}
-                onChange={(event) =>
-                  setSplitCount(
-                    Math.min(10, Math.max(2, Number(event.target.value) || 2)),
-                  )
-                }
-              />
-              <small>
-                {tabValue(splitTab) === null
-                  ? "Authoritative total unavailable; refresh before splitting."
-                  : `${currency} ${(tabValue(splitTab) / Number(splitCount || 2)).toFixed(2)} per check before rounding`}
-              </small>
-            </label>
+            {localAuthority ? (
+              <>
+                <p>Select lines to move. The source tab must keep at least one open line. A different authorised manager approves the change.</p>
+                {splitLinesLoading ? <p>Loading verified tab lines…</p> : splitLineChoices.map((line) => (
+                  <label key={line.id} className="hpos-form-field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <input type="checkbox" checked={splitLineIds.includes(line.id)} disabled={splitBusy}
+                      onChange={(event) => setSplitLineIds((current) => event.target.checked
+                        ? [...current, line.id]
+                        : current.filter((id) => id !== line.id))} />
+                    <span>{line.name} · {line.quantity} · {currency} {line.total.toFixed(2)}</span>
+                  </label>
+                ))}
+                <label className="hpos-form-field"><span>Name for the new tab (optional)</span>
+                  <input value={splitLineLabel} onChange={(event) => setSplitLineLabel(event.target.value.slice(0, 120))} disabled={splitBusy} />
+                </label>
+                <label className="hpos-form-field"><span>Different manager’s PIN</span>
+                  <input type="password" inputMode="numeric" autoComplete="off" value={splitApprovalPin}
+                    onChange={(event) => setSplitApprovalPin(event.target.value.replace(/\D/g, "").slice(0, 12))} disabled={splitBusy} />
+                </label>
+              </>
+            ) : (
+              <>
+                <p>Create equal checks using the single authoritative split operation.</p>
+                <label className="hpos-service-split-count">Number of checks
+                  <input type="number" min="2" max="10" value={splitCount}
+                    onChange={(event) => setSplitCount(Math.min(10, Math.max(2, Number(event.target.value) || 2)))} />
+                  <small>{tabValue(splitTab) === null ? "Authoritative total unavailable; refresh before splitting." : `${currency} ${(tabValue(splitTab) / Number(splitCount || 2)).toFixed(2)} per check before rounding`}</small>
+                </label>
+              </>
+            )}
             {splitError && <HposNotice tone="error">{splitError}</HposNotice>}
             {splitQuarantine && <HposNotice tone="warning">A damaged local split record was quarantined ({splitQuarantine}). Outcome not confirmed: keep this record and ask support to inspect it before posting any correction.</HposNotice>}
             {splitPending?.operationId && (
@@ -856,7 +1159,7 @@ export default function HposOpenChecks() {
             )}
             <footer>
               <HposButton
-                onClick={() => setSplitTab(null)}
+                onClick={() => { setSplitApprovalPin(""); setSplitTab(null); }}
                 disabled={splitBusy}
               >
                 Cancel
@@ -865,7 +1168,8 @@ export default function HposOpenChecks() {
                 tone="primary"
                 icon={Scissors}
                 onClick={() => runSplit({})}
-                disabled={splitBusy || tabValue(splitTab) === null}
+                disabled={splitBusy || splitLinesLoading || (!localAuthority && tabValue(splitTab) === null)
+                  || (localAuthority && (!splitLineIds.length || splitLineIds.length >= splitLineChoices.length || !/^\d{4,12}$/.test(splitApprovalPin)))}
               >
                 {splitBusy ? "Splitting…" : "Split checks"}
               </HposButton>
@@ -877,8 +1181,8 @@ export default function HposOpenChecks() {
       {transferTab && (
         <div className="hpos-modal-backdrop" role="presentation">
           <section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-waiter-title">
-            <button type="button" className="hpos-service-dialog__close" onClick={() => setTransferTab(null)} disabled={transferBusy} aria-label="Close"><X size={18} /></button>
-            <h2 id="transfer-waiter-title">Transfer waiter</h2>
+            <button type="button" className="hpos-service-dialog__close" onClick={() => { setTransferApprovalPin(""); setTransferTab(null); }} disabled={transferBusy} aria-label="Close"><X size={18} /></button>
+            <h2 id="transfer-waiter-title">{localAuthority ? "Transfer tab to staff" : "Transfer waiter"}</h2>
             <p className="hpos-service-dialog__hint">Tab: {transferTab.table_name || transferTab.tab_name || "Open tab"}. Only its currently assigned waiter (or verified Till operator) can confirm this transfer.</p>
             {transferError && <HposNotice tone="error">{transferError}</HposNotice>}
             {transferQuarantine && <HposNotice tone="warning">A damaged local transfer record was quarantined ({transferQuarantine}). Outcome not confirmed: keep this record and ask support to inspect it before posting any correction.</HposNotice>}
@@ -897,9 +1201,44 @@ export default function HposOpenChecks() {
                 <p className="hpos-service-dialog__hint">Status check replays the saved operation under its original key. If the server never received it, this submits it exactly once; if it did, the server returns the stored result without duplicating.</p>
               </div>
             )}
-            <label className="hpos-form-field"><span>Active waiter for this outlet</span><select value={transferTarget} onChange={(event) => setTransferTarget(event.target.value)} disabled={transferBusy || !transferChoices.length}><option value="">Choose waiter</option>{transferChoices.map((row) => <option key={`${row.staff_user_id}:${row.pos_shift_id}`} value={row.staff_user_id}>{row.staff_name || row.staff_user_id}</option>)}</select></label>
+            <label className="hpos-form-field"><span>{localAuthority ? "Active staff member in this business" : "Active waiter for this outlet"}</span><select value={transferTarget} onChange={(event) => setTransferTarget(event.target.value)} disabled={transferBusy || !transferChoices.length}><option value="">Choose {localAuthority ? "staff member" : "waiter"}</option>{transferChoices.map((row) => <option key={`${row.staff_user_id}:${row.pos_shift_id || row.staff_user_id}`} value={row.staff_user_id}>{row.staff_name || row.staff_user_id}</option>)}</select></label>
             <label className="hpos-form-field"><span>Note (optional)</span><textarea value={transferNotes} onChange={(event) => setTransferNotes(event.target.value.slice(0, 1000))} disabled={transferBusy} maxLength={1000} rows={3} placeholder="Reason or handover note" /></label>
-            <div className="hpos-service-dialog__actions"><HposButton onClick={() => setTransferTab(null)} disabled={transferBusy}>Cancel</HposButton><HposButton tone="primary" onClick={() => runTransfer({})} disabled={transferBusy || !transferTarget}>{transferBusy ? "Transferring…" : "Transfer waiter"}</HposButton></div>
+            {localAuthority && <label className="hpos-form-field"><span>Different manager’s PIN</span><input type="password" inputMode="numeric" autoComplete="off" value={transferApprovalPin} onChange={(event) => setTransferApprovalPin(event.target.value.replace(/\D/g, "").slice(0, 12))} disabled={transferBusy} /></label>}
+            <div className="hpos-service-dialog__actions"><HposButton onClick={() => { setTransferApprovalPin(""); setTransferTab(null); }} disabled={transferBusy}>Cancel</HposButton><HposButton tone="primary" onClick={() => runTransfer({})} disabled={transferBusy || !transferTarget || (localAuthority && !/^\d{4,12}$/.test(transferApprovalPin))}>{transferBusy ? "Transferring…" : (localAuthority ? "Transfer tab" : "Transfer waiter")}</HposButton></div>
+          </section>
+        </div>
+      )}
+      {mergeTab && localAuthority && (
+        <div className="hpos-modal-backdrop" role="presentation">
+          <section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="merge-tab-title">
+            <button type="button" className="hpos-service-dialog__close" onClick={() => { setMergeApprovalPin(""); setMergeTab(null); }} disabled={mergeBusy} aria-label="Close"><X size={18} /></button>
+            <h2 id="merge-tab-title">Merge open tab</h2>
+            <p className="hpos-service-dialog__hint">All open lines from {mergeTab.table_name || mergeTab.tab_name || "the source tab"} move into the selected tab atomically. The source tab closes. A different authorised manager approves.</p>
+            {mergeError && <HposNotice tone={mergePending ? "warning" : "error"}>{mergeError}</HposNotice>}
+            {mergePending && (
+              <div className="hpos-service-recovery">
+                <p>Saved operation {String(mergePending.operation_id || "").slice(0, 8)}… · outcome {mergePending.outcome || "unknown"}. The original operation key and both saved tab versions will be reused.</p>
+                <div className="hpos-service-dialog__actions">
+                  <HposButton onClick={() => runMerge({ retry: true })} disabled={mergeBusy}>Check status / retry original</HposButton>
+                </div>
+              </div>
+            )}
+            <label className="hpos-form-field"><span>Tab to keep</span>
+              <select value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value)} disabled={mergeBusy || Boolean(mergePending)}>
+                <option value="">Choose an open tab</option>
+                {tabs.filter((row) => row.id !== mergeTab.id && row.status === "open").map((row) => (
+                  <option key={row.id} value={row.id}>{row.table_name || row.tab_name || row.id} · version {row.tab_version ?? row.version}</option>
+                ))}
+              </select>
+            </label>
+            <label className="hpos-form-field"><span>{mergePending ? "Manager PIN if local authority requests fresh approval" : "Different manager’s PIN"}</span>
+              <input type="password" inputMode="numeric" autoComplete="off" value={mergeApprovalPin}
+                onChange={(event) => setMergeApprovalPin(event.target.value.replace(/\D/g, "").slice(0, 12))} disabled={mergeBusy} />
+            </label>
+            <div className="hpos-service-dialog__actions">
+              <HposButton onClick={() => { setMergeApprovalPin(""); setMergeTab(null); }} disabled={mergeBusy}>Cancel</HposButton>
+              {!mergePending && <HposButton tone="primary" onClick={() => runMerge()} disabled={mergeBusy || !mergeTarget || !/^\d{4,12}$/.test(mergeApprovalPin)}>{mergeBusy ? "Merging…" : "Merge tabs"}</HposButton>}
+            </div>
           </section>
         </div>
       )}

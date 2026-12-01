@@ -27,6 +27,7 @@
  * @property {string | undefined} cacheDir
  * @property {MainStateUser | null} currentUser
  * @property {boolean} backupIntervalStarted
+ * @property {boolean} backgroundWorkSuspended
  * @property {string | null} lodgeId
  * @property {boolean} syncInProgress
  * @property {Promise<unknown> | null} syncQueuePromise
@@ -34,7 +35,7 @@
  * @property {number} authSessionGeneration
  * @property {string | null} authSessionGenerationToken
  * @property {DesktopAuthRuntimeStatus} authRuntimeStatus
- * @property {(status: DesktopAuthRuntimeStatus) => void} [emitAuthRuntimeStatus]
+ * @property {((status: DesktopAuthRuntimeStatus) => void) | undefined} [emitAuthRuntimeStatus]
  * @property {{ token?: unknown, expires_at?: unknown, session_type?: unknown } | null} backendSession
  * @property {number} consecutiveConnectivityFailures
  * @property {boolean} connectivityCheckInProgress
@@ -63,6 +64,7 @@ export const state = {
   cacheDir: undefined,
   currentUser: null,
   backupIntervalStarted: false,
+  backgroundWorkSuspended: false,
   lodgeId: null,
   syncInProgress: false,
   syncQueuePromise: null,
@@ -102,6 +104,7 @@ export function resetState() {
   state.cacheDir = undefined
   state.currentUser = null
   state.backupIntervalStarted = false
+  state.backgroundWorkSuspended = false
   state.lodgeId = null
   state.syncInProgress = false
   state.syncQueuePromise = null

@@ -1,22 +1,25 @@
 import http from 'http';
 import https from 'https';
+import { createHash } from 'crypto';
 import { URL } from 'url';
 import {
   INTENT_AUTHORITY_MODE,
   IntentJournalError,
+  canonicalJson,
   isUuid,
   operationPayloadHash,
   randomUuid
 } from './intents.js';
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_CHECKPOINT_REQUEST_BYTES = 32 * 1024 * 1024;
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Fixed allowlists keep the Legacy adapter a thin client. A name is sent only
 // when the local service registry offers that exact versioned contract.
 export const ALLOWED_COMMANDS = Object.freeze(new Set([
-  'sale.commit', 'sale.return', 'sale.void', 'sale.correct_after_close', 'tab.open', 'tab.add', 'tab.settle',
+  'sale.commit', 'sale.comp', 'sale.return', 'sale.void', 'sale.correct_after_close', 'tab.open', 'tab.add', 'tab.settle',
   'tab.transfer', 'tab.split', 'tab.merge', 'shift.open', 'shift.close',
   'drawer.movement', 'cashup.submit', 'cashup.handover', 'cashup.review', 'cashup.reopen',
   'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.lot.release', 'stock.transfer',
@@ -26,8 +29,8 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'expense.create', 'expense.void', 'accounting.account.upsert',
   'control.checklist.start', 'control.checklist.item.set', 'control.incident.log',
   'control.incident.resolve', 'workforce.shift.schedule', 'workforce.shift.cancel',
-  'workforce.clock.in', 'workforce.clock.out', 'staff.create', 'staff.status',
-  'settings.update', 'accounting.journal.post', 'accounting.period.close',
+  'workforce.clock.in', 'workforce.clock.out', 'staff.create', 'staff.status', 'ticket.status',
+  'settings.update', 'accounting.manual.submit', 'accounting.manual.approve', 'accounting.manual.post', 'accounting.journal.post', 'accounting.period.close',
   'catalogue.modifier_group.upsert', 'catalogue.modifier_option.upsert',
   'catalogue.product_modifier.set', 'catalogue.recipe.set', 'promotion.upsert',
   'loyalty.program.upsert', 'loyalty.account.enrol', 'loyalty.points.earn',
@@ -43,23 +46,27 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
 ]));
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
-  'accounting.records', 'accounting.journal_entries',
+  'accounting.records', 'accounting.manual_journal', 'accounting.journal_entries',
   'drawer.open_shifts',
   'workforce.tip_payouts',
   'bootstrap', 'menu.list', 'menu.availability', 'menu.modifiers', 'menu.promotions', 'expenses.list', 'expense.get',
-  'accounting.accounts.list', 'tabs.list', 'tab.get', 'sales.list', 'sales.mine',
+  'accounting.accounts.list', 'tabs.list', 'tab.get', 'sales.list', 'sales.mine', 'sales.quote',
   'reports.sales_summary', 'reports.stock', 'reports.cashup', 'reports.post_close_corrections',
   'control.templates.list', 'control.checklists.list', 'control.checklist.get',
   'control.incidents.list', 'workforce.roster', 'workforce.attendance.list',
   'workforce.attendance.current', 'sale.get', 'shift.current', 'cashup.summary', 'cashup.pending', 'cashup.mine',
   'stock.list', 'stock.history', 'stock.aging', 'stock.lot_expiry', 'stock.lot_balances', 'suppliers.list', 'purchase_orders.list', 'purchase_order.get',
   'customers.list', 'vouchers.list', 'staff.list', 'audit.search', 'outbox.status', 'outbox.bundle.get', 'loyalty.programs.list', 'loyalty.account.get',
+  'reports.prep_yield_variance', 'business.profile', 'device.receipt_profile',
+  'pos.tickets', 'pos.customer_display',
   'accounting.trial_balance', 'support.reports.list'
 ]));
 
+/** @type {Readonly<Record<string, string|undefined>>} */
 const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'drawer.movement': 'pos.cashup',
   'sale.commit': 'pos.discount',
+  'sale.comp': 'pos.discount',
   'sale.return': 'pos.void',
   'sale.void': 'pos.void',
   'sale.correct_after_close': 'pos.void',
@@ -95,10 +102,25 @@ const AMBIGUOUS_ERROR_CODES = new Set([
   'UNKNOWN_OUTCOME', 'RECOVERY_REQUIRED', 'INTERNAL_ERROR'
 ]);
 
+/** Object property view only; callers still apply the guards present in each path. */
+/** @typedef {Record<string, unknown>} LegacyObjectView */
+/** @typedef {{status?: unknown, retry_same_operation?: boolean, operation_id?: string|null, outcome_unknown?: boolean}} LegacyErrorOptions */
+/** @typedef {{code: string, message: string, has_message: boolean, has_retry_flag: boolean, retry_same_operation: boolean, requires_manager: boolean, operation_id: string|null, correlation_id: string|null}} LegacyServiceFailure */
+/** @typedef {{authority_id: string, authority_epoch: number, business_id: string, outlet_id: string, device_id: string, deviceToken: string}} LegacyAuthorityScope */
+/** @typedef {{body?: unknown, bodyJson?: string, sessionToken?: unknown, deviceToken?: unknown, deviceId?: unknown, query?: Record<string, unknown>}} LegacyTransportRequestOptions */
+/** @typedef {{status: number, body: unknown}} LegacyTransportResponse */
+/** @typedef {{request: (method: string, pathname: string, options?: LegacyTransportRequestOptions) => Promise<LegacyTransportResponse>, close: () => void, fingerprint: string|null, baseUrl: string}} LegacyTransport */
+/** @typedef {{certificateFingerprint?: string|null, timeoutMs?: number, scope?: LegacyAuthorityScope, journal?: import('./intents.js').IntentJournal, pairingCode?: string, deviceName?: string, provisioningId?: string, deviceToken?: string, journalPublicKey?: string, onJournalChanged?: () => void} & ({baseUrl: string, transport?: LegacyTransport} | {baseUrl?: string, transport: LegacyTransport})} LegacyClientOptions */
+/** @typedef {{operationId?: unknown, expectedVersions?: unknown, dependencies?: unknown}} LegacyOperationOptions */
+/** Caught values are arbitrary; this view preserves fields read by existing paths without validation. */
+/** @typedef {{code?: unknown, message?: unknown, status?: unknown, retry_same_operation?: unknown, operation_id?: unknown, outcome_unknown?: unknown}} LegacyCaughtErrorView */
+
+/** @param {unknown} value @returns {value is LegacyObjectView} */
 function plainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** @type {Set<unknown>} */
 const ADMIN_DURABILITY_PROFILES = new Set(['single_host', 'synchronous_one_standby']);
 const BACKUP_FILE_RE = /^[^\\/:*?"<>|]+\.(blbkup|blb)$/i;
 const SETUP_BODY_KEYS = new Set(['label']);
@@ -107,9 +129,12 @@ const RESTORE_DRILL_BODY_KEYS = new Set(['file_name', 'authorized_by', 'reason',
 const DURABILITY_BODY_KEYS = new Set(['profile']);
 const SWITCHOVER_BODY_KEYS = new Set(['confirm', 'reason']);
 const CLOUD_SYNC_CONFIG_BODY_KEYS = new Set(['enabled', 'receiver_url', 'schedule_mode', 'daily_at', 'batch_limit', 'signing_key_id']);
+/** @type {Set<unknown>} */
 const CLOUD_SYNC_TRANSPORTS = new Set(['disabled', 'local_test', 'approved']);
+/** @type {Set<unknown>} */
 const CLOUD_SYNC_RUN_STATES = new Set(['disabled', 'not_primary', 'not_configured', 'busy', 'ok', 'failed']);
 
+/** @param {unknown} value @param {Set<string>} allowed @param {string} name @returns {LegacyObjectView} */
 function adminRequestBody(value, allowed, name) {
   if (!plainObject(value)) {
     throw new LegacyBarLocalError('VALIDATION_FAILED', `${name} must be a plain object.`);
@@ -122,10 +147,12 @@ function adminRequestBody(value, allowed, name) {
   return value;
 }
 
+/** @param {number} status */
 function ambiguousStatus(status) {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
+/** @param {unknown} [detail] */
 function invalidCloudSyncStatus(detail) {
   return new LegacyBarLocalError('INVALID_RESPONSE', `The local service returned an unverified cloud synchronisation status${detail ? ` (${detail})` : ''}.`);
 }
@@ -133,6 +160,7 @@ function invalidCloudSyncStatus(detail) {
 // The local authority is the only source of cloud-sync truth. Accept a status
 // only when its counts and transport are well formed so the till never shows
 // an invented "synced" or "pending" figure.
+/** @param {unknown} value @returns {LegacyObjectView} */
 function validateCloudSyncStatus(value) {
   if (!plainObject(value) || typeof value.available !== 'boolean'
     || !CLOUD_SYNC_TRANSPORTS.has(value.transport)
@@ -147,7 +175,7 @@ function validateCloudSyncStatus(value) {
     'pending_events', 'unbatched_events', 'prepared_batches', 'acknowledged_batches', 'failed_batches'
   ]) {
     const count = value[field];
-    if (count !== undefined && count !== null && (!Number.isSafeInteger(count) || count < 0)) {
+    if (count !== undefined && count !== null && (!Number.isSafeInteger(count) || /** @type {number} */ (count) < 0)) {
       throw invalidCloudSyncStatus(field);
     }
   }
@@ -155,7 +183,7 @@ function validateCloudSyncStatus(value) {
     'acknowledged_watermark', 'oldest_pending_sequence', 'batch_limit'
   ]) {
     const number = value[field];
-    if (number !== undefined && number !== null && (!Number.isSafeInteger(number) || number < 0)) {
+    if (number !== undefined && number !== null && (!Number.isSafeInteger(number) || /** @type {number} */ (number) < 0)) {
       throw invalidCloudSyncStatus(field);
     }
   }
@@ -171,6 +199,7 @@ function validateCloudSyncStatus(value) {
 // Accept both the command outcome refusal (`error` nested) and the HTTP error
 // envelope (fields at the top level). Returns null for a body without a machine
 // code so callers never invent a terminal result from an unknown shape.
+/** @param {unknown} body @param {number} status @returns {LegacyServiceFailure|null} */
 function serviceFailure(body, status) {
   if (!plainObject(body)) return null;
   const nested = plainObject(body.error) ? body.error : body;
@@ -190,13 +219,14 @@ function serviceFailure(body, status) {
   };
 }
 
+/** @param {unknown} receipt @param {LegacyObjectView} intent @param {string} operationId */
 function validReceipt(receipt, intent, operationId) {
   if (!plainObject(receipt)) return false;
   if (receipt.operation_id !== operationId || receipt.outcome !== 'committed_local') return false;
   for (const field of ['authority_id', 'authority_epoch', 'business_id', 'outlet_id', 'device_id']) {
     if (receipt[field] !== intent[field]) return false;
   }
-  return Number.isSafeInteger(receipt.commit_sequence) && receipt.commit_sequence > 0
+  return Number.isSafeInteger(receipt.commit_sequence) && /** @type {number} */ (receipt.commit_sequence) > 0
     && typeof receipt.actor_staff_id === 'string' && UUID_RE.test(receipt.actor_staff_id)
     && typeof receipt.business_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(receipt.business_date)
     && typeof receipt.server_committed_at === 'string' && !Number.isNaN(Date.parse(receipt.server_committed_at))
@@ -204,6 +234,7 @@ function validReceipt(receipt, intent, operationId) {
 }
 
 export class LegacyBarLocalError extends Error {
+  /** @param {unknown} code @param {string} message @param {LegacyErrorOptions} [options] */
   constructor(code, message, options = {}) {
     super(message);
     this.name = 'LegacyBarLocalError';
@@ -215,6 +246,7 @@ export class LegacyBarLocalError extends Error {
   }
 }
 
+/** @param {unknown} value */
 function fingerprint(value) {
   const normalized = String(value || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(normalized)) {
@@ -223,6 +255,7 @@ function fingerprint(value) {
   return normalized;
 }
 
+/** @param {string} value @param {string|null} pinnedFingerprint */
 function endpoint(value, pinnedFingerprint) {
   let url;
   try { url = new URL(value); } catch {
@@ -243,16 +276,23 @@ function endpoint(value, pinnedFingerprint) {
   return url;
 }
 
+/** @param {unknown} body @param {number} status */
 function machineCode(body, status) {
-  const nested = body && typeof body.error === 'object' ? body.error : body;
-  return nested && typeof nested.code === 'string' ? nested.code : `HTTP_${status}`;
+  const bodyFields = /** @type {LegacyObjectView|null|undefined} */ (body);
+  const nested = bodyFields && typeof bodyFields.error === 'object' ? bodyFields.error : bodyFields;
+  const nestedFields = /** @type {LegacyObjectView|null|undefined} */ (nested);
+  return nestedFields && typeof nestedFields.code === 'string' ? nestedFields.code : `HTTP_${status}`;
 }
 
+/** @param {unknown} body */
 function message(body) {
-  const nested = body && typeof body.error === 'object' ? body.error : body;
-  return nested && typeof nested.message === 'string' ? nested.message : 'The local Bar service refused the request.';
+  const bodyFields = /** @type {LegacyObjectView|null|undefined} */ (body);
+  const nested = bodyFields && typeof bodyFields.error === 'object' ? bodyFields.error : bodyFields;
+  const nestedFields = /** @type {LegacyObjectView|null|undefined} */ (nested);
+  return nestedFields && typeof nestedFields.message === 'string' ? nestedFields.message : 'The local Bar service refused the request.';
 }
 
+/** @param {LegacyClientOptions & {baseUrl: string}} options @returns {LegacyTransport} */
 export function createLegacyBarLocalTransport(options) {
   const pin = options.certificateFingerprint ? fingerprint(options.certificateFingerprint) : null;
   const base = endpoint(options.baseUrl, pin);
@@ -268,11 +308,30 @@ export function createLegacyBarLocalTransport(options) {
     })
     : new http.Agent({ keepAlive: true });
 
+  /** @param {string} method @param {string} pathname @param {LegacyTransportRequestOptions} [options] @returns {Promise<LegacyTransportResponse>} */
   function request(method, pathname, options = {}) {
     return new Promise((resolve, reject) => {
       const client = base.protocol === 'https:' ? https : http;
-      const body = options.body === undefined ? null : Buffer.from(JSON.stringify(options.body), 'utf8');
-      if (body && body.length > MAX_RESPONSE_BYTES) {
+      if (options.body !== undefined && options.bodyJson !== undefined) {
+        reject(new LegacyBarLocalError('VALIDATION_FAILED', 'Provide either a JSON value or exact JSON body bytes, not both.'));
+        return;
+      }
+      const bodyText = options.bodyJson === undefined
+        ? options.body === undefined ? null : JSON.stringify(options.body)
+        : options.bodyJson;
+      if (bodyText !== null && typeof bodyText !== 'string') {
+        reject(new LegacyBarLocalError('VALIDATION_FAILED', 'The request body must be valid JSON text.'));
+        return;
+      }
+      if (bodyText !== null) {
+        try { JSON.parse(bodyText); } catch {
+          reject(new LegacyBarLocalError('VALIDATION_FAILED', 'The exact request body must contain valid JSON.'));
+          return;
+        }
+      }
+      const body = bodyText === null ? null : Buffer.from(bodyText, 'utf8');
+      const maxRequestBytes = pathname === '/v1/recovery/checkpoints' ? MAX_CHECKPOINT_REQUEST_BYTES : MAX_RESPONSE_BYTES;
+      if (body && body.length > maxRequestBytes) {
         reject(new LegacyBarLocalError('REQUEST_TOO_LARGE', 'The local Bar request exceeds the supported size.'));
         return;
       }
@@ -303,8 +362,8 @@ export function createLegacyBarLocalTransport(options) {
         // an owner-confirmed certificate pin, including self-signed service
         // certificates, and must verify it before accepting any response body.
         if (base.protocol === 'https:') {
-          const cert = res.socket && typeof res.socket.getPeerCertificate === 'function'
-            ? res.socket.getPeerCertificate()
+          const cert = res.socket && typeof (/** @type {import('tls').TLSSocket} */ (res.socket)).getPeerCertificate === 'function'
+            ? (/** @type {import('tls').TLSSocket} */ (res.socket)).getPeerCertificate()
             : null;
           const actual = String(cert && cert.fingerprint256 || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
           if (actual !== pin) {
@@ -315,6 +374,7 @@ export function createLegacyBarLocalTransport(options) {
             return;
           }
         }
+        /** @type {Buffer[]} */
         const chunks = [];
         let size = 0;
         res.on('data', (chunk) => {
@@ -337,9 +397,10 @@ export function createLegacyBarLocalTransport(options) {
       });
       req.setTimeout(timeoutMs, () => req.destroy(new LegacyBarLocalError('REQUEST_TIMEOUT', 'The local Bar request timed out.')));
       req.on('error', (error) => {
-        const code = error.code === 'TLS_FINGERPRINT_MISMATCH' || error.message === 'TLS_FINGERPRINT_MISMATCH'
+        const errorView = /** @type {LegacyCaughtErrorView} */ (error);
+        const code = errorView.code === 'TLS_FINGERPRINT_MISMATCH' || errorView.message === 'TLS_FINGERPRINT_MISMATCH'
           ? 'TLS_FINGERPRINT_MISMATCH'
-          : error.code === 'REQUEST_TIMEOUT' || error.message === 'REQUEST_TIMEOUT'
+          : errorView.code === 'REQUEST_TIMEOUT' || errorView.message === 'REQUEST_TIMEOUT'
             ? 'UNKNOWN_OUTCOME'
             : 'SERVICE_UNAVAILABLE';
         reject(error instanceof LegacyBarLocalError ? error : new LegacyBarLocalError(code, code === 'TLS_FINGERPRINT_MISMATCH'
@@ -354,6 +415,7 @@ export function createLegacyBarLocalTransport(options) {
   return Object.freeze({ request, close: () => agent.destroy(), fingerprint: pin, baseUrl: base.origin });
 }
 
+/** @param {LegacyAuthorityScope} scope */
 function validateScope(scope) {
   for (const field of ['authority_id', 'business_id', 'outlet_id', 'device_id']) {
     if (!isUuid(scope[field])) throw new LegacyBarLocalError('AUTHORITY_CONFIG_INVALID', `${field} must be a UUID.`);
@@ -367,6 +429,7 @@ function validateScope(scope) {
 }
 
 /** Complete a single-use pairing code and return main-process-only profile material. */
+/** @param {LegacyClientOptions & {baseUrl: string, pairingCode: string, deviceName: string, provisioningId: string, deviceToken: string}} options */
 export async function completeLegacyBarPairing(options) {
   const transport = options.transport || createLegacyBarLocalTransport(options);
   const pairingCode = String(options.pairingCode || '');
@@ -386,15 +449,17 @@ export async function completeLegacyBarPairing(options) {
         platform: 'legacy',
         provisioning_id: provisioningId,
         device_token: deviceToken,
+        ...(typeof options.journalPublicKey === 'string' ? { journal_public_key: options.journalPublicKey } : {}),
         certificate_fingerprint: transport.fingerprint
       }
     });
-    const body = response.body;
+    /** The response is untrusted JSON; this read view preserves existing checks below. */
+    const body = /** @type {(LegacyObjectView & {authority_epoch?: number})|null|undefined} */ (response.body);
     if (response.status !== 201 || !body || body.ok !== true || body.outcome !== 'device_paired') {
       throw new LegacyBarLocalError(machineCode(body, response.status), message(body), { status: response.status });
     }
     if (!isUuid(body.authority_id) || !isUuid(body.business_id) || !isUuid(body.outlet_id)
-      || !isUuid(body.device_id) || !Number.isSafeInteger(body.authority_epoch) || body.authority_epoch < 1) {
+      || !isUuid(body.device_id) || !Number.isSafeInteger(body.authority_epoch) || /** @type {number} */ (body.authority_epoch) < 1) {
       throw new LegacyBarLocalError('PAIRING_RESPONSE_INVALID', 'The Bar service did not return a complete authority identity.');
     }
     if (transport.fingerprint && fingerprint(body.server_certificate_fingerprint) !== transport.fingerprint) {
@@ -421,6 +486,7 @@ export async function completeLegacyBarPairing(options) {
 }
 
 export class LegacyBarLocalClient {
+  /** @param {LegacyClientOptions & {scope: LegacyAuthorityScope, journal: import('./intents.js').IntentJournal}} options */
   constructor(options) {
     validateScope(options.scope);
     if (!options.journal || typeof options.journal.createIntent !== 'function') {
@@ -431,11 +497,15 @@ export class LegacyBarLocalClient {
     this.journal = options.journal;
     this.sessionToken = null;
     this.sessionId = null;
+    this.sessionStaffId = null;
+    this.displayWriteChain = Promise.resolve();
+    this.onJournalChanged = typeof options.onJournalChanged === 'function' ? options.onJournalChanged : null;
   }
 
+  /** @param {unknown} staffId @param {unknown} [pin] */
   async login(staffId, pin) {
     let body;
-    if (staffId && typeof staffId === 'object' && !Array.isArray(staffId)) {
+    if (plainObject(staffId)) {
       const email = typeof staffId.email === 'string' ? staffId.email.trim().toLowerCase() : '';
       const password = typeof staffId.password === 'string' ? staffId.password : '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || password.length < 12 || password.length > 128) {
@@ -467,8 +537,11 @@ export class LegacyBarLocalClient {
       || !isUuid(responseBody.session_id) || !plainObject(responseBody.staff)) {
       throw new LegacyBarLocalError('LOGIN_RESPONSE_INVALID', 'The local service did not return a complete staff session.', { status: response.status });
     }
+    const sessionStaffId = responseBody.staff.staff_id ?? responseBody.staff.id;
+    if (!isUuid(sessionStaffId)) throw new LegacyBarLocalError('LOGIN_RESPONSE_INVALID', 'The local login response has no verified staff identity.', { status: response.status });
     this.sessionToken = responseBody.session_token;
     this.sessionId = responseBody.session_id;
+    this.sessionStaffId = sessionStaffId;
     return responseBody;
   }
 
@@ -484,18 +557,20 @@ export class LegacyBarLocalClient {
     } finally {
       this.sessionToken = null;
       this.sessionId = null;
+      this.sessionStaffId = null;
     }
     return { ok: true, outcome: 'logged_out' };
   }
 
+  /** @param {unknown} [options] */
   async startPairing(options = {}) {
     this.#requireSession();
     if (!plainObject(options)) {
       throw new LegacyBarLocalError('VALIDATION_FAILED', 'Pairing options must be a plain object.');
     }
     const request = {};
-    if (options.ttl_seconds !== undefined) {
-      if (!Number.isInteger(options.ttl_seconds) || options.ttl_seconds < 60 || options.ttl_seconds > 900) {
+      if (options.ttl_seconds !== undefined) {
+      if (!Number.isInteger(options.ttl_seconds) || /** @type {number} */ (options.ttl_seconds) < 60 || /** @type {number} */ (options.ttl_seconds) > 900) {
         throw new LegacyBarLocalError('VALIDATION_FAILED', 'ttl_seconds must be an integer between 60 and 900.');
       }
       request.ttl_seconds = options.ttl_seconds;
@@ -513,12 +588,12 @@ export class LegacyBarLocalClient {
     const body = response.body;
     if (!plainObject(body) || body.ok !== true
       || typeof body.pairing_code !== 'string' || !/^\d{6,12}$/.test(body.pairing_code)
-      || !Number.isSafeInteger(body.expires_in) || body.expires_in < 1) {
+      || !Number.isSafeInteger(body.expires_in) || /** @type {number} */ (body.expires_in) < 1) {
       throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local service returned an invalid pairing code response.', { status: response.status });
     }
     return { ok: true, pairing_code: body.pairing_code, expires_in: body.expires_in,
       server_certificate_fingerprint: typeof body.server_certificate_fingerprint === 'string' ? body.server_certificate_fingerprint : null,
-      server_addresses: Array.isArray(body.server_addresses) ? body.server_addresses.filter(value => typeof value === 'string' && /^https:\/\//.test(value)).slice(0, 32) : [] };
+      server_addresses: Array.isArray(body.server_addresses) ? body.server_addresses.filter((/** @type {unknown} */ value) => typeof value === 'string' && /^https:\/\//.test(value)).slice(0, 32) : [] };
   }
 
   async adminStatus() {
@@ -533,6 +608,98 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  async getRecoveryCheckpointRecipient() {
+    const body = await this.#adminRequest('GET', '/v1/recovery/checkpoints/recipient');
+    const recipient = body.recipient;
+    if (!plainObject(recipient)
+      || recipient.algorithm !== 'X25519-HKDF-SHA256-AES-256-GCM'
+      || recipient.business_id !== this.scope.business_id
+      || recipient.authority_id !== this.scope.authority_id
+      || recipient.authority_epoch !== this.scope.authority_epoch
+      || typeof recipient.public_key_b64 !== 'string'
+      || typeof recipient.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(recipient.fingerprint)) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local service returned an unverified recovery checkpoint recipient.');
+    }
+    const publicKey = Buffer.from(recipient.public_key_b64, 'base64');
+    if (publicKey.length !== 32 || publicKey.toString('base64') !== recipient.public_key_b64
+      || createHash('sha256').update(publicKey).digest('hex') !== recipient.fingerprint) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The recovery checkpoint recipient key or fingerprint is invalid.');
+    }
+    return { ...recipient };
+  }
+
+  /** @param {unknown} envelope @param {string} [bodyJson] */
+  async uploadRecoveryCheckpoint(envelope, bodyJson) {
+    this.#requireSession();
+    if (!plainObject(envelope) || envelope.format !== 'bar-local-recovery-checkpoint-v1' || envelope.version !== 1
+      || !isUuid(envelope.package_id) || !plainObject(envelope.scope)
+      || envelope.scope.business_id !== this.scope.business_id || envelope.scope.authority_id !== this.scope.authority_id
+      || envelope.scope.authority_epoch !== this.scope.authority_epoch || envelope.scope.outlet_id !== this.scope.outlet_id
+      || envelope.scope.device_id !== this.scope.device_id || !plainObject(envelope.sequence)
+      || !Number.isSafeInteger(envelope.sequence.first) || !Number.isSafeInteger(envelope.sequence.last)
+      || !Number.isSafeInteger(envelope.sequence.row_count) || !/^[a-f0-9]{64}$/.test(String(envelope.sequence.log_sha256 || ''))
+      || typeof envelope.ciphertext_b64 !== 'string' || typeof envelope.ciphertext_sha256 !== 'string'
+      || !/^[a-f0-9]{64}$/.test(envelope.ciphertext_sha256) || typeof envelope.signature_b64 !== 'string'
+      || !Number.isFinite(Date.parse(String(envelope.exported_at || '')))) {
+      throw new LegacyBarLocalError('VALIDATION_FAILED', 'The encrypted recovery checkpoint does not match this paired till scope.');
+    }
+    const exactBody = bodyJson === undefined ? canonicalJson({ checkpoint: envelope }) : bodyJson;
+    let parsed;
+    try { parsed = JSON.parse(exactBody); } catch {
+      throw new LegacyBarLocalError('VALIDATION_FAILED', 'The saved recovery checkpoint request is malformed.');
+    }
+    if (!plainObject(parsed) || !plainObject(parsed.checkpoint)
+      || canonicalJson(parsed.checkpoint) !== canonicalJson(envelope)) {
+      throw new LegacyBarLocalError('VALIDATION_FAILED', 'The saved recovery checkpoint bytes do not match the signed envelope.');
+    }
+    const body = await this.#adminRequest('POST', '/v1/recovery/checkpoints', undefined, exactBody);
+    const checkpoint = body.checkpoint;
+    if (!['stored', 'replayed'].includes(String(body.outcome)) || !plainObject(checkpoint)
+      || checkpoint.package_id !== envelope.package_id
+      || checkpoint.business_id !== this.scope.business_id || checkpoint.authority_id !== this.scope.authority_id
+      || checkpoint.authority_epoch !== this.scope.authority_epoch || checkpoint.outlet_id !== this.scope.outlet_id
+      || checkpoint.device_id !== this.scope.device_id
+      || !plainObject(checkpoint.sequence)
+      || canonicalJson(checkpoint.sequence) !== canonicalJson(envelope.sequence)
+      || checkpoint.ciphertext_sha256 !== envelope.ciphertext_sha256
+      || typeof checkpoint.acknowledged_at !== 'string' || !Number.isFinite(Date.parse(checkpoint.acknowledged_at))) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The service did not acknowledge this exact recovery checkpoint.');
+    }
+    return body;
+  }
+
+  /** @param {unknown} reason */
+  async adminAuthorizeJournalExport(reason) {
+    if (typeof reason !== 'string' || reason.trim().length < 8 || reason.trim().length > 500) {
+      throw new LegacyBarLocalError('VALIDATION_FAILED', 'Enter a reason of at least eight characters for the till-journal export.');
+    }
+    const body = await this.#adminRequest('POST', '/v1/admin/recovery/journal-export', {
+      confirm: 'EXPORT_SIGNED_DEVICE_JOURNAL', reason: reason.trim()
+    });
+    if (!plainObject(body.result) || body.result.authorized !== true) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local authority did not confirm backup permission for the journal export.');
+    }
+    return body.result;
+  }
+
+  async probeHealthLive() {
+    // This unauthenticated read is used only to distinguish an unreachable
+    // service from a live service that must enforce owner capability. Any HTTP
+    // response means the authority is reachable; malformed/non-live responses
+    // fail closed and must never trigger the offline owner-key path.
+    const response = await this.transport.request('GET', '/v1/health/live');
+    if (!Number.isSafeInteger(response.status) || response.status < 100 || response.status > 599) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local Bar service returned no trustworthy reachability response.');
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new LegacyBarLocalError('SERVICE_REACHABLE', 'The local Bar service responded but could not confirm health. Online authorization is required; offline recovery-key authorization is not available.', { status: response.status });
+    }
+    if (!plainObject(response.body) || response.body.ok !== true || response.body.status !== 'live' || response.body.service !== 'bar-local') {
+      throw new LegacyBarLocalError('SERVICE_REACHABLE', 'The local Bar service responded with an unverified health result. Offline recovery-key authorization is not available.', { status: response.status });
+    }
+    return { reachable: true, status: response.status };
+  }
+
   async adminBackups() {
     const body = await this.#adminRequest('GET', '/v1/admin/backup');
     if (body.command !== 'backup-list' || !Array.isArray(body.packages)
@@ -542,6 +709,7 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  /** @param {unknown} [request] */
   async adminRunBackup(request = {}) {
     const input = adminRequestBody(request, SETUP_BODY_KEYS, 'Backup request');
     let label = null;
@@ -562,6 +730,7 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  /** @param {unknown} request */
   async adminVerifyBackup(request) {
     const input = adminRequestBody(request, VERIFY_BODY_KEYS, 'Backup verification request');
     if (typeof input.file_name !== 'string') {
@@ -579,6 +748,7 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  /** @param {unknown} request */
   async adminRestoreDrill(request) {
     const input = adminRequestBody(request, RESTORE_DRILL_BODY_KEYS, 'Restore drill request');
     if (input.confirm !== 'RESTORE_DRILL') {
@@ -620,6 +790,7 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  /** @param {unknown} request */
   async adminSetDurability(request) {
     const input = adminRequestBody(request, DURABILITY_BODY_KEYS, 'Durability request');
     if (!ADMIN_DURABILITY_PROFILES.has(input.profile)) {
@@ -632,6 +803,7 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  /** @param {unknown} request */
   async adminSwitchover(request) {
     const input = adminRequestBody(request, SWITCHOVER_BODY_KEYS, 'Switchover request');
     if (input.confirm !== 'SWITCHOVER') {
@@ -663,7 +835,7 @@ export class LegacyBarLocalClient {
       throw new LegacyBarLocalError(failure ? failure.code : machineCode(response.body, response.status),
         failure ? failure.message : message(response.body), { status: response.status });
     }
-    const body = response.body;
+    const body = /** @type {LegacyObjectView|null|undefined} */ (response.body);
     if (!plainObject(body) || body.ok !== true || body.command !== 'replication-switchover'
       || !plainObject(body.promoted) || typeof body.client_repoint_required !== 'boolean') {
       throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local service did not return a verified switchover result.');
@@ -693,8 +865,10 @@ export class LegacyBarLocalClient {
     return { ...body, status: validateCloudSyncStatus(body.status) };
   }
 
+  /** @param {unknown} request */
   async adminCloudSyncConfig(request) {
     const input = adminRequestBody(request, CLOUD_SYNC_CONFIG_BODY_KEYS, 'Cloud synchronisation configuration');
+    /** @type {Record<string, unknown>} */
     const payload = {};
     if (input.enabled !== undefined) {
       if (typeof input.enabled !== 'boolean') {
@@ -735,7 +909,7 @@ export class LegacyBarLocalClient {
       payload.daily_at = input.daily_at;
     }
     if (input.batch_limit !== undefined) {
-      if (!Number.isInteger(input.batch_limit) || input.batch_limit < 1 || input.batch_limit > 1000) {
+      if (!Number.isInteger(input.batch_limit) || /** @type {number} */ (input.batch_limit) < 1 || /** @type {number} */ (input.batch_limit) > 1000) {
         throw new LegacyBarLocalError('VALIDATION_FAILED', 'The batch limit must be a whole number between 1 and 1000.');
       }
       payload.batch_limit = input.batch_limit;
@@ -759,6 +933,7 @@ export class LegacyBarLocalClient {
    * result with its durable status, not a fabricated success and not an
    * unverifiable refusal.
    */
+  /** @param {unknown} [request] */
   async adminCloudSyncRun(request = {}) {
     const input = adminRequestBody(request, new Set(['final']), 'Cloud synchronisation run request');
     if (input.final !== undefined && typeof input.final !== 'boolean') {
@@ -789,13 +964,15 @@ export class LegacyBarLocalClient {
     };
   }
 
-  async #adminRequest(method, pathname, body) {
+  /** @param {string} method @param {string} pathname @param {unknown} [body] @param {string} [bodyJson] @returns {Promise<LegacyObjectView>} */
+  async #adminRequest(method, pathname, body, bodyJson) {
     this.#requireSession();
     const response = await this.transport.request(method, pathname, {
       sessionToken: this.sessionToken,
       deviceToken: this.scope.deviceToken,
       deviceId: this.scope.device_id,
-      ...(body === undefined ? {} : { body })
+      ...(body === undefined ? {} : { body }),
+      ...(bodyJson === undefined ? {} : { bodyJson })
     });
     const failure = serviceFailure(response.body, response.status);
     if (response.status < 200 || response.status >= 300 || failure) {
@@ -808,6 +985,7 @@ export class LegacyBarLocalClient {
     return response.body;
   }
 
+  /** @param {unknown} name @param {unknown} [filters] */
   async query(name, filters = {}) {
     this.#requireSession();
     this.#assertAllowedQuery(name);
@@ -831,6 +1009,7 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  /** @param {number} [after] @param {number} [limit] */
   async events(after = 0, limit = 200) {
     this.#requireSession();
     if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
@@ -848,25 +1027,25 @@ export class LegacyBarLocalClient {
       throw new LegacyBarLocalError(failure ? failure.code : machineCode(body, response.status), failure ? failure.message : message(body), { status: response.status });
     }
     if (!plainObject(body) || body.ok !== true || !Array.isArray(body.events)
-      || !Number.isSafeInteger(body.next_cursor) || body.next_cursor < 0
+      || !Number.isSafeInteger(body.next_cursor) || /** @type {number} */ (body.next_cursor) < 0
       || typeof body.gap_detected !== 'boolean'
       || !body.scope
-      || body.scope.business_id !== this.scope.business_id
-      || body.scope.outlet_id !== this.scope.outlet_id
-      || body.scope.device_id !== this.scope.device_id) {
+      || (/** @type {LegacyObjectView} */ (body.scope)).business_id !== this.scope.business_id
+      || (/** @type {LegacyObjectView} */ (body.scope)).outlet_id !== this.scope.outlet_id
+      || (/** @type {LegacyObjectView} */ (body.scope)).device_id !== this.scope.device_id) {
       throw new LegacyBarLocalError('EVENT_FEED_INVALID', 'The local Bar event feed is incomplete or outside this paired device scope.');
     }
-    for (const [index, event] of body.events.entries()) {
-      if (!plainObject(event) || !Number.isSafeInteger(event.commit_sequence) || event.commit_sequence < 0
-        || !Number.isSafeInteger(event.event_index) || event.event_index < 0
+    for (const [index, event] of /** @type {unknown[]} */ (body.events).entries()) {
+      if (!plainObject(event) || !Number.isSafeInteger(event.commit_sequence) || /** @type {number} */ (event.commit_sequence) < 0
+        || !Number.isSafeInteger(event.event_index) || /** @type {number} */ (event.event_index) < 0
         || typeof event.event_type !== 'string' || event.event_type.length > 120) {
         throw new LegacyBarLocalError('EVENT_FEED_INVALID', `The local Bar event at position ${index} is malformed.`);
       }
     }
-    if (body.gap_detected && (!Number.isSafeInteger(body.retention_floor_sequence) || body.retention_floor_sequence < 0)) {
+    if (body.gap_detected && (!Number.isSafeInteger(body.retention_floor_sequence) || /** @type {number} */ (body.retention_floor_sequence) < 0)) {
       throw new LegacyBarLocalError('EVENT_FEED_INVALID', 'The incomplete local event feed has no safe full-refresh cursor.');
     }
-    if (!body.gap_detected && body.next_cursor < after) {
+    if (!body.gap_detected && /** @type {number} */ (body.next_cursor) < after) {
       throw new LegacyBarLocalError('EVENT_FEED_INVALID', 'The local menu event cursor moved backwards.');
     }
     return body;
@@ -879,16 +1058,18 @@ export class LegacyBarLocalClient {
       deviceToken: this.scope.deviceToken,
       deviceId: this.scope.device_id
     });
-    if (!response.body || typeof response.body.ready !== 'boolean' || !Array.isArray(response.body.blockers)
-      || response.body.authority_id !== this.scope.authority_id
-      || response.body.authority_epoch !== this.scope.authority_epoch
-      || response.body.business_id !== this.scope.business_id
-      || response.body.outlet_id !== this.scope.outlet_id) {
+    if (!response.body || typeof (/** @type {LegacyObjectView} */ (response.body)).ready !== 'boolean'
+      || !Array.isArray((/** @type {LegacyObjectView} */ (response.body)).blockers)
+      || (/** @type {LegacyObjectView} */ (response.body)).authority_id !== this.scope.authority_id
+      || (/** @type {LegacyObjectView} */ (response.body)).authority_epoch !== this.scope.authority_epoch
+      || (/** @type {LegacyObjectView} */ (response.body)).business_id !== this.scope.business_id
+      || (/** @type {LegacyObjectView} */ (response.body)).outlet_id !== this.scope.outlet_id) {
       throw new LegacyBarLocalError('READINESS_INVALID', 'The local service returned an invalid readiness response.', { status: response.status });
     }
-    return response.body;
+    return /** @type {LegacyObjectView} */ (response.body);
   }
 
+  /** @param {unknown} command @param {unknown} payload @param {unknown} pin @param {unknown} [options] */
   async requestApproval(command, payload, pin, options = {}) {
     this.#requireSession();
     this.#assertAllowedCommand(command);
@@ -914,11 +1095,18 @@ export class LegacyBarLocalClient {
     };
     const capability = APPROVAL_CAPABILITY_BY_COMMAND[command];
     if (!capability) throw new LegacyBarLocalError('VALIDATION_FAILED', 'This local workflow has no registered approval capability.');
+    const saleDiscountApproval = command === 'sale.commit' && plainObject(payload) && payload.discount_percent !== undefined;
     const response = await this.transport.request('POST', '/v1/approvals', {
       sessionToken: this.sessionToken,
       deviceToken: this.scope.deviceToken,
       deviceId: this.scope.device_id,
-      body: { operation: envelope, capability, pin, target_type: command }
+      body: {
+        operation: envelope,
+        capability,
+        pin,
+        target_type: command === 'sale.comp' ? 'sale_comp' : saleDiscountApproval ? 'sale_discount' : command,
+        ...(command === 'sale.comp' || saleDiscountApproval ? { target_id: envelope.operation_id } : {})
+      }
     });
     const failure = serviceFailure(response.body, response.status);
     if (response.status < 200 || response.status >= 300 || failure) {
@@ -932,10 +1120,11 @@ export class LegacyBarLocalClient {
     return { approval_id: body.approval_id, operation_id: envelope.operation_id, expires_in: body.expires_in };
   }
 
+  /** @param {unknown} command @param {unknown} payload @param {unknown} [options] */
   async command(command, payload, options = {}) {
     this.#requireSession();
     this.#assertAllowedCommand(command);
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    if (!plainObject(payload)) {
       throw new LegacyBarLocalError('VALIDATION_FAILED', 'A registered command and object payload are required.');
     }
     if (!plainObject(options)) {
@@ -980,10 +1169,127 @@ export class LegacyBarLocalClient {
         operation_id: unresolved.operation_id, retry_same_operation: true
       });
     }
-    if (!prior) this.journal.createIntent({ operationId, envelope, payloadHash: hash, authorityMode: INTENT_AUTHORITY_MODE });
+    if (!prior) {
+      if (!isUuid(this.sessionStaffId)) throw new LegacyBarLocalError('AUTH_REQUIRED', 'The authenticated staff identity is unavailable. The operation was not sent or saved.');
+      this.journal.createIntent({ operationId, envelope, payloadHash: hash, authorityMode: INTENT_AUTHORITY_MODE, actorStaffId: this.sessionStaffId });
+      this.#notifyJournalChanged();
+    }
     return this.#dispatch(operationId);
   }
 
+  /**
+   * Live customer-display previews are replaceable presentation state. Send
+   * them through the authenticated, outlet/device-scoped local command, but
+   * keep them out of the durable financial operation journal. The service
+   * returns only presentation_updated for live baskets; committed receipts
+   * continue to be published from the saved sale identity.
+   * @param {unknown} snapshot
+   */
+  writeCustomerDisplay(snapshot) {
+    this.#requireSession();
+    if (!plainObject(snapshot) || !Array.isArray(snapshot.items) || snapshot.items.length > 200) {
+      throw new LegacyBarLocalError('VALIDATION_FAILED', 'The customer display preview is incomplete or too large.');
+    }
+    const label = (value, max, name) => {
+      if (value === null || value === undefined || value === '') return null;
+      if (typeof value !== 'string' || value.trim().length > max || /[\x00-\x1f\x7f]/.test(value)) {
+        throw new LegacyBarLocalError('VALIDATION_FAILED', `The customer display ${name} is invalid.`);
+      }
+      return value.trim() || null;
+    };
+    const items = snapshot.items.map((item) => {
+      if (!plainObject(item)) throw new LegacyBarLocalError('VALIDATION_FAILED', 'A customer display item is invalid.');
+      const itemName = label(item.item_name, 180, 'item name');
+      const quantity = Number(item.quantity);
+      if (!itemName || !Number.isFinite(quantity) || quantity <= 0) {
+        throw new LegacyBarLocalError('VALIDATION_FAILED', 'A customer display item needs a name and positive quantity.');
+      }
+      /** @type {Record<string, unknown>} */
+      const row = { item_name: itemName, quantity };
+      if (item.unit_price !== null && item.unit_price !== undefined) {
+        const unitPrice = Number(item.unit_price);
+        if (!Number.isFinite(unitPrice) || unitPrice < 0) throw new LegacyBarLocalError('VALIDATION_FAILED', 'A customer display item price is invalid.');
+        row.unit_price = unitPrice;
+      }
+      if (item.modifiers !== undefined && item.modifiers !== null) {
+        if (!Array.isArray(item.modifiers) || item.modifiers.length > 40) throw new LegacyBarLocalError('VALIDATION_FAILED', 'Customer display modifiers are invalid.');
+        row.modifiers = item.modifiers.map((modifier) => {
+          if (!plainObject(modifier)) throw new LegacyBarLocalError('VALIDATION_FAILED', 'A customer display modifier is invalid.');
+          const name = label(modifier.name || modifier.group, 120, 'modifier');
+          if (!name) throw new LegacyBarLocalError('VALIDATION_FAILED', 'A customer display modifier needs a name.');
+          /** @type {Record<string, unknown>} */
+          const clean = { name };
+          if (modifier.price !== null && modifier.price !== undefined) {
+            const price = Number(modifier.price);
+            if (!Number.isFinite(price) || price < 0) throw new LegacyBarLocalError('VALIDATION_FAILED', 'A customer display modifier price is invalid.');
+            clean.price = price;
+          }
+          return clean;
+        });
+      } else row.modifiers = [];
+      if (item.item_notes !== null && item.item_notes !== undefined && item.item_notes !== '') {
+        if (typeof item.item_notes !== 'string' || item.item_notes.length > 500) throw new LegacyBarLocalError('VALIDATION_FAILED', 'Customer display notes are invalid.');
+        row.item_notes = item.item_notes;
+      }
+      return row;
+    });
+    const payload = {
+      source: 'live_basket',
+      table_name: label(snapshot.table_name, 120, 'table name'),
+      staff_name: label(snapshot.staff_name, 120, 'staff name'),
+      items,
+      sale_id: null,
+      cash_received: null,
+      change_due: null,
+      message: null
+    };
+    const run = this.displayWriteChain.then(async () => {
+      this.#requireSession();
+      const operationId = randomUuid();
+      const envelope = {
+        contract_version: 1,
+        authority_id: this.scope.authority_id,
+        authority_epoch: this.scope.authority_epoch,
+        business_id: this.scope.business_id,
+        outlet_id: this.scope.outlet_id,
+        device_id: this.scope.device_id,
+        operation_id: operationId,
+        command: 'customer_display.write',
+        payload_version: 1,
+        payload,
+        expected_versions: {},
+        dependencies: [],
+        client_occurred_at: new Date().toISOString()
+      };
+      const response = await this.transport.request('POST', '/v1/commands', {
+        sessionToken: this.sessionToken,
+        deviceToken: this.scope.deviceToken,
+        deviceId: this.scope.device_id,
+        body: { operation: envelope }
+      });
+      const failure = serviceFailure(response.body, response.status);
+      if (response.status < 200 || response.status >= 300 || failure) {
+        throw new LegacyBarLocalError(failure ? failure.code : machineCode(response.body, response.status), failure ? failure.message : message(response.body), { status: response.status });
+      }
+      const body = response.body;
+      const result = plainObject(body) && plainObject(body.result) ? body.result : null;
+      if (!plainObject(body) || body.ok !== true || body.outcome !== 'presentation_updated' || !result
+        || result.authority_id !== this.scope.authority_id
+        || result.authority_epoch !== this.scope.authority_epoch
+        || result.business_id !== this.scope.business_id
+        || result.outlet_id !== this.scope.outlet_id
+        || result.device_id !== this.scope.device_id
+        || typeof result.display_id !== 'string' || !UUID_RE.test(result.display_id)
+        || typeof result.updated_at !== 'string' || Number.isNaN(Date.parse(result.updated_at))) {
+        throw new LegacyBarLocalError('DISPLAY_RESULT_UNVERIFIED', 'The local authority did not confirm this device-scoped display update.');
+      }
+      return { success: true, outcome: 'presentation_updated', result };
+    });
+    this.displayWriteChain = run.catch(() => {});
+    return run;
+  }
+
+  /** @param {unknown} operationId */
   async retry(operationId) {
     const intent = this.#requireScopedIntent(operationId);
     if (intent.state === 'committed') return { ok: true, outcome: 'committed_local', replayed: true, operation_id: operationId, receipt: intent.receipt, result: intent.result };
@@ -997,6 +1303,7 @@ export class LegacyBarLocalClient {
    * re-submitting it. The journal only moves to a terminal state when the
    * service returns a receipt or refusal that proves this exact operation.
    */
+  /** @param {unknown} operationId */
   async resolve(operationId) {
     this.#requireSession();
     if (!isUuid(operationId)) throw new LegacyBarLocalError('VALIDATION_FAILED', 'operationId must be a UUID.');
@@ -1012,6 +1319,7 @@ export class LegacyBarLocalClient {
         });
       }
       this.journal.markCommitted(operationId, { receipt, result: status.result });
+      this.#notifyJournalChanged();
       return { ok: true, outcome: 'committed_local', replayed: true, resolved: true, operation_id: operationId, receipt, result: status.result };
     }
     if (status.status === 'refused') {
@@ -1025,11 +1333,13 @@ export class LegacyBarLocalClient {
       }
       const error = { code: refusal.code, message: refusal.message, retry_same_operation: false, requires_manager: refusal.requires_manager === true };
       this.journal.markRefused(operationId, error);
+      this.#notifyJournalChanged();
       return { ok: false, outcome: 'refused', replayed: true, resolved: true, operation_id: operationId, error };
     }
     return { ok: true, outcome: 'executing', resolved: false, operation_id: operationId, status: 'executing' };
   }
 
+  /** @param {unknown} operationId */
   async getOperation(operationId) {
     this.#requireSession();
     if (!isUuid(operationId)) throw new LegacyBarLocalError('VALIDATION_FAILED', 'operationId must be a UUID.');
@@ -1049,12 +1359,13 @@ export class LegacyBarLocalClient {
     const body = response.body;
     if (!plainObject(body)
       || (body.operation_id !== undefined && body.operation_id !== operationId)
-      || !['executing', 'committed', 'refused'].includes(body.status)) {
+      || !/** @type {unknown[]} */ (['executing', 'committed', 'refused']).includes(body.status)) {
       throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local service returned an unverified operation status.', { status: response.status, operation_id: operationId });
     }
     return body;
   }
 
+  /** @param {unknown} operationId */
   #requireScopedIntent(operationId) {
     if (!isUuid(operationId)) throw new LegacyBarLocalError('VALIDATION_FAILED', 'operationId must be a UUID.');
     const intent = this.journal.getIntent(operationId);
@@ -1071,22 +1382,30 @@ export class LegacyBarLocalClient {
     if (!this.sessionToken) throw new LegacyBarLocalError('AUTH_REQUIRED', 'Log in to the local Bar authority first.');
   }
 
+  #notifyJournalChanged() {
+    try { this.onJournalChanged?.(); } catch { /* Recovery upload never interrupts local trading. */ }
+  }
+
+  /** @param {unknown} command @returns {asserts command is string} */
   #assertAllowedCommand(command) {
     if (typeof command !== 'string' || !ALLOWED_COMMANDS.has(command)) {
       throw new LegacyBarLocalError('COMMAND_NOT_REGISTERED', 'This command is not registered for local Bar authority.');
     }
   }
 
+  /** @param {unknown} name @returns {asserts name is string} */
   #assertAllowedQuery(name) {
     if (typeof name !== 'string' || !ALLOWED_QUERIES.has(name)) {
       throw new LegacyBarLocalError('QUERY_NOT_REGISTERED', 'This query is not registered for local Bar authority.');
     }
   }
 
+  /** @param {string} operationId */
   async #dispatch(operationId) {
     const intent = this.journal.getIntent(operationId);
     if (!intent) throw new LegacyBarLocalError('OPERATION_NOT_FOUND', 'The original local operation is missing.', { operation_id: operationId });
     this.journal.beginAttempt(operationId);
+    this.#notifyJournalChanged();
     try {
       const response = await this.transport.request('POST', '/v1/commands', {
         sessionToken: this.sessionToken,
@@ -1114,6 +1433,7 @@ export class LegacyBarLocalClient {
           requires_manager: failure.requires_manager
         };
         this.journal.markRefused(operationId, error);
+        this.#notifyJournalChanged();
         return {
           ok: false,
           outcome: 'refused',
@@ -1130,9 +1450,11 @@ export class LegacyBarLocalClient {
           && plainObject(body.result);
         if (receiptMatches) {
           this.journal.markCommitted(operationId, body);
+          this.#notifyJournalChanged();
           return body;
         }
         this.journal.markUncertain(operationId, { code: 'RECEIPT_INVALID', message: 'The service response did not prove this operation committed under the paired authority.' });
+        this.#notifyJournalChanged();
         throw new LegacyBarLocalError('RECEIPT_INVALID', 'The local service returned an unverified receipt. Keep this operation and retry the same operation ID after checking its status.', {
           status: response.status, retry_same_operation: true, operation_id: operationId, outcome_unknown: true
         });
@@ -1146,19 +1468,23 @@ export class LegacyBarLocalClient {
       const text = failure ? failure.message : message(body);
       if (uncertain) {
         this.journal.markUncertain(operationId, { code, message: text });
+        this.#notifyJournalChanged();
         throw new LegacyBarLocalError(code, text, { status: response.status, retry_same_operation: true, operation_id: operationId, outcome_unknown: true });
       }
       // An unexpected but non-ambiguous envelope is still not proof of a
       // terminal refusal; keep the original intent for same-ID recovery.
       this.journal.markUncertain(operationId, { code, message: text });
+      this.#notifyJournalChanged();
       throw new LegacyBarLocalError(code, text, { status: response.status, retry_same_operation: true, operation_id: operationId, outcome_unknown: true });
     } catch (error) {
       if (error instanceof LegacyBarLocalError && error.operation_id === operationId && error.outcome_unknown) throw error;
       // beginAttempt was durable before send. A failed checkpoint must not
       // erase the original operation ID or turn an ambiguous send into refusal.
-      try { this.journal.markUncertain(operationId, { code: error.code || 'SERVICE_UNAVAILABLE', message: error.message || 'Local outcome is unknown.' }); } catch {}
-      throw new LegacyBarLocalError(error.code || 'UNKNOWN_OUTCOME', error.message || 'The local outcome is unknown; retry the same operation.', {
-        status: error.status,
+      const errorView = /** @type {LegacyCaughtErrorView} */ (error);
+      try { this.journal.markUncertain(operationId, { code: errorView.code || 'SERVICE_UNAVAILABLE', message: errorView.message || 'Local outcome is unknown.' }); this.#notifyJournalChanged(); } catch {}
+      // Preserve the original Error-constructor coercion after all arguments, including status, are read. This erased view does not coerce the caught value.
+      throw new LegacyBarLocalError(errorView.code || 'UNKNOWN_OUTCOME', /** @type {string} */ (errorView.message || 'The local outcome is unknown; retry the same operation.'), {
+        status: errorView.status,
         retry_same_operation: true,
         operation_id: operationId,
         outcome_unknown: true

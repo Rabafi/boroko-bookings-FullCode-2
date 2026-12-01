@@ -729,6 +729,7 @@ export async function getImportBatches() {
   return readCache('import-batches');
 }
 
+/** @param {unknown} batchId Persisted identifiers are compared without coercion or validation. */
 export async function undoImportBatch(batchId) {
   if (!state.isOnline) throw new Error('Internet connection required to undo an import.');
 
@@ -959,6 +960,10 @@ export function createRestoreRehearsalPackage(name) {
 
 // ─── EXPANDED / MANUAL BACKUPS ────────────────────────────────────────────────
 
+/** These projections describe fields consumed by this backup path; cache and RPC data remain unvalidated. */
+/** @typedef {{id: string, name?: unknown, item_name?: unknown}} ExpandedBackupItemExpectedView */
+/** @typedef {Record<string, unknown>} ExpandedBackupPurchaseExpectedView */
+
 async function buildExpandedBackupPayload() {
   if (!state.lodgeId) throw new Error('No lodge profile selected');
   const [
@@ -973,7 +978,7 @@ async function buildExpandedBackupPayload() {
   conferenceBookings,
   dayUseEntries] =
   await Promise.all([
-  Promise.resolve(readCache('settings')[0] || {}),
+  Promise.resolve((/** @type {unknown[]} */ (readCache('settings')))[0] || {}),
   getAllRooms().catch(() => []),
   getAllCustomers().catch(() => []),
   getAllBookings().catch(() => []),
@@ -985,13 +990,13 @@ async function buildExpandedBackupPayload() {
   getPoolDayUse('2000-01-01', '2099-12-31').catch(() => [])]
   );
 
-  const inventoryItems = await getInventoryItems().catch(() => []);
-  const supplyItems = await getSupplyItems().catch(() => []);
+  const inventoryItems = /** @type {ExpandedBackupItemExpectedView[]} */ (await getInventoryItems().catch(() => []));
+  const supplyItems = /** @type {ExpandedBackupItemExpectedView[]} */ (await getSupplyItems().catch(() => []));
   const posOrders = await getPosOrders('2000-01-01', '2099-12-31').catch(() => []);
 
   const inventoryPurchases = [];
   for (const item of inventoryItems) {
-    const purchases = await getInventoryPurchases(item.id).catch(() => []);
+    const purchases = /** @type {ExpandedBackupPurchaseExpectedView[]} */ (await getInventoryPurchases(item.id).catch(() => []));
     inventoryPurchases.push(...(purchases || []).map((purchase) => ({
       ...purchase,
       item_name: item.name || item.item_name || ''
@@ -1000,7 +1005,7 @@ async function buildExpandedBackupPayload() {
 
   const supplyPurchases = [];
   for (const item of supplyItems) {
-    const purchases = await getSupplyPurchases(item.id).catch(() => []);
+    const purchases = /** @type {ExpandedBackupPurchaseExpectedView[]} */ (await getSupplyPurchases(item.id).catch(() => []));
     supplyPurchases.push(...(purchases || []).map((purchase) => ({
       ...purchase,
       item_name: item.name || item.item_name || ''

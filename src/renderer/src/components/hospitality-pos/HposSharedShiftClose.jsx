@@ -6,6 +6,20 @@ import HposDrawerMovements from './HposDrawerMovements'
 import { useAuth, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { clearCashupSubmissionRound, getCashupSubmissionRound } from '../../utils/cashupSubmission'
+import { createDelegatedCashupApi } from './bar-local/hposDelegatedCashupApi.js'
+import { createLocalHposDrawerApi } from './bar-local/hposDrawerApi.js'
+import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js'
+
+/** @typedef {{message?: string}} SharedShiftCaughtErrorReadView */
+// Expected UI read views below do not claim runtime validation of cloud IPC rows.
+/** @typedef {{id: string, name?: string|null, email?: string|null, has_pin?: boolean, status?: string|null}} SharedShiftStaffReadView */
+/** @typedef {{id: string, staff_user_id: string, staff_name?: string|null, outlet_id?: string|null, version?: number, attendance_id?: string|null}} SharedShiftAttendanceReadView */
+/** @typedef {{id: string, name?: string|null, cash_model?: string|null}} SharedShiftOutletReadView */
+/** @typedef {{id: string, outlet_id?: string|null, version?: number, attendance_id?: string|null}} SharedShiftPosReadView */
+/** @typedef {{status?: string|null, review_notes?: string|null, counted_by_method?: {cash?: unknown}|null, idempotency_key?: string|null}} SharedShiftCashupSubmissionReadView */
+/** @typedef {{shift_id: string, staff_id: string, shift_version: number, display_name: string, attendance_id?: string|null}} DelegatedCashupCandidateReadView */
+/** @typedef {{kind: 'operation', operation_id: string, target_staff_id: string, payload: {shift_id: string, expected_shift_version: number, counted_cash: string, approval_id?: string|null, attendance_id?: string|null, notes?: unknown}}} DelegatedCashupRecoveryReadView */
+/** @typedef {{key: string, command: 'drawer.period.handover', operation_id: string, target_staff_id?: string|null, payload: {shift_id: string, expected_shift_version: number, counted_cash: string, approval_id?: string|null, attendance_id?: string|null, notes?: unknown}}} SharedDrawerHandoverRecoveryReadView */
 
 // Combined shared-terminal screen: Clock in/out (HposAttendanceKiosk) +
 // Staff cash-up (HposSharedCashup) in one place with one name + one PIN.
@@ -19,30 +33,57 @@ import { clearCashupSubmissionRound, getCashupSubmissionRound } from '../../util
 //   "clock out without cash-up" when no open Till shift was found.
 export default function HposSharedShiftClose() {
   const { settings } = useSettings()
-  if (settings?.authority_mode === 'bar_local') return <div className="hpos-page">
-    <HposPageHero eyebrow="Staff and shared drawer" title="Staff shift close" description="Use the existing local Staff and Cash & close screens. This page does not send attendance or drawer requests." />
-    <section className="hpos-my-shift-card" role="status">
-      <HposNotice tone="warning">Local staff attendance is available in Team. Personal blind cash-up is available in My Cash-up. Shared drawer close and staff-entered PIN handover are still pending their local atomic workflow; no cloud request was sent.</HposNotice>
-      <nav aria-label="Local staff and cash-up workflows" className="mt-4 flex flex-wrap gap-3">
-        <a className="hpos-button hpos-button-primary" href="#/hpos/team">Open Team and attendance</a>
-        <a className="hpos-button" href="#/hpos/my-cashup">Open My Cash-up</a>
-        <a className="hpos-button" href="#/hpos/cash">Open Cash &amp; close</a>
-      </nav>
-    </section>
-  </div>
-  return <CloudHposSharedShiftClose />
+  return <CloudHposSharedShiftClose localAuthority={settings?.authority_mode === 'bar_local'} />
 }
 
-function CloudHposSharedShiftClose() {
+function CloudHposSharedShiftClose({ localAuthority = false }) {
   const { user } = useAuth()
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
   const lodgeId = user?.lodge_id || ''
   const managerActorId = user?.id || ''
+  const operatorScopeKey = JSON.stringify([localAuthority ? 'bar_local' : 'cloud', settings?.business_id || settings?.businessId || settings?.id || settings?.lodge_id || user?.lodge_id || '', settings?.outlet_id || '', user?.id || '', settings?.device_id || ''])
+  const operatorScopeRef = useRef(operatorScopeKey)
+  operatorScopeRef.current = operatorScopeKey
+  const clearedOperatorScopeRef = useRef(operatorScopeKey)
+  const refreshRequestRef = useRef(0)
+  const localApiState = useMemo(() => {
+    if (!localAuthority) return { api: null, error: '' }
+    try {
+      return { api: createDelegatedCashupApi(window.api?.barLocal, {
+        businessId: settings?.lodge_id || user?.lodge_id || '', outletId: settings?.outlet_id || '', actorId: user?.id || '',
+      }), error: '' }
+    } catch (cause) {
+      return { api: null, error: (/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (cause))?.message || 'The local manager session and outlet are not ready.' }
+    }
+  }, [localAuthority, settings?.lodge_id, settings?.outlet_id, user?.id, user?.lodge_id])
+  const localApi = localApiState.api
+  const localDrawerApiState = useMemo(() => {
+    if (!localAuthority) return { api: null, error: '' }
+    try {
+      return { api: createLocalHposDrawerApi(window.api?.barLocal, {
+        outletId: settings?.outlet_id || '', actorId: user?.id || '',
+      }), error: '' }
+    } catch (cause) {
+      return { api: null, error: (/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (cause))?.message || 'The local shared drawer is not ready.' }
+    }
+  }, [localAuthority, settings?.outlet_id, user?.id])
+  const localDrawerApi = localDrawerApiState.api
+  const localAttendanceApiState = useMemo(() => {
+    if (!localAuthority) return { api: null, error: '' }
+    try {
+      return { api: createBarLocalWorkforceAttendanceApi(window.api?.barLocal, {
+        businessId: settings?.lodge_id || user?.lodge_id || '', outletId: settings?.outlet_id || '', staffId: user?.id || ''
+      }), error: '' }
+    } catch (cause) {
+      return { api: null, error: (/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (cause))?.message || 'The local attendance authority is not ready.' }
+    }
+  }, [localAuthority, settings?.lodge_id, settings?.outlet_id, user?.id, user?.lodge_id])
+  const localAttendanceApi = localAttendanceApiState.api
 
-  const [staff, setStaff] = useState([])
-  const [shifts, setShifts] = useState([])
-  const [outlets, setOutlets] = useState([])
+  const [staff, setStaff] = useState(/** @type {SharedShiftStaffReadView[]} */ ([]))
+  const [shifts, setShifts] = useState(/** @type {SharedShiftAttendanceReadView[]} */ ([]))
+  const [outlets, setOutlets] = useState(/** @type {SharedShiftOutletReadView[]} */ ([]))
   const [drawerOutletPick, setDrawerOutletPick] = useState('')
   // Single scrolling page: clock in/out + personal cash-up on top, shared
   // drawer below when the outlet counts one drawer. No tabs — one PIN in the
@@ -52,8 +93,12 @@ function CloudHposSharedShiftClose() {
   const [pin, setPin] = useState('')
   const [role, setRole] = useState(barOnly ? 'bar' : 'waiter')
   const [hours, setHours] = useState('8')
-  const [posShift, setPosShift] = useState(null)
-  const [submission, setSubmission] = useState(null)
+  const [posShift, setPosShift] = useState(/** @type {SharedShiftPosReadView|null} */ (null))
+  const [submission, setSubmission] = useState(/** @type {SharedShiftCashupSubmissionReadView|null} */ (null))
+  const [delegatedRecovery, setDelegatedRecovery] = useState(/** @type {DelegatedCashupRecoveryReadView|null} */ (null))
+  const [drawerHandoverRecoveries, setDrawerHandoverRecoveries] = useState(/** @type {SharedDrawerHandoverRecoveryReadView[]} */ ([]))
+  const [recoveryStaff, setRecoveryStaff] = useState(/** @type {{id:string,name:string}[]} */ ([]))
+  const [handoverRecoveryStaffIds, setHandoverRecoveryStaffIds] = useState(/** @type {Record<string,string>} */ ({}))
   const [cash, setCash] = useState('')
   const [resolvingShift, setResolvingShift] = useState(false)
   const [submitted, setSubmitted] = useState(false)
@@ -63,7 +108,7 @@ function CloudHposSharedShiftClose() {
   const [notice, setNotice] = useState('')
   // Errors render above the card; the action buttons sit below it, so a new
   // error would otherwise stay hidden off-screen. Bring it to the user.
-  const errorAnchorRef = useRef(null)
+  const errorAnchorRef = useRef(/** @type {HTMLDivElement|null} */ (null))
   useEffect(() => {
     if (!error || !errorAnchorRef.current) return
     try {
@@ -79,42 +124,100 @@ function CloudHposSharedShiftClose() {
   }, [error])
 
   const refresh = useCallback(async () => {
+    const requestId = ++refreshRequestRef.current
+    const requestScopeKey = operatorScopeKey
+    const isCurrentRequest = () => requestId === refreshRequestRef.current && requestScopeKey === operatorScopeRef.current
     setLoading(true)
     setError('')
     try {
+      if (localAuthority) {
+        if (!localApi || !localDrawerApi || !localAttendanceApi) {
+          throw new Error(localApiState.error || localDrawerApiState.error || localAttendanceApiState.error || 'The local handover is not ready. Sign in again and refresh.')
+        }
+        // candidates() and read() validate the local scope and each consumed field before resolving.
+        const [candidates, saved, handovers, workforce] = await Promise.all([
+          /** @type {Promise<DelegatedCashupCandidateReadView[]>} */ (localApi.candidates()),
+          /** @type {Promise<DelegatedCashupRecoveryReadView|null>} */ (localApi.read()),
+          /** @type {Promise<SharedDrawerHandoverRecoveryReadView[]>} */ (localDrawerApi.listHandoverRecoveries()),
+          /** @type {Promise<any>} */ (localAttendanceApi.load(window.localStorage)),
+        ])
+        if (!isCurrentRequest()) return
+        const byShift = new Map(candidates.map((row) => [String(row.shift_id).toLowerCase(), row]))
+        if (saved && !byShift.has(String(saved.payload.shift_id).toLowerCase())) {
+          byShift.set(String(saved.payload.shift_id).toLowerCase(), {
+            shift_id: saved.payload.shift_id, staff_id: saved.target_staff_id,
+            shift_version: saved.payload.expected_shift_version, display_name: 'Previously selected staff member',
+          })
+        }
+        const rows = [...byShift.values()]
+        setStaff(rows.map((row) => ({ id: row.staff_id, name: row.display_name })))
+        setShifts(rows.map((row) => ({ id: row.shift_id, staff_user_id: row.staff_id, staff_name: row.display_name,
+          version: row.shift_version, attendance_id: row.attendance_id || null, outlet_id: settings?.outlet_id || '' })))
+        setOutlets([{ id: settings?.outlet_id || '', name: settings?.outlet_name || 'Bar outlet', cash_model: settings?.cash_model || null }])
+        setDelegatedRecovery(saved)
+        setDrawerHandoverRecoveries(handovers)
+        setRecoveryStaff(Array.isArray(workforce?.staff) ? workforce.staff.map((row) => ({ id: row.id, name: row.name })) : [])
+        setSubmission(null)
+        setSubmitted(false)
+        setCash(saved?.payload?.counted_cash == null ? '' : String(saved.payload.counted_cash))
+        setStaffId((current) => saved?.target_staff_id || (rows.some((row) => row.staff_id === current) ? current : ''))
+        return
+      }
       const [staffRows, shiftRows, outletRows] = await Promise.all([
         window.api?.pos?.getStaff?.() || [],
         window.api?.pos?.getActiveShifts?.() || [],
         window.api?.outlets?.getAll?.().catch(() => []) || [],
       ])
+      if (!isCurrentRequest()) return
       setStaff((Array.isArray(staffRows) ? staffRows : []).filter(
         (row) => !['suspended', 'inactive'].includes(String(row.status || 'active').toLowerCase()),
       ))
       setShifts(Array.isArray(shiftRows) ? shiftRows : [])
       setOutlets(Array.isArray(outletRows) ? outletRows : [])
     } catch (loadError) {
-      setError(loadError?.message || 'Could not load the shared shift screen.')
+      if (!isCurrentRequest()) return
+      if (localAuthority) {
+        // Do not leave stale Till candidates and shift versions available for
+        // another handover after any scoped local read fails. Saved recovery
+        // records remain visible and are not cleared here.
+        setStaff([]); setShifts([]); setOutlets([])
+        setPosShift(null); setSubmission(null); setSubmitted(false)
+        setDrawerPeriod(undefined)
+      }
+      setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (loadError))?.message || 'Could not load the shared shift screen.')
     } finally {
-      setLoading(false)
+      if (isCurrentRequest()) setLoading(false)
     }
-  }, [])
+  }, [localAuthority, operatorScopeKey, localApi, localApiState.error, localDrawerApi, localDrawerApiState.error, localAttendanceApi, localAttendanceApiState.error, settings?.cash_model, settings?.outlet_id, settings?.outlet_name])
 
+  useEffect(() => {
+    if (clearedOperatorScopeRef.current === operatorScopeKey) return
+    clearedOperatorScopeRef.current = operatorScopeKey
+    setStaff([]); setShifts([]); setOutlets([]); setStaffId(''); setPin(''); setCash('')
+    setPosShift(null); setSubmission(null); setDelegatedRecovery(null); setDrawerHandoverRecoveries([])
+    setRecoveryStaff([]); setHandoverRecoveryStaffIds({}); setDrawerOutletPick('')
+    setSubmitted(false); setResolvingShift(false); setError(''); setNotice(''); setDrawerPeriod(undefined)
+  }, [operatorScopeKey])
   useEffect(() => { refresh() }, [refresh])
 
   // Cash model of the operator's outlet. Shared drawers reconcile
   // collectively below; personal outlets keep the personal cash-up above.
-  // Unknown models fail closed to the personal flow.
-  const [outletCashModel, setOutletCashModel] = useState(null)
+  // Unknown models stay unavailable; they must never be treated as personal.
+  const [outletCashModel, setOutletCashModel] = useState(/** @type {'shared_drawer'|'personal_bank'|null} */ (null))
   useEffect(() => {
     let active = true
+    if (localAuthority) {
+      setOutletCashModel(settings?.cash_model === 'shared_drawer' ? 'shared_drawer' : settings?.cash_model === 'personal_bank' ? 'personal_bank' : null)
+      return () => { active = false }
+    }
     if (!posShift?.outlet_id) { setOutletCashModel(null); return undefined }
     window.api?.outlets?.getAll?.().then((rows) => {
       if (!active) return
       const found = (Array.isArray(rows) ? rows : []).find((row) => String(row.id) === String(posShift.outlet_id))
-      setOutletCashModel(found?.cash_model === 'shared_drawer' ? 'shared_drawer' : 'personal_bank')
-    }).catch(() => { if (active) setOutletCashModel('personal_bank') })
+      setOutletCashModel(found?.cash_model === 'shared_drawer' ? 'shared_drawer' : found?.cash_model === 'personal_bank' || found?.cash_model === 'personal' ? 'personal_bank' : null)
+    }).catch(() => { if (active) setOutletCashModel(null) })
     return () => { active = false }
-  }, [posShift?.outlet_id])
+  }, [localAuthority, settings?.cash_model, posShift?.outlet_id])
 
   const member = useMemo(() => staff.find((row) => row.id === staffId) || null, [staff, staffId])
   const activeShift = useMemo(() => shifts.find((row) => row.staff_user_id === staffId) || null, [shifts, staffId])
@@ -122,17 +225,19 @@ function CloudHposSharedShiftClose() {
   // shift was only ever outlet context. One outlet resolves itself; several
   // get a picker. Shared model only — personal outlets keep the no-till
   // clock-out path unchanged, and a failed outlet read hides the card.
-  const drawerOutletId = (!posShift && outlets.length === 1 ? outlets[0]?.id || '' : (!posShift ? drawerOutletPick : '')) || ''
+  const drawerOutletId = (!posShift && outlets.length === 1 ? outlets[0]?.id || '' : (!posShift ? drawerOutletPick : ''))
+    || (localAuthority ? settings?.outlet_id || '' : '')
+    || ''
   const drawerOutlet = useMemo(() => outlets.find((row) => String(row?.id || '') === String(drawerOutletId || '')) || null, [outlets, drawerOutletId])
   const showDrawerWithoutTill = Boolean(activeShift && !resolvingShift && !posShift && drawerOutletId && drawerOutlet?.cash_model === 'shared_drawer')
   // Single flow per outlet: the drawer exists only for shared outlets. The
   // no-Till branch must also prove the shared model — otherwise a personal
   // outlet grows a second "Shared drawer" flow next to its cash-up.
-  const drawerOutletCashModel = drawerOutlet?.cash_model === 'shared_drawer' ? 'shared_drawer' : (drawerOutlet ? 'personal_bank' : null)
+  const drawerOutletCashModel = drawerOutlet?.cash_model === 'shared_drawer' ? 'shared_drawer' : drawerOutlet?.cash_model === 'personal_bank' || drawerOutlet?.cash_model === 'personal' ? 'personal_bank' : null
   // The clock-in notice renders at the top while the drawer card sits below
   // the fold on small terminals: bring the card to the operator exactly once
   // when it appears, the same pattern as the error anchor above.
-  const drawerAnchorRef = useRef(null)
+  const drawerAnchorRef = useRef(/** @type {HTMLDivElement|null} */ (null))
   const drawerWasVisibleRef = useRef(false)
   const drawerPromptedRef = useRef(false)
   // Drawer period for the scroll gate: undefined = not checked / unknown
@@ -140,10 +245,23 @@ function CloudHposSharedShiftClose() {
   // scroll once to the open prompt), object = period exists (already opened
   // or in review, stay at clock-out). The drawer card itself is always shown
   // below when the outlet counts one drawer — no tabs to hunt.
-  const [drawerPeriod, setDrawerPeriod] = useState(undefined)
+  const [drawerPeriod, setDrawerPeriod] = useState(/** @type {unknown} */ (undefined))
   const drawerVisible = Boolean(member && activeShift && !resolvingShift && ((posShift && outletCashModel === 'shared_drawer') || showDrawerWithoutTill))
+  // The local handover owns an open Till shift and a shared-drawer outlet from
+  // the signed-in session; expose the movement card there too, with a direct
+  // settings.outlet_id fallback when no cloud outlet list is available.
+  const localDrawerVisible = Boolean(localAuthority && member && activeShift && !resolvingShift
+    && ((posShift && outletCashModel === 'shared_drawer') || showDrawerWithoutTill))
+  const localDrawerOutletId = posShift?.outlet_id || drawerOutletId || settings?.outlet_id || ''
   useEffect(() => {
     let active = true
+    if (localAuthority) {
+      if (!localDrawerVisible) { setDrawerPeriod(undefined); return () => { active = false } }
+      localDrawerApi?.read().then((result) => {
+        if (active) setDrawerPeriod(result?.period || null)
+      }).catch(() => { if (active) setDrawerPeriod(undefined) })
+      return () => { active = false }
+    }
     if (!showDrawerWithoutTill) {
       if (active) setDrawerPeriod(undefined)
       return () => { active = false }
@@ -154,7 +272,7 @@ function CloudHposSharedShiftClose() {
       setDrawerPeriod(result?.period || null)
     }).catch(() => { if (active) setDrawerPeriod(undefined) })
     return () => { active = false }
-  }, [showDrawerWithoutTill, drawerOutletId, staffId])
+  }, [localAuthority, showDrawerWithoutTill, drawerOutletId, staffId, localDrawerVisible, localDrawerApi])
   useEffect(() => {
     // First opener scrolls once to the drawer open prompt — but only when the
     // drawer still needs opening. When the drawer is already open (or in
@@ -189,7 +307,7 @@ function CloudHposSharedShiftClose() {
     setPosShift(null)
     setSubmission(null)
     setSubmitted(false)
-    setCash('')
+    setCash(localAuthority && delegatedRecovery ? String(delegatedRecovery.payload.counted_cash) : '')
     setResolvingShift(Boolean(staffId && activeShift))
     if (!staffId || !activeShift) {
       setResolvingShift(false)
@@ -197,6 +315,13 @@ function CloudHposSharedShiftClose() {
     }
     ;(async () => {
       try {
+        if (localAuthority) {
+          setPosShift({ ...activeShift, outlet_id: settings?.outlet_id || '' })
+          setSubmission(delegatedRecovery ? { status: 'pending_local' } : null)
+          setSubmitted(false)
+          if (delegatedRecovery) setCash(String(delegatedRecovery.payload.counted_cash))
+          return
+        }
         const shift = await window.api?.pos?.getStaffOpenShift?.(staffId)
         if (!active) return
         setPosShift(shift || null)
@@ -215,14 +340,15 @@ function CloudHposSharedShiftClose() {
           }
         }
       } catch (shiftError) {
-        if (active) setError(shiftError?.message || 'Could not load this Till shift.')
+        if (active) setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (shiftError))?.message || 'Could not load this Till shift.')
       } finally {
         if (active) setResolvingShift(false)
       }
     })()
     return () => { active = false }
-  }, [staffId, activeShift, lodgeId, managerActorId])
+  }, [localAuthority, staffId, activeShift, delegatedRecovery, settings?.outlet_id, lodgeId, managerActorId])
 
+  /** @param {string} nextId */
   const pickStaff = (nextId) => {
     setStaffId(nextId)
     setPin('')
@@ -233,15 +359,26 @@ function CloudHposSharedShiftClose() {
     drawerPromptedRef.current = false
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const clockIn = async (event) => {
     event?.preventDefault?.()
     if (!member) { setError('Choose your name before continuing.'); return }
-    if (!member.has_pin) { setError('This staff account needs a Staff PIN in Staff Management before it can use this screen.'); return }
     if (!pin.trim()) { setError('Enter your private Staff PIN.'); return }
     setSaving(true)
     setError('')
     setNotice('')
     try {
+      if (localAuthority) {
+        if (!localAttendanceApi) throw new Error(localAttendanceApiState.error || 'The local attendance authority is not ready. Sign in again and refresh.')
+        const result = await localAttendanceApi.clockIn(window.localStorage, member.id, {
+          pin, role, expectedHours: hours
+        })
+        if (result?.ok === false) throw new Error(result?.error?.message || 'The local authority refused this clock-in.')
+        setNotice(`${member.name || member.email || 'Staff member'} is clocked in on this local outlet.`)
+        setPin('')
+        await refresh()
+        return
+      }
       const keyName = `hpos:pending-attendance:${member.id}:clock-in`
       const operationKey = localStorage.getItem(keyName) || crypto.randomUUID()
       localStorage.setItem(keyName, operationKey)
@@ -263,13 +400,73 @@ function CloudHposSharedShiftClose() {
       // terminal cannot move money or close anyone out.
       await refresh()
     } catch (clockInError) {
-      setError(clockInError?.message || 'Attendance could not be recorded.')
+      setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (clockInError))?.message || 'Attendance could not be recorded.')
     } finally {
       setSaving(false)
     }
   }
 
-  const submitCashup = async () => {
+  const submitCashup = async (clockOutAttendance = false) => {
+    if (localAuthority) {
+      if (outletCashModel === 'shared_drawer' && drawerHandoverRecoveries.length) {
+        setError('Resolve the saved shared-drawer handover below before starting another Till handover.')
+        return
+      }
+      if (!posShift?.id || saving || loading) return
+      if (outletCashModel === 'shared_drawer') {
+        if (!localDrawerApi) { setError(localDrawerApiState.error || 'The local shared drawer is not ready. Sign in again and refresh.'); return }
+        if (!pin || cash === '') return
+        setSaving(true)
+        setError('')
+        setNotice('')
+        try {
+          await localDrawerApi.handoverShift({
+            shiftId: posShift.id,
+            shiftVersion: posShift.version,
+            countedCash: cash,
+            notes: null,
+            operatorStaffId: staffId,
+            attendanceId: clockOutAttendance ? (posShift.attendance_id || activeShift?.attendance_id || null) : null,
+            pin,
+          })
+          setPin('')
+          setCash('')
+          setSubmitted(true)
+          setNotice(clockOutAttendance
+            ? 'The Till shift, blind shared-drawer count and attendance clock-out were confirmed together in the original operation.'
+            : 'The Till shift is closed and the blind shared-drawer count was recorded. The shared drawer stays open for the next operator; a manager reviews it in Cash & close.')
+          await refresh()
+        } catch (submitError) {
+          setPin('')
+          try { await refresh() } catch { /* keep the unresolved operation message visible */ }
+          setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (submitError))?.message || 'The local shared-drawer handover is not confirmed. Retry the saved handover with its original details.')
+        } finally { setSaving(false) }
+        return
+      }
+      if (outletCashModel !== 'personal_bank') { setError('The local cash model could not be confirmed. Refresh before handing over a shift.'); return }
+      if (!localApi) { setError(localApiState.error || 'The local handover is not ready. Sign in again and refresh.'); return }
+      if (!delegatedRecovery && (!pin || cash === '')) return
+      setSaving(true)
+      setError('')
+      setNotice('')
+      try {
+        const record = delegatedRecovery || await localApi.prepare(
+          { staff_id: staffId, shift_id: posShift.id, shift_version: posShift.version }, cash, { clockOut: clockOutAttendance === true },
+        )
+        setDelegatedRecovery(record)
+        const result = await localApi.submit(pin, () => setPin(''))
+        setDelegatedRecovery(null)
+        setPin('')
+        setNotice(record.payload.attendance_id ? 'The cash-up, Till shift close and attendance clock-out were confirmed together. The local manager can review the blind count in Cash-ups.' : 'The blind cash count is recorded locally and the Till shift is closed. Attendance is unchanged; use Team to clock out.')
+        await refresh()
+        return result
+      } catch (submitError) {
+        setPin('')
+        setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (submitError))?.message || 'The local handover is not confirmed. Retry the saved operation.')
+        try { setDelegatedRecovery(/** @type {DelegatedCashupRecoveryReadView|null} */ (await localApi.read())) } catch { /* keep the visible recovery state until the store can be read */ }
+      } finally { setSaving(false) }
+      return
+    }
     if (!posShift?.id || !pin || cash === '') return
     setSaving(true)
     setError('')
@@ -307,8 +504,36 @@ function CloudHposSharedShiftClose() {
         ? 'Cash-up is saved on this device and queued. Staff can clock out; manager review is provisional until sync.'
         : 'Cash-up submitted. The staff member can now clock out with the same PIN; manager review happens later.')
     } catch (submitError) {
-      setError(submitError?.message || 'Could not submit cash-up.')
+      setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (submitError))?.message || 'Could not submit cash-up.')
     } finally {
+      setSaving(false)
+    }
+  }
+
+  const retrySharedDrawerHandover = async (record) => {
+    if (!localDrawerApi || saving) return
+    const targetStaffId = String(record?.target_staff_id || handoverRecoveryStaffIds[record?.key] || '')
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetStaffId)) {
+      setError('Select the original operator for this saved handover before retrying it.')
+      return
+    }
+    if (!record?.payload?.approval_id && !/^\d{4,12}$/.test(pin.trim())) {
+      setError('The original operator must enter their 4–12 digit Staff PIN to approve this same handover.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await localDrawerApi.recoverSavedAction({ key: record.key, pin: pin.trim(), approverStaffId: targetStaffId })
+      if (!result?.success) throw new Error('The local service did not confirm the saved handover.')
+      setNotice('The original shared-drawer handover was confirmed using its saved operation ID.')
+      await refresh()
+    } catch (recoveryError) {
+      try { await refresh() } catch { /* retain the unresolved handover notice */ }
+      setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (recoveryError))?.message || 'The saved handover remains unresolved. Keep its original details and retry it.')
+    } finally {
+      setPin('')
       setSaving(false)
     }
   }
@@ -334,10 +559,95 @@ function CloudHposSharedShiftClose() {
       setSubmitted(false)
       await refresh()
     } catch (clockOutError) {
-      setError(clockOutError?.message || 'Could not clock out.')
+      setError((/** @type {SharedShiftCaughtErrorReadView|null|undefined} */ (clockOutError))?.message || 'Could not clock out.')
     } finally {
       setSaving(false)
     }
+  }
+
+  if (localAuthority) {
+    const sharedDrawer = outletCashModel === 'shared_drawer'
+    const needsOperatorPin = !delegatedRecovery?.payload?.approval_id
+    return (
+      <div className="hpos-attendance-kiosk hpos-shared-shift-close">
+        <HposPageHero
+          eyebrow="Staff and cash-up"
+          title="Staff shift close"
+          description="Hand over another staff member’s open Till shift with their blind cash count and private Staff PIN. You can close matching attendance in the same confirmed handover."
+          actions={<HposButton icon={RefreshCw} onClick={refresh} disabled={loading || saving}>{loading ? 'Loading shifts…' : 'Refresh'}</HposButton>}
+        />
+        {error && <div ref={errorAnchorRef} tabIndex={-1} data-testid="shared-shift-close-error-anchor"><HposNotice tone="error">{error}</HposNotice></div>}
+        {notice && <HposNotice>{notice}</HposNotice>}
+        {activeShift && !(posShift ? outletCashModel : drawerOutletCashModel) && <HposNotice tone="warning">The active outlet’s cash handling could not be confirmed. Refresh before submitting a count or clocking out.</HposNotice>}
+        {drawerHandoverRecoveries.map((record) => {
+          const targetStaffId = String(record.target_staff_id || handoverRecoveryStaffIds[record.key] || '')
+          const originalStaff = recoveryStaff.find((row) => row.id === targetStaffId)
+          const hasValidStaff = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetStaffId)
+          const needsPin = !record.payload.approval_id
+          return <HposNotice key={record.key} tone="warning">
+            <strong>Unresolved shared-drawer handover.</strong> {originalStaff?.name || (hasValidStaff ? 'Original staff member' : 'Select the original staff member')} · counted {record.payload.counted_cash}. The saved operation ID is {record.operation_id}. Retry submits the same count and does not create another operation.
+            {!record.target_staff_id && <label className="mt-3 block"><span>Original operator for this saved handover</span><select className="bb-input mt-1 block w-full max-w-sm" value={handoverRecoveryStaffIds[record.key] || ''} onChange={(event) => setHandoverRecoveryStaffIds((current) => ({ ...current, [record.key]: event.target.value }))} disabled={saving}><option value="">Choose the original operator</option>{recoveryStaff.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select><small>Choose the staff member whose Till shift was closed by this saved count. The service verifies their PIN against the original shift.</small></label>}
+            {needsPin && <label className="mt-3 block"><span>Original operator’s 4–12 digit Staff PIN</span><input type="password" inputMode="numeric" autoComplete="one-time-code" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))} disabled={saving} className="bb-input mt-1 w-48" /><small>The PIN is used only to approve this saved operation and is never saved.</small></label>}
+            <button type="button" className="mt-3 rounded bg-amber-800 px-3 py-2 font-semibold text-white" onClick={() => void retrySharedDrawerHandover(record)} disabled={saving || !hasValidStaff || (needsPin && !/^\d{4,12}$/.test(pin.trim()))}>{saving ? 'Checking saved handover…' : 'Retry saved handover'}</button>
+          </HposNotice>
+        })}
+        <section className="hpos-attendance-card" aria-label="Local staff cash-up handover">
+          <header>
+            <span><WalletCards size={24} /></span>
+            <div><p>Blind cash-up handover</p><h2>{member ? `Closing Till shift for ${member.name}` : 'Choose an open Till shift'}</h2></div>
+            {activeShift && <HposStatusBadge tone="warning">Open Till shift</HposStatusBadge>}
+          </header>
+          <form onSubmit={(event) => { event.preventDefault(); submitCashup() }}>
+            {sharedDrawer && <HposNotice>This outlet counts one shared drawer. Closing a staff Till shift records that operator’s blind count in the open shared drawer and leaves the drawer open for the next operator. Open the drawer and record movements or handover counts on the shared drawer card below.</HposNotice>}
+            {!delegatedRecovery && <label>
+              <span>Staff member with an open Till shift</span>
+              <select value={staffId} onChange={(event) => pickStaff(event.target.value)} disabled={loading || saving || Boolean(delegatedRecovery)} aria-busy={loading}>
+                <option value="">{loading ? 'Loading open Till shifts…' : 'Choose staff member'}</option>
+                {staff.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+              </select>
+            </label>}
+            {!loading && !error && !staff.length && !delegatedRecovery && <HposNotice>No other open Till shifts were found. Start or manage staff attendance from Team, then refresh this page.</HposNotice>}
+            {member && (outletCashModel === 'personal_bank' || delegatedRecovery) && (
+              <>
+                {resolvingShift ? <HposNotice>Checking this Till shift…</HposNotice> : posShift ? <HposNotice>The count and shift are tied to this staff member, outlet and current shift version. Expected cash and variance stay hidden.</HposNotice> : <HposNotice>The selected Till shift is no longer open. Refresh before starting another handover.</HposNotice>}
+                <label className="hpos-attendance-pin">
+                  <span><ShieldCheck size={17} /> {delegatedRecovery?.payload?.approval_id ? 'Staff PIN approval saved' : 'Staff member’s private PIN'}</span>
+                  <input
+                    type="password" inputMode="numeric" autoComplete="one-time-code" value={pin}
+                    onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
+                    placeholder={delegatedRecovery?.payload?.approval_id ? 'Not needed to retry this saved approval' : 'Staff member enters their PIN'}
+                    disabled={!member || saving || Boolean(delegatedRecovery?.payload?.approval_id)}
+                  />
+                  <small>{sharedDrawer
+                    ? 'The staff member’s PIN approves their exact blind count of the shared drawer; the drawer stays open for the next operator.'
+                    : 'The signed-in manager remains the operator. The staff member’s PIN approves this exact count and is never saved with the recovery record.'}</small>
+                </label>
+                <div className="hpos-my-cashup-figures"><article><small>Physical cash to count</small><strong>Enter from the pouch</strong></article></div>
+                <label>
+                  <span><Banknote size={17} /> Physical cash counted</span>
+                  <input type="number" min="0" step="0.01" inputMode="decimal" value={cash} onChange={(event) => setCash(event.target.value)} disabled={saving || Boolean(delegatedRecovery)} />
+                  <small>This is a blind count. The local authority calculates expected cash and variance and records the manager and staff handover in its audit.</small>
+                </label>
+                {posShift?.attendance_id && !delegatedRecovery && <HposButton tone="primary" icon={LogOut} type="button" onClick={() => void submitCashup(true)} disabled={!/^\d{4,12}$/.test(pin) || cash === '' || saving || !(outletCashModel === 'personal_bank' || outletCashModel === 'shared_drawer')}>{saving ? 'Closing attendance…' : 'Submit cash-up & clock out'}</HposButton>}
+                {delegatedRecovery
+                  ? <HposButton tone="primary" icon={RefreshCw} onClick={() => void submitCashup()} disabled={saving || (needsOperatorPin && !/^\d{4,12}$/.test(pin))}>{saving ? 'Recovering handover…' : 'Retry saved handover'}</HposButton>
+                  : <HposButton tone="primary" icon={CheckCircle2} type="submit" disabled={!posShift || loading || !/^\d{4,12}$/.test(pin) || cash === '' || saving || !(outletCashModel === 'personal_bank' || outletCashModel === 'shared_drawer')}>{saving ? 'Saving handover…' : sharedDrawer ? 'Submit shared-drawer count' : 'Submit blind cash-up'}</HposButton>}
+              </>
+            )}
+          </form>
+        </section>
+        {localDrawerVisible && (
+          <div ref={drawerAnchorRef} tabIndex={-1} data-testid="shared-shift-close-drawer-anchor">
+            <HposDrawerMovements outletId={localDrawerOutletId} staffId={staffId} />
+          </div>
+        )}
+        <nav aria-label="Related local staff workflows" className="mt-4 flex flex-wrap gap-3">
+          <a className="hpos-button hpos-button-primary" href="#/hpos/team">Open Team and attendance</a>
+          <a className="hpos-button" href="#/hpos/my-cashup">Open My Cash-up</a>
+          {sharedDrawer && <a className="hpos-button" href="#/hpos/cash">Open Cash &amp; close</a>}
+        </nav>
+      </div>
+    )
   }
 
   return (
@@ -420,7 +730,7 @@ function CloudHposSharedShiftClose() {
             </HposNotice>
           )}
 
-          {activeShift && !resolvingShift && !posShift && drawerOutletCashModel !== 'shared_drawer' && (
+          {activeShift && !resolvingShift && !posShift && drawerOutletCashModel === 'personal_bank' && (
             <HposNotice>
               No open Till sales found for {member?.name || member?.email || 'this person'} — just clock out.
             </HposNotice>
@@ -448,7 +758,7 @@ function CloudHposSharedShiftClose() {
                 <small>Cash tips kept from all-cash sales remain excluded from the handover. Expected totals and variances are intentionally withheld from the operator.</small>
               </label>
               {!submitted && (
-                <HposButton tone="primary" icon={CheckCircle2} onClick={submitCashup} disabled={!posShift || !pin || cash === '' || saving}>
+                <HposButton tone="primary" icon={CheckCircle2} onClick={() => void submitCashup()} disabled={!posShift || !pin || cash === '' || saving}>
                   {saving ? 'Submitting…' : 'Submit cash-up'}
                 </HposButton>
               )}

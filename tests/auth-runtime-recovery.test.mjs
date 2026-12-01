@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
+import { MASTER_ADMIN_SESSION_MAX_AGE_MS as masterSessionLifetime } from '../src/main/commandCentralAuthorization.js'
 
 const source = fs.readFileSync('src/main/domains/authSession.js', 'utf8')
 const appSource = fs.readFileSync('src/renderer/src/App.jsx', 'utf8')
@@ -31,14 +32,20 @@ function fixture({ token = 'token-1', rpc = async () => ({ data: [], error: null
     applyBackendSession: (session) => { state.backendSession = session },
     clearBackendSession: () => { state.backendSession = null },
     clearSessionNonce: () => {},
+    stopMeshAfterSessionChange: () => {},
     checkOnline,
+    verifyCloudBarBusinessAdmission: async () => 'allowed',
     normalizeSessionUser: (user) => user,
     setCurrentUser: (user) => { state.currentUser = user },
     upsertCachedUser: () => {},
     touchUserPresence: async () => {},
     writeSessionNonce: () => true,
     authTrace: () => {},
-    setTimeout: () => 0
+    NETWORK_READ_TIMEOUT_MS: 12_000,
+    setTimeout: (callback, ms) => {
+      if (ms === 3_000) callback()
+      return 0
+    }
   }
   const validate = new Function('deps', `const {${Object.keys(deps).join(',')}} = deps;\n${validatorSource}\nreturn validateCurrentSessionImpl;`)(deps)
   return { state, validate }
@@ -66,6 +73,20 @@ test('temporary validation failure preserves identity but marks access unverifie
   assert.equal(state.currentUser.id, 'actor-1')
   assert.equal(state.replayAuthReady, false)
   assert.equal(state.authRuntimeStatus.status, 'validation_unavailable')
+})
+
+test('desktop verification lets a slow connectivity probe finish before authorizing replay', async () => {
+  const { state, validate } = fixture({
+    checkOnline: () => new Promise((resolve) => setImmediate(() => resolve(true))),
+    rpc: async () => ({
+      data: [{ id: 'actor-1', lodge_id: 'lodge-1', session_type: 'desktop' }],
+      error: null
+    })
+  })
+  state.replayAuthReady = false
+  assert.equal((await validate()).id, 'actor-1')
+  assert.equal(state.authRuntimeStatus.status, 'authenticated')
+  assert.equal(state.replayAuthReady, true)
 })
 
 test('a response from an older session generation cannot clear a newer login', async () => {
@@ -133,6 +154,60 @@ test('a current request with a truly revoked server session is cleared by valida
   assert.equal(state.backendSession, null)
   assert.equal(state.replayAuthReady, false)
   assert.equal(state.authRuntimeStatus.status, 'sign_in_required')
+})
+
+test('Command Central refuses expired or invalid saved sessions and keeps the original deadline on a valid restore', () => {
+  const getterStart = source.indexOf('export function getCurrentUser()')
+  const getterEnd = source.indexOf('export function logoutCurrentUser(', getterStart)
+  const restoreStart = source.indexOf('export function restoreCurrentTrustedSession()')
+  const restoreEnd = source.indexOf('export function restoreSavedTrustedSession(', restoreStart)
+  assert.ok(getterStart >= 0 && getterEnd > getterStart && restoreStart >= 0 && restoreEnd > restoreStart)
+  const functions = `${source.slice(getterStart, getterEnd)}\n${source.slice(restoreStart, restoreEnd)}`.replaceAll('export function', 'function')
+  let now = Date.parse('2026-11-30T12:00:00Z')
+  let savedSession = null
+  const state = { currentUser: null, authRuntimeStatus: { status: 'checking' } }
+  const deps = {
+    state,
+    Date: class extends Date { static now() { return now } },
+    readSessionNonce: () => savedSession,
+    getStoredSessionMaxAgeMs: () => masterSessionLifetime,
+    authTrace: () => {},
+    clearBackendSession: () => {},
+    normalizeSessionUser: user => user,
+    publishAuthRuntimeStatus: (status, reason) => { state.authRuntimeStatus = { status, reason } },
+    logoutCurrentUser: ({ reason }) => {
+      savedSession = null
+      state.currentUser = null
+      state.authRuntimeStatus = { status: 'sign_in_required', reason }
+    }
+  }
+  const { restore, getCurrentUser } = new Function('deps', `
+    const {${Object.keys(deps).join(',')}} = deps
+    let masterAdminExpiresAt = 0
+    const setCurrentUser = (user, { masterAdminDeadline }) => {
+      state.currentUser = user
+      masterAdminExpiresAt = masterAdminDeadline
+    }
+    ${functions}
+    return { restore: restoreCurrentTrustedSession, getCurrentUser }
+  `)(deps)
+
+  assert.equal(restore(), null)
+  assert.equal(state.authRuntimeStatus.reason, 'missing_saved_session')
+
+  for (const createdAt of [new Date(now - masterSessionLifetime).toISOString(), 'invalid', new Date(now + 1).toISOString()]) {
+    savedSession = { nonce: 'fixture', userId: 'master-1', isMasterAdmin: true, createdAt }
+    assert.equal(restore(), null)
+    assert.equal(savedSession, null)
+    assert.deepEqual(state.authRuntimeStatus, { status: 'sign_in_required', reason: 'master_admin_session_expired' })
+  }
+
+  savedSession = { nonce: 'fixture', userId: 'master-1', isMasterAdmin: true, createdAt: new Date(now - masterSessionLifetime + 1).toISOString() }
+  assert.equal(restore()?.id, 'master-1')
+  now += 1
+  assert.equal(getCurrentUser(), null)
+  assert.equal(savedSession, null)
+  assert.equal(state.authRuntimeStatus.reason, 'master_admin_session_expired')
 })
 
 test('renderer session restore cannot clear a newer login on stale or unavailable results', () => {

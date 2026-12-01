@@ -208,8 +208,13 @@ const IS_LODGE_PRODUCT = getRuntimeProductId() === 'lodge-camp'
  *   items?: PosHistoryOrderLine[]
  * }} PosHistoryOrderRow
  * @typedef {Record<string, unknown> & {id: string, quantity: number|string, unit_price: number|string, subtotal?: number|string|null, item_name?: string|null, menu_item_id?: unknown, inventory_item_id?: unknown, depletion_qty?: unknown}} PosHistoryOrderLine
- * @typedef {PosHistoryOrderRow[] & {_source?: unknown, _complete?: unknown, _tender_complete?: unknown}} PosHistoryOrderReadRows
+ * The main order reader attaches these serialized transport metadata fields; row/cache contents remain unvalidated.
+ * @typedef {PosHistoryOrderRow[] & {_source?: string, _complete?: boolean, _tender_complete?: boolean}} PosHistoryOrderReadRows
  * @typedef {Record<string, unknown> & {id: string, order_id: string, action: string, approved_by?: string|null, approver_name?: string|null, reason?: string|null, outlet_id?: string|null, created_at?: string|null, _pending_sync?: unknown, _sync_state?: unknown, return_order_id?: unknown, return_total?: unknown}} PosVoidHistoryRow
+ * Expected view of caught Electron/domain errors; reading `message` does not validate the thrown value.
+ * @typedef {{message?: string}} PosCaughtErrorExpectedView
+ * Expected status fields consumed from menu mutation replies; IPC payloads are not validated by this view.
+ * @typedef {{success?: unknown, error?: unknown}} PosMenuMutationStatusExpectedView
  * @typedef {{source: string, complete: boolean, tenderComplete: boolean}} PosOrderReadCompleteness
  * @typedef {{success: true, offline?: unknown, override_log_id?: unknown, approved_by?: unknown, approver_name?: unknown, reason?: unknown}|{success: false, error?: unknown}} PosVoidApprovalExpectedResult
  * @typedef {{success: true}|{success: false, error?: unknown}} PosPartialReturnExpectedResult
@@ -569,6 +574,11 @@ export default function POS() {
   const navigate = useNavigate()
   const routeHandoff = useMemo(() => normalizePosRouteHandoff(location.state), [location.state])
   const appliedRouteHandoffRef = useRef('')
+  const urlOutletId = useMemo(() => new URLSearchParams(location.search || '').get('outlet'), [location.search])
+  const fromFoodBeverage = useMemo(() => new URLSearchParams(location.search || '').get('from') === 'food-beverage', [location.search])
+  const handoffOutletId = routeHandoff?.outletId ? String(routeHandoff.outletId) : null
+  const outletConflict = Boolean(handoffOutletId && urlOutletId && handoffOutletId !== String(urlOutletId))
+  const requestedOutletId = outletConflict ? null : (handoffOutletId || (urlOutletId ? String(urlOutletId) : null))
   // App's provider derives this from the signed-in user's outlet scope;
   // the empty default context keeps allowedOutletIds absent.
   const access = /** @type {PosAccessView} */ (useAccess())
@@ -593,12 +603,17 @@ export default function POS() {
   const canCloseCashup = canAccessCapability(access, 'pos.cashup')
 
   const [tab, setTab] = useState('terminal') // terminal | menu | history | cashup | tickets | setup
+  useEffect(() => {
+    const t = new URLSearchParams(location.search || '').get('tab')
+    if (t && ['terminal', 'menu', 'history', 'cashup', 'tickets', 'setup'].includes(t)) setTab(t)
+  }, [location.search])
 
   // Outlets
   const [outlets, setOutlets] = useState(/** @type {PosOutletRecord[]} */ ([]))
   const [outletsLoading, setOutletsLoading] = useState(true)
   const [outletsError, setOutletsError] = useState(false)
   const [selectedOutlet, setSelectedOutlet] = useState(/** @type {PosOutletRecord | null} */ (null))
+  const [outletResolutionError, setOutletResolutionError] = useState('')
 
   // Menu items
   const [menuItems, setMenuItems] = useState(/** @type {PosMenuItem[]} */ ([]))
@@ -965,8 +980,9 @@ export default function POS() {
 
   useEffect(() => {
     selectedOutletRef.current = selectedOutlet
-    if (selectedOutlet?.id && !cashupOutletId) setCashupOutletId(selectedOutlet.id)
-  }, [selectedOutlet])
+    const hasCashupDraft = Object.values(cashupCounted || {}).some((value) => String(value ?? '').trim() !== '') || String(cashupNotes || '').trim() !== ''
+    if (selectedOutlet?.id && (!cashupOutletId || (tab === 'cashup' && cashupOutletId !== selectedOutlet.id && !hasCashupDraft))) setCashupOutletId(selectedOutlet.id)
+  }, [selectedOutlet, tab, cashupOutletId, cashupCounted, cashupNotes])
 
   useEffect(() => {
     outletsRef.current = outlets
@@ -1049,12 +1065,11 @@ export default function POS() {
       setOrders([])
       setOrderReadCompleteness({ source: 'error', complete: false, tenderComplete: false })
       setVoidHistory([])
-      setOrdersError(err?.message || 'Failed to load orders')
+      setOrdersError((/** @type {PosCaughtErrorExpectedView|null|undefined} */ (err))?.message || 'Failed to load orders')
     }
   }, [histEnd, histStart])
 
-  /** @param {'pdf'|'excel'} format */
-  const exportPosHistory = useCallback(async (format) => {
+  const exportPosHistory = useCallback(async (/** @type {'pdf'|'excel'} */ format) => {
     setHistoryExporting(format)
     setHistoryExportMsg('')
     try {
@@ -1076,7 +1091,7 @@ export default function POS() {
         setHistoryExportMsg(result.error)
       }
     } catch (err) {
-      setHistoryExportMsg(err?.message || `Could not export POS history as ${format}.`)
+      setHistoryExportMsg((/** @type {PosCaughtErrorExpectedView|null|undefined} */ (err))?.message || `Could not export POS history as ${format}.`)
     } finally {
       setHistoryExporting('')
       window.setTimeout(() => setHistoryExportMsg(''), 7000)
@@ -1110,7 +1125,7 @@ export default function POS() {
         setCashupHistory(Array.isArray(history) ? history : [])
       }
     } catch (err) {
-      setCashupError(err?.message || 'Could not load cash-up summary.')
+      setCashupError((/** @type {PosCaughtErrorExpectedView|null|undefined} */ (err))?.message || 'Could not load cash-up summary.')
     } finally {
       setCashupLoading(false)
     }
@@ -1208,16 +1223,32 @@ export default function POS() {
         // Auto-select: use allowedOutletIds to pick first allowed outlet
         const allowed = access?.allowedOutletIds
         const allowedList = allowed ? posList.filter((o) => allowed.includes(o.id)) : posList
-        const requestedOutlet = routeHandoff?.outletId
-          ? allowedList.find((outlet) => String(outlet.id) === String(routeHandoff.outletId))
+        const requestedOutlet = requestedOutletId
+          ? allowedList.find((outlet) => String(outlet.id) === String(requestedOutletId))
           : null
-        if (requestedOutlet) setSelectedOutlet(requestedOutlet)
-        else if (allowedList.length > 0) setSelectedOutlet(allowedList[0])
-        else if (posList.length === 0) setOutletsError(true)
+        // An explicit Lodge handoff that cannot be resolved must not fall back
+        // to another outlet: block entry and ask for recovery. Standalone POS
+        // entry (no explicit request) keeps its normal default selection.
+        if (requestedOutletId && !requestedOutlet) {
+          setOutletResolutionError('The requested outlet is not available for your account. Return to Food & Beverage and choose an outlet.')
+          setSelectedOutlet(null)
+        } else if (requestedOutlet) {
+          setOutletResolutionError('')
+          setSelectedOutlet(requestedOutlet)
+        } else if (fromFoodBeverage && !requestedOutletId && access?.allowedOutletIds === null && posList.length > 1) {
+          // All-outlets view with no concrete selection: require a choice.
+          setOutletResolutionError('Choose an outlet in Food & Beverage before opening the till.')
+          setSelectedOutlet(null)
+        } else if (allowedList.length > 0) {
+          setOutletResolutionError('')
+          setSelectedOutlet(allowedList[0])
+        } else if (posList.length === 0) {
+          setOutletsError(true)
+        }
       })
       .catch(() => setOutletsError(true))
       .finally(() => setOutletsLoading(false))
-  }, [access?.allowedOutletIds, loadInventoryItems, loadMenu, loadRooms, routeHandoff?.outletId])
+  }, [access?.allowedOutletIds, loadInventoryItems, loadMenu, loadRooms, requestedOutletId, fromFoodBeverage])
 
   useEffect(() => {
     if (tab === 'history') loadOrders()
@@ -1886,7 +1917,7 @@ export default function POS() {
         alert(result?.error || 'Failed to complete order. Please try again.')
       }
     } catch (err) {
-      alert(err.message || 'Failed to complete order. Please try again.')
+      alert((/** @type {PosCaughtErrorExpectedView} */ (err)).message || 'Failed to complete order. Please try again.')
     } finally {
       setSubmitting(false)
     }
@@ -1894,9 +1925,10 @@ export default function POS() {
 
   // ── Menu management ─────────────────────────────────────────────────────────
 
+  /** @param {unknown} result @param {string} fallback @returns {unknown} */
   const ensurePosMutationSuccess = (result, fallback) => {
-    if (!result?.success) {
-      throw new Error(result?.error || fallback)
+    if (!(/** @type {PosMenuMutationStatusExpectedView | null | undefined} */ (result))?.success) {
+      throw new Error(/** @type {string} */ ((/** @type {PosMenuMutationStatusExpectedView | null | undefined} */ (result))?.error || fallback))
     }
     return result
   }
@@ -2017,7 +2049,7 @@ export default function POS() {
       setMenuModal(false)
       loadMenu()
     } catch (err) {
-      setMenuError(err.message || 'Save failed. Please try again.')
+      setMenuError((/** @type {PosCaughtErrorExpectedView} */ (err)).message || 'Save failed. Please try again.')
     } finally {
       setMenuSaving(false)
     }
@@ -2033,7 +2065,7 @@ export default function POS() {
       )
       loadMenu()
     } catch (err) {
-      alert(err.message || 'Failed to update item.')
+      alert((/** @type {PosCaughtErrorExpectedView} */ (err)).message || 'Failed to update item.')
     }
   }
 
@@ -2048,7 +2080,7 @@ export default function POS() {
       )
       loadMenu()
     } catch (err) {
-      alert(err.message || 'Failed to delete item.')
+      alert((/** @type {PosCaughtErrorExpectedView} */ (err)).message || 'Failed to delete item.')
     }
   }
 
@@ -2068,7 +2100,7 @@ export default function POS() {
       )
       loadMenu()
     } catch (err) {
-      alert(err.message || 'Failed to update Bar pack template.')
+      alert((/** @type {PosCaughtErrorExpectedView} */ (err)).message || 'Failed to update Bar pack template.')
     } finally {
       setBarTemplateSavingKey('')
     }
@@ -2091,10 +2123,10 @@ export default function POS() {
     )
   }), [normalizedMenuSearch, visibleMenuItems])
 
-  const menuByCategory = useMemo(() => /** @type {Record<string, PosMenuItem[]>} */ (MENU_CATEGORIES.reduce((acc, cat) => {
+  const menuByCategory = useMemo(() => MENU_CATEGORIES.reduce((acc, cat) => {
     acc[cat] = filteredVisibleMenuItems.filter((m) => m.category === cat && m.is_available !== false)
     return acc
-  }, {})), [filteredVisibleMenuItems])
+  }, /** @type {Record<string, PosMenuItem[]>} */ ({})), [filteredVisibleMenuItems])
   const terminalCategoryTabs = useMemo(
     () => ['All', ...MENU_CATEGORIES.filter((cat) => (menuByCategory[cat] || []).length > 0)],
     [menuByCategory]
@@ -2332,7 +2364,7 @@ export default function POS() {
       setCashupCounted({})
       await loadCashup()
     } catch (err) {
-      setCashupError(err?.message || 'Could not save cash-up.')
+      setCashupError((/** @type {PosCaughtErrorExpectedView|null|undefined} */ (err))?.message || 'Could not save cash-up.')
     } finally {
       setCashupSaving(false)
     }
@@ -2400,8 +2432,7 @@ export default function POS() {
     setDiscountReason(promotion.name || 'Promotion')
   }
 
-  /** @param {number} idx */
-  const openModifierEditor = useCallback((idx) => {
+  const openModifierEditor = useCallback((/** @type {number} */ idx) => {
     const line = orderItems[idx]
     if (!line) return
     setModifierTargetIdx(idx)
@@ -2706,7 +2737,7 @@ export default function POS() {
       pendingDiscountApprovalRef.current = res
       completeOrder()
     } catch (err) {
-      setDiscountApprovalError(err.message || 'Could not verify PIN.')
+      setDiscountApprovalError((/** @type {PosCaughtErrorExpectedView} */ (err)).message || 'Could not verify PIN.')
     } finally {
       setDiscountApprovalLoading(false)
     }
@@ -2915,6 +2946,33 @@ export default function POS() {
     }
   }, [])
 
+  if (outletConflict) {
+    return (
+      <div className="mx-auto max-w-3xl p-6">
+        <h1 className="text-xl font-bold text-slate-900">Outlet mismatch</h1>
+        <p className="mt-2 text-sm text-slate-600">The Lodge handoff and the selected outlet do not agree. Return to Food &amp; Beverage and choose the correct outlet.</p>
+        <button type="button" onClick={() => navigate('/food-beverage/today')} className="mt-4 bb-btn-primary">Return to Food &amp; Beverage</button>
+      </div>
+    )
+  }
+  if (outletResolutionError) {
+    return (
+      <div className="mx-auto max-w-3xl p-6">
+        <h1 className="text-xl font-bold text-slate-900">Choose an outlet</h1>
+        <p className="mt-2 text-sm text-slate-600">{outletResolutionError}</p>
+        <button type="button" onClick={() => navigate('/food-beverage/today')} className="mt-4 bb-btn-primary">Return to Food &amp; Beverage</button>
+      </div>
+    )
+  }
+  if (tab === 'cashup' && !canCloseCashup) {
+    return (
+      <div className="mx-auto max-w-3xl p-6">
+        <h1 className="text-xl font-bold text-slate-900">Cash-up access required</h1>
+        <p className="mt-2 text-sm text-slate-600">Your role does not include cash-up. Ask a manager or administrator to update your access.</p>
+        <button type="button" onClick={() => setTab('terminal')} className="mt-4 bb-btn-primary">Return to terminal</button>
+      </div>
+    )
+  }
   return (
     <div className={tab === 'terminal'
       ? 'mx-auto flex h-[calc(100vh-2rem)] max-w-none flex-col gap-2 overflow-hidden'
@@ -4603,7 +4661,7 @@ export default function POS() {
                 <button type="button" onClick={() => setCashupCounted({})} className="btn-secondary">
                   Clear Counts
                 </button>
-                <button type="submit" disabled={cashupSaving || cashupLoading} className="btn-primary">
+                <button type="submit" disabled={cashupSaving || cashupLoading || !cashupOutletId || !currentShift?.id || !cashupSummary || cashupOutletId !== selectedOutlet?.id} className="btn-primary">
                   {cashupSaving ? 'Saving...' : offlineMode ? 'Save Offline Cash-Up' : 'Close Cash-Up'}
                 </button>
               </div>
@@ -5107,7 +5165,7 @@ export default function POS() {
                     <option value="enter">Enter only</option>
                     <option value="tab">Tab only</option>
                   </select>
-                  <p className="text-xs text-slate-500">Last verification: {hardwareSettings?.scanner_last_verified_at ? new Date(hardwareSettings.scanner_last_verified_at).toLocaleString('en-GB') : 'not yet verified on this computer'}.</p>
+                  <p className="text-xs text-slate-500">Last verification: {hardwareSettings?.scanner_last_verified_at ? new Date(/** @type {string | number} */ (hardwareSettings.scanner_last_verified_at)).toLocaleString('en-GB') : 'not yet verified on this computer'}.</p>
                 </div>
               </div>
               {hardwareSettings?.receipt_print_mode === 'escpos' && !escposTargetConfigured && (
@@ -5130,22 +5188,22 @@ export default function POS() {
                 <button className="btn-primary" onClick={() => saveHardware()}>Save Settings</button>
                 <button className="btn-secondary" onClick={() => testHardware('receipt')}><Printer size={14} /> Test Receipt</button>
                 <button className="btn-secondary" onClick={async () => {
-                  const res = await window.api.pos.openCashDrawer?.({ reason: 'manual_test' })
+                  const res = /** @type {PosHardwareTestExpectedView | null | undefined} */ (await window.api.pos.openCashDrawer?.({ reason: 'manual_test' }))
                   setHardwareMsg(res?.message || res?.error || 'Cash drawer test finished.')
                 }}>Open Drawer</button>
                 <button className="btn-secondary" onClick={() => testHardware('escpos')}>Test ESC/POS</button>
                 <button className="btn-secondary" onClick={() => testHardware('payment-terminal')}>Test Card Terminal</button>
                 <button className="btn-secondary" onClick={async () => {
                   const steps = []
-                  const receipt = await window.api.pos.testHardware?.('receipt')
+                  const receipt = /** @type {PosHardwareTestExpectedView | null | undefined} */ (await window.api.pos.testHardware?.('receipt'))
                   steps.push(`Receipt: ${receipt?.message || receipt?.error || 'done'}`)
                   if (hardwareSettings?.cash_drawer_enabled && hardwareSettings?.cash_drawer_manual !== true) {
-                    const drawer = await window.api.pos.testHardware?.('drawer')
+                    const drawer = /** @type {PosHardwareTestExpectedView | null | undefined} */ (await window.api.pos.testHardware?.('drawer'))
                     steps.push(`Drawer: ${drawer?.message || drawer?.error || 'done'}`)
                   } else {
                     steps.push(hardwareSettings?.cash_drawer_manual === true ? 'Drawer: manual drawer — no kick test' : 'Drawer: skipped (not enabled)')
                   }
-                  const terminal = await window.api.pos.testHardware?.('payment-terminal')
+                  const terminal = /** @type {PosHardwareTestExpectedView | null | undefined} */ (await window.api.pos.testHardware?.('payment-terminal'))
                   steps.push(`Card terminal: ${terminal?.message || terminal?.error || 'done'}`)
                   steps.push(systemDisplays.length ? `Displays: ${systemDisplays.length} detected` : 'Displays: none detected')
                   setHardwareMsg(`Test all devices — ${steps.join(' · ')}`)

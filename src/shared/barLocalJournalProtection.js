@@ -26,9 +26,28 @@ export function encodeJournalRecord(record, protection) {
   const envelope = record.envelope !== null && typeof record.envelope === 'object' && !Array.isArray(record.envelope)
     ? /** @type {Record<string, unknown>} */ (record.envelope) : null
   const payload = envelope?.payload ?? record.payload
-  if (payload && typeof payload === 'object' && Object.hasOwn(payload, 'pin')) {
+  if (payload && typeof payload === 'object' && ['pin', 'current_pin', 'new_pin'].some((field) => Object.hasOwn(payload, field))) {
     if (!protection) throw new Error('OS-protected journal storage is required before creating staff. No command was submitted.')
-    return JSON.stringify({ protected_journal_record: 1, operation_id: record.operation_id, encrypted_record: protection.encrypt(JSON.stringify(record)) })
+    // Keep only non-secret reconciliation identity outside OS-protected data.
+    // A replacement can match a signed frame to the candidate ledger without
+    // receiving a PIN or decrypting the original till's safeStorage payload.
+    const protectedEnvelope = record.envelope !== null && typeof record.envelope === 'object' && !Array.isArray(record.envelope)
+      ? /** @type {Record<string, unknown>} */ (record.envelope) : {}
+    const journal_header = {
+      version: record.version,
+      revision: record.revision,
+      authority_id: protectedEnvelope.authority_id,
+      authority_epoch: protectedEnvelope.authority_epoch,
+      business_id: protectedEnvelope.business_id,
+      outlet_id: protectedEnvelope.outlet_id,
+      device_id: protectedEnvelope.device_id,
+      command: protectedEnvelope.command,
+      payload_version: protectedEnvelope.payload_version,
+      payload_hash: record.payload_hash,
+      approval_hash: record.approval_hash,
+      state: record.state
+    }
+    return JSON.stringify({ protected_journal_record: 1, operation_id: record.operation_id, journal_header, encrypted_record: protection.encrypt(JSON.stringify(record)) })
   }
   return JSON.stringify(record)
 }
@@ -38,7 +57,7 @@ export function hasJournalSecret(record) {
   const envelope = record.envelope !== null && typeof record.envelope === 'object' && !Array.isArray(record.envelope)
     ? /** @type {Record<string, unknown>} */ (record.envelope) : null
   const payload = envelope?.payload ?? record.payload
-  return payload !== null && typeof payload === 'object' && Object.hasOwn(payload, 'pin')
+  return payload !== null && typeof payload === 'object' && ['pin', 'current_pin', 'new_pin'].some((field) => Object.hasOwn(payload, field))
 }
 
 /**
@@ -78,5 +97,18 @@ export function decodeJournalRecord(record, protection) {
   if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) throw new Error('The protected journal record is invalid.')
   const value = /** @type {Record<string, unknown>} */ (decoded)
   if (value.operation_id !== record.operation_id) throw new Error('The protected journal record has an invalid operation identity.')
+  const header = record.journal_header
+  if (header !== undefined) {
+    if (!header || typeof header !== 'object' || Array.isArray(header)) throw new Error('The protected journal header is invalid.')
+    const trusted = /** @type {Record<string, unknown>} */ (header)
+    const envelope = value.envelope !== null && typeof value.envelope === 'object' && !Array.isArray(value.envelope)
+      ? /** @type {Record<string, unknown>} */ (value.envelope) : {}
+    for (const field of ['version', 'revision', 'payload_hash', 'approval_hash', 'state']) {
+      if (value[field] !== trusted[field]) throw new Error(`The protected journal header does not match ${field}.`)
+    }
+    for (const field of ['authority_id', 'authority_epoch', 'business_id', 'outlet_id', 'device_id', 'command', 'payload_version']) {
+      if (envelope[field] !== trusted[field]) throw new Error(`The protected journal header does not match ${field}.`)
+    }
+  }
   return value
 }

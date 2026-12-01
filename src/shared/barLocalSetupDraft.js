@@ -1,3 +1,4 @@
+// @ts-check
 // Only resumable business details belong in renderer storage. Owner identity,
 // credentials, pairing codes and secrets stay in protected setup submissions.
 const SAFE_FIELDS = Object.freeze([
@@ -27,7 +28,11 @@ export function sanitizeBarLocalSetupDraft(value, fallback = {}) {
   return safe
 }
 
-/** @param {Pick<Storage, 'getItem'>} storage @param {Record<string, unknown>} fallback */
+/** Narrow storage reader contract used by this function; no DOM global is required. */
+/** @typedef {{getItem(key: string): string | null}} BarLocalSetupDraftReader */
+/** @typedef {{setItem(key: string, value: string): void}} BarLocalSetupDraftWriter */
+/** @typedef {{removeItem(key: string): void}} BarLocalSetupDraftRemover */
+/** @param {BarLocalSetupDraftReader} storage @param {Record<string, unknown>} fallback */
 export function loadBarLocalSetupDraft(storage, fallback = {}) {
   try {
     const raw = storage.getItem(BAR_LOCAL_SETUP_DRAFT_KEY)
@@ -38,14 +43,14 @@ export function loadBarLocalSetupDraft(storage, fallback = {}) {
   }
 }
 
-/** @param {Pick<Storage, 'setItem'>} storage @param {unknown} draft */
+/** @param {BarLocalSetupDraftWriter} storage @param {unknown} draft */
 export function saveBarLocalSetupDraft(storage, draft) {
   const safe = sanitizeBarLocalSetupDraft(draft)
   storage.setItem(BAR_LOCAL_SETUP_DRAFT_KEY, JSON.stringify(safe))
   return safe
 }
 
-/** @param {Pick<Storage, 'removeItem'>} storage */
+/** @param {BarLocalSetupDraftRemover} storage */
 export function clearBarLocalSetupDraft(storage) {
   storage.removeItem(BAR_LOCAL_SETUP_DRAFT_KEY)
 }

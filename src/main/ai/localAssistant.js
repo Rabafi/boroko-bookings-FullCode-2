@@ -1594,7 +1594,7 @@ function isCapabilitiesQuestion(text) {
   return /^(help|what can you do|what do you know|capabilities|features|commands)\b/.test(text)
 }
 
-/** @param {string} message */
+/** @param {unknown} message */
 function extractRoomHint(message) {
   const raw = String(message || '')
   const digitMatch = raw.match(/\b(?:room|rm)\s*(\d+[a-z]?)\b/i)
@@ -1640,7 +1640,7 @@ function resolveNumberWords(text) {
 
 export { extractRoomHint, resolveNumberWords }
 
-/** @param {string} message */
+/** @param {unknown} message */
 function extractDayWindow(message) {
   const text = normalizeText(message)
   if (/\btonight\b|\btoday\b/.test(text)) return 1
@@ -1687,7 +1687,7 @@ function extractDayWindow(message) {
 
 export { extractDayWindow }
 
-/** @param {string} message */
+/** @param {unknown} message */
 function extractGuestHint(message) {
   const direct = String(message || '').match(/\b(?:guest|customer|invoice)\s+(?:named\s+)?([a-z][a-z\s.'-]{1,40})$/i)
   if (direct) return direct[1].trim()
@@ -1702,7 +1702,7 @@ function extractGuestHint(message) {
   return cleaned.length >= 3 ? cleaned : null
 }
 
-/** @param {string} message */
+/** @param {unknown} message */
 function extractBookingHint(message) {
   const raw = String(message || '')
   const bookingId = raw.match(/\b(?:booking|reservation|invoice)\s*(?:number|id|#)?\s*([a-z0-9-]{4,})\b/i)
@@ -1746,7 +1746,7 @@ function getTimeContext() {
   return getTimeAwareSuggestions(new Date().getHours())
 }
 
-/** @param {string} message */
+/** @param {unknown} message */
 function extractRoomRateHint(message) {
   const room_number = extractRoomHint(message)
   const text = normalizeText(message)
@@ -2068,7 +2068,7 @@ function resolveToolIntent(message) {
   }
 }
 
-/** @param {string} tool @param {string} message */
+/** @param {string} tool @param {unknown} message */
 function buildToolParams(tool, message) {
   const room = extractRoomHint(message)
   const guest = extractGuestHint(message)
@@ -2120,7 +2120,7 @@ function buildDialogueClarifier(tool, message) {
   }
 }
 
-/** @param {string} intent @param {Record<string, unknown> | undefined} existing @param {string} message */
+/** @param {string} intent @param {Record<string, unknown> | undefined} existing @param {unknown} message */
 function mergeDialogueParams(intent, existing = {}, message) {
   return { ...(existing || {}), ...buildToolParams(intent, message) }
 }
@@ -2140,8 +2140,8 @@ function enrichFromDialogue(dialogue, message) {
 /** @typedef {{room_numbers: unknown[], booking_ids: unknown[], guest_names: unknown[]}} LocalAssistantToolResultSummary */
 /** @typedef {{query: unknown, workflowId: string | null, toolName: string | null, toolResult: LocalAssistantToolResultSummary | null, at: number}} LocalAssistantHistoryEntry */
 /** @typedef {{intent: string, params: Record<string, unknown>, missing: string[]}} LocalAssistantPendingDialogue */
-/** Required property-read projection over the resolver's locally constructed variants; absent fields read as undefined at runtime. */
-/** @typedef {{assistantText: string | undefined, tool: unknown, params: unknown, localIntent: {confidence: string | undefined} | null | undefined, localHelp: {bestMatch: {id: string} | null | undefined, mode: string | undefined, dialogue: LocalAssistantPendingDialogue | null | undefined} | null | undefined}} LocalAssistantSessionTurnExpectedView */
+/** Expected property-read projection across resolver and slot-prompt variants; fields omitted by a variant remain undefined. */
+/** @typedef {{assistantText: string | undefined, tool?: string | null, params?: unknown, localIntent?: {confidence: string | undefined} | null, localHelp: {bestMatch: {id: string} | null | undefined, mode: string | undefined, confidence?: string, query?: unknown, matches?: unknown[], suggestions?: unknown[], slot?: 'guest_query' | 'booking_or_room' | 'room_or_type' | 'negation', dialogue: LocalAssistantPendingDialogue | null | undefined} | null | undefined}} LocalAssistantSessionTurnExpectedView */
 /** Required property-read projection for the orchestrator's assembled live context; values are expected data, not validated. */
 /** @typedef {{stats: {arrivals_today: number | null | undefined, departures_today: number | null | undefined, occupancy_rate: number | null | undefined, occupancy: number | null | undefined, sync_pending: number | null | undefined, sync_failed: number | null | undefined} | null | undefined, upcoming: {today: unknown[] | undefined, todayDepartures: number | null | undefined} | null | undefined, unpaidCount: number | null | undefined, overdueCount: number | null | undefined, attentionSummary: string | null | undefined}} LocalAssistantLiveContextExpectedData */
 

@@ -18,7 +18,7 @@ export type NormalizedLocalBarSetupRequest = {
   business_name: string | null
   currency: string
   business_profile: Record<string, string>
-  entry_mode: 'commission' | 'join'
+  entry_mode: 'commission' | 'join' | 'restore'
 }
 
 export const DEFAULT_LOCAL_BAR_CURRENCY = 'BWP'
@@ -40,7 +40,7 @@ export function normalizeLocalBarSetupRequest(request: unknown): NormalizedLocal
     business_name: rawName.length > 0 ? rawName : null,
     currency: currencyAliases[rawCurrency.toUpperCase()] || (/^[A-Za-z]{3}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : DEFAULT_LOCAL_BAR_CURRENCY),
     business_profile: profile,
-    entry_mode: record.entry_mode === 'join' ? 'join' : 'commission'
+    entry_mode: record.entry_mode === 'join' ? 'join' : record.entry_mode === 'restore' ? 'restore' : 'commission'
   }
 }
 

@@ -31,7 +31,7 @@ test('restore drill IPC is registered and exposed for both applications', () => 
   assert.match(readFileSync(modernPreload, 'utf8'), /adminRestoreDrill: \(request\) => invoke\('barLocal:adminRestoreDrill'/)
   assert.match(readFileSync(desktopApi, 'utf8'), /adminRestoreDrill\(request: unknown\)/)
   assert.match(readFileSync(legacyMain, 'utf8'), /ipcMain\.handle\('pos:bar-local:admin-restore-drill'/)
-  assert.match(readFileSync(legacyPreload, 'utf8'), /adminRestoreDrill: \(request\) => ipcRenderer\.invoke\('pos:bar-local:admin-restore-drill'/)
+  assert.match(readFileSync(legacyPreload, 'utf8'), /adminRestoreDrill: \((?:\/\*\* @type \{unknown\} \*\/ )?request\) => ipcRenderer\.invoke\('pos:bar-local:admin-restore-drill'/)
   assert.match(readFileSync(legacyRuntime, 'utf8'), /adminRestoreDrill\(request\)/)
 })
 

@@ -201,7 +201,7 @@ export default function More() {
           {isHotel && can('night_audit.checks') && <SectionCard to="/night-audit-enterprise" title="Night Audit" sub="Live close checks and hotel exceptions" icon={Shield} />}
           {isHotel && can('folios.view') && <SectionCard to="/folios" title="Folios" sub="Guest and company balances" icon={WalletCards} />}
           {isHotel && (can('rate_plans.view') || can('corporate_accounts.view')) && <SectionCard to="/hotel-revenue" title="Rates & Corporate" sub="Rate-plan and company-account visibility" icon={Briefcase} />}
-          {isLodge && <SectionCard to="/calendar" title="Planning" sub="Upcoming stays and room demand" icon={ClipboardCheck} />}
+          {isLodge && <SectionCard to="/calendar" title="Upcoming stays" sub="Scheduled arrivals and in-house stays" icon={ClipboardCheck} />}
           {isLodge && <SectionCard to="/roomgrid" title="Room Board" sub="Live room availability and occupancy" icon={Building2} />}
           {isAccommodation && can('prepayments.view') && <SectionCard to="/prepayments" title="Guest Deposits" sub="Read-only, server-confirmed customer-credit balances" icon={WalletCards} />}
           {isAccommodation && <SectionCard to="/housekeeping" title="Housekeeping" sub="Room readiness and cleaning watch" icon={Wrench} />}

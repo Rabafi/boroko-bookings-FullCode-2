@@ -391,7 +391,9 @@ async function _getInventoryItems(options = {}) {
           return withReadMetadata(cached.filter((row) => row?._deleted_offline !== true), 'cache', false);
         }
       }
-      const liveRows = applyQueuedDayUseInventoryReservations(applyQueuedPosInventoryReservations(data || []));
+      // Both local reservation projections preserve their input array and map
+      // its rows; the selects above provide this concrete list input.
+      const liveRows = /** @type {InventoryItemSelectRowExpectedData[]} */ (applyQueuedDayUseInventoryReservations(applyQueuedPosInventoryReservations(data || [])));
       // Merge with local state to preserve any pending-sync or failed items
       // Merge output may include unvalidated cache rows; this projection records
       // only the fields this module subsequently reads and validates nothing.

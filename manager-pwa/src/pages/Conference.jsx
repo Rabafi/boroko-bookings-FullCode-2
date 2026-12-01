@@ -1,3 +1,4 @@
+import { businessDate } from '../lib/format'
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -22,6 +23,7 @@ const PAYMENT_COLORS = {
 export default function Conference() {
   // AppShell renders this route only after its authenticated-user guard.
   const { user } = /** @type {{user: NonNullable<ReturnType<typeof useAuth>['user']>}} */ (useAuth())
+  const [upcoming, setUpcoming] = useState(false)
   const [bookings, setBookings] = useState(/** @type {ConferenceBookingExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
 
@@ -54,7 +56,7 @@ export default function Conference() {
       </div>
 
       <div className="px-4 py-4 space-y-3">
-        {bookings.map((b) => {
+        <label className="block text-xs"><input type="checkbox" checked={upcoming} onChange={(event) => setUpcoming(event.target.checked)} /> Upcoming only</label>{bookings.filter((booking) => !upcoming || String(booking.booking_date || "") >= businessDate()).map((b) => {
           const isEvent = b.event_type || b.reservation_scope || b.event_name
           return (
             <div key={b.id} className="bg-gray-800 rounded-2xl p-4">

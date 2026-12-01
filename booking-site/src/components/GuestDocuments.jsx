@@ -4,7 +4,7 @@ import { rpc } from '../lib/publicApi.js'
 import { useGuestPortal } from './GuestPortalSession.jsx'
 
 /** Expected row from `get_guest_portal_documents`; this view does not validate RPC JSON. */
-/** @typedef {{id: string|null, document_type: string|null, document_number: string|null, created_at: string|null}} GuestDocumentViewData */
+/** @typedef {{id: string|null, document_type: string|null, document_number: string|null, created_at: string|null, download_url?: string|null, view_url?: string|null}} GuestDocumentViewData */
 /** @typedef {{success?: boolean, error?: string|null, documents?: GuestDocumentViewData[]|null}} GuestDocumentsResponse */
 
 /** @type {Record<string, typeof FileText>} */
@@ -29,7 +29,7 @@ export default function GuestDocuments() {
   const { token } = useGuestPortal()
   const [documents, setDocuments] = useState(/** @type {GuestDocumentViewData[]} */ ([]))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {unknown} */ (null))
 
   useEffect(() => {
     let cancelled = false
@@ -67,7 +67,7 @@ export default function GuestDocuments() {
   if (error) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
@@ -84,8 +84,8 @@ export default function GuestDocuments() {
   return (
     <div className="space-y-3">
       {documents.map((doc, i) => {
-        const Icon = DOC_ICONS[doc.document_type] || FileText
-        const label = DOC_LABELS[doc.document_type] || doc.document_type
+        const Icon = DOC_ICONS[/** @type {string} */ (doc.document_type)] || FileText
+        const label = DOC_LABELS[/** @type {string} */ (doc.document_type)] || doc.document_type
         return (
           <div key={doc.id || i} className="surface-card rounded-[16px] border border-[var(--line)] p-4">
             <div className="flex items-center gap-4">

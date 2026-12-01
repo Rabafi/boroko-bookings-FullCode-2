@@ -1,7 +1,7 @@
 // @ts-check
 import { useEffect, useMemo, useRef, useState, useContext } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router'
-import { useAuth, useSettings, useAccess, useOnlineRequests, UnsavedChangesContext } from '../app-context'
+import { useAuth, useSettings, useAccess, useOnlineRequests, UnsavedChangesContext, getUnsavedChangesGuard } from '../app-context'
 import {
   LogOut,
   ChevronLeft,
@@ -818,9 +818,10 @@ export default function Layout() {
 
   /** @param {import('react').MouseEvent<HTMLAnchorElement>} e @param {string} to */
   const handleNavClick = (e, to) => {
-    if (to !== location.pathname && navGuard.current?.isDirty) {
+    const guard = getUnsavedChangesGuard(navGuard)
+    if (to !== location.pathname && guard.isDirty) {
       e.preventDefault()
-      navGuard.current.confirmLeave(() => navigate(to))
+      guard.confirmLeave(() => navigate(to))
     }
   }
 
@@ -939,8 +940,9 @@ export default function Layout() {
 
   const handlePaletteSelect = (item) => {
     if (!item?.to) return
-    if (item.to !== location.pathname && navGuard.current?.isDirty) {
-      navGuard.current.confirmLeave(() => {
+    const guard = getUnsavedChangesGuard(navGuard)
+    if (item.to !== location.pathname && guard.isDirty) {
+      guard.confirmLeave(() => {
         navigate(item.to)
         setPaletteOpen(false)
       })
@@ -1094,8 +1096,9 @@ export default function Layout() {
 
   /** @param {string} to @param {import('react-router').NavigateOptions} [options] */
   const navigateWithGuard = (to, options = {}) => {
-    if (navGuard.current?.isDirty) {
-      navGuard.current.confirmLeave(() => navigate(to, options))
+    const guard = getUnsavedChangesGuard(navGuard)
+    if (guard.isDirty) {
+      guard.confirmLeave(() => navigate(to, options))
     } else {
       navigate(to, options)
     }
@@ -1340,7 +1343,7 @@ export default function Layout() {
 
                 <button
                   type="button"
-                  onClick={() => { const dest = '/settings'; const state = { state: { activeTab: 'system' } }; if (navGuard.current?.isDirty) { navGuard.current.confirmLeave(() => navigate(dest, state)) } else { navigate(dest, state) } }}
+                  onClick={() => { const guard = getUnsavedChangesGuard(navGuard); const dest = '/settings'; const state = { state: { activeTab: 'system' } }; if (guard.isDirty) { guard.confirmLeave(() => navigate(dest, state)) } else { navigate(dest, state) } }}
                   className={`relative inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-left shadow-sm transition-all hover:shadow-md ${syncTone}`}
                   title="Open System Health & Sync"
                 >
@@ -1509,7 +1512,7 @@ export default function Layout() {
 
       {/* Mandatory Backup Block */}
       {backupStatus.overdue && location.pathname !== '/data-management' && (
-        <MandatoryBackupModal onGoToBackup={() => { const dest = '/data-management'; const state = { state: { activeTab: 'backups' } }; if (navGuard.current?.isDirty) { navGuard.current.confirmLeave(() => navigate(dest, state)) } else { navigate(dest, state) } }} />
+        <MandatoryBackupModal onGoToBackup={() => { const guard = getUnsavedChangesGuard(navGuard); const dest = '/data-management'; const state = { state: { activeTab: 'backups' } }; if (guard.isDirty) { guard.confirmLeave(() => navigate(dest, state)) } else { navigate(dest, state) } }} />
       )}
     </div>
   )

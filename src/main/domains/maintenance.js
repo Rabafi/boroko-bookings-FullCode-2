@@ -88,7 +88,7 @@ export function getMaintenanceTickets() {
 /** @param {unknown} id */
 export async function getMaintenanceTicketById(id) {
   if (!id) return null;
-  if (!state.isOnline) return readCache('maintenance').map(normalizeMaintenanceTicketRow).find((ticket) => /** @type {MaintenanceTicketCacheReadView|null|undefined} */ (ticket)?.id === id) || null;
+  if (!state.isOnline) return /** @type {MaintenanceTicketCacheReadView[]} */ (readCache('maintenance')).map(normalizeMaintenanceTicketRow).find((ticket) => /** @type {MaintenanceTicketCacheReadView|null|undefined} */ (ticket)?.id === id) || null;
   const { data, error } = await /** @type {import('@supabase/supabase-js').SupabaseClient} */ (state.supabase).
   from('maintenance_tickets').
   select('*').

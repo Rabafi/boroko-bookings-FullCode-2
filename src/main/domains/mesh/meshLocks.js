@@ -4,6 +4,7 @@ import { meshState } from './meshState.js';
 import { broadcastToMesh } from './meshClient.js';
 import { broadcastSyncStatus } from '../connectivity.js';
 
+/** Remote lock records remain unvalidated; expiry parsing below preserves the existing Date check. */
 /** @typedef {Record<string, unknown> & {lockId: unknown, sourceNodeId: unknown, expiresAt: unknown}} MeshLock */
 /** The state initializer leaves this array empty; runtime fills room/tab lock records. */
 const meshStateWithLocks = /** @type {Omit<typeof meshState, 'activeLocks'> & {activeLocks: MeshLock[]}} */ (meshState);
@@ -66,7 +67,7 @@ export async function createTabLock(tabId, operatorLabel = '') {
   const held = meshStateWithLocks.activeLocks.find((lock) =>
     lock.resourceKind === 'pos-tab'
     && String(lock.resourceId || '') === resourceId
-    && new Date(lock.expiresAt).getTime() > Date.now()
+    && new Date(/** @type {string|number} */ (lock.expiresAt)).getTime() > Date.now()
     && lock.sourceNodeId !== meshState.nodeId,
   );
   if (held) {
@@ -145,7 +146,10 @@ export function registerRemoteLock(lock) {
   meshStateWithLocks.activeLocks = meshStateWithLocks.activeLocks.filter((l) => l.lockId !== fields.lockId);
 
   // Schema verification and sanity bounds
-  const expiresTime = new Date(fields.expiresAt).getTime();
+  // Keep the existing Date coercion and invalid-date rejection for untrusted
+  // remote JSON; this local assertion only selects Date's string/number input
+  // overload and does not validate or rewrite the stored payload.
+  const expiresTime = new Date(/** @type {string|number} */ (fields.expiresAt)).getTime();
   if (isNaN(expiresTime) || expiresTime <= Date.now()) {
     return false; // Already expired or invalid date format
   }
@@ -195,7 +199,7 @@ export function pruneExpiredLocks() {
   const initialLength = meshStateWithLocks.activeLocks.length;
   
   meshStateWithLocks.activeLocks = meshStateWithLocks.activeLocks.filter((lock) => {
-    const expiresTime = new Date(lock.expiresAt).getTime();
+    const expiresTime = new Date(/** @type {string|number} */ (lock.expiresAt)).getTime();
     return !isNaN(expiresTime) && expiresTime > now;
   });
 

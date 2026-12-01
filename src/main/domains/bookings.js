@@ -11,6 +11,7 @@ import {
   writeCache,
   refreshCache,
   queueOperation,
+  queueRpcGraph,
   readSyncQueue,
   readFailedSyncQueue,
   appendOperationJournalEntry,
@@ -32,6 +33,7 @@ import {
 } from './bookingInvoiceModel.js';
 import { EVENT_BOOKING_CACHE_SELECT } from './eventBookingProjection.js';
 import { patchCachedQuotationSyncState } from './syncCache.js';
+import { getDayUseChargeMarker, upsertDayUseChargeMarker } from './dayUseChargeMarkers.js';
 import { computeStayTotal, isCampsitePriced, normalizeRateMode, validateAccommodationOccupancy } from '../../shared/accommodation.js';
 import { getBookingFinancialView } from '../../shared/bookingFinancials.js';
 
@@ -43,7 +45,7 @@ import { getBookingFinancialView } from '../../shared/bookingFinancials.js';
  * Expected query projection and locally merged booking view used by the list
  * readers below. Cache JSON remains unvalidated; this view documents the fields
  * those readers already consume.
- * @typedef {{id: string, booking_id?: string, lodge_id?: string | null | undefined, customer_id?: string | null | undefined, room_id?: string | null | undefined, check_in: string, check_out?: string | null | undefined, status?: string | null | undefined, payment_status?: string | null | undefined, total_amount?: number | string | null | undefined, amount_paid?: number | string | null | undefined, charges_total?: number | string | null | undefined, deposit_amount?: number | string | null | undefined, notes?: string | null | undefined, is_exclusive_event?: boolean, invoice_number?: string | null | undefined, _local_invoice_number?: unknown, created_at?: string | null, updated_at?: string | null, customer_name?: string | null | undefined, customer_phone?: string | null | undefined, customer_email?: string | null | undefined, room_number?: string | null | undefined, room_type?: string | null | undefined, rate_per_night?: number | string | null | undefined, _pending_sync?: boolean, _sync_state?: string, _financial_estimate?: boolean, _pending_payment?: boolean, _pricing_estimate?: boolean, _sync_created_offline?: boolean, _queue_id?: unknown, _estimated_total_amount?: number | string | null, _estimated_amount_paid?: number | string | null, _estimated_payment_status?: unknown, _pending_refund_request?: BookingRefundRequestExpectedData, refund_request_pending?: boolean, refund_request_saved_at?: string | null, refund_settled?: boolean, refund_amount?: number | null, retained_amount?: number | null, retained_percent?: number | null, refund_method?: string | null, refund_approved_at?: string | null, customers?: {name?: string | null, phone?: string | null, email?: string | null} | null, rooms?: {room_number?: string | null, room_type?: string | null, rate_per_night?: number | string | null} | null}} BookingListExpectedData
+ * @typedef {{id: string, booking_id?: string, booking_number?: unknown, booking_reference?: unknown, lodge_id?: string | null | undefined, customer_id?: string | null | undefined, room_id?: string | null | undefined, check_in: string, check_out?: string | null | undefined, status?: string | null | undefined, payment_status?: string | null | undefined, total_amount?: number | string | null | undefined, amount_paid?: number | string | null | undefined, charges_total?: number | string | null | undefined, deposit_amount?: number | string | null | undefined, notes?: string | null | undefined, is_exclusive_event?: boolean, invoice_number?: string | null | undefined, _local_invoice_number?: unknown, created_at?: string | null, updated_at?: string | null, customer_name?: string | null | undefined, customer_phone?: string | null | undefined, customer_email?: string | null | undefined, room_number?: string | null | undefined, room_type?: string | null | undefined, rate_per_night?: number | string | null | undefined, _pending_sync?: boolean, _sync_state?: string, _financial_estimate?: boolean, _pending_payment?: boolean, _pricing_estimate?: boolean, _sync_created_offline?: boolean, _queue_id?: unknown, _estimated_total_amount?: number | string | null, _estimated_amount_paid?: number | string | null, _estimated_payment_status?: unknown, _pending_refund_request?: BookingRefundRequestExpectedData, refund_request_pending?: boolean, refund_request_saved_at?: string | null, refund_settled?: boolean, refund_amount?: number | null, retained_amount?: number | null, retained_percent?: number | null, refund_method?: string | null, refund_approved_at?: string | null, customers?: {name?: string | null, phone?: string | null, email?: string | null} | null, rooms?: {room_number?: string | null, room_type?: string | null, rate_per_night?: number | string | null} | null}} BookingListExpectedData
  * @typedef {BookingListExpectedData & {source?: string | null}} PendingOnlineBookingExpectedData
  * @typedef {{booking_id: string, refund_amount: number, retained_amount: number, retained_percent: number, method: string, created_at: string}} RefundSettlementExpectedData
  * @typedef {{customer_id: string|null|undefined, room_id: string|null|undefined, check_in: string, check_out: string, adults?: number|string|null, children?: number|string|null, tents?: number|string|null, vehicles?: number|string|null, total_amount?: number|string|null, deposit_amount?: number|string|null, payment_method?: string|null, notes?: string|null, created_by?: string|null, allow_total_override?: boolean, corporate_account_id?: string|null}} BookingCreateExpectedData
@@ -62,6 +64,12 @@ import { getBookingFinancialView } from '../../shared/bookingFinancials.js';
  *   }) | null | undefined,
  *   _local_booking_ids: unknown | undefined
  * }} MultiRoomBookingQueueReadView
+ * Day Use charge retry reads only these persisted optional queue metadata
+ * fields; the queue JSON remains unvalidated expected data.
+ * @typedef {ReturnType<typeof readSyncQueue>[number] & {
+ *   _local_charge_id?: unknown,
+ *   _depends_on_all?: unknown
+ * }} BookingDayUseQueueReadExpectedView
  *
  * Fields consumed from the booking-refund IPC payload and legacy aliases.
  * This is an expected read view only: the IPC payload is not validated, and
@@ -352,12 +360,12 @@ function calculateBookingPaymentStatus(totalOwed, amountPaid) {
  * These views describe only fields already read or written in the booking,
  * charge and rate-override caches. Cache JSON remains unvalidated.
  * @typedef {{id?: unknown, _estimated_total_amount?: unknown, total_amount?: unknown, charges_total?: unknown, _estimated_amount_paid?: unknown, amount_paid?: unknown, _estimated_payment_status?: unknown}} BookingFinancialEstimateCacheReadView
- * @typedef {{id?: unknown, booking_id?: unknown, created_at?: unknown, voided_at?: unknown}} BookingChargeExpectedDataReadView
+ * @typedef {{id?: unknown, booking_id?: unknown, created_at?: unknown, voided_at?: unknown, source_reference?: unknown}} BookingChargeExpectedDataReadView
  * @typedef {{id?: unknown, lodge_id?: unknown, room_id?: unknown, name?: unknown, start_date?: unknown, end_date?: unknown, rate_per_night?: unknown, _pending_sync?: unknown, _deleted_offline?: unknown, _sync_state?: unknown}} RateOverrideExpectedDataReadView
  * @typedef {{is_exclusive_event?: unknown, status?: unknown, check_in: string, check_out: string, notes?: string|null}} ExclusiveEventBookingExpectedDataReadView
   * The Rooms rate form and booking-charge form supply these IPC payload fields; IPC values are still unvalidated expected data.
   * @typedef {{id?: unknown, room_id: unknown, name: unknown, start_date: unknown, end_date: unknown, rate_per_night: unknown}} RateOverrideMutationExpectedData
-  * @typedef {{description: unknown, quantity: unknown, unit_price: unknown, category?: unknown, amount?: unknown, outlet_id?: unknown, id?: unknown, idempotency_key?: unknown}} BookingChargeMutationExpectedData
+  * @typedef {{description: unknown, quantity: unknown, unit_price: unknown, category?: unknown, amount?: unknown, outlet_id?: unknown, id?: unknown, idempotency_key?: unknown, expected_updated_at?: unknown, depends_on?: unknown}} BookingChargeMutationExpectedData
  * @typedef {{id?: string, lodge_id?: string|null, room_id?: string|null, status?: string|null, check_in: string, check_out: string, customer_name?: unknown, customers?: {name?: unknown}|Array<{name?: unknown}>|null}} CachedActiveBookingReadExpectedData
  * @typedef {{id?: unknown, customer_id?: unknown, customer_name?: unknown, customers?: {name?: unknown}|Array<{name?: unknown}>|null}} ActiveBookingServerReadExpectedData
   * @typedef {{id?: unknown, name?: unknown}} BookingOutletCacheExpectedData
@@ -1053,8 +1061,10 @@ export async function createBooking(data) {
         throw new Error(occupancyCheck.errors[0] || 'Check campsite occupancy before saving.');
       }
     } else {
-      const totalGuests = (data.adults || 1) + (data.children || 0);
-      if (totalGuests > (room.max_occupancy || 2)) {
+      const totalGuests = (/** @type {number} */ (data.adults || 1)) + (/** @type {number} */ (data.children || 0));
+      // rooms.max_occupancy is an integer column; this erased view preserves
+      // the existing relational operator and does not validate or coerce cache data.
+      if (totalGuests > /** @type {number} */ (room.max_occupancy || 2)) {
         throw new Error(`Number of guests (${totalGuests}) exceeds room maximum occupancy (${room.max_occupancy || 2})`);
       }
     }
@@ -1421,8 +1431,9 @@ export async function createMultiRoomBooking(data = {}) {
         throw new Error(`Room ${expectedRoom.room_number || ''}: ${occupancyCheck.errors[0] || 'Check campsite occupancy before saving.'}`);
       }
     } else {
-      const totalGuests = line.adults + line.children;
-      if (totalGuests > (expectedRoom.max_occupancy || 2)) {
+      const totalGuests = (/** @type {number} */ (line.adults)) + (/** @type {number} */ (line.children));
+      // Preserve the existing relational comparison; the assertion is type-only.
+      if (totalGuests > /** @type {number} */ (expectedRoom.max_occupancy || 2)) {
         throw new Error(`Room ${expectedRoom.room_number || ''} exceeds maximum occupancy (${expectedRoom.max_occupancy || 2}).`);
       }
     }
@@ -1512,7 +1523,7 @@ export async function createMultiRoomBooking(data = {}) {
     notes: groupNotes,
     invoice_number: null,
     _local_invoice_number: buildLocalPendingInvoiceNumber(entry.booking_id),
-    ...entry,
+    .../** @type {Record<string, unknown>} */ (entry),
     // `entry.total_amount` is the best-available estimate, never the
     // server-authoritative booking total while this group is offline.
     total_amount: 0,
@@ -1607,8 +1618,10 @@ export async function updateBooking(id, data) {
         throw new Error(occupancyCheck.errors[0] || 'Check campsite occupancy before saving.');
       }
     } else {
-      const totalGuests = (data.adults || 1) + (data.children || 0);
-      if (totalGuests > (room.max_occupancy || 2)) {
+      const totalGuests = (/** @type {number} */ (data.adults || 1)) + (/** @type {number} */ (data.children || 0));
+      // rooms.max_occupancy is an integer column; this erased view preserves
+      // the existing relational operator and does not validate or coerce cache data.
+      if (totalGuests > /** @type {number} */ (room.max_occupancy || 2)) {
         throw new Error(`Number of guests (${totalGuests}) exceeds room maximum occupancy (${room.max_occupancy || 2})`);
       }
     }
@@ -1766,7 +1779,7 @@ export async function updateBookingStatus(id, status) {
   if (currentBooking) {
     // Cache JSON is unvalidated. String preserves the property-key coercion
     // used by the original bracket access for JSON values, including null.
-    const allowed = VALID_STATUS_TRANSITIONS[String(currentBooking.status)];
+    const allowed = (/** @type {Record<string, string[]>} */ (VALID_STATUS_TRANSITIONS))[String(currentBooking.status)];
     if (allowed && !allowed.includes(status)) {
       throw new Error(`Cannot transition booking from '${currentBooking.status}' to '${status}'`);
     }
@@ -2476,8 +2489,15 @@ export async function addBookingCharge(bookingId, data) {
     if (!currentBooking && !state.isOnline) throw new Error('Booking not found in offline cache');
     const quantity = Number(data.quantity) || 1;
     const unitPrice = Number(data.unit_price) || 0;
+    // The caller may pin the booking revision it originally read. Replaying a
+    // Day Use charge must reuse that exact revision instead of whatever the
+    // cache happens to hold now, otherwise the same key can carry a different
+    // payload and the recovery is stranded.
+    const expectedUpdatedAt = Object.prototype.hasOwnProperty.call(data, 'expected_updated_at')
+      ? (data.expected_updated_at === null ? null : String(data.expected_updated_at || ''))
+      : (currentBooking?.updated_at || null);
     const idempotencyKey = data.idempotency_key || createOperationIdempotencyKey(`booking:charge:${bookingId}`, {
-      expected_updated_at: currentBooking?.updated_at || null,
+      expected_updated_at: expectedUpdatedAt,
       description: data.description,
       category: data.category || 'other',
       quantity,
@@ -2493,7 +2513,7 @@ export async function addBookingCharge(bookingId, data) {
         p_quantity: quantity,
         p_unit_price: unitPrice,
         p_outlet_id: data.outlet_id || null, // explicit outlet attribution; null = Unassigned
-        p_expected_updated_at: currentBooking?.updated_at || null,
+        p_expected_updated_at: expectedUpdatedAt,
         p_idempotency_key: idempotencyKey
       });
       if (error) throw new Error(error.message);
@@ -2501,7 +2521,27 @@ export async function addBookingCharge(bookingId, data) {
       return { success: true, id: result?.id };
     }
 
-    const chargeId = data.id || randomUUID();
+    const dayUseDependency = String(data.depends_on || '').match(/^dayuse-(.+)$/);
+    const savedMarker = dayUseDependency ? getDayUseChargeMarker(dayUseDependency[1]) : null;
+    /** @type {Record<string, unknown>} */
+    const chargeIntent = {
+      description: data.description, category: data.category || 'other', quantity,
+      unit_price: unitPrice, outlet_id: data.outlet_id || null,
+      idempotency_key: idempotencyKey, depends_on: data.depends_on || null,
+      expected_updated_at: expectedUpdatedAt
+    };
+    if (savedMarker) {
+      const original = /** @type {Record<string, unknown>} */ (savedMarker.intent || {});
+      if (savedMarker.bookingId !== bookingId || Object.keys(chargeIntent).some((key) => original[key] !== chargeIntent[key])) {
+        throw new Error('This Day Use charge has different saved details. Recover the original operation before continuing.');
+      }
+      if (savedMarker.state === 'posted') return { success: true, id: savedMarker.queuedChargeId || null };
+    }
+    const originalQueuedCharge = dayUseDependency ? (/** @type {BookingDayUseQueueReadExpectedView[]} */ (readSyncQueue())).find((item) =>
+      item.table === 'add_booking_charge' && item.data?.p_idempotency_key === idempotencyKey) : null;
+    const originalQueueId = String(originalQueuedCharge?._queue_id || '');
+    const chargeId = savedMarker?.queuedChargeId || originalQueuedCharge?._local_charge_id ||
+      (originalQueueId.startsWith('booking-charge-') ? originalQueueId.slice('booking-charge-'.length) : '') || data.id || randomUUID();
     const amount = Math.round(quantity * unitPrice * 100) / 100;
     const outlet = /** @type {BookingOutletCacheExpectedData[]} */ (readCache('outlets')).find((entry) => entry?.id === data.outlet_id) || null;
     const queuedCharge = {
@@ -2521,11 +2561,11 @@ export async function addBookingCharge(bookingId, data) {
       _sync_state: 'pending',
       _sync_error: null
     };
-    upsertCachedBookingCharge(queuedCharge);
-    patchCachedBookingFinancialEstimate(bookingId, {
-      charges_total: Number(currentBooking?.charges_total || 0) + amount
-    });
-    queueOperation('rpc', 'add_booking_charge', {
+    const dependencyIds = [
+      data.depends_on ? String(data.depends_on) : '',
+      currentBooking?._pending_sync ? `booking-${bookingId}` : ''
+    ].map((value) => String(value || '').trim()).filter(Boolean);
+    const chargeRpcData = {
       p_booking_id: bookingId,
       p_lodge_id: state.lodgeId,
       p_description: data.description,
@@ -2533,12 +2573,73 @@ export async function addBookingCharge(bookingId, data) {
       p_quantity: quantity,
       p_unit_price: unitPrice,
       p_outlet_id: data.outlet_id || null,
-      p_expected_updated_at: currentBooking?._pending_sync ? null : currentBooking?.updated_at || null,
+      p_expected_updated_at: expectedUpdatedAt,
       p_idempotency_key: idempotencyKey
-    }, null, {
+    };
+    const chargeQueueMeta = {
       _queue_id: `booking-charge-${chargeId}`,
       _local_charge_id: chargeId,
-      ...(currentBooking?._pending_sync ? { _depends_on: `booking-${bookingId}` } : {})
+      // Both dependencies are preserved. A pending booking and the Day Use
+      // entry must both exist before the charge is replayed.
+      ...(dependencyIds.length ? { _depends_on: dependencyIds[0] } : {}),
+      ...(dependencyIds.length > 1 ? { _depends_on_all: dependencyIds } : {})
+    };
+    if (dayUseDependency && originalQueuedCharge) {
+      // A charge estimate can mark an existing booking pending. It must not
+      // invent a booking-create dependency on retry; preserve the saved graph.
+      const original = originalQueuedCharge;
+      if (original) {
+        delete chargeQueueMeta._depends_on;
+        delete chargeQueueMeta._depends_on_all;
+        if (original._depends_on) chargeQueueMeta._depends_on = String(original._depends_on);
+        if (Array.isArray(original._depends_on_all)) chargeQueueMeta._depends_on_all = original._depends_on_all.map(String);
+      }
+    }
+    if (dayUseDependency) {
+      const entryId = dayUseDependency[1];
+      const dayUseEntry = /** @type {Record<string, unknown>[]} */ (readCache('pool-day-use')).find((entry) => entry?.id === entryId) || {};
+      // Write recoverable intent first. A crash before the graph snapshot has
+      // no dispatchable charge; retry reuses this identity and exact envelope.
+      upsertDayUseChargeMarker(entryId, {
+        state: 'pending',
+        bookingId,
+        bookingNumber: String(currentBooking?.booking_number || currentBooking?.booking_reference || bookingId),
+        total: amount,
+        guestName: String(dayUseEntry.guest_name || 'Walk-in'),
+        date: String(dayUseEntry.date || ''),
+        activityName: String(dayUseEntry.template_name || dayUseEntry.activity_type || 'Day Use'),
+        previousPaymentMethod: String(dayUseEntry.payment_method || ''),
+        queuedChargeId: chargeId,
+        intent: chargeIntent
+      });
+      // Persist the complete operation graph in the main process as part of
+      // the same offline writer call. Renderer disconnect/reconnect timing
+      // cannot leave a posted booking charge without its entry-side update.
+      queueRpcGraph([
+        { table: 'add_booking_charge', data: chargeRpcData, meta: chargeQueueMeta },
+        { table: 'update_pool_day_use', data: {
+          payload: {
+            id: entryId,
+            lodge_id: state.lodgeId,
+            idempotency_key: `dayuse-charge-apply:${entryId}`,
+            expected_updated_at: null,
+            payment_method: 'Charge to booking'
+          }
+        }, meta: {
+          _queue_id: `dayuse-charge-apply-${entryId}`,
+          _depends_on: `booking-charge-${chargeId}`
+        } }
+      ]);
+      upsertDayUseChargeMarker(entryId, { state: 'queued', queuedChargeId: chargeId });
+    } else {
+      queueOperation('rpc', 'add_booking_charge', chargeRpcData, null, chargeQueueMeta);
+    }
+    // Cache projections follow the durable graph and never add a retry twice.
+    const alreadyProjected = /** @type {BookingChargeExpectedDataReadView[]} */ (readCache('booking-charges'))
+      .some((charge) => charge.id === chargeId || charge.source_reference === idempotencyKey);
+    upsertCachedBookingCharge(queuedCharge);
+    if (!alreadyProjected) patchCachedBookingFinancialEstimate(bookingId, {
+      charges_total: Number(currentBooking?.charges_total || 0) + amount
     });
     return { success: true, id: chargeId, offline: true, queued: true };
   } catch (error) {
@@ -3662,7 +3763,9 @@ export async function createQuotation(data) {
         throw lastError;
       }
 
-      quotation_number = getNextQuotationNumberAfter(quotation_number);
+      // The number starts in Q-YYYY-NNNN form and this helper advances that
+      // matched path synchronously; keep its malformed-input async fallback intact.
+      quotation_number = /** @type {string} */ (getNextQuotationNumberAfter(quotation_number));
     }
 
     throw lastError || new Error('Could not create quotation');

@@ -1,3 +1,4 @@
+// @ts-check
 const SESSION_KEY = 'tsa_bonno_bar_owner_session_v1'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const KEY_ID = /^[A-Za-z0-9._:-]{1,120}$/
@@ -41,7 +42,9 @@ function baseUrl() {
 export function getBarOwnerSession() {
   try {
     const value = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')
-    return record(value) && typeof value.token === 'string' && value.token.length >= 40 ? value : null
+    return record(value) && typeof value.token === 'string' && value.token.length >= 40
+      ? /** @type {Record<string, unknown> & {token: string}} */ (value)
+      : null
   } catch { return null }
 }
 
@@ -267,8 +270,8 @@ export async function getBarOwnerBars(token, signal) {
 export async function createBarOwnerEnrollment(token) {
   const result = await request('/v1/owner/enrollment', { method: 'POST', token, body: {} })
   if (typeof result.enrollment_code !== 'string' || !/^bol_[A-Za-z0-9_-]{40,100}$/.test(result.enrollment_code)
-    || !Number.isInteger(result.expires_in) || result.expires_in < 1 || result.expires_in > 600) throw new Error('The owner service returned an invalid connection code.')
-  return { code: result.enrollment_code, expiresIn: result.expires_in }
+    || !Number.isInteger(result.expires_in) || /** @type {number} */ (result.expires_in) < 1 || /** @type {number} */ (result.expires_in) > 600) throw new Error('The owner service returned an invalid connection code.')
+  return { code: result.enrollment_code, expiresIn: /** @type {number} */ (result.expires_in) }
 }
 
 /** @param {string} token @param {string} keyId */

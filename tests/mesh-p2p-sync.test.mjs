@@ -257,6 +257,29 @@ test('HMAC request signing binds method, path, query and body; replay and >30s c
     const withinSignature = security.generateMeshSignature('GET', '/mesh/hello', withinTolerance, withinNonce, '', SECRET);
     const withinValidation = security.validateIncomingRequest('GET', '/mesh/hello', { ...headers, 'x-boroko-mesh-timestamp': withinTolerance, 'x-boroko-mesh-nonce': withinNonce, 'x-boroko-mesh-signature': withinSignature }, '', SECRET);
     assert.equal(withinValidation.isValid, true, 'a 20s skew stays inside the accepted 30s window');
+
+    // Preserve the pre-migration handling of repeated HTTP headers: node-id
+    // is only truthiness-checked, while lodge-id is compared as received.
+    const repeatedNodeNonce = crypto.randomUUID();
+    const repeatedNodeSignature = security.generateMeshSignature('GET', '/mesh/hello', timestamp, repeatedNodeNonce, '', SECRET);
+    const repeatedNode = security.validateIncomingRequest('GET', '/mesh/hello', {
+      ...headers,
+      'x-boroko-mesh-node-id': ['peer-node-B'],
+      'x-boroko-mesh-nonce': repeatedNodeNonce,
+      'x-boroko-mesh-signature': repeatedNodeSignature
+    }, '', SECRET);
+    assert.equal(repeatedNode.isValid, true);
+
+    const repeatedLodgeNonce = crypto.randomUUID();
+    const repeatedLodgeSignature = security.generateMeshSignature('GET', '/mesh/hello', timestamp, repeatedLodgeNonce, '', SECRET);
+    const repeatedLodge = security.validateIncomingRequest('GET', '/mesh/hello', {
+      ...headers,
+      'x-boroko-mesh-lodge-id': [LODGE],
+      'x-boroko-mesh-nonce': repeatedLodgeNonce,
+      'x-boroko-mesh-signature': repeatedLodgeSignature
+    }, '', SECRET);
+    assert.equal(repeatedLodge.isValid, false);
+    assert.equal(repeatedLodge.error, 'Lodge ID mismatch');
   } finally {
     meshState.lodgeId = previousLodge;
   }

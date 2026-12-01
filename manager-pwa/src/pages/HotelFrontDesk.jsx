@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { businessDate } from '../lib/format'
 import { Link } from 'react-router'
 import { BedDouble, ChevronRight, ClipboardCheck, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -10,7 +11,7 @@ import DataFreshness from '../components/DataFreshness'
 /** @typedef {{id: string, status?: string | null, housekeeping_status?: string | null}} FrontDeskRoomExpectedView */
 
 function today() {
-  return new Date().toISOString().slice(0, 10)
+  return businessDate()
 }
 
 /** @param {FrontDeskBookingExpectedView} booking */

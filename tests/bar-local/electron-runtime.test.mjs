@@ -84,6 +84,25 @@ test('a local Bar returns to the parent Restaurant profile without leaving the B
   }
 })
 
+test('a refused Bar logout rolls back the parent workspace handoff marker and switch fence', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'bar-switch-logout-refused-'))
+  const barUserData = join(parent, 'local-bar-workspace')
+  mkdirSync(barUserData, { recursive: true })
+  const runtime = writeLocalAuthority(barUserData)
+  runtime.dedicatedLocalWorkspace = true
+  runtime.logout = async () => { throw new Error('local logout refused') }
+  const parentSelection = join(parent, 'bar-local', 'workspace-choice.json')
+  try {
+    await assert.rejects(runtime.selectCloudWorkspace(), /local logout refused/)
+    assert.equal(runtime.switchingWorkspace, false)
+    assert.equal(runtime.workspaceSelectionRollback, null)
+    assert.equal(existsSync(parentSelection), false)
+  } finally {
+    runtime.close()
+    rmSync(parent, { recursive: true, force: true })
+  }
+})
+
 test('hotel and lodge do not require the Bar workspace choice', () => {
   for (const product of ['hotel', 'lodging']) {
     const dir = mkdtempSync(join(tmpdir(), 'bar-choice-product-'))
@@ -422,19 +441,23 @@ test('preload IPC exposes only the fixed local adapter operations', async () => 
     assert.deepEqual([...handlers.keys()], [
       'barLocal:getStatus', 'barLocal:getChooserEntry', 'barLocal:linkChooserDraft', 'barLocal:adminRecoveryStatus', 'barLocal:adminCopyRecoverySet', 'barLocal:adminChooseRecoveryDestination', 'barLocal:adminRecoveryJob', 'barLocal:adminCreateRecoveryBase', 'barLocal:adminVerifyRecoveryPoint', 'barLocal:adminExportRecoveryKeys', 'barLocal:trainingLaunch', 'barLocal:trainingBegin', 'barLocal:trainingReset',
       'barLocal:serverSetupPreflight', 'barLocal:serverSetupStatus', 'barLocal:serverSetupBegin', 'barLocal:serverSetupUpdateOwnerEmail', 'barLocal:serverSetupResume', 'barLocal:serverSetupCancel',
-      'barLocal:selectLocalBarWorkspace', 'barLocal:selectCloudWorkspace', 'barLocal:openLocalBarWorkspace', 'barLocal:setupOwner', 'barLocal:pairDevice', 'barLocal:reconnectServer', 'barLocal:resumeProvisioning', 'barLocal:login', 'barLocal:verifyManagerPin', 'barLocal:consumePostSetupNotice', 'barLocal:recoverOwnerPassword', 'barLocal:logout',
+      'barLocal:selectLocalBarWorkspace', 'barLocal:selectCloudWorkspace', 'barLocal:showWorkspaceChooser', 'barLocal:openLocalBarWorkspace', 'barLocal:setupOwner', 'barLocal:pairDevice', 'barLocal:reconnectServer', 'barLocal:resumeProvisioning', 'barLocal:login', 'barLocal:verifyManagerPin', 'barLocal:consumePostSetupNotice', 'barLocal:recoverOwnerPassword', 'barLocal:logout',
       'barLocal:startPairing',
-      'barLocal:query', 'barLocal:requestApprovalForCommand', 'barLocal:command', 'barLocal:retryOperation',
+      'barLocal:query', 'barLocal:getControlRecovery', 'barLocal:listDrawerRecovery', 'barLocal:listDrawerHandoverRecovery', 'barLocal:setControlRecovery', 'barLocal:clearControlRecovery',
+      'barLocal:requestApprovalForCommand', 'barLocal:command', 'barLocal:retryOperation',
       'barLocal:nativeHposProductSave', 'barLocal:nativeHposProductRetry', 'barLocal:nativeHposMenuRead',
       'barLocal:getOpenIntents', 'barLocal:getOperation',
       'barLocal:adminStatus', 'barLocal:adminBackups', 'barLocal:adminRunBackup', 'barLocal:adminVerifyBackup',
       'barLocal:adminRestoreDrill',
-      'barLocal:adminReplicationStatus', 'barLocal:adminSetDurability', 'barLocal:adminSwitchover', 'barLocal:adminUpdateStatus', 'barLocal:adminImportUpdatePackage', 'barLocal:adminStageUpdate', 'barLocal:adminApplyUpdate',
+      'barLocal:adminReplicationStatus', 'barLocal:adminSetDurability', 'barLocal:adminSwitchover', 'barLocal:adminUpdateStatus', 'barLocal:adminImportUpdatePackage', 'barLocal:adminStageUpdate', 'barLocal:adminApplyUpdate', 'barLocal:desktopUpdateStatus', 'barLocal:desktopUpdateSelectPackage', 'barLocal:desktopUpdateInstall',
       'barLocal:adminCloudSyncStatus', 'barLocal:adminCloudSyncConfig', 'barLocal:adminCloudSyncClaimOwnerLink', 'barLocal:adminCloudSyncRun',
       'barLocal:refreshReadiness', 'barLocal:getCatalogueSnapshot'
     ])
     assert.equal((await handlers.get('barLocal:getStatus')()).authority_mode, 'cloud')
     await assert.rejects(handlers.get('barLocal:command')({}, { command: 'sale.commit', payload: {} }), { code: 'WRONG_AUTHORITY' })
+    await assert.rejects(handlers.get('barLocal:getControlRecovery')({}, 'control:incident:log'), { code: 'WRONG_AUTHORITY' })
+    await assert.rejects(handlers.get('barLocal:setControlRecovery')({}, { key: 'control:incident:log', record: {} }), { code: 'WRONG_AUTHORITY' })
+    await assert.rejects(handlers.get('barLocal:clearControlRecovery')({}, { key: 'control:incident:log' }), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:requestApprovalForCommand')({}, { command: 'sale.return', payload: {}, pin: '1234' }), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:startPairing')({}, {}), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:adminStatus')({}), { code: 'WRONG_AUTHORITY' })
@@ -481,6 +504,27 @@ function intentEnvelope(operationId = LOCAL_OPERATION_ID) {
     client_occurred_at: '2026-10-20T10:00:00.000Z'
   }
 }
+
+test('Control recovery IPC methods require an authenticated local Bar and isolate encrypted records by active outlet', () => {
+  const userDataPath = mkdtempSync(join(tmpdir(), 'bar-local-control-recovery-'))
+  const runtime = writeLocalAuthority(userDataPath)
+  try {
+    assert.throws(() => runtime.getControlRecovery('control:incident:log'), { code: 'AUTH_INVALID' })
+    runtime.session = { user: { id: 'staff-1' }, business_id: LOCAL_AUTHORITY.business_id, outlet_id: LOCAL_AUTHORITY.active_outlet_id }
+    const record = { kind: 'draft', payload: { title: 'Broken glass', incident_type: 'safety', description: 'Glass near till', severity: 'high' } }
+    assert.deepEqual(runtime.setControlRecovery({ key: 'control:incident:draft', record }), { saved: true })
+    assert.deepEqual(runtime.getControlRecovery('control:incident:draft'), record)
+    // Recovery is scoped to the active business/outlet, not an individual
+    // cashier session; another authenticated manager can recover the draft.
+    runtime.session = { user: { id: 'staff-2' }, business_id: LOCAL_AUTHORITY.business_id, outlet_id: LOCAL_AUTHORITY.active_outlet_id }
+    assert.deepEqual(runtime.getControlRecovery('control:incident:draft'), record)
+    assert.deepEqual(runtime.clearControlRecovery({ key: 'control:incident:draft' }), { cleared: true })
+    assert.equal(runtime.getControlRecovery('control:incident:draft'), null)
+  } finally {
+    runtime.close()
+    rmSync(userDataPath, { recursive: true, force: true })
+  }
+})
 
 test('getOpenIntents fails closed when the committed local journal is unavailable', () => {
   const userDataPath = mkdtempSync(join(tmpdir(), 'bar-local-runtime-'))
@@ -681,8 +725,8 @@ test('commissioning requests a fresh process and fences local and cloud IPC if r
     await new Promise((resolve) => setTimeout(resolve, 950))
     assert.equal(relaunches, 1)
     assert.equal((await handlers.get('barLocal:getStatus')()).restart_required, true)
-    await assert.rejects(handlers.get('barLocal:login')({}, {}), { code: 'LOCAL_RESTART_REQUIRED' })
-    await assert.rejects(handlers.get('barLocal:command')({}, {}), { code: 'LOCAL_RESTART_REQUIRED' })
+    await assert.rejects(handlers.get('barLocal:login')({}, {}), { code: 'LOCAL_SETUP_COMMITTED' })
+    await assert.rejects(handlers.get('barLocal:command')({}, {}), { code: 'LOCAL_SETUP_COMMITTED' })
     await assert.rejects(handlers.get('pos:createOrder')({}), { code: 'LOCAL_WORKSPACE_NOT_ROUTED' })
     runtime.close()
     const fresh = new BarLocalElectronRuntime({ userDataPath, safeStorage: fakeSafeStorage(), buildProductId: 'hospitality-pos' })

@@ -51,16 +51,27 @@ export function readCache(name) {
   }
 }
 
-/** @param {string} name @param {unknown} data @param {{source?: string}} [options] */
-export function writeCache(name, data, { source = 'local' } = {}) {
+/** @param {string} name @param {unknown} data @param {{source?: string, requireDurable?: boolean}} [options] */
+export function writeCache(name, data, { source = 'local', requireDurable = false } = {}) {
   const filePath = getCachePath(name);
   const tmpPath = filePath + '.tmp';
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+    if (requireDurable) {
+      const descriptor = fs.openSync(tmpPath, 'w');
+      try {
+        fs.writeFileSync(descriptor, JSON.stringify(data, null, 2), 'utf-8');
+        fs.fsyncSync(descriptor);
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    } else {
+      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+    }
     fs.renameSync(tmpPath, filePath);
   } catch (e) {
     console.error(`[Cache] Write failed for '${name}':`, e);
     try {fs.unlinkSync(tmpPath);} catch {/* ignore */}
+    if (requireDurable) throw e;
   }
   // Track freshness metadata for each named cache write
   try {

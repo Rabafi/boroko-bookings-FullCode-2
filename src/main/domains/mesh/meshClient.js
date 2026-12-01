@@ -38,8 +38,10 @@ export async function sendSignedMeshRequest(peerAddress, peerPort, method, pathn
   );
 
   const headers = {
-    'x-boroko-mesh-node-id': meshState.nodeId,
-    'x-boroko-mesh-lodge-id': meshState.lodgeId,
+    // String() performs runtime coercion matching Fetch's Headers conversion for JSON-persistable cache values.
+    // It does not validate persisted mesh identity fields.
+    'x-boroko-mesh-node-id': String(meshState.nodeId),
+    'x-boroko-mesh-lodge-id': String(meshState.lodgeId),
     'x-boroko-mesh-timestamp': timestamp,
     'x-boroko-mesh-nonce': nonce,
     'x-boroko-mesh-signature': signature,
@@ -50,12 +52,16 @@ export async function sendSignedMeshRequest(peerAddress, peerPort, method, pathn
   const timeoutId = setTimeout(() => controller.abort(), 4000); // 4s network timeout
 
   try {
-    const response = await fetch(url, {
+    // Keep the original explicit `body: undefined` for GET/DELETE requests.
+    // Fetch treats it as no body; this type-only view accommodates the DOM
+    // declaration's exact-optional shape without changing the request object.
+    const requestInit = /** @type {RequestInit} */ ({
       method: method.toUpperCase(),
       headers,
       body: method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'DELETE' ? bodyString : undefined,
       signal: controller.signal
     });
+    const response = await fetch(url, requestInit);
 
     clearTimeout(timeoutId);
 
@@ -95,7 +101,9 @@ export async function performPeerHandshake(nodeId, address, httpPort, metadata =
     const resolvedNodeId = resultFields.nodeId;
 
     // Calculate clock offset to coordinate lock durations and timestamps accurately
-    const remoteTime = new Date(resultFields.serverTime).getTime();
+    // The /mesh/hello producer sends ISO strings. This expected-data view does
+    // not validate peer JSON; malformed values retain Date's existing behavior.
+    const remoteTime = new Date(/** @type {string} */ (resultFields.serverTime)).getTime();
     const clockOffsetMs = remoteTime - Date.now();
 
     console.log(`[MeshClient] Handshake completed successfully with Peer ${resolvedNodeId}. Clock Offset: ${clockOffsetMs}ms`);

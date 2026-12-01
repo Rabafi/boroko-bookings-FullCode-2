@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Check, Clock, RefreshCw } from 'lucide-react';
+import { createLegacyLocalDisplayApis } from './legacyLocalDisplayApis.js';
 
 function formatElapsed(value, now = Date.now()) {
   const started = new Date(value || now).getTime();
@@ -20,11 +21,32 @@ export default function KitchenDisplay() {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(Date.now());
+  const [authority, setAuthority] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [busyTicketId, setBusyTicketId] = useState('');
 
   const loadTickets = useCallback(async () => {
     try {
-      const data = await window.api.pos.getTickets({ station: 'all' });
+      const currentAuthority = await window.api.barLocal.getStatus();
+      setAuthority(currentAuthority);
+      if (currentAuthority?.authority_mode === 'bar_local'
+          && (currentAuthority.configured !== true || currentAuthority.restart_required === true)) {
+        throw new Error('Restart or repair this paired local Bar till before refreshing tickets. Cloud ticket reads are blocked.')
+      }
+      if (!['bar_local', 'cloud'].includes(currentAuthority?.authority_mode)) {
+        throw new Error('The active POS authority could not be verified. Retry before treating the board as clear.')
+      }
+      if (currentAuthority.authority_mode === 'bar_local' && currentAuthority.session_active !== true) {
+        throw new Error('Sign in to the local Bar authority to load its prep tickets.')
+      }
+      const data = currentAuthority.authority_mode === 'bar_local'
+        ? await createLegacyLocalDisplayApis(window.api.barLocal, currentAuthority).kitchen.listTickets({ station: 'all', status: 'active' })
+        : await window.api.pos.getTickets({ station: 'all' });
       setTickets((data || []).filter((t) => !['served', 'cancelled'].includes(String(t.status || '').toLowerCase())));
+      setLoadError('');
+    } catch (cause) {
+      const error = /** @type {{message?: unknown}|null|undefined} */ (cause);
+      setLoadError(typeof error?.message === 'string' ? error.message : 'Prep tickets could not be verified. Retry before treating this board as clear.');
     } finally {
       setLoading(false);
     }
@@ -37,11 +59,33 @@ export default function KitchenDisplay() {
   }, [loadTickets]);
 
   const handleStatus = async (ticket, newStatus) => {
+    if (busyTicketId) return;
+    setBusyTicketId(ticket.id);
+    setLoadError('');
     try {
-      await window.api.pos.updateTicketStatus({ ticketId: ticket.id, status: newStatus });
+      const currentAuthority = await window.api.barLocal.getStatus();
+      setAuthority(currentAuthority);
+      if (currentAuthority?.authority_mode === 'bar_local') {
+        if (currentAuthority.configured !== true || currentAuthority.restart_required === true || currentAuthority.session_active !== true) {
+          throw new Error('The local Bar session or paired authority changed. Refresh and sign in before updating this ticket.')
+        }
+        const result = await createLegacyLocalDisplayApis(window.api.barLocal, currentAuthority).kitchen.setTicketStatus({
+          ticketId: ticket.id,
+          status: newStatus,
+          version: ticket.version
+        });
+        if (result?.success !== true) throw new Error(result?.error || 'The local authority did not confirm this ticket update.');
+      } else if (currentAuthority?.authority_mode === 'cloud') {
+        await window.api.pos.updateTicketStatus({ ticketId: ticket.id, status: newStatus });
+      } else {
+        throw new Error('The active POS authority could not be verified. The ticket was not updated.')
+      }
       await loadTickets();
-    } catch (e) {
-      console.error('Failed to update ticket:', e);
+    } catch (cause) {
+      const error = /** @type {{message?: unknown}|null|undefined} */ (cause);
+      setLoadError(typeof error?.message === 'string' ? error.message : 'The ticket update could not be confirmed. Refresh and retry the same ticket action.');
+    } finally {
+      setBusyTicketId('');
     }
   };
 
@@ -52,7 +96,7 @@ export default function KitchenDisplay() {
           <div>
             <p className="text-sm font-bold uppercase tracking-[0.22em] text-emerald-300">Tsa Bonno POS Legacy</p>
             <h1 className="mt-1 text-4xl font-bold">Kitchen Display</h1>
-            <p className="mt-1 text-base text-slate-300">{tickets.length} active ticket(s)</p>
+            <p className="mt-1 text-base text-slate-300">{tickets.length} active ticket(s){authority?.authority_mode === 'bar_local' ? ' · local Bar authority' : ''}</p>
           </div>
           <div className="text-right text-sm text-slate-300">
             {new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -63,6 +107,12 @@ export default function KitchenDisplay() {
           {loading ? (
             <div className="flex min-h-[70vh] items-center justify-center text-slate-300">
               <RefreshCw className="mr-3 animate-spin" /> Loading tickets...
+            </div>
+          ) : loadError ? (
+            <div role="alert" className="mx-auto flex min-h-[70vh] max-w-3xl flex-col items-center justify-center rounded-3xl border border-amber-300/40 bg-amber-500/10 p-8 text-center text-amber-100">
+              <h2 className="text-2xl font-bold">The prep board could not be verified.</h2>
+              <p className="mt-3 text-base">{loadError}</p>
+              <button type="button" onClick={loadTickets} className="mt-5 rounded-xl bg-white px-5 py-3 font-bold text-slate-950">Retry refresh</button>
             </div>
           ) : tickets.length === 0 ? (
             <div className="flex min-h-[70vh] flex-col items-center justify-center text-center">
@@ -110,18 +160,18 @@ export default function KitchenDisplay() {
                     )}
                     <div className="mt-5 grid grid-cols-2 gap-3">
                       {status !== 'preparing' && (
-                        <button type="button" onClick={() => handleStatus(ticket, 'preparing')}
+                      <button type="button" disabled={Boolean(busyTicketId)} onClick={() => handleStatus(ticket, 'preparing')}
                           className="rounded-2xl bg-white px-5 py-4 text-lg font-black text-slate-950 shadow-lg active:scale-[0.99]">
                           Preparing
                         </button>
                       )}
                       {status !== 'ready' && (
-                        <button type="button" onClick={() => handleStatus(ticket, 'ready')}
+                      <button type="button" disabled={Boolean(busyTicketId)} onClick={() => handleStatus(ticket, 'ready')}
                           className="rounded-2xl bg-white px-5 py-4 text-lg font-black text-emerald-700 shadow-lg active:scale-[0.99]">
                           Ready
                         </button>
                       )}
-                      <button type="button" onClick={() => handleStatus(ticket, 'served')}
+                      <button type="button" disabled={Boolean(busyTicketId)} onClick={() => handleStatus(ticket, 'served')}
                         className="rounded-2xl bg-slate-950 px-5 py-4 text-lg font-black text-white shadow-lg active:scale-[0.99]">
                         <Check className="mr-2 inline" size={20} /> Close
                       </button>

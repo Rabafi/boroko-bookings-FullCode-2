@@ -45,6 +45,7 @@ function makeQuery(table) {
     select() { return query },
     eq() { return query },
     neq() { return query },
+    is() { return query },
     not() { return query },
     order() { return query },
     limit() { return query },
@@ -200,6 +201,7 @@ function normalizeTimeValues(value) {
     return value
       .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, '<runtime-timestamp>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi, '<runtime-id>')
+      .replace(/__vite_ssr_import_\d+__/g, '<vite-ssr-import>')
   }
   if (Array.isArray(value)) return value.map(normalizeTimeValues)
   if (value && typeof value === 'object') {
@@ -438,6 +440,48 @@ test('actual queue flush preserves operation IDs, blocked and failed work, and a
   assert.equal(remaining.some((item) => item.id === 'arrived-during-flush'), true)
 })
 
+test('a legacy PWA Day Use create tombstone stays parked for ledger review without repeated RPC replay', async () => {
+  clearSyntheticState()
+  const runtime = await server.ssrLoadModule(path.join(repoRoot, 'manager-pwa/src/lib/runtime.js'))
+  const lodgeId = 'synthetic-day-use-deleted-create'
+  const entryId = 'day-use-deleted-entry'
+  runtime.setOfflineQueue(lodgeId, [{
+    id: 'day-use-create-operation',
+    type: 'dayuse/create',
+    label: 'Create Day Use entry',
+    payload: { id: entryId, lodge_id: lodgeId }
+  }])
+  globalThis.navigator.onLine = true
+  const existingCalls = calls.filter(({ name }) => name === 'add_pool_day_use').length
+  rpcHandlers.set('add_pool_day_use', async () => ({
+    data: { success: true, id: entryId, idempotent: true, deleted: true },
+    error: null
+  }))
+
+  const first = await api.flushOfflineQueue(lodgeId)
+  let remaining = runtime.getOfflineQueue(lodgeId)
+  assert.equal(first.processed, 0)
+  assert.equal(first.remaining, 1)
+  assert.equal(remaining[0].manualReviewRequired, true)
+  assert.equal(remaining[0].lastErrorCode, 'DAY_USE_CREATE_DELETED')
+  assert.match(remaining[0].lastError, /already deleted/i)
+  assert.equal(calls.filter(({ name }) => name === 'add_pool_day_use').length, existingCalls + 1)
+
+  const second = await api.flushOfflineQueue(lodgeId)
+  remaining = runtime.getOfflineQueue(lodgeId)
+  const health = runtime.getPwaQueueHealth(lodgeId)
+  assert.equal(second.processed, 0)
+  assert.equal(second.remaining, 1)
+  assert.equal(calls.filter(({ name }) => name === 'add_pool_day_use').length, existingCalls + 1)
+  assert.equal(health.deadLetterCount, 1)
+  assert.equal(health.unresolvedItems[0].manualReviewRequired, true)
+  assert.match(health.unresolvedItems[0].lastError, /already deleted/i)
+  assert.equal(remaining[0].id, 'day-use-create-operation')
+  const controlSource = readFileSync(path.join(repoRoot, 'manager-pwa/src/pages/Control.jsx'), 'utf8')
+  assert.match(controlSource, /The original Day Use entry was deleted\. Check the booking ledger before creating a replacement\./)
+  assert.match(controlSource, /result\.remaining[\s\S]*?saved item[\s\S]*?need review/)
+})
+
 test('typed API paths preserve baseline outputs, errors, malformed values, and side-effect order', async () => {
   const baseline = await runBoundaryScenario(baselineApi)
   const current = await runBoundaryScenario(api)
@@ -445,7 +489,7 @@ test('typed API paths preserve baseline outputs, errors, malformed values, and s
   assert.deepEqual(current.snapshots[0], ['malformed-queue-status', { count: undefined, items: { unexpected: 'object' } }])
   assert.deepEqual(current.snapshots[1], ['malformed-queue-flush', { processed: 0, remaining: undefined }])
   assert.equal(current.snapshots[2][1].name, baseline.snapshots[2][1].name)
-  assert.equal(current.snapshots[2][1].message, baseline.snapshots[2][1].message)
+  assert.equal(normalizeTimeValues(current.snapshots[2][1].message), normalizeTimeValues(baseline.snapshots[2][1].message))
   assert.equal(current.snapshots[3][1].maintenanceCosts, 15)
   assert.equal(current.snapshots[4][1].processed, 1)
   assert.deepEqual(current.snapshots[5][1].map((item) => item.id), ['blocked-op-8', 'failed-op-9', 'arrived-during-flush'])

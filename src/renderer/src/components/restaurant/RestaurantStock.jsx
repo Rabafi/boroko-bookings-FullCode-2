@@ -30,6 +30,9 @@ import { createBarLocalRestaurantStockApi } from "./barLocalRestaurantStockApi.j
  * @typedef {{success: true, id?: string, stocktake_id?: string}|{success: false, error: string}} RestaurantStockMutationExpectedView
  * @typedef {{success: true, id: string, stocktake_id?: string}|{success: false, error: string}} RestaurantStocktakeCreateExpectedView
  * @typedef {{id: string, lines: RestaurantStocktakeLineExpectedView[]}} RestaurantStocktakeDetailExpectedView
+ * @typedef {{snapshot_watermark: number, as_of: string|null, period: {from: string, to: string}, valued_amount: string, valued_products: number, missing_cost_products: number}} RestaurantStockValuationExpectedView
+ * @typedef {{message?: string}} RestaurantStockErrorExpectedView
+ * @typedef {[string, string|number, string, import('lucide-react').LucideIcon]} RestaurantStockSummaryCard
  */
 
 const today = () => {
@@ -98,7 +101,7 @@ export default function RestaurantStock() {
   const { settings } = useSettings();
   const barOnly = isBarOnlyMode(settings);
   const localAuthority = user?.localAuthority === true || settings?.authority_mode === 'bar_local';
-  const [localOperations, setLocalOperations] = useState([]);
+  const [localOperations, setLocalOperations] = useState(/** @type {unknown[]} */ ([]));
   const [localOperationsChecked, setLocalOperationsChecked] = useState(false);
   const [localOperationsError, setLocalOperationsError] = useState('');
   const refreshLocalOperations = useCallback(async () => {
@@ -111,7 +114,7 @@ export default function RestaurantStock() {
       setLocalOperationsChecked(true);
     } catch (cause) {
       setLocalOperationsChecked(false);
-      setLocalOperationsError(cause?.message || 'Saved local stock operations could not be checked. Open the original Stock page before changing inventory.');
+      setLocalOperationsError((/** @type {RestaurantStockErrorExpectedView|null|undefined} */ (cause))?.message || 'Saved local stock operations could not be checked. Open the original Stock page before changing inventory.');
     }
   }, [localAuthority]);
   const localActionsBlocked = localAuthority && (!localOperationsChecked || Boolean(localOperationsError) || localOperations.length > 0);
@@ -134,7 +137,7 @@ export default function RestaurantStock() {
   const [adjusting, setAdjusting] = useState(/** @type {RestaurantStockItemExpectedView|null} */ (null));
   const [adjustment, setAdjustment] = useState(/** @type {{delta: string, notes: string}} */ { delta: "", notes: "" });
   const [showCreate, setShowCreate] = useState(false);
-  const [editing, setEditing] = useState(/** @type {RestaurantStockItemExpectedView|null} */ null);
+  const [editing, setEditing] = useState(/** @type {RestaurantStockItemExpectedView|null} */ (null));
   const [newItem, setNewItem] = useState(/** @type {{name: string, category: string, opening_stock: string, unit: string, reorder_level: string, unit_cost: string}} */ {
     name: "",
     category: "",
@@ -143,10 +146,12 @@ export default function RestaurantStock() {
     reorder_level: "",
     unit_cost: "",
   });
-  const [activeStocktake, setActiveStocktake] = useState(/** @type {RestaurantStocktakeDetailExpectedView|null} */ null);
+  const [activeStocktake, setActiveStocktake] = useState(/** @type {RestaurantStocktakeDetailExpectedView|null} */ (null));
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [stockValuation, setStockValuation] = useState(/** @type {RestaurantStockValuationExpectedView|null} */ (null));
+  const [stockValuationError, setStockValuationError] = useState("");
 
   useEffect(() => { void refreshLocalOperations(); }, [refreshLocalOperations]);
 
@@ -164,6 +169,16 @@ export default function RestaurantStock() {
         setLowStock(snapshot.lowStock);
         setMovements(snapshot.movements);
         setStocktakes(snapshot.stocktakes);
+        let valuation = /** @type {RestaurantStockValuationExpectedView|null} */ (null);
+        let valuationError = "";
+        try {
+          const valuationFrom = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+          valuation = await localStockApi.inventory.getStockValuationReport(valuationFrom, today());
+        } catch (cause) {
+          valuationError = (/** @type {RestaurantStockErrorExpectedView|null|undefined} */ (cause))?.message || "The authoritative local stock valuation could not be read.";
+        }
+        setStockValuation(valuation);
+        setStockValuationError(valuationError);
         return;
       }
       // The preload parse and fallback IPC results are still unvalidated; this
@@ -199,7 +214,7 @@ export default function RestaurantStock() {
         Array.isArray(snapshot?.stocktakes) ? /** @type {RestaurantStocktakeExpectedView[]} */ snapshot.stocktakes : [],
       );
     } catch (err) {
-      setError(err?.message || `Could not load ${barOnly ? "bar" : "restaurant"} inventory.`);
+      setError((/** @type {RestaurantStockErrorExpectedView|null|undefined} */ (err))?.message || `Could not load ${barOnly ? "bar" : "restaurant"} inventory.`);
     } finally {
       setLoading(false);
     }
@@ -507,7 +522,7 @@ export default function RestaurantStock() {
           </div>
         </div>
         <div className="relative mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          {[
+          {/** @type {RestaurantStockSummaryCard[]} */ ([
             [
               "Tracked items",
               items.length,
@@ -541,12 +556,18 @@ export default function RestaurantStock() {
               Clock3,
             ],
             [
-              "Stock value",
-              `${currency}${stockValue.toFixed(2)}`,
-              "On-hand quantity at latest unit cost",
+              localAuthority ? "Stock value (local)" : "Stock value",
+              localAuthority
+                ? (stockValuation && !stockValuationError ? `${currency}${Number(stockValuation.valued_amount).toFixed(2)}` : "Unavailable")
+                : `${currency}${stockValue.toFixed(2)}`,
+              localAuthority
+                ? (stockValuation && !stockValuationError
+                    ? `Local authority · ${stockValuation.valued_products} valued item${stockValuation.valued_products === 1 ? "" : "s"}${stockValuation.missing_cost_products ? ` · ${stockValuation.missing_cost_products} missing cost` : ""}`
+                    : stockValuationError || "Awaiting authoritative report")
+                : "On-hand quantity at latest unit cost",
               BadgeDollarSign,
             ],
-          ].map(([label, value, detail, Icon]) => (
+          ]).map(([label, value, detail, Icon]) => (
             <div
               key={label}
               className="rounded-2xl border border-white/10 bg-black/15 p-4"
@@ -565,6 +586,36 @@ export default function RestaurantStock() {
           ))}
         </div>
       </section>
+
+      {localAuthority && <section aria-label="Local stock valuation" className="mt-4 rounded-2xl border border-[#c9e0d2] bg-[#f2faf5] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-extrabold text-[#1f5c44]">Authoritative local stock valuation</h2>
+            <p className="mt-1 text-xs text-[#3d6b56]">Valued from the local Bar database at the latest recorded unit cost. No value is shown unless the complete, outlet-scoped report is confirmed at a single watermark.</p>
+          </div>
+          {stockValuation && !stockValuationError && <span className="rounded-full border border-[#a7d8bf] bg-white px-3 py-1 text-xs font-bold text-[#1f5c44]">Snapshot {stockValuation.snapshot_watermark}</span>}
+        </div>
+        {!stockValuation || stockValuationError ? (
+          <p className="mt-4 text-sm font-semibold text-[#8b3027]">{stockValuationError || "The authoritative valuation is not available yet. No client-side estimate is shown as financial truth."}</p>
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-[#c9e0d2] bg-white p-4">
+              <div className="text-xs font-bold text-[#3d6b56]">Valued stock</div>
+              <div className="mt-1 text-2xl font-black text-[#1f5c44]">{`${currency}${Number(stockValuation.valued_amount).toFixed(2)}`}</div>
+            </div>
+            <div className="rounded-xl border border-[#c9e0d2] bg-white p-4">
+              <div className="text-xs font-bold text-[#3d6b56]">Valued items</div>
+              <div className="mt-1 text-2xl font-black text-[#35242c]">{stockValuation.valued_products}</div>
+            </div>
+            <div className="rounded-xl border border-[#c9e0d2] bg-white p-4">
+              <div className="text-xs font-bold text-[#3d6b56]">Missing cost</div>
+              <div className="mt-1 text-2xl font-black text-[#8d5a09]">{stockValuation.missing_cost_products}</div>
+              <div className="mt-1 text-[11px] text-[#806d73]">Items with no recorded cost are excluded from the valued total.</div>
+            </div>
+          </div>
+        )}
+        {stockValuation && !stockValuationError && <p className="mt-3 text-[11px] text-[#3d6b56]">Period {stockValuation.period.from} to {stockValuation.period.to} · as of {stockValuation.as_of || "unavailable"}. This is a current on-hand valuation, not cash received or cost of goods sold.</p>}
+      </section>}
 
       {localAuthority && <section role="status" className="mt-4 rounded-2xl border border-[#e9c98a] bg-[#fff6df] px-4 py-3 text-sm leading-6 text-[#704c13]">
         {localActionsBlocked ? (localOperationsError || 'An unresolved local operation must be checked before editing inventory.') : 'Stock Pro reads and changes inventory in the local Bar database.'} This page does not create draft count sheets or authorize waste. Use <a className="font-extrabold underline" href="#/hpos/stock">the original Stock page</a> for version-checked physical counts, operation recovery and manager-approved waste.
@@ -861,11 +912,11 @@ export default function RestaurantStock() {
                 ))}
               </select>
             </label>
-            {[
+            {/** @type {Array<[string, 'opening_stock'|'reorder_level'|'unit_cost', string]>} */ ([
               ["Opening stock", "opening_stock", "0"],
               ["Reorder point", "reorder_level", "0"],
               ["Opening unit-cost estimate", "unit_cost", "0.00"],
-            ].map(([label, key, placeholder]) => (
+            ]).map(([label, key, placeholder]) => (
               <label
                 key={key}
                 className="block text-sm font-bold text-[#5d464e]"

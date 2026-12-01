@@ -31,6 +31,7 @@ import {
   PiggyBank,
   Scale,
   Coins,
+  LockKeyhole,
 } from 'lucide-react';
 import { useAccess, useSettings } from '../../app-context';
 import { canAccessCapability } from '../../../../shared/accessControl';
@@ -236,11 +237,38 @@ const BAR_ADDON_VALUE = Object.freeze({
   }),
 });
 
-function addonKey(value) {
-  if (typeof value === 'string') return value;
-  return value?.addon_key || value?.addonKey || value?.key || '';
+/** @param {string} key */
+function getBarAddonValue(key) {
+  // This key comes only from the local BAR_POS_ADDON_CATALOG, whose three
+  // current values exactly match BAR_ADDON_VALUE. Preserve the original
+  // bracket lookup while documenting that finite producer relationship.
+  return BAR_ADDON_VALUE[/** @type {keyof typeof BAR_ADDON_VALUE} */ (key)];
 }
 
+/** @typedef {{addon_key?: unknown, addonKey?: unknown, key?: unknown}} HposManageAddonExpectedView */
+/** @typedef {{product_id?: unknown, commercial_package_key?: unknown, enterprise_addons?: unknown, lodge_id?: unknown}} HposManageEntitlementExpectedView */
+/** Setup checklist rows are returned from cache/IPC and are not validated here. */
+/** @typedef {{status?: unknown, checklist_type?: unknown, type?: unknown, checklist_date?: unknown, created_at?: unknown}|null} HposManageDailyOpeningExpectedView */
+/** Existing readiness branches check only `ready` and `blockers`; their result remains an expected IPC view. */
+/** @typedef {{ready?: unknown, blockers?: unknown}} HposManageReadinessExpectedView */
+/** @typedef {{stage_key?: unknown, detected?: unknown}} HposManageSetupStageExpectedView */
+/** @typedef {{source?: unknown, complete?: unknown, online?: unknown, rows?: unknown, error?: unknown}} HposManageSetupStatusExpectedView */
+/** Static route catalogue projection consumed by this view. */
+/** @typedef {{route: string, label: string, capability?: string, feature?: string}} HposManageMoreItemExpectedView */
+
+/**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function addonKey(value) {
+  if (typeof value === 'string') return value;
+  // Entitlement entries may be string keys or objects; preserve the existing
+  // property lookup and fallback behavior without claiming their contents are validated.
+  const entry = /** @type {HposManageAddonExpectedView|null|undefined} */ (value);
+  return entry?.addon_key || entry?.addonKey || entry?.key || '';
+}
+
+/** @param {ReturnType<typeof useAccess>} access @param {string|undefined} capability */
 function isAllowed(access, capability) {
   if (!capability) return true;
   return canAccessCapability(access, capability);
@@ -250,13 +278,21 @@ export default function HposManageHub() {
   const navigate = useNavigate();
   const access = useAccess();
   const { settings } = useSettings();
+  // The shared access context deliberately carries entitlement as unknown.
+  // This local expected view reflects App's entitlement projection; it does not
+  // validate the dynamic IPC/cache value.
+  const entitlement = /** @type {HposManageEntitlementExpectedView|null|undefined} */ (access?.entitlement);
   const barOnly = isBarOnlyMode(settings);
   const localAuthority = settings?.authority_mode === 'bar_local';
   const canManagePos = canAccessCapability(access, 'pos.manage');
+  const localRole = String(access?.role || '').toLowerCase();
+  const canViewOriginalWorkspaces = canManagePos || (localAuthority && (
+    canAccessCapability(access, 'settings.manage') || ['owner', 'manager', 'admin', 'super_admin'].includes(localRole)
+  ));
   // No commercial package key means isCommercialFeatureIncluded() fails
   // closed (commercialAccess.js) and the filtered workspace list is empty
   // for reasons unrelated to role. Distinguish that below.
-  const hasCommercialPackageKey = Boolean(String(access?.entitlement?.commercial_package_key || '').trim());
+  const hasCommercialPackageKey = Boolean(String(entitlement?.commercial_package_key || '').trim());
   const refreshEntitlement = access?.refreshEntitlement;
   // Silent self-refresh: no manual bar. Refreshes on open, every 60s while
   // open, and when returning to the tab, so a Command Central package change
@@ -282,41 +318,65 @@ export default function HposManageHub() {
       document.removeEventListener('visibilitychange', handleVisible);
     };
   }, [refreshAccess]);
-  const [dailyOpening, setDailyOpening] = useState(null);
+  const [dailyOpening, setDailyOpening] = useState(/** @type {HposManageDailyOpeningExpectedView} */ (null));
   const [dailyLoading, setDailyLoading] = useState(canManagePos);
   const [setupComplete, setSetupComplete] = useState(false);
   const [setupSummary, setSetupSummary] = useState({ completed: 0, total: 0 });
-  const [setupReadStatus, setSetupReadStatus] = useState(null);
+  const [setupReadStatus, setSetupReadStatus] = useState(/** @type {HposManageSetupStatusExpectedView|null} */ (null));
   const activeAddonKeys = useMemo(
-    () => new Set((Array.isArray(access?.entitlement?.enterprise_addons) ? access.entitlement.enterprise_addons : []).map(addonKey).filter(Boolean)),
-    [access?.entitlement?.enterprise_addons],
+    () => new Set((Array.isArray(entitlement?.enterprise_addons) ? entitlement.enterprise_addons : []).map(addonKey).filter(Boolean)),
+    [entitlement?.enterprise_addons],
   );
   const barAddonSummary = useMemo(
     () => BAR_POS_ADDON_CATALOG.map((addon) => ({
       ...addon,
-      ...BAR_ADDON_VALUE[addon.addonKey],
+      ...getBarAddonValue(addon.addonKey),
       enabled: activeAddonKeys.has(addon.addonKey),
     })),
     [activeAddonKeys],
   );
   const allBarAddonsEnabled = barAddonSummary.length > 0 && barAddonSummary.every((addon) => addon.enabled);
-  const showBarPackageGuide = barOnly && canManagePos && !allBarAddonsEnabled;
+  const showBarPackageGuide = barOnly && canManagePos && !allBarAddonsEnabled && !localAuthority;
+  // getHposMoreItems returns the fixed local route catalogue; this view names
+  // only fields consumed here and does not validate IPC, cache, or user data.
+  const moreItems = /** @type {HposManageMoreItemExpectedView[]} */ (getHposMoreItems(barOnly));
   const items = useMemo(
     () =>
-      getHposMoreItems(barOnly).filter((item) => {
-        if (!isAllowed(access, item.capability)) return false;
+      moreItems.filter((item) => {
+        // Local role capabilities use a smaller vocabulary than the cloud
+        // workspace catalogue. Keep the original entries visible to an
+        // authenticated local POS manager; each destination and service still
+        // enforces its own capability and verified add-on grant.
+        if (!isAllowed(access, item.capability) && !(localAuthority && canViewOriginalWorkspaces)) return false;
         if (!barOnly || !item.feature) return true;
+        // In local Bar mode, keep the original workspace visible in Manage
+        // even when this device has no verified add-on grant. The destination
+        // route still enforces its local entitlement gate. Hiding the entry
+        // here made a saved cloud-mode Bar look like a different, incomplete
+        // product after switching its authority to the local database.
+        if (localAuthority) return true;
         return isCommercialFeatureIncluded(
-          access?.entitlement?.product_id || 'hospitality-pos',
-          access?.entitlement?.commercial_package_key,
+          entitlement?.product_id || 'hospitality-pos',
+          entitlement?.commercial_package_key,
           item.feature,
-          access?.entitlement?.enterprise_addons || [],
-          access?.entitlement,
-          access?.entitlement?.lodge_id || null
+          entitlement?.enterprise_addons || [],
+          entitlement,
+          entitlement?.lodge_id || null
         );
       }),
-    [access, barOnly],
+    [access, entitlement, moreItems, barOnly, canViewOriginalWorkspaces, localAuthority],
   );
+
+  const lockedWorkspaceCount = localAuthority
+    ? items.filter((item) => item.feature && !isCommercialFeatureIncluded(
+      entitlement?.product_id || 'hospitality-pos',
+      entitlement?.commercial_package_key,
+      item.feature,
+      entitlement?.enterprise_addons || [],
+      entitlement,
+      entitlement?.lodge_id || null,
+    )).length
+    : 0;
 
   const groups = GROUPS.map((group) => ({
     ...group,
@@ -324,7 +384,7 @@ export default function HposManageHub() {
     // duplicate React key within one group.
     items: [...new Set(group.routes)]
       .map((route) => items.find((item) => item.route === route))
-      .filter(Boolean),
+      .filter((item) => item !== undefined),
   })).filter((group) => group.items.length);
 
   const loadDailyOpening = useCallback(async () => {
@@ -333,13 +393,14 @@ export default function HposManageHub() {
     try {
       if (localAuthority) {
         const readiness = await window.api?.barLocal?.refreshReadiness?.();
-        if (!readiness || typeof readiness.ready !== 'boolean' || !Array.isArray(readiness.blockers)) {
+        const readinessView = /** @type {HposManageReadinessExpectedView|null|undefined} */ (readiness);
+        if (!readinessView || typeof readinessView.ready !== 'boolean' || !Array.isArray(readinessView.blockers)) {
           throw new Error('The local Bar service did not return a complete setup-readiness result.');
         }
-        const complete = readiness.ready === true;
+        const complete = readinessView.ready === true;
         setDailyOpening(null);
         setSetupReadStatus({ source: 'local_bar_service', complete, online: true, rows: [],
-          error: complete ? '' : `Trading remains paused: ${readiness.blockers.join(', ') || 'service readiness is incomplete'}.` });
+          error: complete ? '' : `Trading remains paused: ${readinessView.blockers.join(', ') || 'service readiness is incomplete'}.` });
         setSetupSummary({ completed: complete ? 1 : 0, total: 1 });
         setSetupComplete(complete);
         return;
@@ -370,7 +431,7 @@ export default function HposManageHub() {
         ? { source: 'unavailable', complete: false, online: null, rows: [], error: 'Setup evidence could not be verified.', ...progress }
         : { source: 'legacy', complete: false, online: null, rows: Array.isArray(progress) ? progress : [], error: 'Setup evidence freshness could not be verified.' };
       setSetupReadStatus(status);
-      const stages = Array.isArray(status.rows) ? status.rows : [];
+      const stages = Array.isArray(status.rows) ? /** @type {HposManageSetupStageExpectedView[]} */ (status.rows) : [];
       const requiredKeys = barOnly ? BAR_BASE_SETUP_STAGE_KEYS : stages.map((stage) => stage?.stage_key).filter(Boolean);
       const hardwareVerified = hardware?.hardware_last_test_success === true && Boolean(hardware?.hardware_last_test_at);
       const completedCount = requiredKeys.filter((key) => {
@@ -407,8 +468,18 @@ export default function HposManageHub() {
             </button>
           )}
         </div>
-        <div className="hpos-manage-heading-stat"><LayoutDashboard size={20} /><span><strong>{items.length}</strong> available workspaces</span></div>
+        <div className="hpos-manage-heading-stat"><LayoutDashboard size={20} /><span><strong>{items.length}</strong> {localAuthority ? 'original workspaces' : 'available workspaces'}</span></div>
       </header>
+
+      {localAuthority && lockedWorkspaceCount > 0 && (
+        <section className="hpos-manage-readiness" role="status" aria-label="Local add-on access">
+          <span><LockKeyhole size={19} /></span>
+          <div>
+            <strong>{lockedWorkspaceCount} add-on workspaces need a local entitlement</strong>
+            <small>The original workspaces stay listed below. A workspace opens only when this local Bar database reports its verified add-on grant; opening a locked entry does not contact the cloud.</small>
+          </div>
+        </section>
+      )}
 
       {canManagePos && !dailyLoading && (setupComplete ? (
         <section className="hpos-manage-readiness is-ready" aria-label="Setup completion">
@@ -437,11 +508,20 @@ export default function HposManageHub() {
                 META[item.route] ||
                 [];
               const owningAddon = barOnly && item.feature ? getBarAddonForFeature(item.feature) : null;
+              const isLocallyLocked = localAuthority && Boolean(item.feature) && !isCommercialFeatureIncluded(
+                entitlement?.product_id || 'hospitality-pos',
+                entitlement?.commercial_package_key,
+                item.feature,
+                entitlement?.enterprise_addons || [],
+                entitlement,
+                entitlement?.lodge_id || null,
+              );
               return (
                 <button
                   key={item.route}
                   type="button"
                   onClick={() => navigate(item.route)}
+                  aria-label={isLocallyLocked ? `${item.label}, locked: local add-on entitlement required` : item.label}
                 >
                   <span className="hpos-manage-icon">
                     <Icon size={20} />
@@ -451,6 +531,7 @@ export default function HposManageHub() {
                     {owningAddon && (
                       <BarAddonBadge addonName={owningAddon.displayName} featureKey={item.feature} />
                     )}
+                    {isLocallyLocked && <small className="hpos-manage-addon-locked"><LockKeyhole size={12} /> Local entitlement required</small>}
                     <small>{description}</small>
                   </span>
                   <ArrowUpRight className="hpos-manage-arrow" size={17} />

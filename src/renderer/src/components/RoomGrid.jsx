@@ -11,18 +11,35 @@ import { getPropertyPresentation, getPresentationUnitName } from '../../../share
 
 const DAYS_SHOWN = 14
 
+/** Read-site room fields from rooms:getAll; cache and IPC rows remain unvalidated. */
+/** @typedef {Record<string, unknown> & {id: string, room_number?: string | null, name?: string | null, room_type?: string | null, status?: string | null, housekeeping_status?: string | null, accommodation_kind?: string | null}} RoomGridRoomExpectedView */
+/** Read-site booking projection from bookings:getByDateRange; IPC/cache JSON remains unvalidated. */
+/** @typedef {Record<string, unknown> & {id: string, room_id?: string | null, check_in: string, check_out: string, status: string, customer_name?: string | null, customer_phone?: string | null, adults?: number, children?: number, notes?: string | null, housekeeping_status?: string | null, accommodation_kind?: string | null}} RoomGridBookingExpectedView */
+/** The shared sync producer constructs the outer mesh snapshot; lock rows remain unvalidated peer data. */
+/** @typedef {{activeLocks: unknown[], peerCount: number, nodeId?: unknown}} RoomGridMeshStatusExpectedView */
+/** @typedef {{mesh?: RoomGridMeshStatusExpectedView | null}} RoomGridSyncStatusExpectedView */
+/** Expected fields read by this board from an unvalidated remote/local mesh lock. */
+/** @typedef {{lockId?: unknown, roomId?: unknown, sourceNodeId?: unknown, startDate?: unknown, endDate?: unknown}} RoomGridMeshLockExpectedView */
+/** @typedef {{message?: string} | null | undefined} RoomGridCaughtMessageExpectedView */
+/** The existing updateStatus IPC result is displayed only through these expected fields; it is not validated here. */
+/** IPC failure details are untrusted until narrowed at the renderer display boundary. */
+/** @typedef {{success?: boolean, error?: unknown}} RoomGridBookingStatusMutationExpectedView */
+
+/** @param {string} dateStr @param {number} n */
 function addDays(dateStr, n) {
   const d = new Date(dateStr + 'T12:00:00')
   d.setDate(d.getDate() + n)
   return formatLocalDate(d)
 }
 
+/** @param {string} start @param {string} end */
 function daysBetween(start, end) {
   return Math.round(
-    (new Date(end + 'T12:00:00') - new Date(start + 'T12:00:00')) / 86400000
+    (new Date(end + 'T12:00:00').getTime() - new Date(start + 'T12:00:00').getTime()) / 86400000
   )
 }
 
+/** @param {string | null | undefined} startA @param {string | null | undefined} endA @param {string | null | undefined} startB @param {string | null | undefined} endB */
 function rangesOverlap(startA, endA, startB, endB) {
   if (!startA || !endA || !startB || !endB) return false
   return startA < endB && endA > startB
@@ -32,6 +49,13 @@ function todayStr() {
   return localToday()
 }
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @param {string} label
+ * @returns {Promise<T>}
+ */
 function withTimeout(promise, ms, label) {
   return Promise.race([
     promise,
@@ -63,14 +87,17 @@ const HOUSEKEEPING = {
   }
 }
 
+/** @param {RoomGridBookingExpectedView} booking */
 function bookingOutstandingAmount(booking) {
   return getBookingFinancialView(booking).outstanding
 }
 
+/** @param {string} currency @param {number} amount */
 function formatMoney(currency, amount) {
   return `${currency} ${Number(amount || 0).toFixed(2)}`
 }
 
+/** @param {{label: string, value: import('react').ReactNode, valueClassName?: string}} props */
 function Row({ label, value, valueClassName = 'text-gray-800' }) {
   return (
     <div className="flex gap-2">
@@ -80,10 +107,11 @@ function Row({ label, value, valueClassName = 'text-gray-800' }) {
   )
 }
 
+/** @param {{room: RoomGridRoomExpectedView, bookings: RoomGridBookingExpectedView[], locks: unknown[], days: string[], today: string, currency: string, onSelect: (booking: RoomGridBookingExpectedView) => void}} props */
 function RoomRow({ room, bookings, locks, days, today, currency, onSelect }) {
   const viewStart = days[0]
   const viewEnd = addDays(days[days.length - 1], 1)
-  const housekeeping = HOUSEKEEPING[room.housekeeping_status || 'clean'] || HOUSEKEEPING.clean
+  const housekeeping = HOUSEKEEPING[/** @type {keyof typeof HOUSEKEEPING} */ (room.housekeeping_status || 'clean')] || HOUSEKEEPING.clean
   const activeBooking = bookings.find((booking) => ['confirmed', 'checked_in'].includes(booking.status) && booking.check_in <= today && booking.check_out > today)
   const dueNow = activeBooking ? bookingOutstandingAmount(activeBooking) : 0
 
@@ -136,7 +164,7 @@ function RoomRow({ room, bookings, locks, days, today, currency, onSelect }) {
 
           const left = `${(startOff / DAYS_SHOWN) * 100}%`
           const width = `${(Math.min(duration, DAYS_SHOWN - startOff) / DAYS_SHOWN) * 100}%`
-          const { bar, text } = STATUS[booking.status] || STATUS.confirmed
+          const { bar, text } = STATUS[/** @type {keyof typeof STATUS} */ (booking.status)] || STATUS.confirmed
           const hasBalanceDue = bookingOutstandingAmount(booking) > 0 && booking.status !== 'cancelled'
 
           return (
@@ -155,9 +183,13 @@ function RoomRow({ room, bookings, locks, days, today, currency, onSelect }) {
           )
         })}
 
-        {locks.map((lock) => {
-          const visibleStart = lock.startDate > viewStart ? lock.startDate : viewStart
-          const visibleEnd = lock.endDate < viewEnd ? lock.endDate : viewEnd
+        {locks.map((lock, index) => {
+          /** registerRemoteLock deduplicates by the preserved raw lockId; this view does not validate peer data. */
+          const lockView = /** @type {RoomGridMeshLockExpectedView} */ (lock)
+          const startDate = /** @type {string} */ (lockView.startDate)
+          const endDate = /** @type {string} */ (lockView.endDate)
+          const visibleStart = startDate > viewStart ? startDate : viewStart
+          const visibleEnd = endDate < viewEnd ? endDate : viewEnd
           const startOff = daysBetween(viewStart, visibleStart)
           const duration = daysBetween(visibleStart, visibleEnd)
 
@@ -168,10 +200,10 @@ function RoomRow({ room, bookings, locks, days, today, currency, onSelect }) {
 
           return (
             <div
-              key={lock.lockId}
+              key={/** @type {import('react').Key} */ (lockView.lockId)}
               className="absolute top-1 bottom-1 flex items-center rounded-md border border-amber-300 bg-amber-100/90 px-2 text-amber-900 shadow-sm"
               style={{ left, width, zIndex: 2 }}
-              title={`Held by another front desk • ${lock.startDate} → ${lock.endDate}`}
+              title={`Held by another front desk • ${startDate} → ${endDate}`}
             >
               <span className="truncate text-[11px] font-semibold">Held</span>
             </div>
@@ -182,11 +214,12 @@ function RoomRow({ room, bookings, locks, days, today, currency, onSelect }) {
   )
 }
 
+/** @param {{booking: RoomGridBookingExpectedView, currency: string, today: string, actionLoading: boolean, onClose: () => void, onOpenBooking: (booking: RoomGridBookingExpectedView) => void, onCollectPayment: (booking: RoomGridBookingExpectedView) => void, onStatusChange: (booking: RoomGridBookingExpectedView, status: 'checked_in' | 'checked_out') => void}} props */
 function BookingPopup({ booking, currency, today, actionLoading, onClose, onOpenBooking, onCollectPayment, onStatusChange }) {
   const nights = Math.max(0, daysBetween(booking.check_in, booking.check_out))
   const financial = getBookingFinancialView(booking)
   const { total, charges, amountPaid: paid, outstanding } = financial
-  const housekeeping = HOUSEKEEPING[booking.housekeeping_status || 'clean'] || HOUSEKEEPING.clean
+  const housekeeping = HOUSEKEEPING[/** @type {keyof typeof HOUSEKEEPING} */ (booking.housekeeping_status || 'clean')] || HOUSEKEEPING.clean
   const statusLabels = {
     confirmed: 'Confirmed',
     checked_in: 'Checked In',
@@ -214,8 +247,8 @@ function BookingPopup({ booking, currency, today, actionLoading, onClose, onOpen
           <Row label={getAccommodationKindLabel(booking.accommodation_kind)} value={`${getPresentationUnitName(booking)} — ${booking.room_type}`} />
           <Row label="Check-in" value={booking.check_in} />
           <Row label="Check-out" value={`${booking.check_out} (${nights} night${nights !== 1 ? 's' : ''})`} />
-          <Row label="Guests" value={`${booking.adults} adult${booking.adults !== 1 ? 's' : ''}${booking.children > 0 ? `, ${booking.children} child${booking.children !== 1 ? 'ren' : ''}` : ''}`} />
-          <Row label="Status" value={statusLabels[booking.status] || booking.status} />
+          <Row label="Guests" value={`${booking.adults} adult${booking.adults !== 1 ? 's' : ''}${/** @type {number} */ (booking.children) > 0 ? `, ${booking.children} child${booking.children !== 1 ? 'ren' : ''}` : ''}`} />
+          <Row label="Status" value={statusLabels[/** @type {keyof typeof statusLabels} */ (booking.status)] || booking.status} />
           <Row label="Ready" value={housekeeping.label} />
           <Row label={`${getAccommodationKindLabel(booking.accommodation_kind)} Total`} value={formatMoney(currency, total)} />
           <Row label="Extras" value={formatMoney(currency, charges)} />
@@ -279,19 +312,20 @@ function BookingPopup({ booking, currency, today, actionLoading, onClose, onOpen
   )
 }
 
+/** Expected mesh snapshot created by sync:getStatus / sync:status-changed; nested locks are not runtime-validated. */
 export default function RoomGrid() {
   const navigate = useNavigate()
   const { settings } = useSettings()
   const currency = settings?.currency || 'P'
   const today = todayStr()
   const [viewStart, setViewStart] = useState(today)
-  const [rooms, setRooms] = useState([])
-  const [bookings, setBookings] = useState([])
+  const [rooms, setRooms] = useState(/** @type {RoomGridRoomExpectedView[]} */ ([]))
+  const [bookings, setBookings] = useState(/** @type {RoomGridBookingExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
-  const [selected, setSelected] = useState(null)
+  const [selected, setSelected] = useState(/** @type {RoomGridBookingExpectedView | null} */ (null))
   const [warning, setWarning] = useState('')
   const [statusActionLoading, setStatusActionLoading] = useState(false)
-  const [meshStatus, setMeshStatus] = useState({ activeLocks: [], peerCount: 0 })
+  const [meshStatus, setMeshStatus] = useState(/** @type {RoomGridMeshStatusExpectedView} */ ({ activeLocks: [], peerCount: 0 }))
   const boardPresentation = useMemo(() => {
     try {
       return getPropertyPresentation({
@@ -309,6 +343,7 @@ export default function RoomGrid() {
   const viewEnd = addDays(viewStart, DAYS_SHOWN)
   const days = Array.from({ length: DAYS_SHOWN }, (_, index) => addDays(viewStart, index))
 
+  /** @param {{cancelled: boolean}} cancelSignal */
   const loadBoard = async (cancelSignal) => {
     setLoading(true)
     setWarning('')
@@ -320,10 +355,10 @@ export default function RoomGrid() {
       if (cancelSignal?.cancelled) return
 
       const cachedRooms = cachedRoomResult.status === 'fulfilled' && Array.isArray(cachedRoomResult.value)
-        ? cachedRoomResult.value
+        ? /** @type {RoomGridRoomExpectedView[]} */ (cachedRoomResult.value)
         : []
       const cachedBookings = cachedBookingResult.status === 'fulfilled' && Array.isArray(cachedBookingResult.value)
-        ? cachedBookingResult.value
+        ? /** @type {RoomGridBookingExpectedView[]} */ (cachedBookingResult.value)
         : []
 
       if (cachedRooms.length > 0) {
@@ -339,18 +374,18 @@ export default function RoomGrid() {
       if (cancelSignal?.cancelled) return
 
       if (roomResult.status === 'fulfilled' && Array.isArray(roomResult.value)) {
-        setRooms(roomResult.value)
+        setRooms(/** @type {RoomGridRoomExpectedView[]} */ (roomResult.value))
       }
       if (bookingResult.status === 'fulfilled' && Array.isArray(bookingResult.value)) {
-        setBookings(bookingResult.value)
+        setBookings(/** @type {RoomGridBookingExpectedView[]} */ (bookingResult.value))
       }
 
       if (cachedRooms.length === 0 && roomResult.status === 'rejected') {
-        setWarning(roomResult.reason?.message || 'Rooms could not be loaded.')
+        setWarning((/** @type {RoomGridCaughtMessageExpectedView} */ (roomResult.reason))?.message || 'Rooms could not be loaded.')
       }
     } catch (error) {
       if (!cancelSignal?.cancelled) {
-        setWarning(error?.message || `Could not refresh the live ${boardUnits} board.`)
+        setWarning((/** @type {RoomGridCaughtMessageExpectedView} */ (error))?.message || `Could not refresh the live ${boardUnits} board.`)
       }
     } finally {
       if (!cancelSignal?.cancelled) {
@@ -370,12 +405,14 @@ export default function RoomGrid() {
   useEffect(() => {
     let cancelled = false
     const loadMeshStatus = async () => {
-      const status = await window.api?.sync?.getStatus?.().catch(() => null)
+      const rawStatus = await window.api?.sync?.getStatus?.().catch(() => null)
+      const status = /** @type {RoomGridSyncStatusExpectedView | null | undefined} */ (rawStatus)
       if (!cancelled) setMeshStatus(status?.mesh || { activeLocks: [], peerCount: 0 })
     }
     loadMeshStatus()
     const unsubscribe = window.api?.sync?.onStatusChanged?.((status) => {
-      setMeshStatus(status?.mesh || { activeLocks: [], peerCount: 0 })
+      const snapshot = /** @type {RoomGridSyncStatusExpectedView | null | undefined} */ (status)
+      setMeshStatus(snapshot?.mesh || { activeLocks: [], peerCount: 0 })
     })
     return () => {
       cancelled = true
@@ -390,6 +427,7 @@ export default function RoomGrid() {
   const rangeLabel = (() => {
     const start = new Date(viewStart + 'T12:00:00')
     const end = new Date(addDays(viewStart, DAYS_SHOWN - 1) + 'T12:00:00')
+    /** @param {Date} date */
     const format = (date) => date.toLocaleDateString('en-BW', { day: 'numeric', month: 'short', year: 'numeric' })
     return `${format(start)} – ${format(end)}`
   })()
@@ -407,20 +445,23 @@ export default function RoomGrid() {
     .reduce((sum, booking) => sum + bookingOutstandingAmount(booking), 0)
   const housekeepingCounts = useMemo(() => rooms.reduce((counts, room) => {
     const status = room.housekeeping_status || 'clean'
-    counts[status] = (counts[status] || 0) + 1
+    counts[/** @type {keyof typeof counts} */ (status)] = (counts[/** @type {keyof typeof counts} */ (status)] || 0) + 1
     return counts
-  }, { clean: 0, dirty: 0, in_progress: 0 }), [rooms])
+  }, /** @type {Record<string, number>} */ ({ clean: 0, dirty: 0, in_progress: 0 })), [rooms])
 
+  /** @param {RoomGridBookingExpectedView} booking */
   const openBooking = (booking) => {
     setSelected(null)
     navigate('/bookings', { state: { focusBookingId: booking.id } })
   }
 
+  /** @param {RoomGridBookingExpectedView} booking */
   const collectPayment = (booking) => {
     setSelected(null)
     navigate('/bookings', { state: { collectPaymentBookingId: booking.id } })
   }
 
+  /** @param {RoomGridBookingExpectedView} booking @param {'checked_in' | 'checked_out'} status */
   const handleStatusChange = async (booking, status) => {
     if (!booking?.id) return
     if (status === 'checked_in' && booking) {
@@ -440,15 +481,17 @@ export default function RoomGrid() {
     setStatusActionLoading(true)
     setWarning('')
     try {
-      const result = await window.api.bookings.updateStatus(booking.id, status)
+      const result = /** @type {RoomGridBookingStatusMutationExpectedView | null | undefined} */ (await window.api.bookings.updateStatus(booking.id, status))
       if (result?.success === false) {
-        setWarning(result.error || 'Could not update booking status.')
+        // This preserves the existing warning read; the expected string view
+        // does not validate the untrusted IPC error value.
+        setWarning(/** @type {string} */ (result.error || 'Could not update booking status.'))
         return
       }
       setSelected(null)
       await loadBoard({ cancelled: false })
     } catch (error) {
-      setWarning(error?.message || 'Could not update booking status.')
+      setWarning((/** @type {RoomGridCaughtMessageExpectedView} */ (error))?.message || 'Could not update booking status.')
     } finally {
       setStatusActionLoading(false)
     }
@@ -581,9 +624,13 @@ export default function RoomGrid() {
               room={room}
               bookings={bookings.filter((booking) => booking.room_id === room.id)}
               locks={(meshStatus.activeLocks || []).filter((lock) => (
-                lock.sourceNodeId !== meshStatus.nodeId &&
-                String(lock.roomId) === String(room.id) &&
-                rangesOverlap(lock.startDate, lock.endDate, viewStart, viewEnd)
+                (/** @type {RoomGridMeshLockExpectedView} */ (lock)).sourceNodeId !== meshStatus.nodeId &&
+                String((/** @type {RoomGridMeshLockExpectedView} */ (lock)).roomId) === String(room.id) &&
+                rangesOverlap(
+                  /** @type {string | null | undefined} */ ((/** @type {RoomGridMeshLockExpectedView} */ (lock)).startDate),
+                  /** @type {string | null | undefined} */ ((/** @type {RoomGridMeshLockExpectedView} */ (lock)).endDate),
+                  viewStart, viewEnd
+                )
               ))}
               days={days}
               today={today}

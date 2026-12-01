@@ -96,6 +96,16 @@ export function integer(value: unknown, field: string, options: IntegerOptions =
   return value
 }
 
+/** PostgreSQL bigint values may be serialized as decimal strings by older drivers. */
+export function safeIntegerFromJson(value: unknown, field: string, options: IntegerOptions = {}): number {
+  if (typeof value === 'number') return integer(value, field, options)
+  if (typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)) {
+    const parsed = BigInt(value)
+    if (parsed <= BigInt(Number.MAX_SAFE_INTEGER)) return integer(Number(parsed), field, options)
+  }
+  fail(field, 'must be a safe integer')
+}
+
 export function optionalInteger(value: unknown, field: string, options?: IntegerOptions): number | null {
   if (value === undefined || value === null) return null
   return integer(value, field, options)

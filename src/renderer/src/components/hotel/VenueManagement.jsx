@@ -49,7 +49,10 @@ const RUN_SHEET_STATUSES = ['draft', 'final', 'executed']
  * @typedef {{success?: boolean, error?: string, revenue?: number|string, supplier_costs?: number|string, line_item_costs?: number|string, total_costs?: number|string, profit?: number|string, margin_percent?: number|string}} VenueProfitabilityExpectedView
  * @typedef {{success?: boolean, error?: string, message?: string, final_total?: number|string, total_paid?: number|string, balance?: number|string, adjustment?: number|string}} VenueSettlementResultExpectedView
  * @typedef {{venue?: string|null, month?: string, event_count?: number, revenue?: number|string, outstanding?: number|string, amount_paid?: number|string, status?: string, day_of_week?: number}} VenueProfitabilityReportRowExpectedView
- * These local shapes describe fields this component expects from existing IPC reads. They do not validate the returned values.
+ * @typedef {{success?: boolean, error?: string, data?: unknown}} VenueProfitabilityReportResultExpectedView
+ * @typedef {{message?: string}|null|undefined} VenueThrownErrorExpectedView
+ * These local shapes describe fields the component expects from IPC reads and caught rejection reasons. They validate neither returned values nor rejection reasons.
+ * The report envelope reflects src/main/domains/venueManagement.js:getVenueProfitabilityReport; its RPC data is asserted as the row view below without runtime validation.
  */
 
 /** @param {unknown} amount @param {string} [currency] */
@@ -124,16 +127,16 @@ export default function VenueManagement() {
   const loadAll = useCallback(async () => {
     setLoading(true); setError(null); setWarnings([])
     const warn = /** @type {string[]} */ ([])
-    /** @param {string} label @param {Promise<unknown>} promise */
+    /** @param {string} label @param {Promise<unknown>|undefined} promise @returns {Promise<unknown>} */
     const settle = async (label, promise) => {
-      try { return await promise } catch (e) { warn.push(`${label}: ${e?.message || 'failed'}`); return null }
+      try { return await promise } catch (e) { warn.push(`${label}: ${/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'failed'}`); return null }
     }
     try {
-      const [evts, lds, rpts] = await Promise.all([
-        settle('Events', window.api.venueManagement?.getEventLeads ? window.api.events.getAll(null, null) : Promise.resolve([])),
+      const [evts, lds, rpts] = /** @type {[unknown, unknown, VenueProfitabilityReportResultExpectedView|null|undefined]} */ (await Promise.all([
+        settle('Events', Boolean(window.api.venueManagement?.getEventLeads) ? window.api.events.getAll(null, null) : Promise.resolve([])),
         settle('Leads', window.api.venueManagement?.getEventLeads?.()),
         settle('VenueReport', window.api.venueManagement?.getVenueProfitabilityReport?.(monthStart, monthEnd))
-      ])
+      ]))
       if (warn.length && !evts && !lds) {
         setError(warn.join(' · ') || 'Could not load venue management data.')
         return
@@ -142,9 +145,9 @@ export default function VenueManagement() {
       if (evts) setEvents(Array.isArray(evts) ? /** @type {VenueEventOptionExpectedView[]} */ (evts) : [])
       // These are consumer-expected IPC row views only; Array.isArray does not validate row fields.
       if (lds) setLeads(Array.isArray(lds) ? /** @type {VenueLeadExpectedView[]} */ (lds) : [])
-      if (rpts?.data) setVenueReport(/** @type {VenueProfitabilityReportRowExpectedView[]} */ (rpts.data))
+      if ((/** @type {VenueProfitabilityReportResultExpectedView|null|undefined} */ (rpts))?.data) setVenueReport(/** @type {VenueProfitabilityReportRowExpectedView[]} */ ((/** @type {VenueProfitabilityReportResultExpectedView} */ (rpts)).data))
     } catch (e) {
-      setError(e?.message || 'Failed to load venue management')
+      setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load venue management')
     } finally { setLoading(false) }
   }, [monthStart, monthEnd])
 
@@ -189,7 +192,7 @@ export default function VenueManagement() {
         await window.api.venueManagement.createEventLead(leadModal)
       }
       setLeadModal(null); loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save lead') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save lead') }
   }
 
   /** @param {string} leadId */
@@ -198,7 +201,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.convertLeadToBooking(leadId)
       if (result?.success === false) { setError(result.error || 'Conversion failed'); return }
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to convert lead') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to convert lead') }
   }
 
   // ── Availability handlers ────────────────────────────────────────────────
@@ -207,7 +210,7 @@ export default function VenueManagement() {
       const rules = await window.api.venueManagement.getVenueAvailabilityRules(availResourceKey || null)
       // The guard confirms an array container; it does not validate rule fields.
       setAvailabilityRules(Array.isArray(rules) ? /** @type {VenueAvailabilityRuleExpectedView[]} */ (rules) : [])
-    } catch (e) { setError(e?.message || 'Failed to load availability rules') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load availability rules') }
   }
 
   /** @param {VenueAvailabilityRuleExpectedView} rule */
@@ -224,7 +227,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.upsertVenueAvailabilityRule(payload)
       if (result?.success === false) { setError(result.error || 'Failed to update'); return }
       handleLoadAvailability()
-    } catch (e) { setError(e?.message || 'Failed to toggle availability') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to toggle availability') }
   }
 
   const handleLoadCalendar = async () => {
@@ -237,7 +240,7 @@ export default function VenueManagement() {
       )
       // Local consumer view only: the calendar RPC result is not runtime-validated.
       setAvailabilityCalendar(/** @type {VenueAvailabilityCalendarExpectedView|null} */ (data))
-    } catch (e) { setError(e?.message || 'Failed to load calendar') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load calendar') }
   }
 
   // ── Run Sheet handlers ───────────────────────────────────────────────────
@@ -248,7 +251,7 @@ export default function VenueManagement() {
       const existing = data?.id ? data : null
       setRunSheetModal(existing || { event_booking_id: eventBookingId, title: '', event_date: today, setup_notes: '', timeline: [], catering_notes: '', audio_visual_notes: '', floor_plan_notes: '', special_instructions: '', status: 'draft' })
       return existing
-    } catch (e) { setError(e?.message || 'Failed to load run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load run sheet') }
   }
 
   const handleSaveRunSheet = async () => {
@@ -260,7 +263,7 @@ export default function VenueManagement() {
         await window.api.venueManagement.createRunSheet(runSheetModal)
       }
       setRunSheetModal(null); loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save run sheet') }
   }
 
   /** @param {string} id */
@@ -269,7 +272,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.finalizeRunSheet(id)
       if (result?.success === false) { setError(result.error || 'Failed to finalize'); return }
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to finalize run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to finalize run sheet') }
   }
 
   /** @param {string} id */
@@ -278,7 +281,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.executeRunSheet(id)
       if (result?.success === false) { setError(result.error || 'Failed to execute'); return }
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to execute run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to execute run sheet') }
   }
 
   const handleAddTimelineItem = () => {
@@ -312,7 +315,7 @@ export default function VenueManagement() {
     try {
       const data = await window.api.venueManagement.getEventSuppliers(eventBookingId)
       setSuppliers(Array.isArray(data) ? /** @type {SupplierCoordinationExpectedView[]} */ (data) : [])
-    } catch (e) { setError(e?.message || 'Failed to load suppliers') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load suppliers') }
   }
 
   const handleSaveSupplier = async () => {
@@ -325,7 +328,7 @@ export default function VenueManagement() {
       }
       setSupplierModal(null)
       if (supplierFilterEvent) handleLoadSuppliers(supplierFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to save supplier') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save supplier') }
   }
 
   /** @param {string} id @param {string} status @param {number|null} actualAmount */
@@ -334,7 +337,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.updateSupplierStatus(id, status, actualAmount)
       if (result?.success === false) { setError(result.error || 'Failed to update status'); return }
       if (supplierFilterEvent) handleLoadSuppliers(supplierFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to update supplier status') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to update supplier status') }
   }
 
   // ── Deposit handlers ─────────────────────────────────────────────────────
@@ -346,7 +349,7 @@ export default function VenueManagement() {
       const data = await window.api.venueManagement.getDepositMilestones(eventBookingId)
       // The guard confirms an array container; it does not validate milestone fields.
       setMilestones(Array.isArray(data) ? /** @type {VenueMilestoneExpectedView[]} */ (data) : [])
-    } catch (e) { setError(e?.message || 'Failed to load deposit milestones') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load deposit milestones') }
   }
 
   const handleSaveMilestone = async () => {
@@ -355,7 +358,7 @@ export default function VenueManagement() {
       await window.api.venueManagement.createDepositMilestone(milestoneModal)
       setMilestoneModal(null)
       if (depositFilterEvent) handleLoadDeposits(depositFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to save milestone') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save milestone') }
   }
 
   const handleMarkPaid = async (id, paidDate, method, reference) => {
@@ -363,7 +366,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.markMilestonePaid(id, paidDate || today, method || 'cash', reference || '')
       if (result?.success === false) { setError(result.error || 'Failed to mark paid'); return }
       if (depositFilterEvent) handleLoadDeposits(depositFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to mark milestone paid') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to mark milestone paid') }
   }
 
   const handleWaive = async (id) => {
@@ -371,7 +374,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.waiveMilestone(id, prompt('Reason for waiving:') || '')
       if (result?.success === false) { setError(result.error || 'Failed to waive'); return }
       if (depositFilterEvent) handleLoadDeposits(depositFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to waive milestone') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to waive milestone') }
   }
 
   const depositProgress = useMemo(() => {
@@ -409,12 +412,12 @@ export default function VenueManagement() {
       setSettlementKey(null)
       loadAll()
     } catch (e) {
-      if (e?.message?.includes('already settled')) {
+      if (/** @type {VenueThrownErrorExpectedView} */ (e)?.message?.includes('already settled')) {
         setSettlementResult({ success: true, message: 'Already settled' })
         setSettlementKey(null)
         loadAll()
       } else {
-        setError(e?.message || 'Settlement failed')
+        setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Settlement failed')
       }
     } finally {
       setSettling(false)
@@ -429,7 +432,7 @@ export default function VenueManagement() {
       // This is the existing component's expected view; the RPC result is not validated.
       setProfitability(/** @type {VenueProfitabilityExpectedView|null} */ (data))
       setSelectedEvent(events.find((e) => e.id === eventBookingId) || { id: eventBookingId })
-    } catch (e) { setError(e?.message || 'Failed to load profitability') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load profitability') }
   }
 
   if (loading && !events.length && !leads.length) {

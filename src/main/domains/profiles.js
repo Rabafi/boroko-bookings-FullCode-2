@@ -23,6 +23,7 @@ import {
   getRuntimeProductId,
   isProductCompatiblePropertyType
 } from '../../shared/productIdentity.js'
+import { isBarOnlyBusiness } from '../../shared/propertyTypes.js'
 
 /** Normalized producer view; dates preserve their existing raw JSON values. @typedef {import('../../shared/desktopIpcContracts.js').DesktopProfileReadView} ProfileExpectedData */
 /** @typedef {import('../../shared/desktopIpcContracts.js').DesktopProfileListReadView} ProfileListItemExpectedData */
@@ -30,7 +31,7 @@ import {
 /** @typedef {{active_lodge_id: string|null, profiles: ProfileExpectedData[]}} ProfileRegistryExpectedData */
 /** @typedef {{lodge_id?: unknown, label?: unknown, status?: unknown, created_at?: unknown, last_used_at?: unknown}} RawProfileExpectedView */
 /** @typedef {{profiles?: unknown, active_lodge_id?: unknown}} RawProfileRegistryExpectedView */
-/** @typedef {{property_type?: unknown, business_type?: unknown, setup_complete?: unknown, lodge_name?: unknown, company_name?: unknown, [key: string]: unknown}} ProfileSettingsExpectedView */
+/** Expected, unvalidated JSON settings fields read by profile compatibility and labels. @typedef {{lodge_id?: unknown, product_id?: unknown, property_type?: unknown, business_type?: unknown, operating_profile?: unknown, commercial_package_key?: unknown, package_key?: unknown, product_family?: unknown, setup_complete?: unknown, lodge_name?: unknown, company_name?: unknown}} ProfileSettingsExpectedView */
 /** @typedef {Error & {code?: unknown}} ProfileErrorExpectedView */
 
 /** @returns {string} */
@@ -83,21 +84,40 @@ export function getProfileCacheDir(profileLodgeId) {
 
 /** @param {ProfileExpectedData} profile */
 function isProfileCompatibleWithCurrentProduct(profile) {
-  if (profile?.status === PROFILE_STATUS.DRAFT) return true;
-  const cached = readJsonFile(path.join(getProfileCacheDir(profile?.lodge_id), 'settings.json'), []);
+  const profileCacheDir = getProfileCacheDir(profile?.lodge_id);
+  const cached = readJsonFile(path.join(profileCacheDir, 'settings.json'), []);
   const settings = /** @type {ProfileSettingsExpectedView|null|undefined} */ (Array.isArray(cached) ? cached[0] : cached);
-  const propertyType = settings?.property_type || settings?.business_type || 'lodge';
+  const cachedEntitlementValue = readJsonFile(path.join(profileCacheDir, 'trial_status.json'), null);
+  const cachedEntitlement = cachedEntitlementValue && typeof cachedEntitlementValue === 'object' && !Array.isArray(cachedEntitlementValue)
+    ? /** @type {ProfileSettingsExpectedView|null} */ (cachedEntitlementValue)
+    : null;
+  const profileSettings = /** @type {ProfileSettingsExpectedView|null|undefined} */ (profile);
+  const scopedEntitlement = cachedEntitlement
+    && normalizeLodgeId(cachedEntitlement.lodge_id) === normalizeLodgeId(profile?.lodge_id)
+    && cachedEntitlement.product_id === getRuntimeProductId()
+    ? cachedEntitlement
+    : null;
+  if (getRuntimeProductId() === 'hospitality-pos'
+    && isBarOnlyBusiness({ ...profileSettings, ...settings, ...scopedEntitlement })) return false;
+  if (profile?.status === PROFILE_STATUS.DRAFT) return true;
+  const propertyType = settings?.property_type || settings?.business_type || profileSettings?.property_type || profileSettings?.business_type;
+  if (getRuntimeProductId() === 'hospitality-pos' && !propertyType) return false;
+  if (!propertyType) return true;
   return isProductCompatiblePropertyType(getRuntimeProductId(), propertyType);
 }
 
-/** @param {string} [propertyType] */
-function productMismatchError(propertyType = '') {
-  const error = new Error(
-    propertyType
-      ? getProductMismatchMessage(getRuntimeProductId(), propertyType)
-      : 'This saved business belongs to a different Tsa Bonno product. Open it with its matching app instead.'
-  );
-  /** @type {ProfileErrorExpectedView} */ (error).code = 'product_profile_mismatch';
+/** @param {unknown} [propertyType] @param {unknown} [settings] */
+function productMismatchError(propertyType = '', settings = null) {
+  const barOnly = getRuntimeProductId() === 'hospitality-pos' && isBarOnlyBusiness(settings);
+  const classificationMissing = getRuntimeProductId() === 'hospitality-pos' && !propertyType;
+  const error = new Error(barOnly
+    ? 'This business is classified for Bar-only operation. Cloud Bar profiles are disabled here; keep its identity and queued work intact for an approved local transition and reconciliation.'
+    : classificationMissing
+      ? 'The saved business type cannot be verified from its local profile cache. Connect to review the business before restoring this cloud POS session; queued work is preserved.'
+      : propertyType
+        ? getProductMismatchMessage(getRuntimeProductId(), propertyType)
+        : 'This saved business belongs to a different Tsa Bonno product. Open it with its matching app instead.');
+  /** @type {ProfileErrorExpectedView} */ (error).code = barOnly ? 'BAR_LOCAL_AUTHORITY_REQUIRED' : classificationMissing ? 'BUSINESS_CLASSIFICATION_UNAVAILABLE' : 'product_profile_mismatch';
   return error;
 }
 
@@ -568,7 +588,7 @@ export async function selectProfile(targetLodgeId) {
   if (!isProfileCompatibleWithCurrentProduct(profile)) {
     const cached = readJsonFile(path.join(getProfileCacheDir(profile.lodge_id), 'settings.json'), []);
     const settings = /** @type {ProfileSettingsExpectedView|null|undefined} */ (Array.isArray(cached) ? cached[0] : cached);
-    throw productMismatchError(settings?.property_type || settings?.business_type || '');
+    throw productMismatchError(settings?.property_type || settings?.business_type || '', settings);
   }
 
   // Shut down any active P2P mesh before changing profiles
@@ -661,7 +681,7 @@ export async function removeDraftProfile(targetLodgeId) {
   const draftQueue = readJsonFile(path.join(draftCacheDir, 'sync-queue.json'), []);
   if (Array.isArray(draftQueue) && draftQueue.length > 0) {
     const err = new Error(`This draft lodge has ${draftQueue.length} unsynced offline change(s).`);
-    err.code = 'draft_profile_blocked_by_unsynced_changes';
+    /** @type {ProfileErrorExpectedView} */ (err).code = 'draft_profile_blocked_by_unsynced_changes';
     throw err;
   }
 
@@ -675,7 +695,7 @@ export async function removeDraftProfile(targetLodgeId) {
 
     if (remoteSettings?.setup_complete === true) {
       const err = new Error('This lodge profile is already linked to a completed company in Supabase and cannot be removed as a draft.');
-      err.code = 'remote_lodge_already_exists';
+      /** @type {ProfileErrorExpectedView} */ (err).code = 'remote_lodge_already_exists';
       throw err;
     }
   }

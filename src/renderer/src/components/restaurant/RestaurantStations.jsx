@@ -1,9 +1,14 @@
 // @ts-check
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { WifiOff } from 'lucide-react'
+import { useAuth } from '../../app-context'
+import { createLocalHposStationsApi } from '../hospitality-pos/bar-local/hposStationsApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 export default function RestaurantStations() {
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localStationsApi = useMemo(() => localAuthority ? createLocalHposStationsApi(window.api.barLocal) : null, [localAuthority])
   const [stations, setStations] = useState([])
   const [loading, setLoading] = useState(true)
   const [editStation, setEditStation] = useState(null)
@@ -14,6 +19,9 @@ export default function RestaurantStations() {
   const [saveError, setSaveError] = useState('')
   const [lastSavedAt, setLastSavedAt] = useState(null)
   const [isOffline, setIsOffline] = useState(!navigator.onLine)
+  // Local station configuration is served by the on-device authority and
+  // remains available when the hosted service is unreachable.
+  const offlineBlocked = isOffline && !localAuthority
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false)
@@ -23,16 +31,19 @@ export default function RestaurantStations() {
     return () => { window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline) }
   }, [])
 
-  const loadStations = async () => {
+  const loadStations = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await window.api.pos.getStations?.()
+      const data = localAuthority ? await localStationsApi.listStations() : await window.api.pos.getStations?.()
       setStations(Array.isArray(data) ? data : [])
-    } catch { setStations([]) }
-    setLoading(false)
-  }
+      setSaveError('')
+    } catch (error) {
+      setStations([])
+      setSaveError(error?.message || 'Could not load kitchen stations.')
+    } finally { setLoading(false) }
+  }, [localAuthority, localStationsApi])
 
-  useEffect(() => { loadStations() }, [])
+  useEffect(() => { loadStations() }, [loadStations])
 
   const openNew = () => {
     setEditStation(null)
@@ -55,12 +66,14 @@ export default function RestaurantStations() {
     setSaving(true)
     setSaveError('')
     try {
-      const res = await window.api.pos.saveStation?.({
+      const payload = {
         id: editStation?.id || null,
         name: formName.trim(),
         type: formType,
-        enabled: editStation?.enabled !== false
-      })
+        enabled: editStation?.enabled !== false,
+        version: editStation?.version
+      }
+      const res = localAuthority ? await localStationsApi.saveStation(payload) : await window.api.pos.saveStation?.(payload)
       if (res?.success) {
         setEditStation(null)
         setFormName('')
@@ -77,10 +90,9 @@ export default function RestaurantStations() {
 
   const toggleEnabled = async (station) => {
     try {
-      const res = await window.api.pos.saveStation?.({
-        ...station,
-        enabled: !station.enabled
-      })
+      const res = localAuthority
+        ? await localStationsApi.saveStation({ ...station, enabled: !station.enabled })
+        : await window.api.pos.saveStation?.({ ...station, enabled: !station.enabled })
       if (res?.success) {
         setLastSavedAt(new Date())
         await loadStations()
@@ -93,7 +105,7 @@ export default function RestaurantStations() {
   const deleteStation = async (id) => {
     if (!confirm('Delete this station?')) return
     try {
-      const res = await window.api.pos.deleteStation?.(id)
+      const res = localAuthority ? await localStationsApi.deleteStation(id) : await window.api.pos.deleteStation?.(id)
       if (res?.success) {
         setLastSavedAt(new Date())
         await loadStations()
@@ -105,7 +117,7 @@ export default function RestaurantStations() {
 
   return (
     <div className="restaurant-native-page space-y-6">
-      {isOffline && (
+      {offlineBlocked && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
           <WifiOff size={16} />
           <span>Station configuration requires an internet connection. Changes made offline will not be saved.</span>
@@ -121,7 +133,7 @@ export default function RestaurantStations() {
           {lastSavedAt && (
             <span className="text-xs text-slate-400">Last saved {lastSavedAt.toLocaleTimeString()}</span>
           )}
-          <button onClick={openNew} disabled={isOffline} className="restaurant-primary-action px-4 py-2 text-sm">+ New Station</button>
+          <button onClick={openNew} disabled={offlineBlocked} className="restaurant-primary-action px-4 py-2 text-sm">+ New Station</button>
         </div>
       </div>
 
@@ -148,7 +160,7 @@ export default function RestaurantStations() {
                 <option value="other">Other</option>
               </select>
             </div>
-            <button onClick={saveStation} disabled={saving || !formName.trim() || isOffline} className="restaurant-primary-action px-4 py-2 text-sm">
+            <button onClick={saveStation} disabled={saving || !formName.trim() || offlineBlocked} className="restaurant-primary-action px-4 py-2 text-sm">
               {saving ? 'Saving...' : 'Save'}
             </button>
             <button onClick={() => { setEditStation(null); setFormName(''); setSaveError(''); setStationEditorOpen(false) }} className="restaurant-secondary-action px-4 py-2 text-sm">Cancel</button>
@@ -174,11 +186,11 @@ export default function RestaurantStations() {
                 </span>
               </div>
               <div className="mt-3 flex gap-2">
-                <button onClick={() => openEdit(station)} disabled={isOffline} className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">Edit</button>
-                <button onClick={() => toggleEnabled(station)} disabled={isOffline} className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
+                <button onClick={() => openEdit(station)} disabled={offlineBlocked} className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">Edit</button>
+                <button onClick={() => toggleEnabled(station)} disabled={offlineBlocked} className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
                   {station.enabled ? 'Disable' : 'Enable'}
                 </button>
-                <button onClick={() => deleteStation(station.id)} disabled={isOffline} className="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed">Delete</button>
+                <button onClick={() => deleteStation(station.id)} disabled={offlineBlocked} className="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed">Delete</button>
               </div>
             </div>
           ))}

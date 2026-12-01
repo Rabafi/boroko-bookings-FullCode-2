@@ -7,28 +7,51 @@ import { useAccess, useSettings } from "../../app-context";
 import { canAccessCapability } from "../../../../shared/accessControl";
 import { createBarLocalRecipesApi } from "./barLocalRecipesApi.js";
 
+/** Recipe lines returned by get_restaurant_recipes or the locally checked recipe loader; remote IPC/RPC rows are not validated here. */
+/** @typedef {{id?: string|null, inventory_item_id: string|null, name?: string|null, ingredient_name?: string|null, inventory_item_name?: string|null, quantity: number|string, unit?: string|null, unit_cost?: number|string|null, recipe_unit_cost?: number|string|null, latest_unit_cost?: number|string|null, wastage_pct?: number|string|null, waste_percent?: number|string|null, sort_order?: number}} RestaurantRecipeIngredientReadView */
+/** Recipe rows from `pos:getRecipes`; the main producer forwards RPC/cache rows as expected data without runtime validation. */
+/** @typedef {{id: string, name?: string|null, menu_item_id?: string|null, menu_item_name?: string|null, version?: number|null, serving_size?: number|string|null, selling_price?: number|string|null, ingredients?: RestaurantRecipeIngredientReadView[]|null}} RestaurantRecipeReadView */
+/** Menu rows consumed by this editor; both online/cache data and local API projections are expected data, not renderer validation. */
+/** @typedef {{id: string, name: string, price?: number|string|null, active?: boolean}} RestaurantRecipeMenuItemReadView */
+/** Inventory rows consumed by this editor; the IPC producer may return cache-backed records. */
+/** @typedef {{id: string, name: string, unit?: string|null, current_stock?: unknown, latest_unit_cost?: unknown}} RestaurantRecipeInventoryItemReadView */
+/** Recipe form values preserve the component's existing string inputs and payload coercions. */
+/** @typedef {{inventory_item_id: string, quantity: string, unit: string, waste_percent: string, unit_cost: string}} RestaurantRecipeIngredientFormView */
+/** @typedef {{name: string, menu_item_id: string, serving_size: string, ingredients: RestaurantRecipeIngredientFormView[]}} RestaurantRecipeFormView */
+/** Request shape accepted by main `pos:saveRecipe`; no renderer payload validation is added. */
+/** @typedef {{id?: string, version?: number, name: string, menu_item_id: string|null, serving_size: string|null, ingredients: Array<{inventory_item_id: string|null, quantity: number, unit: string|null, waste_percent: number, sort_order: number}>}} RestaurantRecipeSaveRequestView */
+/** Handler result forms forwarded to this page; raw IPC values are not validated. */
+/** @typedef {{success?: boolean, error?: string, recipe?: RestaurantRecipeReadView}} RestaurantRecipeMutationResultView */
+/** Row returned by the existing local API's checked pendingAll projection. */
+/** @typedef {{productId: string, operationId: string, payload: unknown}} RestaurantPendingRecipeOperationView */
+/** Local API load result after its completeness, scope, and row guards pass. */
+/** @typedef {{recipes: RestaurantRecipeReadView[], menuItems: RestaurantRecipeMenuItemReadView[], inventoryItems: RestaurantRecipeInventoryItemReadView[]}} RestaurantLocalRecipeLoadView */
+/** Error.message is read by the existing catch fallbacks; rejection values remain otherwise unvalidated. */
+/** Error rejections are expected to expose message; this view does not validate the rejection value. */
+/** @typedef {{message?: string|null}} RestaurantRecipeErrorReadView */
+
 export default function RestaurantRecipes() {
   const [searchParams] = useSearchParams();
   const access = useAccess();
   const { settings } = useSettings();
   const localAuthority = settings?.authority_mode === 'bar_local';
   const canManageLocal = canAccessCapability(access, 'pos.menu_manage');
-  const [recipes, setRecipes] = useState([]);
-  const [menuItems, setMenuItems] = useState([]);
-  const [inventoryItems, setInventoryItems] = useState([]);
+  const [recipes, setRecipes] = useState(/** @type {RestaurantRecipeReadView[]} */ ([]));
+  const [menuItems, setMenuItems] = useState(/** @type {RestaurantRecipeMenuItemReadView[]} */ ([]));
+  const [inventoryItems, setInventoryItems] = useState(/** @type {RestaurantRecipeInventoryItemReadView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [editingRecipe, setEditingRecipe] = useState(null);
-  const [form, setForm] = useState({
+  const [editingRecipe, setEditingRecipe] = useState(/** @type {RestaurantRecipeReadView|null} */ (null));
+  const [form, setForm] = useState(/** @type {RestaurantRecipeFormView} */ ({
     name: "",
     menu_item_id: "",
     serving_size: "",
     ingredients: [],
-  });
+  }));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
-  const [pendingLocal, setPendingLocal] = useState([]);
+  const [pendingLocal, setPendingLocal] = useState(/** @type {RestaurantPendingRecipeOperationView[]} */ ([]));
 
   useEffect(() => {
     loadData();
@@ -60,7 +83,7 @@ export default function RestaurantRecipes() {
       if (localAuthority) {
         if (!canManageLocal) throw new Error('This local Bar login cannot manage recipe configuration. Sign in with a manager who has Menu management permission.');
         const api = createBarLocalRecipesApi(window.api?.barLocal, { businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '') });
-        const result = await api.load();
+        const result = /** @type {RestaurantLocalRecipeLoadView} */ (await api.load());
         setRecipes(result.recipes);
         setMenuItems(result.menuItems);
         setInventoryItems(result.inventoryItems);
@@ -72,12 +95,13 @@ export default function RestaurantRecipes() {
         window.api.pos.getMenuItems(),
         window.api.inventory.getItems(),
       ]);
-      setRecipes(Array.isArray(r) ? r : []);
-      setMenuItems(Array.isArray(m) ? m : []);
-      setInventoryItems(Array.isArray(inventory) ? inventory : []);
+      // Main forwards recipe JSON/cache rows without validating their object shapes.
+      setRecipes(/** @type {RestaurantRecipeReadView[]} */ (Array.isArray(r) ? r : []));
+      setMenuItems(/** @type {RestaurantRecipeMenuItemReadView[]} */ (Array.isArray(m) ? m : []));
+      setInventoryItems(/** @type {RestaurantRecipeInventoryItemReadView[]} */ (Array.isArray(inventory) ? inventory : []));
     } catch (err) {
       console.error("Failed to load recipes:", err);
-      setError(err.message || "Could not load recipes and stock ingredients.");
+      setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || "Could not load recipes and stock ingredients.");
     } finally {
       setLoading(false);
     }
@@ -96,6 +120,7 @@ export default function RestaurantRecipes() {
     setShowForm(true);
   }
 
+  /** @param {RestaurantRecipeReadView} recipe */
   function openEdit(recipe) {
     setEditingRecipe(recipe);
     setForm({
@@ -134,12 +159,14 @@ export default function RestaurantRecipes() {
     });
   }
 
+  /** @param {number} index @param {keyof RestaurantRecipeIngredientFormView} field @param {string} value */
   function updateIngredient(index, field, value) {
     const updated = [...form.ingredients];
     updated[index] = { ...updated[index], [field]: value };
     setForm({ ...form, ingredients: updated });
   }
 
+  /** @param {number} index */
   function removeIngredient(index) {
     if (form.ingredients.length <= 1) return;
     setForm({
@@ -159,6 +186,7 @@ export default function RestaurantRecipes() {
       );
       return;
     }
+    /** @type {RestaurantRecipeSaveRequestView} */
     const payload = {
       name: form.name.trim(),
       menu_item_id: form.menu_item_id || null,
@@ -203,7 +231,7 @@ export default function RestaurantRecipes() {
         payload.id = editingRecipe.id;
         payload.version = (editingRecipe.version || 1) + 1;
       }
-      const result = await window.api.pos.saveRecipe(payload);
+      const result = /** @type {RestaurantRecipeMutationResultView} */ (await window.api.pos.saveRecipe(payload));
       if (result?.success === false)
         throw new Error(result.error || "Could not save recipe.");
       setShowForm(false);
@@ -220,12 +248,13 @@ export default function RestaurantRecipes() {
           setPendingLocal(api.pendingAll(window.localStorage))
         } catch { /* The primary save error remains visible. */ }
       }
-      setError(err.message || "Could not save recipe.");
+      setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || "Could not save recipe.");
     } finally {
       setSaving(false);
     }
   }
 
+  /** @param {string} id */
   async function deleteRecipe(id) {
     if (!confirm("Delete this recipe?")) return;
     try {
@@ -241,14 +270,14 @@ export default function RestaurantRecipes() {
         await loadData()
         return
       }
-      const result = await window.api.pos.deleteRecipe(id);
+      const result = /** @type {RestaurantRecipeMutationResultView} */ (await window.api.pos.deleteRecipe(id));
       if (result?.success === false)
         throw new Error(result.error || "Could not delete recipe.");
       setNotice("Recipe deleted.");
       await loadData();
     } catch (err) {
       console.error("Failed to delete recipe:", err);
-      setError(err.message || "Could not delete recipe.");
+      setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || "Could not delete recipe.");
     }
   }
 
@@ -289,7 +318,7 @@ export default function RestaurantRecipes() {
       )}
       {localAuthority && pendingLocal.map((operation) => <div key={operation.operationId} role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         Recipe operation {operation.operationId} has an unresolved local result. Retry the saved operation before changing this recipe.
-        <button className="ml-3 rounded bg-amber-800 px-3 py-1 font-semibold text-white" onClick={async () => { try { const api = createBarLocalRecipesApi(window.api?.barLocal, { businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '') }); await api.retry(window.localStorage, operation.productId); setNotice('The saved recipe operation was confirmed.'); await loadData() } catch (err) { setError(err.message || 'The saved recipe remains unresolved.') } }}>Retry same operation</button>
+      <button className="ml-3 rounded bg-amber-800 px-3 py-1 font-semibold text-white" onClick={async () => { try { const api = createBarLocalRecipesApi(window.api?.barLocal, { businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '') }); await api.retry(window.localStorage, operation.productId); setNotice('The saved recipe operation was confirmed.'); await loadData() } catch (err) { setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || 'The saved recipe remains unresolved.') } }}>Retry same operation</button>
       </div>)}
 
       {loading ? (

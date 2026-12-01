@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHarness } from './harness.mjs'
 
 test('menu add-on management and cashier promotion queries enforce separate capabilities and scope', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'inventory_advanced'] })
   const group = await h.call('cmd_catalogue_modifier_group_upsert', h.envelope('catalogue.modifier_group.upsert', {
     code: 'SIZE', name: 'Size', required: true, min_selections: 1, max_selections: 1
   }))

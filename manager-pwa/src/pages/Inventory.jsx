@@ -9,14 +9,18 @@ import { money } from '../lib/format'
 export default function Inventory() {
   // AppShell renders this route only after its authenticated-user guard.
   const { user } = /** @type {{user: NonNullable<ReturnType<typeof useAuth>['user']>}} */ (useAuth())
+  const [query, setQuery] = useState('')
   const [items, setItems] = useState(/** @type {InventoryExpectedView[]} */ ([]))
+  const [lowOnly, setLowOnly] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [loading, setLoading] = useState(true)
 
   const load = async () => {
     setLoading(true)
+    setLoadError(false)
     // Query/cache contents are not validated here; this is the existing view
     // expected by the read-only page.
-    const data = /** @type {InventoryExpectedView[]} */ (await listInventory(user.lodge_id).catch(() => []))
+    const data = /** @type {InventoryExpectedView[]} */ (await listInventory(user.lodge_id).catch(() => { setLoadError(true); return [] }))
     setItems(data)
     setLoading(false)
   }
@@ -39,8 +43,8 @@ export default function Inventory() {
         <div className="rounded-2xl border border-blue-900 bg-blue-950/30 px-4 py-3 text-sm text-blue-100">
           Inventory is view-only in the manager mobile app. Use the front desk or desktop to adjust stock.
         </div>
-        {items.map((item) => {
-          const low = Number(item.reorder_level || 0) > 0 && Number(item.current_stock || 0) <= Number(item.reorder_level || 0)
+        <label className="block text-xs text-gray-300">Find inventory<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-1 block w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-white" /></label>{loadError && <p role="alert">Inventory could not load. Refresh to retry.</p>}<label className="block text-sm"><input type="checkbox" checked={lowOnly} onChange={(event) => setLowOnly(event.target.checked)} /> Low stock only</label>{items.filter((item) => !lowOnly || (Number(item.reorder_level) > 0 && item.current_stock != null && Number(item.current_stock) <= Number(item.reorder_level))).filter((item) => [item.name, item.category].some((value) => String(value || "").toLowerCase().includes(query.trim().toLowerCase()))).map((item) => {
+          const low = Number(item.reorder_level || 0) > 0 && item.current_stock != null && Number(item.current_stock) <= Number(item.reorder_level || 0)
           return (
             <div key={item.id} className={`rounded-2xl p-4 ${low ? 'bg-red-950/30 border border-red-900' : 'bg-gray-800'}`}>
               <div className="flex items-start justify-between gap-3">
@@ -52,7 +56,7 @@ export default function Inventory() {
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-lg font-bold text-white">{item.current_stock || 0}</p>
+                  <p className="text-lg font-bold text-white">{item.current_stock ?? 'Unavailable'}</p>
                   <p className="text-xs text-gray-500">{item.unit}</p>
                   {Number(item.latest_unit_cost || 0) > 0 && <p className="text-xs text-gray-400 mt-1">{money(item.latest_unit_cost)}</p>}
                 </div>

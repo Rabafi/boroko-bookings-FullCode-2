@@ -910,7 +910,9 @@ export function getPwaQueueHealth(lodgeId) {
     id: readField(item, 'id') || null,
     type: readField(item, 'type') || 'unknown',
     label: readField(item, 'label') || readField(item, 'type') || 'queued operation',
-    lastError: readField(item, 'lastError') || null
+    lastError: readField(item, 'lastError') || null,
+    manualReviewRequired: readField(item, 'manualReviewRequired') === true,
+    lastErrorCode: readField(item, 'lastErrorCode') || null
   }))
   return {
     queueLength: readDirectField(queue, 'length'),

@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { barLocalInputFingerprint } from './bar-local-build-inputs.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(SCRIPT_DIR, '..')
@@ -189,7 +190,7 @@ function stageNode(destination) {
   }
 }
 
-async function buildManifest(output) {
+async function buildManifest(output, sourceFingerprint) {
   const files = {}
   for (const name of walk(output).sort()) {
     if (name === 'manifest.json') continue
@@ -201,6 +202,7 @@ async function buildManifest(output) {
     service_version: String(service.version || '0.0.0'),
     postgres_version: postgresVersion(),
     node_version: nodeVersion(),
+    source_fingerprint: sourceFingerprint,
     created_at: new Date().toISOString(),
     files
   }
@@ -231,11 +233,14 @@ if (verifyOnly) {
   process.exit(0)
 }
 
-if (existsSync(join(output, 'manifest.json'))) {
-  // A stale staging tree is replaced, never merged; otherwise an old file
-  // could survive with a valid manifest entry and be installed unnoticed.
-  rmSync(output, { recursive: true, force: true })
-}
+// Build the exact source that will be staged, including the shared contracts.
+// Refuse a concurrent source edit rather than label a mixed build as current.
+const sourceFingerprint = barLocalInputFingerprint(REPO_ROOT)
+const build = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], {
+  cwd: SERVICE_ROOT, stdio: 'inherit', shell: process.platform === 'win32'
+})
+if (build.status !== 0) fail(`Local Bar service build failed (${build.status ?? build.error?.message ?? 'unknown error'}). Existing stage was preserved.`)
+if (barLocalInputFingerprint(REPO_ROOT) !== sourceFingerprint) fail('Local Bar sources changed during the build. Existing stage was preserved; retry after edits finish.')
 const staging = `${output}.tmp-${process.pid}`
 rmSync(staging, { recursive: true, force: true })
 mkdirSync(staging, { recursive: true })
@@ -244,12 +249,20 @@ try {
   stagePostgres(join(staging, 'postgres'))
   stageNode(join(staging, 'node'))
   for (const required of REQUIRED) requireFile(join(staging, required), `Required payload file ${required}`)
-  const manifest = await buildManifest(staging)
+  const manifest = await buildManifest(staging, sourceFingerprint)
   writeFileSync(join(staging, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-  rmSync(output, { recursive: true, force: true })
+  await verify(staging)
+  if (barLocalInputFingerprint(REPO_ROOT) !== sourceFingerprint) throw new Error('Local Bar sources changed while staging. Existing stage was preserved; retry after edits finish.')
   mkdirSync(dirname(output), { recursive: true })
-  renameSync(staging, output)
-  await verify(output)
+  const previous = `${output}.previous-${process.pid}`
+  if (existsSync(previous)) throw new Error(`Refusing to overwrite existing stage backup: ${previous}`)
+  const hadPrevious = existsSync(output)
+  if (hadPrevious) renameSync(output, previous)
+  try { renameSync(staging, output) } catch (error) {
+    if (hadPrevious) renameSync(previous, output)
+    throw error
+  }
+  if (hadPrevious) rmSync(previous, { recursive: true, force: true })
   console.log(`[stage-bar-local-server] Staged ${Object.keys(manifest.files).length} files for service ${manifest.service_version}, PostgreSQL ${manifest.postgres_version}, Node ${manifest.node_version}.`)
 } catch (error) {
   rmSync(staging, { recursive: true, force: true })

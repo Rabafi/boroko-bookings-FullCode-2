@@ -2,19 +2,23 @@
 import { loadCompleteBarList } from '../../../../../shared/barLocalPagination.js'
 
 const nonEmpty = (value) => typeof value === 'string' && value.trim().length > 0
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /**
  * Local adapter for the established Cash & Close page. Review approval and
  * the decision are bound to one stable operation and committed atomically by
  * the local authority.
  * @param {any} bridge
- * @param {{outletId?: string|null, outletName?: string|null}} [scope]
+ * @param {{businessId?: string|null, outletId?: string|null, actorStaffId?: string|null, deviceId?: string|null, outletName?: string|null}} [scope]
  */
 export function createLocalHposCashupApi(bridge, scope = {}) {
   if (!bridge || typeof bridge.query !== 'function' || typeof bridge.command !== 'function' || typeof bridge.requestApprovalForCommand !== 'function') {
     throw new TypeError('The local Bar cash-up bridge is incomplete.')
   }
+  const businessId = typeof scope.businessId === 'string' ? scope.businessId : ''
   const outletId = typeof scope.outletId === 'string' ? scope.outletId : null
+  const actorStaffId = typeof scope.actorStaffId === 'string' ? scope.actorStaffId : ''
+  const deviceId = typeof scope.deviceId === 'string' ? scope.deviceId : ''
   const attempted = new Set()
   const confirmed = (result, operationId) => {
     if (result?.outcome !== 'committed_local') {
@@ -33,8 +37,17 @@ export function createLocalHposCashupApi(bridge, scope = {}) {
       return confirmed(await bridge.retryOperation(operationId), operationId)
     },
     async listPending() {
-      if (!outletId) throw new Error('The local outlet scope is unavailable. Refresh before reviewing cash-ups.')
-      const rows = await loadCompleteBarList((name, filters) => bridge.query(name, filters), 'cashup.pending', { outlet_id: outletId })
+      if (!businessId || !outletId || !actorStaffId) throw new Error('The local business, manager and outlet scope is unavailable. Refresh before reviewing cash-ups.')
+      const rows = await loadCompleteBarList(async (name, filters) => {
+        const result = await bridge.query(name, filters)
+        const responseScope = result?.scope
+        if (!isRecord(responseScope) || responseScope.business_id !== businessId || responseScope.outlet_id !== outletId
+          || responseScope.actor_staff_id !== actorStaffId || !['owner', 'manager'].includes(String(responseScope.role || ''))
+          || (deviceId && responseScope.device_id !== deviceId)) {
+          throw new Error('The local cash-up queue belongs to a different business, outlet, manager or device. Refresh the signed-in session before reviewing it.')
+        }
+        return result
+      }, 'cashup.pending', { outlet_id: outletId })
       return rows.map((row) => {
         if (!row || !nonEmpty(row.cashup_id) || !nonEmpty(row.shift_id) || !nonEmpty(row.staff_id)
           || !nonEmpty(row.counted_cash) || !nonEmpty(row.expected_cash) || row.status !== 'submitted') {
@@ -116,16 +129,34 @@ export function createLocalHposMyCashupApi(bridge, scope) {
       if (!Array.isArray(records)) throw new Error('Saved local operations could not be checked. Restore the operation journal before submitting your count.')
       return records
     },
-    async readMine() {
+    async listReturned() {
       if (!scope.outletId || !scope.staffId) throw new Error('Your local staff or outlet scope is unavailable. Sign in again before counting.')
-      const result = await bridge.query('cashup.mine', { outlet_id: scope.outletId })
+      const rows = await loadCompleteBarList(async (name, filters) => {
+        const result = await bridge.query(name, filters)
+        if (result?.scope?.outlet_id !== scope.outletId || result?.scope?.actor_staff_id !== scope.staffId) {
+          throw new Error('Returned cash-ups belong to a different staff session or outlet. Sign in again before continuing.')
+        }
+        return result
+      }, 'cashup.returned_mine', { outlet_id: scope.outletId })
+      const ids = new Set()
+      return rows.map((row) => {
+        if (!nonEmpty(row.shift_id) || !nonEmpty(row.business_date) || ids.has(row.shift_id)) {
+          throw new Error('The returned cash-up list is incomplete or duplicated. Refresh before counting.')
+        }
+        ids.add(row.shift_id)
+        return { shift_id: row.shift_id, business_date: row.business_date, review_notes: row.review_notes || '' }
+      })
+    },
+    async readMine(shiftId = null) {
+      if (!scope.outletId || !scope.staffId) throw new Error('Your local staff or outlet scope is unavailable. Sign in again before counting.')
+      const result = await bridge.query('cashup.mine', { outlet_id: scope.outletId, ...(shiftId ? { shift_id: shiftId } : {}) })
       if (result?.complete !== true || !result.data || typeof result.data !== 'object'
-        || result.pagination?.has_more === true || result.scope?.outlet_id !== scope.outletId
+        || result.pagination?.has_more !== false || result.scope?.outlet_id !== scope.outletId
         || result.scope?.actor_staff_id !== scope.staffId) {
         throw new Error('Your local cash-up state is incomplete or belongs to a different session. Refresh before submitting a count.')
       }
       const { shift, submission } = result.data
-      if (shift && (shift.staff_id !== scope.staffId || !Number.isSafeInteger(shift.version) || shift.version < 1)) {
+      if ((shiftId && shift?.id !== shiftId) || (shift && (shift.staff_id !== scope.staffId || !Number.isSafeInteger(shift.version) || shift.version < 1))) {
         throw new Error('Your local shift identity or version is invalid. Refresh before counting.')
       }
       return { shift: shift || null, submission: submission || null }

@@ -39,7 +39,7 @@ import { createLocalHposControlApi } from './bar-local/hposControlApi.js';
  * @typedef {HposActionExpectedView & {incident?: HposIncidentExpectedView|null}} HposIncidentCreateResultExpectedView
  * @typedef {{message?: string}|null|undefined} HposCaughtErrorExpectedView
  * @typedef {{title: string, incident_type: string, description: string, severity: string}} HposIncidentForm
- * @typedef {{onClose: () => void, localApi?: ReturnType<typeof createLocalHposControlApi>|null, onLogged?: (created: HposIncidentExpectedView|HposIncidentCreateResultExpectedView|null) => void, onNotice?: (message: string) => void}} HposIncidentLogModalProps
+ * @typedef {{onClose: () => void, localApi?: ReturnType<typeof createLocalHposControlApi>|null, onLogged?: (created: HposIncidentExpectedView|HposIncidentCreateResultExpectedView|null, outcome?: 'created'|'confirmed') => void, onNotice?: (message: string) => void, onError?: (message: string) => void}} HposIncidentLogModalProps
  * @typedef {{categories: string[], value: string, onChange: (value: string) => void, severity: string, onSeverityChange: (value: string) => void, showResolved: boolean, onToggleResolved: () => void}} HposAlertToolbarProps
  */
 
@@ -80,7 +80,6 @@ export default function HposControl() {
   const checklistOperationIds = useRef(/** @type {Map<string, string>} */ (new Map()));
   const localApi = useMemo(() => localAuthority ? createLocalHposControlApi({
     bridge: window.api.barLocal,
-    storage: window.localStorage,
     businessId: String(settings?.lodge_id || settings?.business_id || ''),
     outletId: String(settings?.outlet_id || '')
   }) : null, [localAuthority, settings?.lodge_id, settings?.business_id, settings?.outlet_id]);
@@ -412,13 +411,13 @@ export default function HposControl() {
               <IncidentLogModal
                 onClose={() => setIncidentModalOpen(false)}
                 localApi={localApi}
-                onLogged={(created) => {
-                  setIncidentModalOpen(false);
+                onLogged={(created, outcome = 'created') => {
                   setIncidents((prev) => (created?.id ? [/** @type {HposIncidentDisplayExpectedView} */ (created), ...prev] : prev));
-                  setNotice('Incident logged for manager follow-up.');
+                  setNotice(outcome === 'confirmed' ? 'The saved incident operation was confirmed by the local Bar authority.' : 'Incident logged for manager follow-up.');
                   load();
                 }}
                 onNotice={setNotice}
+                onError={setActionError}
               />
             )}
           </section>
@@ -464,47 +463,187 @@ export default function HposControl() {
 }
 
 /** @param {HposIncidentLogModalProps} props */
-function IncidentLogModal({ onClose, localApi = null, onLogged, onNotice }) {
+function IncidentLogModal({ onClose, localApi = null, onLogged, onNotice, onError }) {
   const [form, setForm] = useState(/** @type {HposIncidentForm} */ ({ title: '', incident_type: 'safety', description: '', severity: 'medium' }));
   const [saving, setSaving] = useState(false);
+  const [loadingRecovery, setLoadingRecovery] = useState(Boolean(localApi));
+  const [recoveryReady, setRecoveryReady] = useState(!localApi);
+  const [pendingIncident, setPendingIncident] = useState(/** @type {Awaited<ReturnType<NonNullable<typeof localApi>['getPendingIncident']>>} */ (null));
+  const [localError, setLocalError] = useState('');
+  const [confirmedIncident, setConfirmedIncident] = useState(false);
+
+  const formToRecord = (value) => ({ title: value.title, incident_type: value.incident_type, description: value.description, severity: value.severity });
+  const payloadFor = (value) => ({
+    category: value.incident_type, severity: value.severity,
+    description: [value.title.trim(), value.description.trim()].filter(Boolean).join('\n'), immediate_action: ''
+  });
+  const sameForm = (left, right) => left.title === right.title && left.incident_type === right.incident_type
+    && left.description === right.description && left.severity === right.severity;
+  const formFromPending = (pending) => {
+    const description = String(pending?.payload?.description || '');
+    const [title = '', ...body] = description.split('\n');
+    return /** @type {HposIncidentForm} */ ({ title, incident_type: String(pending?.payload?.category || 'safety'), severity: String(pending?.payload?.severity || 'medium'), description: body.join('\n') });
+  };
+
+  useEffect(() => {
+    if (!localApi) return undefined;
+    let active = true;
+    Promise.all([localApi.getIncidentDraft(), localApi.getPendingIncident()]).then(([draft, pending]) => {
+      if (!active) return;
+      const pendingOperation = pending?.command === 'control.incident.log' ? pending : null;
+      setPendingIncident(pendingOperation);
+      const source = draft || (pendingOperation ? formFromPending(pendingOperation) : null);
+      if (source) setForm({
+        title: typeof source.title === 'string' ? source.title : '',
+        incident_type: typeof source.incident_type === 'string' ? source.incident_type : 'safety',
+        description: typeof source.description === 'string' ? source.description : '',
+        severity: typeof source.severity === 'string' ? source.severity : 'medium'
+      });
+      setRecoveryReady(true);
+    }).catch((error) => {
+      if (!active) return;
+      setRecoveryReady(false);
+      setLocalError(error?.message || 'Saved incident recovery could not be verified. No incident was sent.');
+    }).finally(() => { if (active) setLoadingRecovery(false); });
+    return () => { active = false; };
+  }, [localApi]);
+
+  useEffect(() => {
+    if (!localApi || !recoveryReady || loadingRecovery) return undefined;
+    const timer = window.setTimeout(() => {
+      localApi.saveIncidentDraft(formToRecord(form)).catch((error) => {
+        setRecoveryReady(false);
+        setLocalError(error?.message || 'The incident draft could not be protected. No incident was sent.');
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [form, localApi, loadingRecovery, recoveryReady]);
+
+  const retrySavedIncident = async () => {
+    if (!localApi || !pendingIncident || !recoveryReady) return;
+    setSaving(true); setLocalError('');
+    try {
+      await localApi.saveIncidentDraft(formToRecord(form));
+      const result = await localApi.retryIncident();
+      setPendingIncident(null);
+      onLogged?.(result ? /** @type {HposIncidentExpectedView} */ (result) : null, 'confirmed');
+      let draft;
+      try { draft = await localApi.getIncidentDraft(); }
+      catch (error) {
+        setConfirmedIncident(sameForm(form, formFromPending(pendingIncident)));
+        setLocalError(`The saved incident was confirmed, but its separate draft could not be verified. Keep this dialog open; your current text remains visible. ${error?.message || ''}`.trim());
+        return;
+      }
+      const currentForm = draft && typeof draft.title === 'string'
+        ? /** @type {HposIncidentForm} */ ({ title: draft.title, incident_type: draft.incident_type || 'safety', description: draft.description || '', severity: draft.severity || 'medium' })
+        : formFromPending(pendingIncident);
+      setForm(currentForm);
+      if (draft && !sameForm(currentForm, formFromPending(pendingIncident))) {
+        setConfirmedIncident(false);
+        onNotice?.('The saved incident was confirmed. Your separately edited incident is still protected as a draft; review it and submit it when ready.');
+      } else {
+        try {
+          await localApi.clearIncidentDraft();
+          onClose();
+        } catch (error) {
+          setConfirmedIncident(true);
+          setLocalError(`The saved incident was confirmed, but its draft marker could not be cleared. Do not submit again from this dialog. ${error?.message || ''}`.trim());
+        }
+      }
+    } catch (error) {
+      const pending = await localApi.getPendingIncident().catch(() => pendingIncident);
+      setPendingIncident(pending?.command === 'control.incident.log' ? pending : null);
+      setLocalError((/** @type {HposCaughtErrorExpectedView} */ (error))?.message || 'The saved incident is still unresolved. Its original details and operation ID are preserved.');
+    } finally { setSaving(false); }
+  };
+
   /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const save = async (event) => {
     event.preventDefault();
-    setSaving(true);
+    if (saving || loadingRecovery || !recoveryReady || confirmedIncident) return;
+    setSaving(true); setLocalError('');
     try {
       if (localApi) {
-        const incident = await localApi.logIncident({
-          category: form.incident_type, severity: form.severity,
-          description: [form.title.trim(), form.description.trim()].filter(Boolean).join('\n'), immediate_action: ''
-        });
-        onLogged?.(incident ? /** @type {HposIncidentExpectedView} */ (incident) : null);
+        const payload = payloadFor(form);
+        if (pendingIncident) {
+          if (canonicalIncidentPayload(payload) !== canonicalIncidentPayload(pendingIncident.payload)) {
+            setLocalError('These edited details are a separate draft. Retry the saved incident shown above first; the edited incident has not been sent.');
+            return;
+          }
+          await retrySavedIncident();
+          return;
+        }
+        await localApi.saveIncidentDraft(formToRecord(form));
+        const created = await localApi.logIncident(payload);
+        onLogged?.(created ? /** @type {HposIncidentExpectedView} */ (created) : null);
+        try { await localApi.clearIncidentDraft(); }
+        catch (error) {
+          setConfirmedIncident(true);
+          setLocalError(`The incident was confirmed, but its draft marker could not be cleared. Do not submit again; close only after the draft has been safely cleared. ${error?.message || ''}`.trim());
+          return;
+        }
+        onClose();
         return;
       }
-      // The main handler forwards create_incident_log JSON unchanged; this expected-data view is not validation.
+      // The cloud-mode handler forwards create_incident_log JSON unchanged.
       const result = /** @type {HposIncidentCreateResultExpectedView|null|undefined} */ (await window.api?.incidents?.create?.(form));
       if (result?.success === false) throw new Error(result?.error || 'Could not log incident.');
       onLogged?.(result?.incident || result || null);
+      onClose();
     } catch (error) {
-      onNotice?.((/** @type {HposCaughtErrorExpectedView} */ (error))?.message || 'Could not log incident.');
-    } finally {
-      setSaving(false);
-    }
+      if (localApi) {
+        const pending = await localApi.getPendingIncident().catch(() => null);
+        setPendingIncident(pending?.command === 'control.incident.log' ? pending : null);
+        if (!pending) {
+          try { await localApi.saveIncidentDraft(formToRecord(form)); }
+          catch (draftError) { setLocalError(`No incident was sent, and its draft could not be protected. Keep this dialog open. ${draftError?.message || ''}`); }
+        }
+      }
+      onError?.((/** @type {HposCaughtErrorExpectedView} */ (error))?.message || 'Could not log incident. The original operation has not been replaced.');
+      if (localApi) setLocalError((/** @type {HposCaughtErrorExpectedView} */ (error))?.message || 'Could not log incident.');
+    } finally { setSaving(false); }
   };
+
+  const close = async () => {
+    if (localApi && recoveryReady) {
+      try {
+        if (confirmedIncident) await localApi.clearIncidentDraft();
+        else await localApi.saveIncidentDraft(formToRecord(form));
+      } catch (error) { setLocalError(error?.message || 'The draft could not be saved. Keep this dialog open until it is protected.'); return; }
+    }
+    onClose();
+  };
+
+  const pendingDescription = pendingIncident ? String(pendingIncident.payload.description || '') : '';
+  const pendingTitle = pendingDescription.split('\n')[0] || 'Incident';
   return (
     <div className="hpos-modal-backdrop">
       <form className="hpos-control-modal" onSubmit={save}>
         <p className="hpos-eyebrow">Compliance and safety</p>
         <h2>Log incident</h2>
-        <label>Title<input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Short description" /></label>
-        <label>Type<select value={form.incident_type} onChange={(e) => setForm({ ...form, incident_type: e.target.value })}><option value="safety">Safety</option><option value="service">Service</option><option value="staff">Staff</option><option value="security">Security</option></select></label>
-        <label>Severity<select value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="critical">Critical</option></select></label>
-        <label>Description<textarea rows="3" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-        <div className="hpos-alert-actions"><HposButton onClick={onClose}>Cancel</HposButton><button className="hpos-primary-action" disabled={saving}>{saving ? 'Logging…' : 'Log incident'}</button></div>
+        {loadingRecovery && <HposNotice>Checking saved incident recovery…</HposNotice>}
+        {localError && <HposNotice tone="error">{localError}</HposNotice>}
+        {pendingIncident && <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" aria-label="Saved incident awaiting confirmation">
+          <strong>Saved incident awaiting confirmation: {pendingTitle}</strong>
+          <p className="mt-1">{pendingIncident.payload.category} · {pendingIncident.payload.severity}</p>
+          <p className="whitespace-pre-wrap">{pendingDescription}</p>
+          <small>Operation {pendingIncident.operation_id}. These exact details stay attached to this operation.</small>
+          <button type="button" className="hpos-primary-action mt-3" disabled={saving || loadingRecovery} onClick={() => void retrySavedIncident()}>{saving ? 'Checking saved incident…' : 'Retry saved incident'}</button>
+        </section>}
+        <label>Title<input required value={form.title} disabled={loadingRecovery || !recoveryReady || confirmedIncident} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Short description" /></label>
+        <label>Type<select value={form.incident_type} disabled={loadingRecovery || !recoveryReady || confirmedIncident} onChange={(e) => setForm({ ...form, incident_type: e.target.value })}><option value="safety">Safety</option><option value="service">Service</option><option value="staff">Staff</option><option value="security">Security</option></select></label>
+        <label>Severity<select value={form.severity} disabled={loadingRecovery || !recoveryReady || confirmedIncident} onChange={(e) => setForm({ ...form, severity: e.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="critical">Critical</option></select></label>
+        <label>Description<textarea rows="3" value={form.description} disabled={loadingRecovery || !recoveryReady || confirmedIncident} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+        {pendingIncident && <p className="text-sm text-amber-800">Edited text is kept as a separate protected draft. It will not be sent until the saved incident above is resolved.</p>}
+        <div className="hpos-alert-actions"><HposButton onClick={() => void close()}>{confirmedIncident ? 'Clear marker & close' : 'Save draft & close'}</HposButton><button className="hpos-primary-action" disabled={saving || loadingRecovery || !recoveryReady || Boolean(pendingIncident) || confirmedIncident}>{saving ? 'Logging…' : pendingIncident ? 'Resolve saved incident first' : confirmedIncident ? 'Incident already confirmed' : 'Log incident'}</button></div>
       </form>
     </div>
   );
 }
-
+/** @param {Record<string, unknown>} value */
+function canonicalIncidentPayload(value) {
+  return JSON.stringify(Object.keys(value).sort().map((key) => [key, value[key]]));
+}
 /** @param {HposAlertToolbarProps} props */
 function AlertToolbar({ categories, value, onChange, severity, onSeverityChange, showResolved, onToggleResolved }) {
   return <div className="hpos-alert-toolbar"><label>Category <select value={value} onChange={/** @param {import('react').ChangeEvent<HTMLSelectElement>} event */ (event) => onChange(event.target.value)}><option value="all">All categories</option>{categories.map((category) => <option key={category} value={category}>{formatAlertCategory(category)}</option>)}</select></label><label>Severity <select value={severity} onChange={/** @param {import('react').ChangeEvent<HTMLSelectElement>} event */ (event) => onSeverityChange(event.target.value)}><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="warning">Warning</option><option value="low">Low</option><option value="info">Info</option></select></label><HposButton onClick={onToggleResolved}>{showResolved ? 'Hide resolved history' : 'Show resolved history'}</HposButton></div>;

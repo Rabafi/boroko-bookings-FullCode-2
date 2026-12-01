@@ -4,37 +4,57 @@ import { LogIn, LogOut, UserCheck, Gift, RefreshCw, AlertTriangle, Users, ArrowL
 import { ConfirmDialog } from './shared/ConfirmDialog'
 import { ErrorNotice } from './shared/ErrorNotice'
 
+/**
+ * Consumer views for the existing group block, rooming list, and RPC shapes.
+ * Main reads may come from unvalidated RPC/cache data; these JSDoc views add no
+ * runtime validation. The tracked table exposes block_name, but not name/group_name.
+ * @typedef {{id: string, block_name: string, check_in: string, check_out: string, rooms_requested: number, status: string, name?: unknown, group_name?: unknown, rooms_booked?: number|null, total_revenue?: number|string|null}} GroupBlockExpectedView
+ * @typedef {{id: string, group_block_id: string|null, import_name: string, total_rows: number|null, processed_rows: number|null, failed_rows: number|null, status: string}} GroupRoomingListExpectedView
+ * @typedef {{success: boolean, error?: string, rooms_requested: number, rooms_used: number, rooms_remaining: number, pickup_pct: number, status?: string}} GroupPickupResultExpectedView
+ * @typedef {{checked_in_count: number}} GroupCheckinResultExpectedView
+ * @typedef {{checked_out_count: number}} GroupCheckoutResultExpectedView
+ * @typedef {{released_count: number}} GroupReleaseResultExpectedView
+ * @typedef {{created: number}} RoomingListProcessingResultExpectedView
+ * @typedef {{id: string, name?: unknown, group_name?: unknown, block_name?: string|null}} GroupSelectionExpectedView
+ * @typedef {{blockId: string, blockName: string, onBack?: (() => void)|null|undefined}} BlockDetailProps
+ * @typedef {{blockId?: string|null, blockName?: string|null, onClose?: (() => void)|null}} GroupOperationsProps
+ */
+
+/** @param {number|string|null|undefined} amount */
 function formatCurrency(amount, currency = 'P') {
   return `${currency}${Number(amount || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+/** @param {BlockDetailProps} props */
 function BlockDetail({ blockId, blockName, onBack }) {
-  const [pickup, setPickup] = useState(null)
-  const [roomingLists, setRoomingLists] = useState([])
+  const [pickup, setPickup] = useState(/** @type {GroupPickupResultExpectedView|null} */ (null))
+  const [roomingLists, setRoomingLists] = useState(/** @type {GroupRoomingListExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-  const [confirmDialog, setConfirmDialog] = useState(null)
+  const [confirmDialog, setConfirmDialog] = useState(/** @type {{title: string, message: string, onConfirm: () => Promise<void>}|null} */ (null))
   const [processing, setProcessing] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const pickData = await window.api.groupOperations.getPickup(blockId)
+      // getGroupBlockPickup returns the SQL pickup projection on success; the
+      // IPC result remains an expected-data view and is not validated here.
+      const pickData = /** @type {GroupPickupResultExpectedView|null} */ (await window.api.groupOperations.getPickup(blockId))
       setPickup(pickData)
       if (window.api.roomingLists?.getAll) {
         try {
           const lists = await window.api.roomingLists.getAll()
-          const filtered = Array.isArray(lists) ? lists.filter(l => l.group_block_id === blockId) : []
+          const filtered = Array.isArray(lists) ? /** @type {GroupRoomingListExpectedView[]} */ (lists).filter(l => l.group_block_id === blockId) : []
           setRoomingLists(filtered)
         } catch (roomingErr) {
-          setError((prev) => prev || roomingErr?.message || 'Could not load rooming lists')
+          setError((prev) => prev || (/** @type {Error|null|undefined} */ (roomingErr))?.message || 'Could not load rooming lists')
           setRoomingLists([])
         }
       }
     } catch (err) {
-      setError(err?.message || 'Failed to load group data')
+      setError((/** @type {Error|null|undefined} */ (err))?.message || 'Failed to load group data')
       setPickup(null)
     } finally {
       setLoading(false)
@@ -52,10 +72,10 @@ function BlockDetail({ blockId, blockName, onBack }) {
         setProcessing(true)
         setError('')
         try {
-          const result = await window.api.groupOperations.checkinBlock(blockId)
+          const result = /** @type {GroupCheckinResultExpectedView} */ (await window.api.groupOperations.checkinBlock(blockId))
           setSuccess(`Checked in ${result?.checked_in_count || 0} guests`)
           load()
-        } catch (err) { setError(err?.message || 'Check-in failed') }
+        } catch (err) { setError((/** @type {Error|null|undefined} */ (err))?.message || 'Check-in failed') }
         setProcessing(false)
         setConfirmDialog(null)
       }
@@ -70,10 +90,10 @@ function BlockDetail({ blockId, blockName, onBack }) {
         setProcessing(true)
         setError('')
         try {
-          const result = await window.api.groupOperations.checkoutBlock(blockId)
+          const result = /** @type {GroupCheckoutResultExpectedView} */ (await window.api.groupOperations.checkoutBlock(blockId))
           setSuccess(`Checked out ${result?.checked_out_count || 0} guests`)
           load()
-        } catch (err) { setError(err?.message || 'Check-out failed') }
+        } catch (err) { setError((/** @type {Error|null|undefined} */ (err))?.message || 'Check-out failed') }
         setProcessing(false)
         setConfirmDialog(null)
       }
@@ -88,24 +108,24 @@ function BlockDetail({ blockId, blockName, onBack }) {
         setProcessing(true)
         setError('')
         try {
-          const result = await window.api.groupOperations.releaseUnsold(blockId)
+          const result = /** @type {GroupReleaseResultExpectedView} */ (await window.api.groupOperations.releaseUnsold(blockId))
           setSuccess(`Released ${result?.released_count || 0} rooms`)
           load()
-        } catch (err) { setError(err?.message || 'Release failed') }
+        } catch (err) { setError((/** @type {Error|null|undefined} */ (err))?.message || 'Release failed') }
         setProcessing(false)
         setConfirmDialog(null)
       }
     })
   }
 
-  const handleProcessRoomingList = async (listId) => {
+  const handleProcessRoomingList = async (/** @type {string} */ listId) => {
     setProcessing(true)
     setError('')
     try {
-      const result = await window.api.groupOperations.createFromRoomingList(listId)
+      const result = /** @type {RoomingListProcessingResultExpectedView} */ (await window.api.groupOperations.createFromRoomingList(listId))
       setSuccess(`Created ${result?.created || 0} bookings from rooming list`)
       load()
-    } catch (err) { setError(err?.message || 'Rooming list processing failed') }
+    } catch (err) { setError((/** @type {Error|null|undefined} */ (err))?.message || 'Rooming list processing failed') }
     setProcessing(false)
   }
 
@@ -194,9 +214,10 @@ function BlockDetail({ blockId, blockName, onBack }) {
   )
 }
 
+/** @param {GroupOperationsProps} props */
 export default function GroupOperations({ blockId: propBlockId, blockName: propBlockName, onClose }) {
-  const [blocks, setBlocks] = useState([])
-  const [selected, setSelected] = useState(propBlockId ? { id: propBlockId, name: propBlockName || 'Group block' } : null)
+  const [blocks, setBlocks] = useState(/** @type {GroupBlockExpectedView[]} */ ([]))
+  const [selected, setSelected] = useState(/** @type {GroupSelectionExpectedView|null} */ (propBlockId ? { id: propBlockId, name: propBlockName || 'Group block' } : null))
   const [loading, setLoading] = useState(!propBlockId)
   const [error, setError] = useState('')
 
@@ -204,15 +225,17 @@ export default function GroupOperations({ blockId: propBlockId, blockName: propB
     setLoading(true)
     setError('')
     try {
-      let rows = []
+      let rows = /** @type {unknown} */ ([])
       if (window.api.groupOperations?.getAll) {
         rows = await window.api.groupOperations.getAll()
       } else if (window.api.groupBlocks?.getAll) {
         rows = await window.api.groupBlocks.getAll()
       }
-      setBlocks(Array.isArray(rows) ? rows : [])
+      // The guard confirms only the array container; the persisted/RPC row
+      // view follows group_blocks columns and remains unvalidated.
+      setBlocks(/** @type {GroupBlockExpectedView[]} */ (Array.isArray(rows) ? rows : []))
     } catch (err) {
-      setError(err?.message || 'Failed to load group blocks')
+      setError((/** @type {Error|null|undefined} */ (err))?.message || 'Failed to load group blocks')
       setBlocks([])
     } finally {
       setLoading(false)
@@ -223,6 +246,7 @@ export default function GroupOperations({ blockId: propBlockId, blockName: propB
     if (!propBlockId) loadBlocks()
   }, [propBlockId, loadBlocks])
 
+  // name/group_name are unknown external fields; retain direct UI fallbacks pending a tracked producer contract.
   if (selected?.id) {
     return (
       <div className="bb-page">

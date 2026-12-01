@@ -14,7 +14,8 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "esModuleInterop": true,
-    "skipLibCheck": true,
+    "skipLibCheck": false,
+    "types": ["node"],
     "noEmitOnError": true
   },
   "include": ["src/**/*.ts"]

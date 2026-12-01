@@ -187,7 +187,7 @@ export const HOSPITALITY_MODES = Object.freeze({
 /** @param {unknown} value */
 export function normalizeHospitalityMode(value) {
   const raw = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_')
-  return ['bar_only', 'bar', 'bar_pos', 'drinks_only'].includes(raw)
+  return ['bar_only', 'bar', 'bar_pos', 'bar_only_pos', 'bar_pos_only', 'pub', 'tavern', 'drinks_only'].includes(raw)
     ? HOSPITALITY_MODES.BAR_ONLY
     : HOSPITALITY_MODES.RESTAURANT_BAR
 }
@@ -200,8 +200,12 @@ export function getHospitalityMode(settingsOrProfile) {
     try { nested = JSON.parse(nested) } catch { nested = {} }
   }
   const source = recordFields(nested && typeof nested === 'object' ? nested : {})
-  const packageKey = String(root.commercial_package_key || root.package_key || source.commercial_package_key || '').trim().toLowerCase()
-  if (packageKey === 'bar_pos') return HOSPITALITY_MODES.BAR_ONLY
+  const packageKeys = [root.commercial_package_key, root.package_key, root.product_family,
+    source.commercial_package_key, source.package_key, source.product_family]
+    .map((value) => String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_'))
+  if (packageKeys.some((key) => ['bar', 'bar_only', 'bar_pos', 'bar_only_pos', 'bar_pos_only', 'pub', 'tavern'].includes(key))) {
+    return HOSPITALITY_MODES.BAR_ONLY
+  }
   const explicit = source.hospitality_mode || source.hospitalityMode || source.operating_mode || source.operatingMode
     || root.hospitality_mode || root.hospitalityMode || root.operating_mode || root.operatingMode
   return explicit ? normalizeHospitalityMode(explicit) : HOSPITALITY_MODES.RESTAURANT_BAR
@@ -210,6 +214,25 @@ export function getHospitalityMode(settingsOrProfile) {
 /** @param {unknown} settingsOrProfile */
 export function isBarOnlyMode(settingsOrProfile) {
   return getHospitalityMode(settingsOrProfile) === HOSPITALITY_MODES.BAR_ONLY
+}
+
+/**
+ * A cloud product family can still have a Bar-only operating identity. Keep
+ * this classification centralized so login, saved profiles and queue replay
+ * agree on the trusted fields that require the dedicated local Bar authority.
+ * @param {unknown} settingsOrProfile
+ */
+export function isBarOnlyBusiness(settingsOrProfile) {
+  const root = recordFields(settingsOrProfile && typeof settingsOrProfile === 'object' ? settingsOrProfile : {})
+  const propertyType = root.property_type || root.business_type || root.businessType
+  if (isBarPropertyType(propertyType)) return true
+  // An explicit Bar-only operating profile is authoritative even for a mixed
+  // hospitality business. A Bar commercial package alias alone is scoped to
+  // standalone Restaurant/POS identities; it must not disable a Lodge/Hotel
+  // just because that cloud workspace also sells drinks.
+  if (getExplicitHospitalityMode(root) === HOSPITALITY_MODES.BAR_ONLY) return true
+  if (propertyType && !isRestaurantOnly(propertyType)) return false
+  return isBarOnlyMode(root)
 }
 
 /**

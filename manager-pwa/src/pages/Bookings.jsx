@@ -1,17 +1,19 @@
 // @ts-check
-import { useEffect, useMemo, useState, useCallback } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 import { useAuth } from '../contexts/AuthContext'
-import { CalendarClock, RefreshCw, Search, X } from 'lucide-react'
-import { format, parseISO } from 'date-fns'
+import { CalendarClock, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
+import { addDays, format, isValid, parseISO } from 'date-fns'
 import { FRONT_DESK_ONLY_MESSAGE, listBookings, listRooms } from '../lib/api'
+import { businessDate, titleCase } from '../lib/format'
+import { useSheetDismiss } from '../lib/useSheetDismiss'
 import { readCacheEntry } from '../lib/runtime'
 import DataFreshness from '../components/DataFreshness'
 import EmptyState from '../components/EmptyState'
 import MobileBoundaryNotice from '../components/MobileBoundaryNotice'
 
 /** @typedef {'today'|'in_house'|'arrivals'|'departures'|'pending_online'|'overdue'|'upcoming'|'all'} BookingFilter */
-/** @typedef {{id: string|number, room_id?: string|number|null, guest_name?: string|null, check_in: string, check_out: string, status: keyof typeof STATUS_COLOR, source?: string|null, payment_status: keyof typeof PAY_COLOR, total_amount?: number|string|null, charges_total?: number|string|null, amount_paid?: number|string|null}} BookingExpectedView */
+/** @typedef {{id: string|number, room_id?: string|number|null, guest_name?: string|null, room_number?: string|number|null, invoice_number?: string|null, is_exclusive_event?: boolean|null, check_in: string, check_out: string, status: keyof typeof STATUS_COLOR, source?: string|null, payment_status: keyof typeof PAY_COLOR, total_amount?: number|string|null, charges_total?: number|string|null, amount_paid?: number|string|null}} BookingExpectedView */
 /** @typedef {{id: string|number, room_number: string|number}} BookingRoomExpectedView */
 /** @typedef {{label: string, rows: BookingExpectedView[]}} BookingGroup */
 
@@ -62,9 +64,12 @@ function matchesFilter(booking, filter, today) {
 
 /** @param {string} dayKey @param {number} days */
 function addDaysKey(dayKey, days) {
-  const value = new Date(`${dayKey}T00:00:00`)
-  value.setDate(value.getDate() + days)
-  return value.toISOString().slice(0, 10)
+  return format(addDays(parseISO(dayKey), days), 'yyyy-MM-dd')
+}
+
+/** @param {BookingExpectedView} booking @param {string} search */
+function matchesGuest(booking, search) {
+  return (booking.guest_name || '').toLowerCase().includes(search.trim().toLowerCase())
 }
 
 /** @param {BookingExpectedView} booking @param {string} today @param {string} tomorrow */
@@ -91,6 +96,7 @@ function FrontDeskNotice({ compact = false }) {
 
 /** @param {{booking: BookingExpectedView, onClose: () => void}} props */
 function BookingSheet({ booking, onClose }) {
+  useSheetDismiss(true, onClose)
   const nights = booking.check_in && booking.check_out
     // Date subtraction applies number-hint conversion to these built-in Date values; getTime returns the same time value, including NaN for invalid dates.
     ? Math.round((new Date(booking.check_out).getTime() - new Date(booking.check_in).getTime()) / 86400000)
@@ -103,14 +109,15 @@ function BookingSheet({ booking, onClose }) {
         <div className="flex items-start justify-between mb-4">
           <div>
             <h2 className="text-lg font-bold text-white">{booking.guest_name || 'Guest'}</h2>
+            <p className="text-xs text-gray-300">{booking.is_exclusive_event ? 'Property-wide booking' : booking.room_number ? `Room ${booking.room_number}` : booking.room_id == null ? 'No room assigned' : 'Room assigned'}{booking.invoice_number ? ` · ${booking.invoice_number}` : ''}</p>
             <p className="text-xs text-gray-400">
-              {nights} night{nights !== 1 ? 's' : ''} · Check-in {format(parseISO(booking.check_in), 'd MMM')} → {format(parseISO(booking.check_out), 'd MMM')}
+              {nights} night{nights !== 1 ? 's' : ''} · Check-in {format(parseISO(booking.check_in), 'd MMM yyyy')} → {format(parseISO(booking.check_out), 'd MMM yyyy')}
             </p>
             {booking.source === 'online' && booking.status === 'pending' && (
               <p className="text-xs text-amber-300 mt-2">This is an online booking request. Front desk still needs to accept it before operations should rely on it.</p>
             )}
           </div>
-          <button onClick={onClose} className="p-2 text-gray-500"><X size={20} /></button>
+          <button type="button" aria-label="Close booking details" onClick={onClose} className="p-2 text-gray-400"><X size={20} /></button>
         </div>
 
         <div className="bg-gray-800 rounded-xl p-3 mb-4 space-y-2">
@@ -128,78 +135,159 @@ function BookingSheet({ booking, onClose }) {
   )
 }
 
-/** @param {{bookings: BookingExpectedView[], rooms: BookingRoomExpectedView[], onSelectBooking: (booking: BookingExpectedView) => void}} props */
-function CalendarView({ bookings, rooms, onSelectBooking }) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+const CALENDAR_DAYS = 7
+const CALENDAR_GRID = 'grid grid-cols-[5rem_repeat(7,minmax(0,1fr))] gap-1'
 
-  const days = Array.from({ length: 7 }).map((_, index) => {
-    const day = new Date(today)
-    day.setDate(day.getDate() + index)
-    return day
+/** @param {BookingExpectedView[]} bookings @param {string[]} dates */
+function layoutRoomStays(bookings, dates) {
+  /** @type {number[]} */
+  const laneEnds = []
+  const stays = [...bookings].sort((left, right) => left.check_in.localeCompare(right.check_in)).map((booking) => {
+    const start = dates.findIndex((date) => date >= booking.check_in)
+    const checkout = dates.findIndex((date) => date >= booking.check_out)
+    const end = checkout === -1 ? dates.length : checkout
+    const openLane = laneEnds.findIndex((laneEnd) => laneEnd <= start)
+    const lane = openLane === -1 ? laneEnds.length : openLane
+    laneEnds[lane] = end
+    return { booking, start, end, lane }
   })
+  return { stays, laneCount: Math.max(1, laneEnds.length) }
+}
+
+/**
+ * @param {{bookings: BookingExpectedView[], rooms: BookingRoomExpectedView[], search: string, today: string, weekStart: string,
+ * onChangeWeek: (date: string) => void, onSelectBooking: (booking: BookingExpectedView) => void}} props
+ */
+function CalendarView({ bookings, rooms, search, today, weekStart, onChangeWeek, onSelectBooking }) {
+  const [agendaDate, setAgendaDate] = useState('')
+  const dates = Array.from({ length: CALENDAR_DAYS }, (_, index) => addDaysKey(weekStart, index))
+  const firstDay = parseISO(weekStart)
+  const lastDay = parseISO(dates[dates.length - 1])
+  const range = `${format(firstDay, firstDay.getFullYear() === lastDay.getFullYear() ? 'd MMM' : 'd MMM yyyy')} – ${format(lastDay, 'd MMM yyyy')}`
+
+  const { roomStays, otherStays, visibleStays } = useMemo(() => {
+    const afterWeek = addDaysKey(weekStart, CALENDAR_DAYS)
+    const roomIds = new Set(rooms.map((room) => String(room.id)))
+    /** @type {Map<string, BookingExpectedView[]>} */
+    const roomStays = new Map()
+    /** @type {BookingExpectedView[]} */
+    const otherStays = []
+    const visibleStays = bookings.filter((booking) =>
+      booking.status !== 'cancelled' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(booking.check_in) && /^\d{4}-\d{2}-\d{2}$/.test(booking.check_out) &&
+      booking.check_in < booking.check_out && booking.check_in < afterWeek && booking.check_out > weekStart
+    )
+    for (const booking of visibleStays) {
+      const roomId = String(booking.room_id ?? '')
+      if (!roomIds.has(roomId)) {
+        otherStays.push(booking)
+      } else {
+        const stays = roomStays.get(roomId) || []
+        stays.push(booking)
+        roomStays.set(roomId, stays)
+      }
+    }
+    return { roomStays, otherStays, visibleStays }
+  }, [bookings, rooms, weekStart])
+
+  const searchActive = Boolean(search.trim())
+  const matchCount = searchActive ? visibleStays.filter((booking) => matchesGuest(booking, search)).length : 0
+  const weekButton = 'flex h-11 w-11 items-center justify-center rounded-lg bg-gray-800 text-white hover:bg-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400'
 
   return (
-    <div className="overflow-x-auto">
-      <div className="min-w-[700px]">
-        <div className="grid grid-cols-[100px_repeat(7,1fr)] gap-1 mb-2">
-          <div className="text-xs text-gray-500 font-medium py-2">Room</div>
-          {days.map((day, index) => (
-            <div key={index} className="text-xs text-center text-gray-500 font-medium py-2">
-              {format(day, 'EEE d')}
-            </div>
-          ))}
+    <section aria-label="Room booking calendar" className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4">
+        <h2 aria-live="polite" className="text-sm font-semibold text-white">{range}</h2>
+        <div className="flex items-center gap-1">
+          <button type="button" className={weekButton} aria-label="Previous week" onClick={() => onChangeWeek(addDaysKey(weekStart, -CALENDAR_DAYS))}><ChevronLeft size={18} /></button>
+          <button type="button" className="h-11 rounded-lg bg-gray-800 px-3 text-sm font-medium text-white hover:bg-gray-700" onClick={() => onChangeWeek(today)}>Today</button>
+          <button type="button" className={weekButton} aria-label="Next week" onClick={() => onChangeWeek(addDaysKey(weekStart, CALENDAR_DAYS))}><ChevronRight size={18} /></button>
         </div>
+      </div>
 
-        {rooms.map((room) => (
-          <div key={room.id} className="grid grid-cols-[100px_repeat(7,1fr)] gap-1 mb-1 items-stretch min-h-[48px]">
-            <div className="text-sm text-white bg-gray-800 rounded-lg flex items-center px-2 sticky left-0 z-10">
-              {room.room_number}
-            </div>
-            {days.map((day, index) => {
-              const dayStr = format(day, 'yyyy-MM-dd')
-              const isToday = dayStr === new Date().toISOString().slice(0, 10)
-              const activeBooking = bookings.find((booking) =>
-                booking.room_id === room.id &&
-                booking.status !== 'cancelled' &&
-                booking.check_in <= dayStr &&
-                booking.check_out > dayStr
-              )
-
-              if (activeBooking) {
-                const isStart = activeBooking.check_in === dayStr
-                if (!isStart) return null
-
-                const startIndex = index
-                const endIndex = days.findIndex((entry) => format(entry, 'yyyy-MM-dd') === activeBooking.check_out)
-                const rawSpan = endIndex === -1 ? days.length - startIndex : endIndex - startIndex
-                const span = Math.max(1, Math.min(rawSpan, days.length - startIndex))
-
+      <label className="flex items-center justify-between gap-2 px-4 text-xs text-gray-300">
+        Jump to date
+        <input type="date" max="9999-12-17" value={weekStart} onChange={(event) => {
+          if (event.currentTarget.value && event.currentTarget.validity.valid) {
+            setAgendaDate('')
+            onChangeWeek(event.currentTarget.value)
+          }
+        }} className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-white [color-scheme:dark]" />
+      </label>
+      {dates.includes(agendaDate) && (
+        <section className="space-y-2 px-4" aria-label="Selected day agenda">
+          {['Arrivals', 'Departures', 'Pending requests'].map((label) => {
+            const rows = bookings.filter((booking) => booking.status !== 'cancelled' && (
+              label === 'Departures' ? booking.check_out === agendaDate
+                : booking.check_in === agendaDate && (label === 'Pending requests'
+                  ? booking.source === 'online' && booking.status === 'pending'
+                  : !(booking.source === 'online' && booking.status === 'pending'))
+            ))
+            return <div key={label}><h3 className="text-sm text-gray-300">{label} ({rows.length})</h3>{rows.map((booking) => <BookingRow key={booking.id} booking={booking} onSelectBooking={onSelectBooking} />)}</div>
+          })}
+        </section>
+      )}
+      {searchActive && <p role="status" className="px-4 text-xs text-gray-300">{matchCount} {matchCount === 1 ? 'match' : 'matches'} this week. Other stays remain visible.</p>}
+      {(bookings.length >= 10000 || rooms.length >= 200) && <p role="status" className="px-4 text-xs text-amber-300">The calendar reached its data limit. Some stays or rooms may be missing.</p>}
+      {rooms.length > 0 ? (
+        <>
+          <p className="px-4 text-xs text-gray-400 sm:hidden">Swipe to see all seven days.</p>
+          <div className="overflow-x-auto px-4">
+            <div className="min-w-[40rem] space-y-1">
+              <div className={CALENDAR_GRID}>
+                <div className="sticky left-0 z-10 bg-gray-950 py-2 text-xs font-medium text-gray-400">Room</div>
+                {dates.map((date) => (
+                  <button type="button" key={date} aria-pressed={agendaDate === date} onClick={() => setAgendaDate(agendaDate === date ? '' : date)} aria-current={date === today ? 'date' : undefined} className={`rounded-lg py-2 text-center text-xs font-semibold ${date === today || agendaDate === date ? 'bg-emerald-900 text-emerald-100' : 'text-gray-400'}`}>
+                    {format(parseISO(date), 'EEE d')}
+                  </button>
+                ))}
+              </div>
+              {rooms.map((room) => {
+                const { stays, laneCount } = layoutRoomStays(roomStays.get(String(room.id)) || [], dates)
                 return (
-                  <div
-                    key={index}
-                    onClick={() => onSelectBooking(activeBooking)}
-                    style={{ gridColumn: `span ${span}` }}
-                    className="z-0"
-                  >
-                    <div className={`cursor-pointer h-full rounded-xl px-2 py-1 flex items-center hover:opacity-80 ${STATUS_COLOR[activeBooking.status] || 'bg-blue-900/50 text-blue-300'}`}>
-                      <span className="text-[11px] font-semibold truncate block">{activeBooking.guest_name || 'Guest'}</span>
+                  <div key={room.id} className={CALENDAR_GRID} style={{ gridTemplateRows: `repeat(${laneCount}, minmax(44px, auto))` }}>
+                    <div className="sticky left-0 z-10 flex items-center rounded-lg bg-gray-800 px-2 text-sm font-medium text-white" style={{ gridColumn: 1, gridRow: `span ${laneCount}` }}>
+                      {room.room_number}
                     </div>
+                    {dates.map((date, index) => (
+                      <div key={date} aria-hidden="true" className={`rounded-md border border-gray-800 ${date === today ? 'bg-emerald-950/50' : 'bg-gray-900'}`} style={{ gridColumn: index + 2, gridRow: `1 / span ${laneCount}` }} />
+                    ))}
+                    {stays.map(({ booking, start, end, lane }) => {
+                      const status = titleCase(booking.status || 'Unknown')
+                      const matched = searchActive && matchesGuest(booking, search)
+                      return (
+                        <button
+                          key={booking.id}
+                          type="button"
+                          aria-label={`${booking.guest_name || 'Guest'}, room ${room.room_number}, ${status}, ${booking.check_in} to ${booking.check_out}`}
+                          onClick={() => onSelectBooking(booking)}
+                          className={`z-[1] min-w-0 rounded-lg px-2 py-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${STATUS_COLOR[booking.status] || 'bg-gray-800 text-gray-300'} ${matched ? 'ring-2 ring-inset ring-emerald-300' : ''}`}
+                          style={{ gridColumn: `${start + 2} / ${end + 2}`, gridRow: lane + 1 }}
+                        >
+                          <span className="block truncate text-xs font-semibold">{booking.guest_name || 'Guest'}</span>
+                          <span className="block truncate text-[10px]">{status}</span>
+                        </button>
+                      )
+                    })}
                   </div>
                 )
-              }
-
-              return (
-                <div
-                  key={index}
-                  className={`rounded-md border border-gray-800 ${isToday ? 'bg-gray-700' : 'bg-gray-900'}`}
-                />
-              )
-            })}
+              })}
+            </div>
           </div>
-        ))}
-      </div>
-    </div>
+        </>
+      ) : <p className="px-4 text-sm text-gray-400">No rooms to display.</p>}
+      {visibleStays.length === 0 && rooms.length > 0 && <p className="px-4 text-sm text-gray-400">No recorded stays this week.</p>}
+      {otherStays.length > 0 && (
+        <section className="space-y-2 px-4" aria-label="Bookings outside the room grid">
+          <h3 className="text-sm font-semibold text-white">Bookings outside the room grid</h3>
+          {otherStays.map((booking) => (
+            <div key={booking.id} className={searchActive && matchesGuest(booking, search) ? 'rounded-2xl ring-2 ring-emerald-300' : ''}>
+              <p className="mb-1 text-xs text-gray-400">{booking.is_exclusive_event ? "Property-wide" : booking.room_id == null ? "No room assigned" : "Room absent from this grid"}</p><BookingRow booking={booking} onSelectBooking={onSelectBooking} />
+            </div>
+          ))}
+        </section>
+      )}
+    </section>
   )
 }
 
@@ -232,53 +320,68 @@ export default function Bookings() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [bookings, setBookings] = useState(/** @type {BookingExpectedView[]} */ ([]))
   const [rooms, setRooms] = useState(/** @type {BookingRoomExpectedView[]} */ ([]))
-  const [view, setView] = useState(/** @type {'list'|'calendar'} */ ('list'))
-  const [tab, setTab] = useState(() => normalizeFilter(searchParams.get('filter')))
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
+  const [roomError, setRoomError] = useState('')
+  const [updatedAt, setUpdatedAt] = useState(/** @type {{bookings: string|null, rooms: string|null}} */ ({ bookings: null, rooms: null }))
   const [selected, setSelected] = useState(/** @type {BookingExpectedView|null} */ (null))
-  const today = new Date().toISOString().slice(0, 10)
+  const requestVersion = useRef(0)
+  const today = businessDate()
+  const requestedWeek = searchParams.get('week') || ''
+  const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(requestedWeek) && isValid(parseISO(requestedWeek)) && requestedWeek <= '9999-12-24' ? requestedWeek : today
   const tomorrow = addDaysKey(today, 1)
+  const filterParam = searchParams.get('filter')
+  const viewParam = searchParams.get('view')
+  const tab = normalizeFilter(filterParam)
+  const view = viewParam === 'calendar' || viewParam === 'list'
+    ? viewParam
+    : FILTERS.some(([id]) => id === filterParam) ? 'list' : 'calendar'
+  const viewError = loadError || (view === 'calendar' ? roomError : '')
+  const lastUpdated = view === 'calendar'
+    ? updatedAt.bookings && updatedAt.rooms && [updatedAt.bookings, updatedAt.rooms].sort()[0]
+    : updatedAt.bookings
 
-  useEffect(() => {
-    setTab(normalizeFilter(searchParams.get('filter')))
-  }, [searchParams])
-
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceFresh = false) => {
+    const version = ++requestVersion.current
     setLoading(true)
     setLoadError('')
-    try {
-      const [bookingRows, roomRows] = await Promise.all([
-        listBookings(user.lodge_id).catch(() => []),
-        listRooms(user.lodge_id).catch(() => [])
-      ])
-      // Booking/cache JSON is unvalidated; this view documents the fields selected by the existing query.
-      setBookings(/** @type {BookingExpectedView[]} */ (bookingRows || []))
-      // Room cache/query result is likewise consumed under its existing SELECT shape, without runtime validation.
-      setRooms(/** @type {BookingRoomExpectedView[]} */ ((/** @type {BookingRoomExpectedView[]} */ (roomRows || [])).map((room) => ({ id: room.id, room_number: room.room_number }))))
-      const cacheTimes = [
-        (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'bookings', null)))?.updatedAt,
-        (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'rooms', null)))?.updatedAt
-      ].filter(Boolean).sort()
-      setLastUpdated(cacheTimes.at(-1) || null)
-    } catch (error) {
-      setLoadError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Bookings could not load.')
+    setRoomError('')
+    const [bookingResult, roomResult] = await Promise.allSettled([
+      listBookings(user.lodge_id, { forceFresh }),
+      listRooms(user.lodge_id, { forceFresh })
+    ])
+    if (version !== requestVersion.current) return
+
+    if (bookingResult.status === 'fulfilled' && Array.isArray(bookingResult.value)) {
+      setBookings(/** @type {BookingExpectedView[]} */ (bookingResult.value))
+    } else {
+      setLoadError('Bookings could not load. Check your connection and refresh.')
     }
+    if (roomResult.status === 'fulfilled' && Array.isArray(roomResult.value)) {
+      setRooms(/** @type {BookingRoomExpectedView[]} */ (roomResult.value))
+    } else {
+      setRoomError('Calendar rooms could not load. Refresh or open List to see bookings.')
+    }
+    setUpdatedAt({
+      bookings: (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'bookings', null)))?.updatedAt || null,
+      rooms: (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'rooms', null)))?.updatedAt || null
+    })
     setLoading(false)
   }, [user.lodge_id])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { requestVersion.current += 1 }
+  }, [load])
 
   const filterCounts = useMemo(() => /** @type {Record<BookingFilter, number>} */ (Object.fromEntries(
     FILTERS.map(([id]) => [id, bookings.filter((booking) => matchesFilter(booking, id, today)).length])
   )), [bookings, today])
 
-  const filtered = bookings.filter((booking) => {
-    const matchSearch = !search || (booking.guest_name || '').toLowerCase().includes(search.toLowerCase())
-    return matchSearch && matchesFilter(booking, tab, today)
-  })
+  const filtered = useMemo(() => bookings.filter((booking) =>
+    matchesGuest(booking, search) && matchesFilter(booking, tab, today)
+  ), [bookings, search, tab, today])
 
   const groupedBookings = useMemo(() => {
     const groups = /** @type {Map<string, BookingExpectedView[]>} */ (new Map())
@@ -300,10 +403,17 @@ export default function Bookings() {
 
   /** @param {BookingFilter} id */
   function changeFilter(id) {
-    setTab(id)
     const next = new URLSearchParams(searchParams)
+    next.set('view', 'list')
     if (id === 'today') next.delete('filter')
     else next.set('filter', id)
+    setSearchParams(next, { replace: true })
+  }
+
+  /** @param {'list'|'calendar'} nextView */
+  function changeView(nextView) {
+    const next = new URLSearchParams(searchParams)
+    next.set('view', nextView)
     setSearchParams(next, { replace: true })
   }
 
@@ -312,40 +422,52 @@ export default function Bookings() {
       <div className="bg-gray-900 px-4 pt-12 pb-4">
         <div className="flex items-center justify-between mb-3">
           <h1 className="text-lg font-bold text-white">Bookings</h1>
-          <button onClick={load} className="p-2 text-gray-400 hover:text-white">
+          <button type="button" aria-label="Refresh bookings" disabled={loading} onClick={() => load(true)} className="p-2 text-gray-400 hover:text-white disabled:opacity-50">
             <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-3 gap-3">
-          <div className="flex max-w-full gap-2 overflow-x-auto pb-1">
-            {FILTERS.map(([id, label]) => (
-              <button key={id} onClick={() => changeFilter(id)} className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${tab === id ? 'bg-green-700 text-white' : 'bg-gray-800 text-gray-400'}`}>
-                {label}
-                <span className="ml-1 opacity-70">{filterCounts[id] || 0}</span>
-              </button>
-            ))}
+        <div className="mb-3 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div role="group" aria-label="Booking view" className="flex w-fit shrink-0 rounded-xl bg-gray-800 p-0.5">
+            <button type="button" aria-pressed={view === 'calendar'} onClick={() => changeView('calendar')} className={`rounded-lg px-4 py-2 text-xs font-medium transition-colors ${view === 'calendar' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>Calendar</button>
+            <button type="button" aria-pressed={view === 'list'} onClick={() => changeView('list')} className={`rounded-lg px-4 py-2 text-xs font-medium transition-colors ${view === 'list' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>List</button>
           </div>
-          <div className="flex bg-gray-800 rounded-xl p-0.5 w-fit">
-            <button onClick={() => setView('list')} className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors ${view === 'list' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>List</button>
-            <button onClick={() => setView('calendar')} className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors ${view === 'calendar' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>Calendar</button>
-          </div>
+          {view === 'list' && (
+            <div className="flex max-w-full gap-2 overflow-x-auto pb-1">
+              {FILTERS.map(([id, label]) => (
+                <button type="button" key={id} aria-pressed={tab === id} onClick={() => changeFilter(id)} className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${tab === id ? 'bg-green-700 text-white' : 'bg-gray-800 text-gray-400'}`}>
+                  {label}
+                  {!loading && !loadError && <span className="ml-1 opacity-70">{filterCounts[id] || 0}</span>}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="relative">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-          <input className="w-full bg-gray-800 border border-gray-700 rounded-xl pl-9 pr-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Search guest name…" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <input type="search" aria-label="Search guest name" className="w-full bg-gray-800 border border-gray-700 rounded-xl pl-9 pr-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Search guest name…" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {search.trim() && <div className="mt-2 flex gap-3 text-xs text-emerald-300">
+            <button type="button" onClick={() => setSearch('')}>Clear search</button>
+            {view === 'calendar' && <button type="button" onClick={() => changeFilter('all')}>Search all bookings</button>}
+          </div>}
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-3">
-          <DataFreshness updatedAt={lastUpdated} loading={loading} error={loadError} />
-          <p className="shrink-0 text-[11px] text-gray-500">{activeFilterLabel}: {filtered.length}</p>
+          <DataFreshness updatedAt={viewError ? null : lastUpdated} loading={loading} error={viewError} />
+          {view === 'list' && !loading && !loadError && <p className="shrink-0 text-[11px] text-gray-500">{activeFilterLabel}: {filtered.length}</p>}
         </div>
       </div>
 
-      {view === 'calendar' && !loading ? (
+      {view === 'calendar' && !loading && !viewError ? (
         <div className="flex-1 py-3 space-y-3 overflow-y-auto">
-          <CalendarView bookings={bookings} rooms={rooms} onSelectBooking={setSelected} />
+          <CalendarView bookings={bookings} rooms={rooms} search={search} today={today} weekStart={weekStart} onChangeWeek={(date) => {
+            if (date > '9999-12-24') return
+            const next = new URLSearchParams(searchParams)
+            if (date === today) next.delete('week')
+            else next.set('week', date)
+            setSearchParams(next, { replace: true })
+          }} onSelectBooking={setSelected} />
           <div className="px-4">
             <MobileBoundaryNotice compact>
               View booking detail and send requests on mobile. Front desk confirms bookings, payments, refunds, and room moves on desktop.
@@ -356,8 +478,8 @@ export default function Bookings() {
         <div className="flex-1 px-4 py-3 space-y-2 overflow-y-auto">
           {loading ? (
             <div className="flex justify-center pt-12"><div className="w-8 h-8 border-2 border-green-500 border-t-transparent rounded-full animate-spin" /></div>
-          ) : loadError ? (
-            <p className="text-red-300 text-sm text-center pt-12">{loadError}</p>
+          ) : viewError ? (
+            <p role="alert" className="text-red-300 text-sm text-center pt-12">{viewError}</p>
           ) : filtered.length === 0 ? (
             <EmptyState
               icon={CalendarClock}

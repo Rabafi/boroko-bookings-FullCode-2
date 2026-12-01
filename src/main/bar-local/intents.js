@@ -29,6 +29,7 @@ const ALLOWED_TRANSITIONS = Object.freeze({
   cancelled: Object.freeze([])
 })
 
+/** @type {Set<string>} Journal records expose a validated string state; this set tests membership for any state string. */
 const TERMINAL_STATES = new Set([INTENT_STATES.COMMITTED_LOCAL, INTENT_STATES.TERMINAL_REFUSAL, INTENT_STATES.CANCELLED])
 const HASH_RE = /^[0-9a-f]{64}$/
 
@@ -72,6 +73,7 @@ const HASH_RE = /^[0-9a-f]{64}$/
  * @property {CommandEnvelope} envelope
  * @property {string} payload_hash
  * @property {string} approval_hash
+ * @property {string|null} actor_staff_id
  * @property {string} state
  * @property {number} revision
  * @property {number} attempt_count
@@ -91,6 +93,7 @@ const HASH_RE = /^[0-9a-f]{64}$/
  * @property {boolean} repaired
  */
 
+/** @param {string} text */
 function sha256Hex(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
@@ -272,6 +275,9 @@ function parseJournalRecord(raw, lineField) {
   if (!HASH_RE.test(approvalHash)) {
     throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} has an invalid approval hash.`)
   }
+  const actorStaffId = record.actor_staff_id === undefined || record.actor_staff_id === null
+    ? null
+    : requireUuid(record.actor_staff_id, `${lineField}.actor_staff_id`)
   const state = requireString(record.state, `${lineField}.state`, { max: 40 })
   if (!(state in ALLOWED_TRANSITIONS)) {
     throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} has an unknown intent state.`)
@@ -300,6 +306,7 @@ function parseJournalRecord(raw, lineField) {
     envelope,
     payload_hash: payloadHash,
     approval_hash: approvalHash,
+    actor_staff_id: actorStaffId,
     state,
     revision,
     attempt_count: attemptCount,
@@ -478,11 +485,13 @@ export class IntentJournal {
    * Persists the original envelope before any network dispatch. Reusing the
    * same operation id with a changed payload is rejected, never re-keyed.
    * @param {CommandEnvelope} envelope
+   * @param {string|null} [actorStaffId]
    * @returns {IntentRecord}
    */
-  createIntent(envelope) {
+  createIntent(envelope, actorStaffId = null) {
     this.#assertOpen()
     const validated = assertCommandEnvelope(envelope)
+    const actor = actorStaffId === null ? null : requireUuid(actorStaffId, 'actor_staff_id')
     const payloadHash = payloadHashForEnvelope(validated)
     const existing = this.records.get(validated.operation_id)
     if (existing) {
@@ -512,6 +521,7 @@ export class IntentJournal {
       envelope: validated,
       payload_hash: payloadHash,
       approval_hash: approvalHashForEnvelope(validated),
+      actor_staff_id: actor,
       state: INTENT_STATES.DURABLE_INTENT,
       revision: 1,
       attempt_count: 0,
@@ -613,6 +623,33 @@ export class IntentJournal {
 
   list() {
     return Array.from(this.records.values())
+  }
+
+  /**
+   * Read the complete append-only encoded frame history without decrypting or
+   * rewriting protected records. Sequence numbers are durable SQLite row
+   * identities where available; older JSONL history uses its verified frame
+   * order. The caller must sign the exact returned bytes.
+   * @returns {{sequence:number,operation_id:string,revision:number,frame:string}[]}
+   */
+  exportFrames() {
+    this.#assertOpen()
+    if (this.storage) {
+      return this.storage.read().map((row, index) => {
+        const sequence = row.sequence ?? index + 1
+        if (!Number.isSafeInteger(sequence) || sequence < 1) throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', 'Saved-operation sequence evidence is invalid.')
+        return { sequence, operation_id: row.operation_id, revision: row.revision, frame: row.frame }
+      })
+    }
+    if (!this.filePath || !existsSync(this.filePath)) return []
+    return readFileSync(this.filePath, 'utf8').split('\n').filter(line => line.trim() !== '').map((frame, index) => {
+      let raw
+      try { raw = JSON.parse(frame) } catch (cause) { throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', 'A saved journal frame cannot be exported safely.', { cause }) }
+      const operationId = typeof raw?.operation_id === 'string' ? raw.operation_id : null
+      const revision = typeof raw?.revision === 'number' ? raw.revision : null
+      if (!operationId || !Number.isSafeInteger(revision) || revision < 1) throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', 'A saved journal frame has no exact operation identity and revision.')
+      return { sequence: index + 1, operation_id: operationId, revision, frame }
+    })
   }
 
   get size() {

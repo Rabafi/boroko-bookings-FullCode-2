@@ -1,0 +1,50 @@
+{
+  "nonce": "1794471815937-88db275fc1",
+  "defects": [
+    {
+      "case": "legacy_two_argument_delete_cross_lodge",
+      "unsafeSuccess": false,
+      "result": null,
+      "error": {
+        "code": "42883",
+        "message": "function public.delete_pool_day_use(uuid, uuid) does not exist"
+      }
+    },
+    {
+      "case": "create_replay_after_delete",
+      "recreated": 1,
+      "stockBeforeReplay": 6,
+      "stockAfterReplay": 5,
+      "result": {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "total": 25,
+        "success": true,
+        "balance_due": 25
+      },
+      "error": null
+    },
+    {
+      "case": "event_end_only_extension",
+      "extensionAllowed": true,
+      "allocationWindow": {
+        "start_at": "2026-12-22T08:00:00.000Z",
+        "end_at": "2026-12-22T09:00:00.000Z"
+      },
+      "error": null
+    },
+    {
+      "case": "name_then_key_capacity",
+      "nameAccepted": true,
+      "keyAccepted": true,
+      "guests": 4,
+      "error": null
+    },
+    {
+      "case": "repository_inventory_cost_column",
+      "error": {
+        "code": "42703",
+        "message": "column \"unit_cost\" does not exist"
+      }
+    }
+  ]
+}

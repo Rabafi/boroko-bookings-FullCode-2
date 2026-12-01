@@ -206,7 +206,8 @@ function Lazy({ children }) {
 
 // { pos: true, inventory: true, ... }
 const INPUT_FOCUS_DEBUG = false
-const DEFAULT_TRIAL_STATUS = { status: 'trial', daysLeft: 30, expired: false }
+/** Default current-display entitlement; authoritative entitlement remains a raw main-process result. */
+const DEFAULT_TRIAL_STATUS = /** @type {AppEntitlementReadView} */ ({ status: 'trial', daysLeft: 30, expired: false })
 const USER_SCOPE_KEY = 'bb_user_scope'
 
 /** @param {EventTarget | null} target @returns {target is Element} */
@@ -232,8 +233,8 @@ const PRODUCT_THEME_COLORS = Object.freeze({
 })
 
 // ── Upgrade Wall ───────────────────────────────────────────────────────────────
-/** Entitlement fields consumed by these route guards. Context data remains unvalidated IPC/cache state.
- * @typedef {{commercial_package_key?: string|null, enterprise_addons?: unknown[], lodge_id?: string|null, product_id?: string|null, plan?: string|null}} AppEntitlementReadView
+/** Expected view of main/domains/entitlements.js EntitlementExpectedView. IPC/cache values remain unvalidated.
+ * @typedef {{status: string, daysLeft: number|null, expired: boolean, commercial_package_key?: string|null, enterprise_addons?: unknown[], lodge_id?: string|null, product_id?: string|null, plan?: string|null, effective_features?: Record<string, unknown>}} AppEntitlementReadView
  */
 /** @param {{feature: string, children: import('react').ReactNode}} props */
 function UpgradeWall({ feature, children }) {
@@ -1116,6 +1117,51 @@ function commercialFeatureLabel(featureName) {
       .replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
+/** @param {unknown} freshness */
+function replacementJournalFreshnessLabel(freshness) {
+  if (freshness === 'owner_recovery_key_attested_raw_journal_watermark') {
+    return 'The separate owner recovery key attests this export’s raw journal sequence, row count and digest.'
+  }
+  if (freshness === 'not_verifiable_from_restored_candidate') {
+    return 'This legacy journal does not establish the newest till watermark; coverage remains unknown.'
+  }
+  return 'The till watermark is not verified; coverage remains unknown.'
+}
+
+/** @param {unknown} authorization */
+function replacementJournalWatermarkLabel(authorization) {
+  if (!authorization || typeof authorization !== 'object' || Array.isArray(authorization)) return null
+  const watermark = /** @type {Record<string, unknown>} */ (authorization)
+  const digest = typeof watermark.journal_sha256 === 'string' && /^[0-9a-f]{64}$/i.test(watermark.journal_sha256)
+    ? `${watermark.journal_sha256.slice(0, 16)}…`
+    : 'unknown'
+  return `Owner-attested raw watermark: sequence ${String(watermark.journal_last_sequence ?? 'unknown')}, ${String(watermark.journal_row_count ?? 'unknown')} rows, digest ${digest}.`
+}
+
+/** @param {unknown} value */
+function replacementAssetEvidence(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const evidence = /** @type {Record<string, unknown>} */ (value)
+  const references = Array.isArray(evidence.schema_reference_columns)
+    ? evidence.schema_reference_columns.flatMap((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+      const row = /** @type {Record<string, unknown>} */ (item)
+      return typeof row.table === 'string' && typeof row.column === 'string' ? [`${row.table}.${row.column}`] : []
+    })
+    : []
+  const unknownProfileKeys = Array.isArray(evidence.unknown_profile_keys)
+    ? evidence.unknown_profile_keys.filter((key) => typeof key === 'string')
+    : []
+  return {
+    verification: typeof evidence.verification === 'string' ? evidence.verification : 'unknown',
+    blocker: typeof evidence.blocker === 'string' ? evidence.blocker : null,
+    reason: typeof evidence.reason === 'string' ? evidence.reason : 'Detailed file coverage evidence is unavailable.',
+    references,
+    unknownProfileKeys,
+    embeddedProfileAsset: Boolean(evidence.embedded_profile_asset)
+  }
+}
+
 /** @param {ReturnType<typeof getCommercialPackageCatalog>[number]} tier */
 function commercialPriceLabel(tier) {
   const amount = Number(tier?.priceBwp)
@@ -1169,7 +1215,7 @@ function TrialExpiredScreen({ lodgeName, lodgeId, operatingProfile, propertyType
     if (!IS_HPOS_PRODUCT || !tier?.commercialPackageKey) return []
     return getCommercialAddonOffers(BUILD_PRODUCT.id, propertyType)
       .filter((addon) => !addon.eligiblePackageKeys || addon.eligiblePackageKeys.includes(tier.commercialPackageKey))
-      .filter((addon) => !addon.eligibleOperatingProfiles || addon.eligibleOperatingProfiles.length === 0 || addon.eligibleOperatingProfiles.includes(operatingProfile))
+      .filter((addon) => !addon.eligibleOperatingProfiles || addon.eligibleOperatingProfiles.length === 0 || addon.eligibleOperatingProfiles.includes(/** @type {'bar_only'|'restaurant_bar'} */ (operatingProfile)))
   }
   /** @param {ReturnType<typeof getCommercialPackageCatalog>[number]} tier */
   const selectedAddonsForTier = (tier) => {
@@ -1188,7 +1234,7 @@ function TrialExpiredScreen({ lodgeName, lodgeId, operatingProfile, propertyType
     setSubmitting(true)
     try {
       const selectedAddons = selectedAddonsForTier(tier)
-      const result = await window.api?.subscriptionRequests?.submit?.({
+      const result = /** @type {{success?: boolean, error?: string}|null|undefined} */ (await window.api?.subscriptionRequests?.submit?.({
         source: 'desktop_app',
         request_type: 'plan_upgrade',
         lodge_id: lodgeId || null,
@@ -1204,13 +1250,13 @@ function TrialExpiredScreen({ lodgeName, lodgeId, operatingProfile, propertyType
         requested_plan: tier.internalPlan,
         requested_addons: selectedAddons,
         notes: `Submitted from expired-trial access for ${tier.displayName}${selectedAddons.length ? ` with ${selectedAddons.length} selected add-on${selectedAddons.length === 1 ? '' : 's'}` : ''}. Payment is not collected in the app; activation requires the server-authoritative quotation and payment approval.`
-      })
+      }))
       if (result?.success !== true) {
         throw new Error(result?.error || 'The commercial quote request could not be delivered.')
       }
       setSubmitted(true)
     } catch (error) {
-      setRequestError(error?.message || `We could not send the request. Email ${SUPPORT_EMAIL} for help.`)
+      setRequestError((/** @type {{message?: string}|null|undefined} */ (error))?.message || `We could not send the request. Email ${SUPPORT_EMAIL} for help.`)
     } finally {
       setSubmitting(false)
     }
@@ -1326,11 +1372,12 @@ function TrialExpiredScreen({ lodgeName, lodgeId, operatingProfile, propertyType
 }
 
 // ── Trial Banner ──────────────────────────────────────────────────────────────
-/** @param {{daysLeft: number}} props */
+/** @param {{daysLeft: number|null}} props */
 function TrialBanner({ daysLeft }) {
   const [dismissed, setDismissed] = useState(false)
   if (dismissed) return null
-  const color = daysLeft <= 1 ? 'bg-red-600' : daysLeft <= 2 ? 'bg-amber-500' : 'bg-blue-600'
+  // Entitlement normalization preserves missing daysLeft as null; the explicit branch preserves its existing <= comparison result.
+  const color = daysLeft === null || daysLeft <= 1 ? 'bg-red-600' : daysLeft <= 2 ? 'bg-amber-500' : 'bg-blue-600'
   const label = daysLeft === 1 ? 'Last day' : `${daysLeft} days`
   return (
     <div className="fixed top-0 left-0 right-0 z-[9997] pointer-events-none">
@@ -1356,9 +1403,10 @@ function ProtectedRoute({ children, fallbackPath = '/login', isTransitioning = f
 }
 
 /** Expected local-authority status forwarded by `barLocal:getStatus`; it is not runtime-validated here.
- * @typedef {{authority_mode?: string, training?: boolean, configured?: boolean, workspace_choice_required?: boolean, workspace_isolation?: string, setup_prefill?: {entry_mode?: string, business_name?: string, currency?: string, business_profile?: {company_name?: string, address?: string, city?: string, country?: string, phone?: string, email?: string, website?: string, vat_number?: string}}|null, has_saved_cloud_business?: boolean, restart_required?: boolean, post_setup_notice_pending?: boolean, provisioning_recovery?: {pending?: boolean, kind?: string|null, recoverable?: boolean}|null, setup_owner_staff_id?: string|null, blocked_reason?: {message?: string}|null, error?: string}} LocalAuthorityStatusExpectedView
+ * @typedef {{authority_mode?: string, training?: boolean, configured?: boolean, workspace_choice_required?: boolean, active_workspace?: string, workspace_isolation?: string, workspace?: string, setup_prefill?: {entry_mode?: string, business_name?: string, currency?: string, business_profile?: {company_name?: string, address?: string, city?: string, country?: string, phone?: string, email?: string, website?: string, vat_number?: string}}|null, has_saved_cloud_business?: boolean, restart_required?: boolean, post_setup_notice_pending?: boolean, provisioning_recovery?: {pending?: boolean, kind?: string|null, recoverable?: boolean}|null, setup_owner_staff_id?: string|null, blocked_reason?: {message?: string}|null, error?: string}} LocalAuthorityStatusExpectedView
+ * @typedef {{status?: string, label?: unknown, saved_profiles?: {profiles?: unknown, status?: unknown}}|null|undefined} LocalBarChooserEntryExpectedView
  * @typedef {{unavailable?: boolean, message?: string, authority?: LocalAuthorityStatusExpectedView|null, hasSavedCloudBusiness?: boolean, onBack?: () => void}} LocalAuthorityBoundaryProps
- * @typedef {{available: true, phase: string, attempt_id: string, phase_label: string, owner_setup_stage: string|null, owner_email: string, owner_name: string, business_name: string, outlet_name: string, base_url: string, service_version: string, postgres_version: string, can_resume: boolean, can_cancel: boolean, last_error: {code?: string, message?: string}|null, progress: {task: string, started_at: string, last_activity_at: string, waiting: boolean, completed: number|null, total: number|null}, launcher_diagnostic: string|null, installer_status: {phase: string|null, message: string|null, updated_at: string|null}|null, log_tail: string}} BarServerSetupPresentExpectedView
+ * @typedef {{available: true, phase: string, attempt_id: string, phase_label: string, workflow?: 'commission'|'replacement_restore', replacement_import_started?: boolean, replacement_target_time?: string|null, replacement_recovery_kit_selected?: boolean, owner_setup_stage: string|null, owner_email: string|null, owner_name: string|null, business_name: string|null, outlet_name: string|null, base_url: string, service_version: string, postgres_version: string, can_resume: boolean, can_cancel: boolean, last_error: {code?: string, message?: string}|null, installed_at?: string|null, progress: {task: string, started_at: string, last_activity_at: string, waiting: boolean, completed: number|null, total: number|null}, launcher_diagnostic: string|null, installer_status: {phase: string|null, message: string|null, updated_at: string|null}|null, log_tail: string}} BarServerSetupPresentExpectedView
  * @typedef {{available: false, phase: null, can_resume: false}} BarServerSetupAbsentExpectedView
  * @typedef {BarServerSetupPresentExpectedView|BarServerSetupAbsentExpectedView} BarServerSetupStatusExpectedView
  * @typedef {{ready: boolean, blockers: {code: string, message: string}[], warnings: string[], storage?: {status?: string}}} BarServerSetupPreflightExpectedView
@@ -1369,6 +1417,7 @@ function ProtectedRoute({ children, fallbackPath = '/login', isTransitioning = f
  * @typedef {{owner_staff_id?: string|null}} BarProvisioningResultExpectedView
  * @typedef {'company_name'|'address'|'city'|'country'|'phone'|'email'|'website'|'vat_number'} BarSetupBusinessProfileKey
  * @typedef {{message?: string}|null|undefined} LocalSetupErrorMessageExpectedView
+ * @typedef {{state: string, message?: string, blockers?: string[], external_old_host_fence?: string, candidate_writable?: boolean, candidate?: Record<string, unknown>, reconciliation?: {database_operation_rows?: {unresolved_execution_count?: number|string, unresolved_execution_rows?: Array<Record<string,unknown>>, truncated?: boolean, limitation?: string}, known_devices?: {devices?: Array<Record<string,unknown>>, truncated?: boolean, limitation?: string}, signed_journal_imports?: {imports?: Array<Record<string,unknown>>, limitation?: string}, required_evidence?: Record<string,unknown>}|null}} ReplacementImportStatusExpectedView
  */
 /** @param {LocalAuthorityBoundaryProps} props */
 function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloudBusiness = false, onBack }) {
@@ -1378,7 +1427,9 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
   const [currentAuthority, setCurrentAuthority] = useState(/** @type {LocalAuthorityStatusExpectedView|null|undefined} */ (authority))
   const [setupRecovery, setSetupRecovery] = useState(/** @type {BarSetupRecoveryNotice|null} */ (null))
   const [committedSetup, setCommittedSetup] = useState(/** @type {CommittedBarSetup|null} */ (null))
-  const [setupMode, setSetupMode] = useState(/** @type {'commission'|'join'} */ ('commission'))
+  const [setupMode, setSetupMode] = useState(/** @type {'commission'|'join'|'restore'} */ (
+    authority?.setup_prefill?.entry_mode === 'restore' ? 'restore' : authority?.setup_prefill?.entry_mode === 'join' ? 'join' : 'commission'
+  ))
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupError, setSetupError] = useState('')
   const [newBusinessConfirmed, setNewBusinessConfirmed] = useState(false)
@@ -1386,7 +1437,8 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
   // A dedicated local Bar workspace is handed the business name and currency
   // chosen in the ordinary setup journey. Nothing else crosses over.
   const setupPrefill = authority?.setup_prefill || null
-  const [setupDraft, setSetupDraft] = useState(/** @type {BarSetupDraft} */ (() => loadBarLocalSetupDraft(window.localStorage, {
+  // The loader retains every fallback field and only replaces whitelisted stored strings.
+  const [setupDraft, setSetupDraft] = useState(() => /** @type {BarSetupDraft} */ (loadBarLocalSetupDraft(window.localStorage, {
     business_name: typeof setupPrefill?.business_name === 'string' ? setupPrefill.business_name : '',
     outlet_name: '',
     owner_name: '', owner_email: '', pin: '',
@@ -1421,6 +1473,32 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
   const [showServerPin, setShowServerPin] = useState(false)
   const [showServerPassword, setShowServerPassword] = useState(false)
   const [showServerPasswordConfirm, setShowServerPasswordConfirm] = useState(false)
+  const [recoveryKitSelected, setRecoveryKitSelected] = useState(false)
+  const [recoveryCloudPoint, setRecoveryCloudPoint] = useState(/** @type {{package_id:string,recoverable_at:string,target_time:string}|null} */ (null))
+  const [recoveryPassphrase, setRecoveryPassphrase] = useState('')
+  const [replacementJournalRecoveryKey, setReplacementJournalRecoveryKey] = useState('')
+  const [replacementJournalEvidence, setReplacementJournalEvidence] = useState(/** @type {{newest_export_freshness?:unknown,operations?:Array<Record<string,unknown>>}|null} */ (null))
+  const [replacementReplayPin, setReplacementReplayPin] = useState('')
+  const [replacementReplayEmail, setReplacementReplayEmail] = useState('')
+  const [replacementReplayPassword, setReplacementReplayPassword] = useState('')
+  const [replacementReplayResult, setReplacementReplayResult] = useState(/** @type {{operation_id?:string, result?:unknown}|null} */ (null))
+  const [replacementTransitionPassphrase, setReplacementTransitionPassphrase] = useState('')
+  const [replacementTransitionMessage, setReplacementTransitionMessage] = useState('')
+  const [recoveryTargetTime, setRecoveryTargetTime] = useState('')
+  const [recoveryImportState, setRecoveryImportState] = useState(/** @type {ReplacementImportStatusExpectedView|null} */ (null))
+
+  useEffect(() => {
+    if (serverSetup?.workflow !== 'replacement_restore') {
+      setReplacementJournalRecoveryKey('')
+      setReplacementJournalEvidence(null)
+      setReplacementReplayPin('')
+      setReplacementReplayEmail('')
+      setReplacementReplayPassword('')
+      setReplacementReplayResult(null)
+      setReplacementTransitionPassphrase('')
+      setReplacementTransitionMessage('')
+    }
+  }, [serverSetup?.workflow])
 
   /** @param {{checkPreflight?: boolean}} [options] */
   const refreshServerSetup = useCallback(async ({ checkPreflight = true } = {}) => {
@@ -1458,12 +1536,12 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
     && authority?.authority_mode === 'cloud' && !authority?.configured
     && !authority?.provisioning_recovery?.pending
   useEffect(() => {
-    if (serverSetupAvailable && setupMode === 'commission') void refreshServerSetup()
+    if (serverSetupAvailable && setupMode !== 'join') void refreshServerSetup()
   }, [serverSetupAvailable, setupMode, refreshServerSetup])
   useEffect(() => {
     const prefill = authority?.setup_prefill
     if (!prefill) return
-    if (prefill.entry_mode === 'join' || prefill.entry_mode === 'commission') setSetupMode(prefill.entry_mode)
+    if (prefill.entry_mode === 'join' || prefill.entry_mode === 'commission' || prefill.entry_mode === 'restore') setSetupMode(prefill.entry_mode)
     setSetupDraft((draft) => {
       if (draft.business_name || draft.pin) return draft
       return {
@@ -1473,6 +1551,30 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
       }
     })
   }, [authority?.setup_prefill])
+  useEffect(() => {
+    if (serverSetup?.workflow === 'replacement_restore' && typeof serverSetup.replacement_target_time === 'string') {
+      const parsed = new Date(serverSetup.replacement_target_time)
+      if (Number.isFinite(parsed.getTime())) {
+        const local = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+        setRecoveryTargetTime(local)
+      }
+    }
+  }, [serverSetup?.workflow, serverSetup?.replacement_target_time])
+  useEffect(() => {
+    if (setupMode !== 'restore' || serverSetup?.workflow !== 'replacement_restore' || serverSetup.phase !== 'installed' || !serverSetup.replacement_import_started) return undefined
+    let active = true
+    const refresh = async () => {
+      try {
+        const status = await window.api.barLocal.serverSetupReplacementImportStatus()
+        if (active) setRecoveryImportState(status)
+      } catch (error) {
+        if (active) setRecoveryImportState({ state: 'unavailable', message: error?.message || 'Recovery status is unavailable. Keep the kit and replacement computer unchanged.' })
+      }
+    }
+    void refresh()
+    const timer = setInterval(() => { void refresh() }, 2500)
+    return () => { active = false; clearInterval(timer) }
+  }, [setupMode, serverSetup?.workflow, serverSetup?.phase, serverSetup?.replacement_import_started])
   useEffect(() => {
     try {
       if (serverSetup || committedSetup || currentAuthority?.configured) {
@@ -1596,6 +1698,193 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
     } finally { setSetupBusy(false) }
   }
 
+  const startReplacementServerSetup = async () => {
+    setSetupBusy(true); setSetupError('')
+    try {
+      const result = /** @type {BarServerSetupStatusExpectedView} */ (await window.api.barLocal.serverSetupBegin({ workflow: 'replacement_restore' }))
+      if (!result?.available || result.workflow !== 'replacement_restore') throw new Error('The replacement recovery setup was not saved. Do not create a new Bar on this computer.')
+      setServerSetup(result)
+      await refreshServerSetup()
+    } catch (error) {
+      setSetupError(error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'The replacement recovery service could not be prepared. No Bar was created.')
+      await refreshServerSetup()
+    } finally { setSetupBusy(false) }
+  }
+
+  const chooseRecoveryKit = async () => {
+    setSetupBusy(true); setSetupError('')
+    try {
+      const result = await window.api.barLocal.serverSetupChooseRecoveryKit()
+      if (result?.selected === true) {
+        setRecoveryKitSelected(true)
+        if (result.source === 'verified_cloud' && typeof result.package_id === 'string'
+          && typeof result.recoverable_at === 'string' && typeof result.target_time === 'string') {
+          const target = new Date(result.target_time)
+          const pad = (/** @type {number} */ value) => String(value).padStart(2, '0')
+          setRecoveryCloudPoint({ package_id: result.package_id, recoverable_at: result.recoverable_at, target_time: result.target_time })
+          setRecoveryTargetTime(Number.isFinite(target.getTime())
+            ? `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`
+            : '')
+        } else setRecoveryCloudPoint(null)
+      } else if (result?.cancelled === true) setRecoveryKitSelected(false)
+    } catch (error) {
+      setRecoveryKitSelected(false)
+      setSetupError(error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'The recovery kit could not be selected.')
+    } finally { setSetupBusy(false) }
+  }
+
+  const startReplacementImport = async () => {
+    if (!recoveryKitSelected) { setSetupError('Choose the off-computer recovery kit and its separate key file first.'); return }
+    if (!recoveryTargetTime) { setSetupError('Choose a recovery time. The app will convert this computer’s local time to an explicit timestamp.'); return }
+    const localTarget = new Date(recoveryTargetTime)
+    if (!Number.isFinite(localTarget.getTime()) || localTarget.getTime() > Date.now()) { setSetupError('Choose a valid recovery time in the past.'); return }
+    if (recoveryCloudPoint && localTarget.getTime() > Date.parse(recoveryCloudPoint.recoverable_at)) {
+      setSetupError('Choose a restore time at or before the signed cloud point’s recoverable time.')
+      return
+    }
+    setSetupBusy(true); setSetupError(''); setRecoveryImportState({ state: 'starting' })
+    try {
+      const result = await window.api.barLocal.serverSetupStartReplacementImport({
+        passphrase: recoveryPassphrase,
+        target_time: localTarget.toISOString()
+      })
+      // The IPC contract returns the stable request_id, not a job_id. Treating
+      // a confirmed request as failed here left the import status misleading
+      // until the background poll happened to refresh it.
+      if (result?.started !== true || typeof result.request_id !== 'string'
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.request_id)) {
+        throw new Error('The service did not confirm the saved import request ID. Check recovery status before trying again.')
+      }
+      setRecoveryImportState({ state: 'running', message: 'The authenticated recovery kit is being imported into an isolated, read-only candidate.' })
+      await refreshServerSetup({ checkPreflight: false })
+    } catch (error) {
+      setRecoveryImportState({ state: 'unavailable', message: error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'The import result is uncertain. Check recovery status before trying again.' })
+      await refreshServerSetup({ checkPreflight: false })
+    } finally {
+      setRecoveryPassphrase('')
+      setSetupBusy(false)
+    }
+  }
+
+  const importReplacementTillJournal = async () => {
+    setSetupBusy(true); setSetupError('')
+    try {
+      const result = await window.api.barLocal.serverSetupImportReplacementJournal({ recovery_key: replacementJournalRecoveryKey.trim() })
+      if (result?.canceled) return
+      if (result?.imported !== true || typeof result?.candidate_state !== 'string' || result?.promotion_ready !== false) {
+        throw new Error('The candidate did not confirm the signed journal import state. Check replacement status before acting again.')
+      }
+      setReplacementJournalEvidence(result.evidence && typeof result.evidence === 'object' ? result.evidence : null)
+      const status = await window.api.barLocal.serverSetupReplacementImportStatus()
+      setRecoveryImportState(status)
+    } catch (error) {
+      setSetupError(error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'The signed till journal could not be verified. Keep the original till and journal unchanged.')
+    } finally { setReplacementJournalRecoveryKey(''); setSetupBusy(false) }
+  }
+
+  const replayReplacementOperation = async (/** @type {string} */ operationId) => {
+    setSetupBusy(true); setSetupError(''); setReplacementReplayResult(null)
+    try {
+      const pin = replacementReplayPin.trim()
+      const email = replacementReplayEmail.trim()
+      const password = replacementReplayPassword
+      const hasPin = /^[0-9]{4,12}$/.test(pin)
+      const hasOwnerCredentials = email.length >= 3 && password.length >= 12 && password.length <= 128
+      if (!/^[0-9a-f-]{36}$/i.test(operationId)) throw new Error('The saved operation ID is invalid; nothing was submitted.')
+      if (!/^[0-9a-f]{64}$/i.test(replacementJournalRecoveryKey.trim())) throw new Error('Enter the separate recovery key for this encrypted till package.')
+      if (hasPin === hasOwnerCredentials) throw new Error('Enter either the original operator PIN or the original owner email and password.')
+      if (recoveryImportState?.candidate?.state !== 'fenced_reconciliation' || recoveryImportState.candidate_writable !== true) {
+        throw new Error('The old-host fence and final recovery barrier are not verified yet. No operation was submitted.')
+      }
+      const result = await window.api.barLocal.serverSetupReplayReplacementOperation({
+        operation_id: operationId,
+        recovery_key: replacementJournalRecoveryKey.trim(),
+        ...(hasPin ? { pin } : { email, password })
+      })
+      if (result?.canceled === true) return
+      if (result?.replayed !== true || result.operation_id !== operationId || result.promotion_ready !== false) {
+        throw new Error('The candidate did not confirm this exact operation. Keep its ID and check recovery status before retrying.')
+      }
+      setReplacementReplayResult({ operation_id: operationId, result: result.result })
+      const status = await window.api.barLocal.serverSetupReplacementImportStatus()
+      setRecoveryImportState(status)
+    } catch (error) {
+      setSetupError(error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'The exact operation result is uncertain. Keep its ID and check replacement status before retrying.')
+    } finally {
+      setReplacementJournalRecoveryKey('')
+      setReplacementReplayPin('')
+      setReplacementReplayEmail('')
+      setReplacementReplayPassword('')
+      setSetupBusy(false)
+    }
+  }
+
+  /** @param {'prepare'|'activate'} action */
+  const runReplacementTransition = async (action) => {
+    const requestedCandidateId = String(recoveryImportState?.candidate?.candidate_id || '')
+    const passphrase = replacementTransitionPassphrase
+    setSetupBusy(true); setSetupError(''); setReplacementTransitionMessage('')
+    try {
+      if (!/^[0-9a-f-]{36}$/i.test(requestedCandidateId)) throw new Error('Refresh recovery status before continuing. The candidate identity is unavailable.')
+      if (passphrase.length < 12 || passphrase.length > 1024) throw new Error('Enter the recovery-kit passphrase again. It is used for this action only and is not saved.')
+      const fresh = await window.api.barLocal.serverSetupReplacementImportStatus()
+      if (fresh?.state !== 'candidate' || fresh?.candidate?.candidate_id !== requestedCandidateId) {
+        setRecoveryImportState(fresh)
+        throw new Error('The saved candidate changed or its status is unavailable. Review the refreshed recovery status before continuing.')
+      }
+      const candidate = fresh.candidate
+      setRecoveryImportState(fresh)
+      if (action === 'prepare' && !['staged', 'fenced_reconciliation'].includes(String(candidate.state))) {
+        throw new Error('This candidate is not in a state that can enter fenced reconciliation. Refresh status and review its blockers.')
+      }
+      const assetsComplete = ['complete', 'database_embedded_only'].includes(String(candidate.external_assets))
+      const journalsComplete = candidate.device_journals === 'reconciled'
+      const operationsComplete = candidate.pending_operations === 'reconciled'
+      const fenceAndWalConfirmed = fresh.external_old_host_fence === 'provider_proof_and_final_wal_replay_barrier_verified_authority_epoch_not_advanced'
+      const activationRetry = candidate.state === 'activation_pending'
+        && fresh.external_old_host_fence === 'provider_proof_verified_but_authority_epoch_transition_pending'
+      const normalActivationReady = candidate.state === 'fenced_reconciliation'
+        && fresh.candidate_writable === true && fenceAndWalConfirmed
+      if (action === 'activate' && !(assetsComplete && journalsComplete && operationsComplete && (normalActivationReady || activationRetry))) {
+        throw new Error('Activation is still blocked. Confirm complete external-file coverage, every registered till journal, exact terminal outcomes, the signed old-host fence and the final WAL barrier first.')
+      }
+      const request = { candidate_id: requestedCandidateId, passphrase }
+      const result = action === 'prepare'
+        ? await window.api.barLocal.prepareReplacementReconciliation(request)
+        : await window.api.barLocal.activateReplacementCandidate(request)
+      if (result?.success !== true || result?.restart_required !== true) {
+        throw new Error(typeof result?.error === 'string' ? result.error : 'The local service did not confirm this replacement step. Check recovery status; do not assume it completed.')
+      }
+      if (action === 'prepare') {
+        setReplacementTransitionMessage('The service confirmed fenced reconciliation and requested a service restart. Trading and normal Bar operations remain blocked. Refresh recovery status to continue exact reconciliation.')
+        const refreshed = await window.api.barLocal.serverSetupReplacementImportStatus().catch(() => null)
+        if (refreshed?.state === 'candidate' && refreshed.candidate?.candidate_id === requestedCandidateId) setRecoveryImportState(refreshed)
+      } else {
+        const authorityStatus = await window.api.barLocal.getStatus().catch(() => null)
+        const expectedEpoch = Number(candidate.authority_epoch) + 1
+        if (authorityStatus?.configured === true && authorityStatus?.authority_mode === 'bar_local'
+          && authorityStatus?.business_id === candidate.business_id
+          && authorityStatus?.authority_id === candidate.authority_id
+          && Number(authorityStatus?.authority_epoch) === expectedEpoch) {
+          setCurrentAuthority(authorityStatus)
+          setReplacementTransitionMessage('The promoted Bar identity and next authority epoch were verified. Saved tills must reconnect to this same Bar and verify the higher epoch before trading.')
+        } else {
+          setReplacementTransitionMessage('The service confirmed the activation step and requested a restart, but this window has not yet verified the restored Bar identity and next authority epoch. Keep trading blocked and check status again after the service restarts.')
+        }
+      }
+    } catch (error) {
+      setSetupError(error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'The replacement step could not be confirmed. Keep the candidate isolated and refresh its status before retrying.')
+    } finally {
+      setReplacementTransitionPassphrase('')
+      setSetupBusy(false)
+    }
+  }
+
   const resumeServerSetup = async () => {
     setSetupBusy(true); setSetupError('')
     let submittedOwnerCredentials = false
@@ -1707,7 +1996,7 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
     <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
       <section className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-8 shadow-2xl">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">Your Bar on this computer</p>
-        <h1 className="mt-3 text-2xl font-bold">{unavailable ? 'Authority state unavailable' : dedicatedLocalBarWorkspace ? 'Set up this new local Bar' : 'Set up or join a local Bar'}</h1>
+        <h1 className="mt-3 text-2xl font-bold">{unavailable ? 'Authority state unavailable' : setupMode === 'restore' ? 'Restore an existing Bar' : dedicatedLocalBarWorkspace ? 'Set up this new local Bar' : 'Set up or join a local Bar'}</h1>
         {onBack && !committedSetup && !dedicatedLocalBarWorkspace && <button type="button" disabled={setupBusy} onClick={onBack} className="mt-3 text-sm text-amber-300 underline disabled:opacity-50">Back to application choices</button>}
         <p className="mt-3 text-sm leading-6 text-slate-300">
           {unavailable
@@ -1743,9 +2032,10 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
         {!hasSavedCloudBusiness && !committedSetup && !unavailable && currentAuthority?.authority_mode === 'cloud' && !currentAuthority?.configured && !currentAuthority?.provisioning_recovery?.pending && <>
           <div className="mt-5 flex gap-2" role="tablist" aria-label="Local Bar setup">
             <button type="button" role="tab" aria-selected={setupMode === 'commission'} onClick={() => { setSetupMode('commission'); setSetupError('') }} className={`rounded px-3 py-2 text-sm ${setupMode === 'commission' ? 'bg-amber-500 font-semibold text-slate-950' : 'border border-slate-600'}`}>Set up a new Bar on this computer</button>
+            <button type="button" role="tab" aria-selected={setupMode === 'restore'} onClick={() => { setSetupMode('restore'); setSetupError('') }} className={`rounded px-3 py-2 text-sm ${setupMode === 'restore' ? 'bg-amber-500 font-semibold text-slate-950' : 'border border-slate-600'}`}>Restore an existing Bar</button>
             <button type="button" role="tab" aria-selected={setupMode === 'join'} onClick={() => { setSetupMode('join'); setSetupError('') }} className={`rounded px-3 py-2 text-sm ${setupMode === 'join' ? 'bg-amber-500 font-semibold text-slate-950' : 'border border-slate-600'}`}>Connect this till to my Bar</button>
           </div>
-          {setupMode === 'commission' ? <div className="mt-4 space-y-3">
+          {setupMode !== 'join' ? <div className="mt-4 space-y-3">
             {serverSetupCheck === 'absent' || serverSetup ? <ol aria-label="Local Bar setup steps" className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">{setupStageLabels.map((label, index) => <li key={label} aria-current={setupStage === index ? 'step' : undefined} className={`rounded border p-2 ${index < setupStage ? 'border-emerald-700 bg-emerald-950/40 text-emerald-200' : index === setupStage ? 'border-amber-500 bg-amber-950/40 font-semibold text-amber-100' : 'border-slate-700 text-slate-400'}`}><span className="mr-1">{index < setupStage ? '✓' : index + 1}</span>{label}</li>)}</ol> : null}
             {serverSetupCheck !== 'absent' && serverSetupCheck !== 'present' && <div role={serverSetupCheck === 'error' ? 'alert' : 'status'} className="rounded border border-amber-700 p-3 text-sm"><p>{serverSetupCheck === 'checking' ? 'Checking for your saved Bar setup…' : serverSetupCheckError}</p><p className="mt-2">Your saved setup is preserved. New Bar registration is locked until this check succeeds.</p><button type="button" onClick={() => void refreshServerSetup({ checkPreflight: false })} className="mt-2 rounded border border-slate-500 px-3 py-2">Check saved setup again</button></div>}
             {serverSetup ? <section role="status" aria-live="polite" className="space-y-3 rounded-lg border border-amber-800 bg-slate-950/60 p-4">
@@ -1754,7 +2044,7 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
                 <button type="button" disabled={setupBusy || serverPreflightBusy} onClick={() => void refreshServerSetup()} className="rounded border border-slate-600 px-3 py-1 text-xs disabled:opacity-50">{serverPreflightBusy ? 'Checking…' : 'Refresh'}</button>
               </div>
               <dl className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
-                <div><dt className="text-slate-500">Business</dt><dd>{serverSetup.business_name}</dd></div>
+                {serverSetup.workflow !== 'replacement_restore' && <div><dt className="text-slate-500">Business</dt><dd>{serverSetup.business_name}</dd></div>}
                 <div><dt className="text-slate-500">Service address</dt><dd className="font-mono">{serverSetup.base_url}</dd></div>
                 <div><dt className="text-slate-500">Service version</dt><dd>{serverSetup.service_version}</dd></div>
                 <div><dt className="text-slate-500">PostgreSQL</dt><dd>{serverSetup.postgres_version}</dd></div>
@@ -1786,17 +2076,124 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
                 <button type="button" disabled={setupBusy || !ownerFormReady} onClick={() => void resumeServerSetup()} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Saving owner setup…' : firstOwnerCreation ? 'Create owner sign-in and finish setup' : 'Resume saved owner setup'}</button>
               </div>}
               {ownerSetupNeedsRecovery && <div className="space-y-2 rounded border border-amber-700 p-3 text-sm"><p className="font-semibold text-amber-200">Check the saved owner setup before entering credentials</p><p>The last attempt did not confirm whether owner creation finished. Keep this saved setup and use the button to check its recovery state. The identity cannot be changed now.</p><button type="button" disabled={setupBusy} onClick={() => void resumeServerSetup()} className="rounded bg-amber-500 px-3 py-2 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Checking saved setup…' : 'Check saved owner setup'}</button></div>}
-              {['prepared', 'failed'].includes(serverSetup.phase) && !ownerSetupNeedsRecovery && <button type="button" disabled={setupBusy || Boolean(serverPreflight && !serverPreflight.ready)} onClick={() => void resumeServerSetup()} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Starting the installer…' : serverSetup.phase === 'failed' ? 'Retry the local Bar installer' : 'Install the local Bar service'}</button>}
+              {serverSetup.workflow === 'replacement_restore' && serverSetup.phase === 'installed' && <section className="space-y-3 rounded border border-amber-700 p-3 text-sm">
+                <div><h2 className="font-semibold text-amber-100">Restore the existing Bar data</h2><p className="mt-1 text-slate-300">This computer now has an empty, isolated local service. Choose the off-computer recovery-kit folder and its separately saved key file. The Bar identity and records will be checked before this candidate can be opened for trading.</p></div>
+                {(!serverSetup.replacement_import_started || recoveryImportState?.state === 'failed') && <>
+                  <button type="button" disabled={setupBusy} onClick={() => void chooseRecoveryKit()} className="rounded border border-amber-300 px-3 py-2 font-semibold disabled:opacity-50">{setupBusy ? 'Opening recovery kit…' : serverSetup.replacement_import_started ? 'Select the saved recovery key file' : serverSetup.replacement_recovery_kit_selected ? 'Select the separate recovery key file' : recoveryKitSelected ? 'Choose another recovery kit' : 'Choose recovery kit and separate key'}</button>
+                  {(recoveryKitSelected || serverSetup.replacement_recovery_kit_selected) && <p role="status" className="text-xs text-emerald-200">Encrypted recovery files are staged in the protected local import area; the service will authenticate them. The separate key contents are not displayed or saved by the app.</p>}
+                  {recoveryCloudPoint && <p role="status" className="text-xs text-emerald-200">Prepared cloud package {recoveryCloudPoint.package_id} · signed recoverable through {new Date(recoveryCloudPoint.recoverable_at).toLocaleString()}.</p>}
+                  <label className="block">Recovery passphrase<input type="password" autoComplete="off" minLength={12} maxLength={1024} value={recoveryPassphrase} onChange={(event) => setRecoveryPassphrase(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2" /><span className="mt-1 block text-xs text-slate-300">Used only to unlock this import. It is not saved in the local setup record.</span></label>
+                  <label className="block">Restore to time<input type="datetime-local" value={recoveryTargetTime} onChange={(event) => setRecoveryTargetTime(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2" /><span className="mt-1 block text-xs text-slate-300">{recoveryCloudPoint ? `Choose a time at or before the signed cloud point’s recoverable time (${new Date(recoveryCloudPoint.recoverable_at).toLocaleString()}). ` : 'Choose a time in the past. ' }This computer interprets it in {Intl.DateTimeFormat().resolvedOptions().timeZone || 'its local time zone'} and sends an explicit UTC timestamp.</span></label>
+                  <button type="button" disabled={setupBusy || !recoveryKitSelected || !recoveryPassphrase || !recoveryTargetTime} onClick={() => void startReplacementImport()} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Starting isolated restore…' : serverSetup.replacement_import_started ? 'Retry the exact saved recovery request' : 'Verify and restore this recovery kit'}</button>
+                </>}
+                {serverSetup.replacement_import_started && <div className="rounded bg-slate-950/70 p-3">
+                  <p role="status" aria-live="polite" className="font-medium">{recoveryImportState?.state === 'running' ? 'Verifying and importing the recovery chain…' : recoveryImportState?.state === 'candidate' ? 'Recovery candidate is isolated and read-only.' : recoveryImportState?.message || 'Checking the saved recovery import status…'}</p>
+                  {recoveryImportState?.state === 'failed' && <p role="alert" className="mt-2 text-red-200">{recoveryImportState.message}</p>}
+                  {recoveryImportState?.state === 'failed' && <button type="button" disabled={setupBusy} onClick={async () => {
+                    setSetupBusy(true); setSetupError('')
+                    try {
+                      const result = await window.api.barLocal.serverSetupResetFailedReplacementImport()
+                      setServerSetup(result); setRecoveryImportState(null); setRecoveryKitSelected(false); setRecoveryCloudPoint(null); setRecoveryPassphrase(''); setReplacementJournalRecoveryKey(''); setReplacementJournalEvidence(null); setRecoveryTargetTime('')
+                    } catch (error) { setSetupError(error?.message || 'The failed recovery request cannot be safely reset yet.') }
+                    finally { setSetupBusy(false) }
+                  }} className="mt-3 rounded border border-amber-300 px-3 py-2 text-xs disabled:opacity-50">Choose a different recovery kit or restore time</button>}
+                  {recoveryImportState?.state === 'candidate' && <>
+                    <p className="mt-2 text-xs text-slate-300">{recoveryImportState.candidate?.state === 'fenced_reconciliation' ? 'The old host is fenced and the isolated candidate is in exact-operation reconciliation. Normal trading remains blocked.' : recoveryImportState.candidate?.state === 'activation_pending' ? 'The candidate is waiting for the exact saved authority transition to finish after restart. Normal trading remains blocked.' : 'The existing Bar data is isolated and read-only. The old host and storage must be externally fenced, and pending tills, protected journals, and external files must be reconciled before activation.'}</p>
+                    {Array.isArray(recoveryImportState.blockers) && recoveryImportState.blockers.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-amber-200">{recoveryImportState.blockers.map((blocker) => <li key={blocker}>{blocker.replaceAll('_', ' ')}</li>)}</ul>}
+                    {recoveryImportState.candidate && <dl className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-2"><div><dt className="text-slate-500">Restored business</dt><dd className="break-all">{String(recoveryImportState.candidate.business_id || 'Unavailable')}</dd></div><div><dt className="text-slate-500">Previous authority epoch</dt><dd>{String(recoveryImportState.candidate.authority_epoch ?? 'Unavailable')}</dd></div><div><dt className="text-slate-500">External files</dt><dd>{String(recoveryImportState.candidate.external_assets || 'Unknown')}</dd></div><div><dt className="text-slate-500">Till journals</dt><dd>{String(recoveryImportState.candidate.device_journals || 'Unknown')}</dd></div><div><dt className="text-slate-500">Pending till work</dt><dd>{String(recoveryImportState.candidate.pending_operations || 'Unknown')}</dd></div><div><dt className="text-slate-500">Old-host fence</dt><dd>{String(recoveryImportState.external_old_host_fence || 'Not verified').replaceAll('_', ' ')}</dd></div></dl>}
+                    {(() => {
+                      const evidence = replacementAssetEvidence(recoveryImportState.candidate?.external_asset_evidence)
+                      if (!evidence) return null
+                      return <details className="mt-2 rounded border border-slate-700 p-2 text-xs"><summary className="cursor-pointer text-amber-200">External-file coverage evidence</summary><p className="mt-2">{evidence.verification === 'verified_database_only' ? 'Verified: this restored schema uses database-embedded assets only.' : `Coverage is unknown${evidence.blocker ? ` (${evidence.blocker.replaceAll('_', ' ')})` : ''}. Activation stays blocked.`}</p><p className="mt-1">{evidence.reason}</p>{evidence.embeddedProfileAsset && <p className="mt-1">Business logo: embedded in the restored business profile and verified.</p>}{evidence.references.length > 0 && <><p className="mt-1 font-semibold">File-reference fields needing a verified manifest:</p><ul className="list-disc pl-5">{evidence.references.map((reference) => <li key={reference}>{reference}</li>)}</ul></>}{evidence.unknownProfileKeys.length > 0 && <p className="mt-1">Unverified business profile fields: {evidence.unknownProfileKeys.join(', ')}.</p>}</details>
+                    })()}
+                    {recoveryImportState.reconciliation && <div className="mt-3 rounded border border-amber-700 bg-slate-900/70 p-3 text-xs text-slate-200">
+                      <p className="font-semibold text-amber-200">Recovery reconciliation preflight</p>
+                      <p className="mt-1">Operations recorded in the restored database: {String(recoveryImportState.reconciliation.database_operation_rows?.unresolved_execution_count ?? 'Not checked')}{recoveryImportState.reconciliation.database_operation_rows?.truncated ? ' (at least 501; list truncated)' : ''}.</p>
+                      <p className="mt-1">Registered tills: {String(recoveryImportState.reconciliation.known_devices?.devices?.length ?? 'Not checked')}{recoveryImportState.reconciliation.known_devices?.truncated ? ' (more tills exist)' : ''}. Import a signed journal from each available source till to compare its exact saved operations.</p>
+                      <details className="mt-2 rounded border border-slate-700 p-2" onToggle={(event) => { if (!event.currentTarget.open) { setReplacementJournalRecoveryKey(''); setReplacementReplayPin(''); setReplacementReplayEmail(''); setReplacementReplayPassword('') } }}>
+                        <summary className="cursor-pointer text-amber-200">Import signed till operations from a source till</summary>
+                        <p className="mt-2">Choose the source till’s signed package. Version 2 encrypted packages need their separate 64-character recovery key. Older redacted evidence files contain no replayable payloads. Import verifies evidence only; select one eligible saved operation below if it must be reconciled.</p>
+                        <label className="mt-2 block">Separate till recovery key<input type="password" inputMode="text" autoComplete="off" maxLength={64} value={replacementJournalRecoveryKey} onChange={(event) => setReplacementJournalRecoveryKey(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2 font-mono" aria-describedby="replacement-journal-key-help" /></label>
+                        <span id="replacement-journal-key-help" className="mt-1 block text-xs text-slate-400">The key is used only for one import or exact replay attempt. It is not saved and is cleared after the action or when this section closes.</span>
+                        <button type="button" disabled={setupBusy} onClick={() => void importReplacementTillJournal()} className="mt-2 rounded border border-amber-300 px-3 py-2 text-xs font-semibold disabled:opacity-50">{setupBusy ? 'Verifying journal…' : 'Choose package and verify'}</button>
+                        {replacementJournalEvidence && <div className="mt-2 rounded border border-emerald-800 p-2 text-xs">
+                          <p role="status" className="font-semibold">Signed till evidence verified in the isolated candidate. No operations were replayed.</p>
+                          <p className="mt-1">{replacementJournalFreshnessLabel(replacementJournalEvidence.newest_export_freshness)}</p>
+                          {Array.isArray(replacementJournalEvidence.operations) && <ul className="mt-2 max-h-36 space-y-1 overflow-auto">{replacementJournalEvidence.operations.slice(0, 50).map((operation, index) => <li key={`${String(operation.operation_id || 'operation')}-${index}`} className="break-all">{String(operation.operation_id || 'Unknown operation')} · {String(operation.state || 'unknown')}</li>)}</ul>}
+                          <p className="mt-2 text-amber-200">This attests the exported snapshot, not actions omitted from the package or later frames left on a source till. Keep every source till unchanged and provide a package for every registered till; missing or unknown evidence blocks promotion. Missing actor or approval evidence remains unresolved.</p>
+                        </div>}
+                        {recoveryImportState.candidate?.state === 'fenced_reconciliation' && <section className="mt-3 rounded border border-amber-700 p-3" aria-label="Exact saved operation recovery">
+                          <h4 className="font-semibold text-amber-200">Reconcile one saved operation</h4>
+                          <p className="mt-1">This works only after the signed old-host/storage fence and final WAL barrier are verified. It re-authenticates the original operator on this computer, then submits the unchanged operation ID, payload, approval evidence and dependencies once. The temporary session stays inside the service. Trading and promotion remain blocked.</p>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            <label className="block">Original operator PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={replacementReplayPin} onChange={(event) => setReplacementReplayPin(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>
+                            <label className="block">Original owner email<input type="email" autoComplete="off" value={replacementReplayEmail} onChange={(event) => setReplacementReplayEmail(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>
+                            <label className="block sm:col-span-2">Original owner password<input type="password" autoComplete="off" value={replacementReplayPassword} onChange={(event) => setReplacementReplayPassword(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>
+                          </div>
+                          <p className="mt-1 text-xs text-slate-300">Enter either the exact original staff member’s PIN or the original owner email and password. Credentials and recovery key are cleared after each attempt and are not saved.</p>
+                          {replacementReplayResult && <p role="status" className="mt-2 rounded border border-emerald-800 p-2">Candidate confirmed operation {String(replacementReplayResult.operation_id)}. Check the refreshed ledger row below; promotion is still blocked.</p>}
+                          {recoveryImportState.reconciliation.signed_journal_imports?.imports?.flatMap((item) => Array.isArray(item.operations) ? item.operations : []).filter((operation) => operation.replay === 'eligible_after_fence_and_authenticated_actor').map((operation) => {
+                            const hasPin = /^[0-9]{4,12}$/.test(replacementReplayPin.trim())
+                            const hasOwnerCredentials = replacementReplayEmail.trim().length >= 3 && replacementReplayPassword.length >= 12 && replacementReplayPassword.length <= 128
+                            return <div key={String(operation.operation_id)} className="mt-3 rounded border border-slate-600 p-2">
+                              <p className="break-all font-mono">{String(operation.operation_id)} · {String(operation.command || 'saved operation')}</p>
+                              <p className="mt-1 break-all text-slate-300">Original operator {String(operation.actor_staff_id || 'unknown')} · {String(operation.state || 'pending')}</p>
+                              <button type="button" disabled={setupBusy || recoveryImportState.candidate_writable !== true || !/^[0-9a-f]{64}$/i.test(replacementJournalRecoveryKey.trim()) || hasPin === hasOwnerCredentials} onClick={() => void replayReplacementOperation(String(operation.operation_id))} className="mt-2 rounded border border-amber-300 px-3 py-2 font-semibold disabled:opacity-50">{setupBusy ? 'Checking exact result…' : 'Choose signed package and replay this operation'}</button>
+                            </div>
+                          })}
+                        </section>}
+                      </details>
+                      {(recoveryImportState.reconciliation.signed_journal_imports?.imports?.length ?? 0) > 0 && <details className="mt-2" open><summary className="cursor-pointer text-amber-200">Verified till journal results</summary><ul className="mt-2 space-y-2">{recoveryImportState.reconciliation.signed_journal_imports?.imports?.map((item, index) => <li key={`${String(item.device_id || item.file || 'journal')}-${index}`} className="rounded border border-slate-700 p-2"><p className="break-all font-medium">Till {String(item.device_id || 'unverified file')} · sequence {String(item.sequence && typeof item.sequence === 'object' ? `${item.sequence.first}–${item.sequence.last} (${item.sequence.row_count} rows)` : 'unknown')}</p><p className="mt-1">{item.state === 'unverified_import' ? `Unverified: ${String(item.message || 'evidence unavailable')}` : `${String(item.ledger_reconciliation || 'unknown')} · ${String(item.matched_count ?? 0)} matched · ${String(item.unresolved_count ?? 0)} unknown or conflicting`}</p><p className="mt-1 text-amber-200">{replacementJournalFreshnessLabel(item.newest_export_freshness)}</p>{replacementJournalWatermarkLabel(item.owner_authorization) && <p className="mt-1 break-all text-xs text-slate-300">{replacementJournalWatermarkLabel(item.owner_authorization)}</p>}{Array.isArray(item.operations) && item.operations.length > 0 && <details className="mt-1"><summary className="cursor-pointer">Operation IDs and results</summary><ul className="mt-1 list-disc break-all pl-5">{item.operations.slice(0, 50).map((operation, operationIndex) => <li key={`${String(operation.operation_id)}-${operationIndex}`}>{String(operation.operation_id)} · {String(operation.state)}</li>)}</ul>{item.operations.length > 50 && <p>Showing first 50 of {item.operations.length} rows.</p>}</details>}</li>)}</ul><p className="mt-2">The separately held owner recovery key attests the raw watermark of each exported snapshot. It cannot reveal actions omitted from an export or prove that no later frames remain on an offline till. Every registered till must be represented; included operations need exact terminal ledger outcomes. Only one exact eligible pending operation may be replayed after the fence and final WAL barrier. Conflicts and unverifiable operations stay unsubmitted, and promotion remains blocked while evidence is missing.</p></details>}
+                      {(recoveryImportState.reconciliation.database_operation_rows?.unresolved_execution_rows?.length ?? 0) > 0 && <details className="mt-2"><summary className="cursor-pointer text-amber-200">View unresolved operation IDs</summary><ul className="mt-1 list-disc break-all pl-5">{recoveryImportState.reconciliation.database_operation_rows?.unresolved_execution_rows?.slice(0, 20).map((row) => <li key={String(row.operation_id)}>{String(row.operation_id)} · till {String(row.device_id)} · {String(row.command)}</li>)}</ul></details>}
+                      {(recoveryImportState.reconciliation.known_devices?.devices?.length ?? 0) > 0 && <details className="mt-2"><summary className="cursor-pointer text-amber-200">View registered till IDs</summary><ul className="mt-1 list-disc break-all pl-5">{recoveryImportState.reconciliation.known_devices?.devices?.slice(0, 20).map((device) => <li key={String(device.device_id)}>{String(device.device_id)} · outlet {String(device.outlet_id)} · journal {String(device.journal_status || 'not received')}</li>)}</ul>{(recoveryImportState.reconciliation.known_devices?.devices?.length ?? 0) > 20 && <p className="mt-1">Showing 20 tills; refresh for the full count.</p>}</details>}
+                      <p className="mt-2">The restored ledger cannot prove it contains every offline till action. Keep each source till unchanged until its protected journal is collected and reconciled.</p>
+                      {recoveryImportState.reconciliation.required_evidence && <details className="mt-2"><summary className="cursor-pointer text-amber-200">Evidence required before promotion</summary><ul className="mt-1 list-disc space-y-1 pl-5">{Object.entries(recoveryImportState.reconciliation.required_evidence).map(([key, description]) => <li key={key}><strong>{key.replaceAll('_', ' ')}:</strong> {String(description)}</li>)}</ul></details>}
+                    </div>}
+                    {recoveryImportState.candidate && <section className="mt-3 rounded border border-amber-700 p-3" aria-label="Prepare and activate replacement Bar">
+                      <h4 className="font-semibold text-amber-200">Finish restoring this Bar</h4>
+                      <p className="mt-1 text-xs text-slate-300">Each action asks you to select the signed old-host and storage-fence proof and the existing owner recovery-key bundle. Enter its passphrase for this action only. The app binds them to the candidate shown above; it never saves the passphrase. You can select the same files again after restarting this app.</p>
+                      <label className="mt-2 block text-xs">Owner recovery-key passphrase<input type="password" autoComplete="off" minLength={12} maxLength={1024} value={replacementTransitionPassphrase} onChange={(event) => setReplacementTransitionPassphrase(event.target.value)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>
+                      {['staged', 'fenced_reconciliation'].includes(String(recoveryImportState.candidate.state)) && <button type="button" disabled={setupBusy || replacementTransitionPassphrase.length < 12 || replacementTransitionPassphrase.length > 1024} onClick={() => void runReplacementTransition('prepare')} className="mt-2 rounded border border-amber-300 px-3 py-2 text-xs font-semibold disabled:opacity-50">{setupBusy ? 'Checking fence and final WAL…' : recoveryImportState.candidate.state === 'staged' ? 'Prepare fenced reconciliation' : 'Recheck the same fence and WAL barrier'}</button>}
+                      {(() => {
+                        const candidate = recoveryImportState.candidate
+                        const assetsComplete = ['complete', 'database_embedded_only'].includes(String(candidate.external_assets))
+                        const journalsComplete = candidate.device_journals === 'reconciled'
+                        const operationsComplete = candidate.pending_operations === 'reconciled'
+                        const fenceAndWalConfirmed = recoveryImportState.external_old_host_fence === 'provider_proof_and_final_wal_replay_barrier_verified_authority_epoch_not_advanced'
+                        const activationRetry = candidate.state === 'activation_pending' && recoveryImportState.external_old_host_fence === 'provider_proof_verified_but_authority_epoch_transition_pending'
+                        const activationReady = candidate.state === 'fenced_reconciliation' && recoveryImportState.candidate_writable === true && fenceAndWalConfirmed
+                        const enabled = assetsComplete && journalsComplete && operationsComplete && (activationReady || activationRetry)
+                        if (!['fenced_reconciliation', 'activation_pending'].includes(String(candidate.state))) return null
+                        return <button type="button" disabled={setupBusy || !enabled || replacementTransitionPassphrase.length < 12 || replacementTransitionPassphrase.length > 1024} onClick={() => void runReplacementTransition('activate')} className="mt-2 ml-2 rounded bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Checking saved activation…' : activationRetry ? 'Check the exact pending activation' : 'Activate restored Bar'}</button>
+                      })()}
+                      {replacementTransitionMessage && <p role="status" aria-live="polite" className="mt-2 text-xs text-emerald-200">{replacementTransitionMessage}</p>}
+                      {recoveryImportState.candidate.state === 'activation_pending' && <p className="mt-2 text-xs text-amber-200">The authority transition has an uncertain or pending restart outcome. Use the exact saved activation check above; do not create a new candidate or fence proof.</p>}
+                      {!['complete', 'database_embedded_only'].includes(String(recoveryImportState.candidate.external_assets)) && <p className="mt-2 text-xs text-amber-200">Activation is blocked until every required file is accounted for and verified. Unknown coverage is not complete.</p>}
+                      {(recoveryImportState.candidate.device_journals !== 'reconciled' || recoveryImportState.candidate.pending_operations !== 'reconciled') && <p className="mt-2 text-xs text-amber-200">Activation is blocked until every registered till has owner-attested journal coverage and every included operation has an exact terminal result or safe exact replay.</p>}
+                      {recoveryImportState.candidate.state === 'fenced_reconciliation' && recoveryImportState.candidate_writable !== true && <p className="mt-2 text-xs text-amber-200">The signed old-host fence and current final-WAL barrier are not both confirmed. Keep trading blocked and check status after restoring any missing WAL segments.</p>}
+                    </section>}
+                  </>}
+                  <button type="button" disabled={setupBusy} onClick={() => void window.api.barLocal.serverSetupReplacementImportStatus().then(setRecoveryImportState).catch((error) => setRecoveryImportState({ state: 'unavailable', message: error?.message || 'Recovery status is unavailable.' }))} className="mt-3 rounded border border-slate-500 px-3 py-2 text-xs">Check recovery status</button>
+                </div>}
+              </section>}
+              {['prepared', 'failed'].includes(serverSetup.phase) && !ownerSetupNeedsRecovery && serverSetup.workflow !== 'replacement_restore' && <button type="button" disabled={setupBusy || Boolean(serverPreflight && !serverPreflight.ready)} onClick={() => void resumeServerSetup()} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Starting the installer…' : serverSetup.phase === 'failed' ? 'Retry the local Bar installer' : 'Install the local Bar service'}</button>}
+              {['prepared', 'failed'].includes(serverSetup.phase) && serverSetup.workflow === 'replacement_restore' && <button type="button" disabled={setupBusy || Boolean(serverPreflight && !serverPreflight.ready)} onClick={() => void resumeServerSetup()} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Starting the installer…' : serverSetup.phase === 'failed' ? 'Retry replacement computer preparation' : 'Prepare replacement computer'}</button>}
               {serverSetup.can_cancel && <button type="button" disabled={setupBusy} onClick={() => void cancelServerSetup()} className="w-full rounded border border-slate-600 p-2 text-sm disabled:opacity-50">Cancel this prepared setup</button>}
               {serverSetup.phase === 'complete' && <p className="text-sm text-emerald-200">Setup is complete. Restart the application to open the local Bar workspace.</p>}
               {(serverSetup.log_tail || serverSetup.launcher_diagnostic) && <details className="text-xs text-slate-400"><summary className="cursor-pointer">Support details (redacted)</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-2">{serverSetup.launcher_diagnostic}{'\n'}{serverSetup.log_tail}</pre></details>}
             </section> : serverSetupCheck === 'absent' ? <>
-              <p className="text-xs text-slate-400">This will be the main Bar computer. It keeps the Bar’s records and must stay on while other tills are using the Bar.</p>
-              <p className="text-xs text-amber-200">Windows will ask for administrator approval once. This starts a new Bar with no imported sales. Choose a computer that will stay at the venue.</p>
+              {setupMode === 'restore' ? <>
+                <p className="text-sm text-slate-300">Prepare a blank replacement computer for an existing Bar recovery kit. This does not create a new business or owner. The restored service stays isolated until its recovery checks and authority transition are approved.</p>
+                <p className="text-xs text-amber-200">Windows will ask for administrator approval to install the local PostgreSQL service. Keep the original computer and recovery kit unchanged while preparing this candidate.</p>
+              </> : <>
+                <p className="text-xs text-slate-400">This will be the main Bar computer. It keeps the Bar’s records and must stay on while other tills are using the Bar.</p>
+                <p className="text-xs text-amber-200">Windows will ask for administrator approval once. This starts a new Bar with no imported sales. Choose a computer that will stay at the venue.</p>
+              </>}
               {serverPreflightBusy && !serverPreflight && <p className="text-sm text-slate-300">Checking this computer and the packaged server files…</p>}
               {serverPreflight && !serverPreflight.ready && <div role="alert" className="rounded bg-red-950 p-3 text-sm text-red-100"><p className="font-semibold">{serverPreflight.storage?.status === 'blocked' && !(serverPreflight.blockers || []).some((blocker) => blocker.code !== 'INSUFFICIENT_DISK') ? 'More storage space is needed' : 'This setup needs attention before it can continue.'}</p><ul className="mt-2 list-disc space-y-1 pl-5">{(serverPreflight.blockers || []).map((blocker) => <li key={blocker.code}>{blocker.message}</li>)}</ul><button type="button" disabled={serverPreflightBusy} onClick={() => void refreshServerSetup()} className="mt-3 rounded border border-red-200 px-3 py-1 text-sm disabled:opacity-50">{serverPreflightBusy ? 'Checking…' : 'Check again'}</button></div>}
-              {serverPreflight?.ready && <p className="rounded bg-emerald-950 p-3 text-sm text-emerald-100">This computer is ready to set up the Bar.</p>}
+              {serverPreflight?.ready && <p className="rounded bg-emerald-950 p-3 text-sm text-emerald-100">{setupMode === 'restore' ? 'This computer is ready to prepare a replacement Bar service.' : 'This computer is ready to set up the Bar.'}</p>}
               {serverPreflight?.warnings?.length > 0 && <ul className="list-disc space-y-1 pl-5 text-xs text-amber-200">{serverPreflight.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+              {setupMode === 'restore' ? <button type="button" disabled={setupBusy || !serverPreflight?.ready} onClick={() => void startReplacementServerSetup()} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Preparing secure recovery…' : 'Prepare this computer for restore'}</button> :
               <form onSubmit={startServerSetup} className="space-y-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-sm">Business name <span className="text-slate-300">(required)</span><input required maxLength={200} value={setupDraft.business_name} onChange={(event) => setSetupDraft((draft) => ({ ...draft, business_name: event.target.value }))} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>
@@ -1820,7 +2217,7 @@ function LocalAuthorityBoundary({ unavailable, message, authority, hasSavedCloud
                 <label className="block text-sm">Main computer name <span className="text-slate-300">(required)</span><input required maxLength={120} value={setupDraft.device_name} onChange={(event) => setSetupDraft((draft) => ({ ...draft, device_name: event.target.value }))} className="mt-1 w-full rounded bg-slate-800 p-2" /><span className="mt-1 block text-xs text-slate-300">Name this computer, for example Bar Office. Other tills connect to this main computer.</span></label>
                 <label className="flex gap-2 text-sm"><input type="checkbox" checked={newBusinessConfirmed} onChange={(event) => setNewBusinessConfirmed(event.target.checked)} />This is a new Bar on this computer, not an existing cloud business.</label>
                 <button disabled={setupBusy || !newBusinessConfirmed || !serverPreflight?.ready} className="w-full rounded bg-amber-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{setupBusy ? 'Preparing secure setup…' : 'Set up this computer as the Bar server'}</button>
-              </form>
+              </form>}
             </> : null}
           </div> : <form onSubmit={joinAuthority} className="mt-4 space-y-3">
             <p className="text-xs text-slate-400">On the main Bar computer, open Bar setup and create a one-use connection code. Enter the address and security code shown there.</p>
@@ -1881,22 +2278,24 @@ export default function App() {
   })
   const [authRestoreLoading, setAuthRestoreLoading] = useState(() => !isBrowserPreview && !!user)
   const [authRuntimeStatus, setAuthRuntimeStatus] = useState(/** @type {import('./types/desktop-api.js').DesktopAuthRuntimeStatusReadView | null} */ (null))
-  const [profiles, setProfiles] = useState([])
-  const [activeProfile, setActiveProfile] = useState(null)
+  const [profiles, setProfiles] = useState(/** @type {import('./app-context.jsx').ProfileContextRow[]} */ ([]))
+  const [activeProfile, setActiveProfile] = useState(/** @type {import('./app-context.jsx').ProfileContextRow|null} */ (null))
   const [profilesLoading, setProfilesLoading] = useState(!isBrowserPreview)
   const [settingsLoading, setSettingsLoading] = useState(!isBrowserPreview)
   // Resolve the trusted authority profile before any cloud profile/session
   // bootstrap. A committed local profile must never be ignored because the
   // existing cloud shell happened to load first.
-  const [localAuthorityState, setLocalAuthorityState] = useState(/** @type {null | {authority_mode?: string, configured?: boolean, error?: string, workspace_choice_required?: boolean, has_saved_cloud_business?: boolean, provisioning_recovery?: {pending?: boolean, kind?: 'owner'|'pairing'|null, recoverable?: boolean, error_code?: string}|null}} */ (null))
+  const [localAuthorityState, setLocalAuthorityState] = useState(/** @type {LocalAuthorityStatusExpectedView|null} */ (null))
   // Resolve the business authority before any credential entry. Restaurant is
   // the ordinary cloud path; a saved local Bar is selected explicitly.
   const [entryChoice, setEntryChoice] = useState('choose')
   const [entryChoiceError, setEntryChoiceError] = useState('')
-  const [savedLocalBarEntry, setSavedLocalBarEntry] = useState({ status: 'loading', label: null })
+  const [savedLocalBarEntry, setSavedLocalBarEntry] = useState(/** @type {{status: 'loading'|'none'|'draft'|'ready'|'recovery', label: string|null}} */ ({ status: 'loading', label: null }))
+  const [neutralProfiles, setNeutralProfiles] = useState(/** @type {import('./app-context.jsx').ProfileContextRow[]} */ ([]))
+  const [neutralProfilesStatus, setNeutralProfilesStatus] = useState('loading')
   const [settings, setSettings] = useState(/** @type {import('./app-context.jsx').SettingsRowView | null} */ (null))
   const [features, setFeatures] = useState(/** @type {import('./app-context.jsx').FeatureFlags} */ ({})) // feature flags keyed by feature name
-  const [trialStatus, setTrialStatus] = useState(DEFAULT_TRIAL_STATUS)
+  const [trialStatus, setTrialStatus] = useState(/** @type {AppEntitlementReadView} */ (DEFAULT_TRIAL_STATUS))
   const [profileContextVersion, setProfileContextVersion] = useState(0)
   const [onlineRequests, setOnlineRequests] = useState(/** @type {import('./types/desktop-api.js').PendingOnlineBookingReadView[]} */ ([]))
   const focusRecoveryQueuedRef = useRef(false)
@@ -1904,7 +2303,7 @@ export default function App() {
   const focusObservedRef = useRef(false)
   const lastRecoveryTimeRef = useRef(0)
   const restoreAttemptedRef = useRef(false)
-  const navigationGuardRef = useRef({ isDirty: false, confirmLeave: null })
+  const navigationGuardRef = useRef(/** @type {import('./app-context.jsx').UnsavedChangesGuardView} */ ({ isDirty: false, confirmLeave: null }))
 
   // Let Electron's native frame own the caption and window controls.
   useEffect(() => {
@@ -1974,7 +2373,7 @@ export default function App() {
     }
     requestAnimationFrame(() => {
       window.focus()
-      const target = isEditableFieldTarget(preferredTarget) ? preferredTarget.closest('input, textarea, [contenteditable]') : null
+      const target = isEditableFieldTarget(preferredTarget) ? /** @type {HTMLElement|null} */ (preferredTarget.closest('input, textarea, [contenteditable]')) : null
       if (target?.focus) {
         try {
           target.focus({ preventScroll: true })
@@ -2004,8 +2403,8 @@ export default function App() {
   }, [])
 
   /** @param {unknown} entitlement Expected entitlement view; upstream IPC/cache values remain unvalidated. */
-  const applyEntitlement = useCallback((entitlement) => {
-    const nextTrial = entitlement || DEFAULT_TRIAL_STATUS
+  const applyEntitlement = useCallback((/** @type {unknown} */ entitlement) => {
+    const nextTrial = /** @type {AppEntitlementReadView} */ (entitlement || DEFAULT_TRIAL_STATUS)
     /** @type {import('./app-context.jsx').FeatureFlags} */
     const nextFeatures = {}
     const normalizedPlan = normalizeSubscriptionPlan(nextTrial?.plan || 'Starter')
@@ -2022,7 +2421,8 @@ export default function App() {
         return
       }
       if (Object.prototype.hasOwnProperty.call(nextTrial?.effective_features || {}, featureName)) {
-        nextFeatures[featureName] = nextTrial.effective_features[featureName] !== false
+        // The own-property check above guards this raw entitlement field before the original lookup.
+        nextFeatures[featureName] = /** @type {NonNullable<AppEntitlementReadView['effective_features']>} */ (nextTrial.effective_features)[featureName] !== false
       } else if (nextTrial?.expired === true) {
         nextFeatures[featureName] = false
       } else if (nextTrial?.status === 'trial') {
@@ -2083,8 +2483,8 @@ export default function App() {
         window.api.profiles.getActive().catch(() => null)
       ])
 
-      const nextProfiles = Array.isArray(list) ? list : []
-      const nextActive = active || nextProfiles.find((profile) => profile.active) || null
+      const nextProfiles = Array.isArray(list) ? /** @type {import('./types/desktop-api.js').DesktopProfileListReadView[]} */ (list) : []
+      const nextActive = /** @type {import('./app-context.jsx').ProfileContextRow|null} */ (active || nextProfiles.find((profile) => profile.active) || null)
 
       setSettingsLoading(Boolean(nextActive))
       setProfiles(nextProfiles)
@@ -2096,7 +2496,7 @@ export default function App() {
     }
   }, [isBrowserPreview])
 
-  const selectProfile = useCallback(async (lodgeId) => {
+  const selectProfile = useCallback(async (/** @type {string} */ lodgeId) => {
     if (user && !user.isMasterAdmin) {
       logout()
     }
@@ -2121,7 +2521,7 @@ export default function App() {
     return result.data
   }, [logout, reloadProfiles, user])
 
-  const removeDraftProfile = useCallback(async (lodgeId) => {
+  const removeDraftProfile = useCallback(async (/** @type {string} */ lodgeId) => {
     const result = await window.api.profiles.removeDraft(lodgeId)
     if (result?.success) {
       await reloadProfiles()
@@ -2146,7 +2546,7 @@ export default function App() {
           new Promise((_, reject) => { timeoutId = setTimeout(() => reject(new Error('The local Bar check took too long. Try opening the Bar again.')), 12000) })
         ])
         if (cancelled) return
-        if (!authority || authority.authority_mode === 'bar_local' || authority.workspace_choice_required === true) {
+        if (!authority || authority.authority_mode === 'bar_local' || authority.active_workspace === 'local_bar' || authority.workspace_choice_required === true) {
           console.info('[STARTUP] authority-check-complete', { at_ms: Math.round(performance.now()), result: authority?.authority_mode || 'new-or-unknown' })
           setLocalAuthorityState(authority || { authority_mode: 'unknown', error: 'The trusted local authority state could not be read.' })
           setProfiles([])
@@ -2188,16 +2588,48 @@ export default function App() {
   useEffect(() => {
     if (!IS_HPOS_PRODUCT || localAuthorityState?.workspace_choice_required !== true) {
       setSavedLocalBarEntry({ status: 'none', label: null })
+      setNeutralProfiles([])
+      setNeutralProfilesStatus('loading')
       return undefined
     }
     let active = true
-    Promise.resolve(window.api?.barLocal?.getChooserEntry?.()).then((entry) => {
+    Promise.resolve(/** @type {LocalBarChooserEntryExpectedView} */ (window.api?.barLocal?.getChooserEntry?.())).then((entry) => {
       if (!active) return
-      const status = ['none', 'draft', 'ready', 'recovery'].includes(entry?.status) ? entry.status : 'recovery'
+      // The main process projects the chooser entry; the value is not runtime-validated here.
+      const status = ['none', 'draft', 'ready', 'recovery'].includes(entry?.status) ? /** @type {{status: 'none'|'draft'|'ready'|'recovery'}} */ (entry).status : 'recovery'
       setSavedLocalBarEntry({ status, label: typeof entry?.label === 'string' && entry.label.trim() ? entry.label.trim() : status === 'none' ? null : 'Saved Bar setup' })
-    }).catch(() => { if (active) setSavedLocalBarEntry({ status: 'recovery', label: 'Saved Bar setup' }) })
+      setNeutralProfiles(Array.isArray(entry?.saved_profiles?.profiles) ? /** @type {import('./app-context.jsx').ProfileContextRow[]} */ (entry.saved_profiles.profiles) : [])
+      setNeutralProfilesStatus(entry?.saved_profiles?.status === 'available' ? 'available' : 'unavailable')
+    }).catch(() => { if (active) { setSavedLocalBarEntry({ status: 'recovery', label: 'Saved Bar setup' }); setNeutralProfilesStatus('unavailable') } })
     return () => { active = false }
   }, [localAuthorityState?.workspace_choice_required])
+
+  // A chooser click is remembered across the main-owned renderer reload. It
+  // contains only the user's requested local profile ID or create action.
+  useEffect(() => {
+    if (!IS_HPOS_PRODUCT || isBrowserPreview || !localAuthorityState || localAuthorityState.workspace_choice_required || localAuthorityState.authority_mode !== 'cloud' || profilesLoading) return
+    const key = 'hpos:neutral-restaurant-action'
+    let intent
+    try { intent = JSON.parse(sessionStorage.getItem(key) || 'null'); sessionStorage.removeItem(key) } catch { return }
+    if (!intent || !['create', 'profile'].includes(intent.kind)) return
+    ;(async () => {
+      try {
+        if (intent.kind === 'create') {
+          await createDraftProfile()
+          const current = await window.api.barLocal.getStatus()
+          if (current?.authority_mode === 'cloud' && !current.workspace_choice_required) window.location.hash = '#/setup'
+        } else {
+          const profile = profiles.find((item) => item.lodge_id === intent.id)
+          if (!profile) throw new Error('The selected business is no longer available on this computer.')
+          await selectProfile(profile.lodge_id)
+          const current = await window.api.barLocal.getStatus()
+          if (current?.authority_mode === 'cloud' && !current.workspace_choice_required) window.location.hash = profile.status === 'draft' ? '#/setup' : '#/login'
+        }
+      } catch {
+        // Keep the original chooser available for an explicit retry.
+      }
+    })()
+  }, [localAuthorityState, profilesLoading, profiles, selectProfile, createDraftProfile, isBrowserPreview])
 
   useEffect(() => {
     if (isBrowserPreview) return undefined
@@ -2218,14 +2650,14 @@ export default function App() {
 
       setSettingsLoading(true)
       try {
-        let nextSettings = await window.api.settings.get().catch(() => null)
+        let nextSettings = /** @type {import('./app-context.jsx').SettingsRowView|null} */ (await window.api.settings.get().catch(() => null))
         if (!nextSettings && window.api.settings.getOutletContext) {
           // Outlet-scoped roles (cashier/supervisor) lack settings.view, so the
           // full row is denied as null. Without property_type/hospitality_mode
           // the hpos route guards default to 'lodge' and bounce every /hpos/*
           // route back to '/' in an infinite loop. The outlet context carries
           // only routing/mode/identity fields so boot can resolve correctly.
-          nextSettings = await window.api.settings.getOutletContext().catch(() => null)
+          nextSettings = /** @type {import('./app-context.jsx').SettingsRowView|null} */ (await window.api.settings.getOutletContext().catch(() => null))
         }
         if (!cancelled) {
           setSettings(nextSettings)
@@ -2300,11 +2732,15 @@ export default function App() {
   // never treated as proof of authentication.
   useEffect(() => {
     if (isBrowserPreview || !window.api?.auth) return undefined
+    if (IS_HPOS_PRODUCT && (!localAuthorityState || localAuthorityState.workspace_choice_required || localAuthorityState.authority_mode !== 'cloud')) return undefined
     let active = true
-    const acceptStatus = (status) => {
+    const acceptStatus = (/** @type {import('./types/desktop-api.js').DesktopAuthRuntimeStatusReadView} */ status) => {
       if (!active || !status) return
       setAuthRuntimeStatus(status)
-      if (status.status === 'sign_in_required') clearStoredRendererSession()
+      if (status.status === 'sign_in_required') {
+        clearStoredRendererSession()
+        if (user?.isMasterAdmin || status.reason === 'master_admin_session_expired') window.location.hash = '#/login'
+      }
     }
     const refreshStatus = async () => {
       try { acceptStatus(await window.api.auth.getRuntimeStatus()) } catch { /* runtime status is unavailable during startup */ }
@@ -2319,6 +2755,9 @@ export default function App() {
     }
     const unsubscribe = window.api.auth.onRuntimeStatus?.(acceptStatus)
     refreshStatus()
+    const retry = authRuntimeStatus?.status === 'validation_unavailable'
+      ? setTimeout(validate, 5_000)
+      : undefined
     const interval = setInterval(validate, 60_000)
     const onVisible = () => { if (document.visibilityState === 'visible') validate() }
     const onOnline = () => validate()
@@ -2326,12 +2765,13 @@ export default function App() {
     window.addEventListener('online', onOnline)
     return () => {
       active = false
+      clearTimeout(retry)
       clearInterval(interval)
       unsubscribe?.()
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onOnline)
     }
-  }, [clearStoredRendererSession, isBrowserPreview, user])
+  }, [authRuntimeStatus?.status, clearStoredRendererSession, isBrowserPreview, user, localAuthorityState])
 
   useEffect(() => {
     if (profilesLoading || !user || restoreAttemptedRef.current || !window.api?.auth?.restoreCurrentSession) return
@@ -2356,6 +2796,15 @@ export default function App() {
           setAuthRuntimeStatus(status || null)
           if (status?.status === 'sign_in_required') clearStoredRendererSession()
           setAuthRestoreLoading(false)
+          return null
+        })
+      }
+      const restoredUser = /** @type {import('./app-context.jsx').AuthContextUser} */ (restored)
+      if (user.isMasterAdmin && (restoredUser.isMasterAdmin !== true || restoredUser.id !== user.id)) {
+        return window.api.auth.logout().catch(() => {}).then(() => {
+          if (!active) return null
+          clearStoredRendererSession()
+          window.location.hash = '#/login'
           return null
         })
       }
@@ -2389,7 +2838,7 @@ export default function App() {
   useEffect(() => {
     if (isBrowserPreview) return undefined
 
-    const handleFocusIn = (event) => {
+    const handleFocusIn = (/** @type {FocusEvent} */ event) => {
       focusObservedRef.current = true
       if (INPUT_FOCUS_DEBUG) {
         console.log('[INPUT FOCUS] focusin:', {
@@ -2399,7 +2848,7 @@ export default function App() {
       }
     }
 
-    const handlePointerDown = (event) => {
+    const handlePointerDown = (/** @type {PointerEvent} */ event) => {
       if (!isEditableFieldTarget(event.target)) return
       lastEditablePointerRef.current = event.target
       focusObservedRef.current = false
@@ -2409,7 +2858,8 @@ export default function App() {
       // that received focus via its own internal pointer handling. By explicitly
       // calling focus() here (synchronous, during pointer capture), we preempt
       // the broken codepath.
-      const field = event.target.closest('input, textarea, [contenteditable]')
+      // The selector only matches HTML controls or editable HTML elements.
+      const field = /** @type {HTMLElement|null} */ (event.target.closest('input, textarea, [contenteditable]'))
       if (field && document.activeElement !== field) {
         try {
           field.focus({ preventScroll: true })
@@ -2448,8 +2898,7 @@ export default function App() {
     }
   }, [isBrowserPreview, runFocusRecovery])
 
-  /** @param {import('./app-context.jsx').AuthContextUser} userData Expected auth IPC user view; IPC/cache payloads are not validated here. */
-  const login = useCallback(async (userData) => {
+  const login = useCallback(async (/** @type {import('./app-context.jsx').AuthContextUser} */ userData) => {
     setIsLoggingIn(true)
     try {
       localStorage.setItem('bb_user', JSON.stringify(userData))
@@ -2477,7 +2926,7 @@ export default function App() {
     }
   }, [reloadProfiles])
 
-  const handleSetupComplete = useCallback(async (newSettings) => {
+  const handleSetupComplete = useCallback(async (/** @type {import('./app-context.jsx').SettingsRowView|null} */ newSettings) => {
     setSettings(newSettings)
     await reloadProfiles()
   }, [reloadProfiles])
@@ -2558,49 +3007,56 @@ export default function App() {
     return <LocalAuthorityBoundary unavailable={unavailable} message={localAuthorityState.error} authority={localAuthorityState} />
   }
 
+  if (IS_HPOS_PRODUCT && localAuthorityState?.active_workspace === 'local_bar' && !localAuthorityState.configured) {
+    return <>{entryChoiceError && <p role="alert">{entryChoiceError}</p>}<LocalAuthorityBoundary authority={localAuthorityState} onBack={() => {
+      setEntryChoiceError('')
+      void window.api.barLocal.showWorkspaceChooser().catch((error) => setEntryChoiceError(error?.message || 'The business chooser could not be opened. Your saved setup is unchanged.'))
+    }} hasSavedCloudBusiness={localAuthorityState.has_saved_cloud_business === true} /></>
+  }
+
   if (IS_HPOS_PRODUCT && !isBrowserPreview && localAuthorityState?.workspace_choice_required) {
-    const dedicatedLocalBarWorkspace = localAuthorityState?.workspace_isolation === 'dedicated_bar'
-    if (entryChoice === 'local') return <LocalAuthorityBoundary authority={localAuthorityState} hasSavedCloudBusiness={localAuthorityState.has_saved_cloud_business === true} onBack={dedicatedLocalBarWorkspace ? undefined : () => setEntryChoice('choose')} />
-    const chooseBar = async () => {
+    /** @type {(kind: 'create'|'login'|'profile', profile?: import('./app-context.jsx').ProfileContextRow) => Promise<void>} */
+    const chooseRestaurant = async (kind, profile) => {
+      if (entryChoice === 'restarting') return
+      setEntryChoice('restarting')
+      setEntryChoiceError('')
+      const key = 'hpos:neutral-restaurant-action'
+      try {
+        if (kind === 'create') sessionStorage.setItem(key, JSON.stringify({ kind: 'create' }))
+        else if (kind === 'profile') sessionStorage.setItem(key, JSON.stringify({ kind: 'profile', id: /** @type {import('./app-context.jsx').ProfileContextRow} */ (profile).lodge_id }))
+        else sessionStorage.removeItem(key)
+        window.location.hash = kind === 'login' ? '#/login' : '#/choose-lodge'
+        const result = await window.api.barLocal.selectCloudWorkspace()
+        if (result?.workspace !== 'cloud' || (result?.switched !== true && result?.restart_required !== true)) throw new Error('The Restaurant workspace could not be opened.')
+      } catch (error) {
+        try { sessionStorage.removeItem(key) } catch {}
+        setEntryChoice('choose')
+        setEntryChoiceError(error?.message || 'The Restaurant workspace could not be opened. Your saved businesses are unchanged.')
+      }
+    }
+    const chooseLocalBar = async (entryMode = 'commission') => {
+      if (entryChoice === 'restarting') return
       setEntryChoice('restarting')
       setEntryChoiceError('')
       try {
-        if (savedLocalBarEntry.status === 'ready' || savedLocalBarEntry.status === 'draft') {
-          const result = await window.api.barLocal.selectLocalBarWorkspace()
-          if (result?.restart_required !== true || result?.workspace !== 'local_bar') throw new Error('The saved Bar could not be selected. Its setup remains preserved.')
-        } else if (savedLocalBarEntry.status === 'recovery') {
-          const result = await window.api.barLocal.openLocalBarWorkspace({ resume_existing: true })
-          if (result?.restart_required !== true) throw new Error('The saved Bar recovery flow could not be opened. No new Bar was created.')
-        } else if (localAuthorityState.has_saved_cloud_business === true) {
-          const result = await window.api.barLocal.openLocalBarWorkspace({ business_name: '', currency: 'BWP', entry_mode: 'commission' })
-          if (result?.restart_required !== true) throw new Error('Bar setup could not be opened. Your existing business remains saved.')
-        } else {
-          setEntryChoice('local')
+        try { sessionStorage.removeItem('hpos:neutral-restaurant-action') } catch { /* The saved workspace choice is also checked by the main process. */ }
+        const result = await window.api?.barLocal?.openLocalBarWorkspace?.({ entry_mode: entryMode, currency: 'BWP' })
+        if (result?.opened !== true || result?.restart_required !== true || result?.workspace !== 'dedicated_local_bar') {
+          throw new Error('Local Bar setup could not be opened. Your saved Restaurant businesses are unchanged.')
         }
       } catch (error) {
         setEntryChoice('choose')
-        setEntryChoiceError(error?.message || 'The selected Bar could not be opened. Existing business and setup data are preserved.')
+        setEntryChoiceError(error?.message || 'Local Bar setup could not be opened. Your saved Restaurant businesses are unchanged.')
       }
     }
-    return <main className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-white">
-      <section className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-8">
-        <h1 className="text-2xl font-bold">{dedicatedLocalBarWorkspace ? 'Choose your Bar setup' : 'Choose a business'}</h1>
-        <p className="mt-3 text-sm text-slate-300">Select the business before signing in. Bar records stay on the local Bar computer. Restaurant keeps its existing cloud and offline-session behavior.</p>
-        {savedLocalBarEntry.status !== 'none' && <p className="mt-4 rounded border border-slate-700 bg-slate-800 p-3 text-sm text-slate-200">Saved Bar: <strong>{savedLocalBarEntry.label || 'Local Bar'}</strong>{savedLocalBarEntry.status === 'ready' ? ' · Ready' : savedLocalBarEntry.status === 'draft' ? ' · Setup in progress' : savedLocalBarEntry.status === 'recovery' ? ' · Recovery needed' : ''}</p>}
-        <button type="button" disabled={entryChoice === 'restarting' || savedLocalBarEntry.status === 'loading'} onClick={() => void chooseBar()} className="mt-6 w-full rounded bg-amber-500 p-3 text-left font-semibold text-slate-950 disabled:opacity-50">{entryChoice === 'restarting' ? 'Reopening this app…' : savedLocalBarEntry.status === 'ready' ? `Open ${savedLocalBarEntry.label || 'Bar'}` : savedLocalBarEntry.status === 'draft' ? 'Continue saved Bar setup' : savedLocalBarEntry.status === 'recovery' ? 'Recover saved Bar setup' : localAuthorityState.has_saved_cloud_business ? 'Set up a new local Bar' : 'Set up a local Bar on this computer'}</button>
-        {!dedicatedLocalBarWorkspace && <button type="button" disabled={entryChoice === 'restarting'} onClick={async () => {
-          setEntryChoice('restarting'); setEntryChoiceError('')
-          try {
-            await window.api.barLocal.selectCloudWorkspace()
-          } catch {
-            setEntryChoice('choose')
-            setEntryChoiceError('The Restaurant workspace could not be selected. Your saved Bar remains unchanged.')
-          }
-        }} className="mt-3 w-full rounded border border-slate-500 p-3 text-left disabled:opacity-50">Continue with Restaurant</button>}
-        {entryChoiceError && <p role="status" className="mt-3 text-sm text-amber-200">{entryChoiceError}</p>}
-        <p className="mt-4 text-xs text-slate-400">No account is chosen from the email address. Switching clears the running session and opens only the selected business.</p>
-      </section>
-    </main>
+    const neutralError = entryChoiceError || (neutralProfilesStatus === 'unavailable' ? 'Saved business profiles could not be verified. Sign in to Restaurant to check them.' : '')
+    const neutralContext = { profiles: neutralProfiles, activeProfile: null, loading: neutralProfilesStatus === 'loading',
+      profilesLoading: neutralProfilesStatus === 'loading', reloadProfiles, selectProfile, createDraftProfile, removeDraftProfile }
+    const showChooser = savedLocalBarEntry.status !== 'none' || neutralProfiles.length > 0 || neutralProfilesStatus !== 'available'
+    return <ProfilesContext.Provider value={neutralContext}><HashRouter><Lazy>{showChooser
+      ? <LodgeChooser neutralError={neutralError} onNeutralCreate={() => chooseRestaurant('create')} onNeutralLogin={() => chooseRestaurant('login')} onNeutralProfile={(profile) => chooseRestaurant('profile', profile)} onNeutralLocalBar={() => chooseLocalBar('commission')} onNeutralRestoreLocalBar={() => chooseLocalBar('restore')} />
+      : <Welcome neutralError={neutralError} onNeutralCreate={() => chooseRestaurant('create')} onNeutralLogin={() => chooseRestaurant('login')} onNeutralLocalBar={() => chooseLocalBar('commission')} onNeutralRestoreLocalBar={() => chooseLocalBar('restore')} />}
+    </Lazy></HashRouter></ProfilesContext.Provider>
   }
 
   const authContextValue = { user, login, logout, authRuntimeStatus }
@@ -2704,15 +3160,18 @@ export default function App() {
               <div role="status" className={`fixed left-1/2 top-4 z-[9998] w-[min(92vw,42rem)] -translate-x-1/2 rounded-xl border px-4 py-3 text-sm shadow-lg ${authRuntimeStatus.status === 'access_denied' || authRuntimeStatus.status === 'sign_in_required' ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-amber-300 bg-amber-50 text-amber-950'}`}>
                 <p className="font-semibold">
                   {authRuntimeStatus.status === 'access_denied' ? 'Your account cannot access this data.'
-                    : authRuntimeStatus.status === 'sign_in_required' ? 'Your session needs sign-in.'
-                      : authRuntimeStatus.status === 'offline_trusted' ? 'Offline mode: server access is unverified.'
-                        : 'Server access could not be verified.'}
+                    : authRuntimeStatus.reason === 'master_admin_session_expired' ? 'Your Command Central session expired.'
+                      : authRuntimeStatus.status === 'sign_in_required' ? 'Your session needs sign-in.'
+                        : authRuntimeStatus.status === 'offline_trusted' ? 'Offline mode: server access is unverified.'
+                          : 'We’re reconnecting to the server.'}
                 </p>
                 <p className="mt-1">{authRuntimeStatus.status === 'access_denied'
                   ? 'Protected actions and financial sync are paused. Check your business and account access.'
                   : authRuntimeStatus.status === 'offline_trusted'
                     ? 'Saved work stays on this device. Financial changes will wait for verified server access.'
-                    : 'Saved work is preserved. Reconnect and retry, or sign in again to restore server access.'}</p>
+                    : authRuntimeStatus.status === 'sign_in_required'
+                      ? 'Saved work is preserved. Sign in to restore server access.'
+                      : 'Saved work is preserved. We’ll retry automatically. You can also retry now.'}</p>
                 <div className="mt-2 flex gap-2">
                   {authRuntimeStatus.status !== 'offline_trusted' && <button type="button" className="rounded-md border border-current px-3 py-1 font-semibold" onClick={() => { if (authRuntimeStatus.status === 'sign_in_required') { logout(); window.location.hash = '#/login' } else window.api.auth.validateSession?.().catch(() => {}) }}> {authRuntimeStatus.status === 'sign_in_required' ? 'Sign in' : 'Retry verification'} </button>}
                   {authRuntimeStatus.status === 'access_denied' && <button type="button" className="rounded-md border border-current px-3 py-1 font-semibold" onClick={() => { logout(); window.location.hash = '#/login' }}>Switch account</button>}

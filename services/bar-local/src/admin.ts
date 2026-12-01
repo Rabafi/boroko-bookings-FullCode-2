@@ -1,19 +1,20 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { randomUUID } from 'node:crypto'
-import { mkdtemp, open, readdir, rm, stat, statfs } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdtemp, open, readdir, rm, stat, statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { BAR_LOCAL_ERROR_CODES, BarLocalError, CONTRACT_VERSION, canonicalJson, enumeration, string } from '@tsa-bonno/bar-contracts'
+import { BAR_LOCAL_ERROR_CODES, BarLocalError, CONTRACT_VERSION, canonicalJson, enumeration, string, uuid } from '@tsa-bonno/bar-contracts'
 import type { BarLocalErrorCode } from '@tsa-bonno/bar-contracts'
-import type { Pool } from 'pg'
+import type { Pool } from './pg.js'
 import type { BackupSettings, ServiceConfig } from './config.js'
 import { callFunction } from './db.js'
-import { readJson, sendJson, isLoopbackRequest } from './http.js'
+import { readJson as readHttpJson, sendJson, isLoopbackRequest } from './http.js'
 import {
   BackupToolError,
   createEncryptedBackup,
   createPgDumpSpec,
   decryptFile,
+  hashFile,
   loadEncryptionKey,
   readBackupManifest,
   verifyBackupPackage
@@ -47,6 +48,22 @@ import type {
   SwitchoverReport
 } from './operations/replication.js'
 import type { CloudSyncController, CloudSyncStatus } from './operations/cloudSync.js'
+import {
+  readCloudRecoveryStatus,
+  requestRecoveryAction,
+  requestCloudRecoveryOwnerBinding,
+  requestCloudRecoveryStatus,
+  validateCloudRecoveryRestorePackage,
+  validateCloudRecoveryRestorePointList
+} from './operations/cloudRecovery.js'
+import type { CloudRecoveryOwnerChallengeV1, CloudRecoveryScopeV1 } from './operations/cloudRecovery.js'
+import { downloadCloudRecoveryPackage, uploadCloudRecoveryPackage } from './operations/cloudRecoveryTransfer.js'
+import type { CloudRecoveryPackageBuildResultV1 } from './operations/cloudRecoveryTransfer.js'
+import {
+  activateEntitlementGrant,
+  describeEntitlementTrust,
+  readEntitlementState
+} from './operations/entitlementGrants.js'
 
 export interface AdminLogger {
   info?(context: Record<string, unknown>): void
@@ -67,8 +84,33 @@ export interface AdminSession {
     business_id: string
     outlet_id: string
     staff_id: string
+    role: string
     capabilities: readonly string[]
   }
+}
+
+export interface CloudRecoveryAuthoritySignerProvider {
+  forScope(scope: CloudRecoveryScopeV1): Promise<{
+    readonly certificate: unknown
+    signChallenge(challenge: CloudRecoveryOwnerChallengeV1): Promise<string>
+    signManifest(manifest: CloudRecoveryPackageBuildResultV1['manifest']): Promise<string>
+  } | null>
+}
+
+/**
+ * Protected local artifact collector. It must serialize capture with backup
+ * and WAL rotation, return the same immutable package for a repeated
+ * request_id, and fail closed if any recovery domain is missing, stale or
+ * unknown. This dependency is not created from renderer input, environment
+ * secrets, or a hosted service role.
+ */
+export interface CloudRecoveryPackageProvider {
+  prepare(input: {
+    scope: CloudRecoveryScopeV1
+    requestId: string
+    packageRoot: string
+    signManifest: (manifest: CloudRecoveryPackageBuildResultV1['manifest']) => Promise<string>
+  }): Promise<CloudRecoveryPackageBuildResultV1 | null>
 }
 
 export type AdminAuthenticate = (ctx: AdminRequestContext, req: IncomingMessage) => Promise<AdminSession>
@@ -78,7 +120,10 @@ export interface AdminHandlerOptions {
   replicationDependencies?: ReplicationDependencies
   now?: () => Date
   cloudSync?: CloudSyncController | null
+  cloudRecoveryAuthority?: CloudRecoveryAuthoritySignerProvider | null
+  cloudRecoveryPackages?: CloudRecoveryPackageProvider | null
   failover?: FailoverController | null
+  assertWriteAuthority?: (() => void) | null
   /** Restart the service after a successful update apply, once the HTTP response has flushed. */
   requestRestart?: (() => void) | null
 }
@@ -154,6 +199,8 @@ function requireLoopback(req: IncomingMessage): void {
 function backupErrorStatus(code: string): number {
   if (code === 'BACKUP_FILE_MISSING' || code === 'BACKUP_MANIFEST_MISSING') return 404
   if (code === 'RESTORE_DRILL_IN_PROGRESS') return 409
+  if (code === 'UPDATE_CHECKPOINT_AUTHORITY_UNAVAILABLE') return 503
+  if (code.startsWith('UPDATE_CHECKPOINT_')) return 409
   if (code === 'RESTORE_AUTHORIZATION_REQUIRED' || code === 'RESTORE_AUTHORIZATION_MISMATCH') return 400
   if (code.includes('VERIFY') || code.includes('TAMPER') || code.includes('SHA') || code.includes('DECRYPT')) return 409
   if (code.includes('INVALID') || code.includes('UNSAFE')) return 400
@@ -161,10 +208,18 @@ function backupErrorStatus(code: string): number {
   return 500
 }
 
+function backupKeyAvailable(config: ServiceConfig): boolean {
+  try {
+    const key = loadEncryptionKey({ keyFile: config.backup.keyFile, env: process.env })
+    key.material.fill(0)
+    return true
+  } catch { return false }
+}
+
 function updateErrorStatus(code: string): number {
   if (code === 'UPDATE_PACKAGE_MISSING') return 404
   if (code === 'UPDATE_BUSY' || code === 'UPDATE_NOT_STAGED' || code === 'UPDATE_CHECKPOINT_REQUIRED'
-    || code === 'UPDATE_CHECKPOINT_MISSING' || code === 'UPDATE_APPLY_FAILED'
+    || code === 'UPDATE_CHECKPOINT_MISSING' || code === 'UPDATE_CHECKPOINT_RESTORE_REQUIRED' || code === 'UPDATE_APPLY_FAILED'
     || code === 'UPDATE_ROLLBACK_FAILED' || code === 'UPDATE_UNRESOLVED_WORK') return 409
   if (code === 'UPDATE_APPLY_DISABLED' || code === 'UPDATE_SIGNING_UNAVAILABLE'
     || code === 'UPDATE_PREFLIGHT_UNAVAILABLE' || code === 'UPDATE_SCHEMA_UNKNOWN') return 503
@@ -357,6 +412,8 @@ interface BackupScheduleHealth {
   readonly last_run_at: string | null
   readonly last_run_result: 'ok' | 'failed' | 'interrupted' | 'unknown'
   readonly last_run_message: string | null
+  readonly last_successful_run_at: string | null
+  readonly run_log_status: 'available' | 'unavailable' | 'not_configured'
   readonly latest_backup_at: string | null
   readonly latest_backup_age_hours: number | null
   readonly stale_after_hours: number | null
@@ -392,17 +449,21 @@ async function readLogTail(filePath: string, maxBytes: number): Promise<string> 
   }
 }
 
-function backupLogHealth(text: string): { last_run_at: string | null; last_run_result: BackupScheduleHealth['last_run_result']; last_run_message: string | null } {
+function backupLogHealth(text: string): { last_run_at: string | null; last_run_result: BackupScheduleHealth['last_run_result']; last_run_message: string | null; last_successful_run_at: string | null } {
   const lines = text.split(/\r?\n/).filter(Boolean)
+  let lastRun: { last_run_at: string; last_run_result: BackupScheduleHealth['last_run_result']; last_run_message: string } | null = null
+  let lastSuccessfulRunAt: string | null = null
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\s+(.*)$/.exec(lines[index])
-    if (!match) continue
+    if (!match || !Number.isFinite(Date.parse(match[1]))) continue
     const message = match[2].trim()
-    if (/^backup complete$/i.test(message)) return { last_run_at: match[1], last_run_result: 'ok', last_run_message: 'The most recent scheduled run completed.' }
-    if (/^backup failed:/i.test(message)) return { last_run_at: match[1], last_run_result: 'failed', last_run_message: message.slice(0, 500) }
-    if (/^backup starting$/i.test(message)) return { last_run_at: match[1], last_run_result: 'interrupted', last_run_message: 'The most recent scheduled run started but did not log an outcome. Check the backup log and destination before relying on it.' }
+    if (!lastSuccessfulRunAt && /^backup complete$/i.test(message)) lastSuccessfulRunAt = match[1]
+    if (!lastRun && /^backup complete$/i.test(message)) lastRun = { last_run_at: match[1], last_run_result: 'ok', last_run_message: 'The most recent scheduled run completed.' }
+    else if (!lastRun && /^backup failed:/i.test(message)) lastRun = { last_run_at: match[1], last_run_result: 'failed', last_run_message: message.slice(0, 500) }
+    else if (!lastRun && /^backup starting$/i.test(message)) lastRun = { last_run_at: match[1], last_run_result: 'interrupted', last_run_message: 'The most recent scheduled run started but did not log an outcome. Check the backup log and destination before relying on it.' }
+    if (lastRun && lastSuccessfulRunAt) break
   }
-  return { last_run_at: null, last_run_result: 'unknown', last_run_message: null }
+  return { ...(lastRun ?? { last_run_at: null, last_run_result: 'unknown' as const, last_run_message: null }), last_successful_run_at: lastSuccessfulRunAt }
 }
 
 async function buildBackupScheduleHealth(settings: BackupSettings, latest: BackupPackageSummary | null, now: Date): Promise<BackupScheduleHealth> {
@@ -436,12 +497,14 @@ async function buildBackupScheduleHealth(settings: BackupSettings, latest: Backu
   const dailyAt = marker && typeof marker.daily_at === 'string' && /^([01]\d|2[0-3]):[0-5][0-9]$/.test(marker.daily_at) ? marker.daily_at : null
   const logDir = marker && typeof marker.log_dir === 'string' ? marker.log_dir : (settings.logDir ?? null)
   const logPath = logDir ? path.join(logDir, 'backup.log') : null
-  let log = { last_run_at: null as string | null, last_run_result: 'unknown' as BackupScheduleHealth['last_run_result'], last_run_message: null as string | null }
+  let log = { last_run_at: null as string | null, last_run_result: 'unknown' as BackupScheduleHealth['last_run_result'], last_run_message: null as string | null, last_successful_run_at: null as string | null }
+  let runLogStatus: BackupScheduleHealth['run_log_status'] = logPath ? 'unavailable' : 'not_configured'
   if (logPath) {
     try {
       log = backupLogHealth(await readLogTail(logPath, BACKUP_HEALTH_LOG_TAIL_BYTES))
+      runLogStatus = 'available'
     } catch {
-      // A missing log is normal before the first run and must not be reported as corruption.
+      // A missing log is normal before the first run and must be shown as unknown.
     }
   }
 
@@ -479,6 +542,8 @@ async function buildBackupScheduleHealth(settings: BackupSettings, latest: Backu
     last_run_at: log.last_run_at,
     last_run_result: log.last_run_result,
     last_run_message: log.last_run_message,
+    last_successful_run_at: log.last_successful_run_at,
+    run_log_status: runLogStatus,
     latest_backup_at: latest?.created_at ?? null,
     latest_backup_age_hours: ageHours === null ? null : Number(ageHours.toFixed(2)),
     stale_after_hours: staleAfterHours,
@@ -629,6 +694,46 @@ async function createBackupReport(ctx: AdminRequestContext, label: string | null
     retention: ctx.config.backup.retention,
     now: new Date()
   })
+}
+
+interface UpdateAuthorityIdentity {
+  readonly authority_id: string
+  readonly authority_epoch: string
+  readonly business_id: string
+}
+
+const UPDATE_AUTHORITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function readUpdateAuthorityIdentity(ctx: AdminRequestContext): Promise<UpdateAuthorityIdentity> {
+  let rows: Record<string, unknown>[]
+  try {
+    const result = await ctx.pool.query(
+      `SELECT authority_id::text AS authority_id,
+              authority_epoch::text AS authority_epoch,
+              business_id::text AS business_id
+         FROM bar_local.authority
+        WHERE singleton`
+    )
+    rows = result.rows as Record<string, unknown>[]
+  } catch {
+    throw new BackupToolError('UPDATE_CHECKPOINT_AUTHORITY_UNAVAILABLE', 'The current local authority identity could not be read, so the update checkpoint cannot be safely bound to this Bar database.')
+  }
+  const row = rows.length === 1 ? rows[0] : null
+  const authorityId = typeof row?.authority_id === 'string' ? row.authority_id : ''
+  const authorityEpoch = typeof row?.authority_epoch === 'string' ? row.authority_epoch : ''
+  const businessId = typeof row?.business_id === 'string' ? row.business_id : ''
+  if (!UPDATE_AUTHORITY_UUID.test(authorityId) || !UPDATE_AUTHORITY_UUID.test(businessId)
+      || !/^[1-9][0-9]*$/.test(authorityEpoch)) {
+    throw new BackupToolError('UPDATE_CHECKPOINT_AUTHORITY_INVALID', 'The local authority identity is missing or invalid, so the update was stopped before changing installed files.')
+  }
+  return { authority_id: authorityId.toLowerCase(), authority_epoch: authorityEpoch, business_id: businessId.toLowerCase() }
+}
+
+function assertSameUpdateAuthority(expected: UpdateAuthorityIdentity, actual: UpdateAuthorityIdentity): void {
+  if (expected.authority_id !== actual.authority_id || expected.authority_epoch !== actual.authority_epoch
+      || expected.business_id !== actual.business_id) {
+    throw new BackupToolError('UPDATE_CHECKPOINT_AUTHORITY_CHANGED', 'The local Bar authority changed while the checkpoint was being verified. The update was stopped before changing installed files.')
+  }
 }
 
 async function createBackup(ctx: AdminRequestContext, body: Record<string, unknown>, correlationId: string, auth: AdminSession): Promise<Record<string, unknown>> {
@@ -910,6 +1015,12 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
     const known =
       (method === 'GET' && pathname === '/v1/admin/status') ||
       (method === 'GET' && pathname === '/v1/admin/replacement') ||
+      (method === 'GET' && pathname === '/v1/admin/cloud-recovery') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-recovery/status') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-recovery/restore-points') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-recovery/download') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-recovery/link') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-recovery/upload') ||
       (method === 'GET' && pathname === '/v1/admin/backup') ||
       (method === 'POST' && pathname === '/v1/admin/backup') ||
       (method === 'POST' && pathname === '/v1/admin/backup/verify') ||
@@ -930,6 +1041,8 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
       (method === 'POST' && pathname === '/v1/admin/cloud-sync/config') ||
       (method === 'POST' && pathname === '/v1/admin/cloud-sync/link') ||
       (method === 'POST' && pathname === '/v1/admin/cloud-sync/run') ||
+      (method === 'GET' && pathname === '/v1/admin/entitlement') ||
+      (method === 'POST' && pathname === '/v1/admin/entitlement') ||
       (method === 'GET' && pathname === '/v1/admin/update') ||
       (method === 'POST' && pathname === '/v1/admin/update/stage') ||
       (method === 'POST' && pathname === '/v1/admin/update/apply')
@@ -937,12 +1050,335 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
 
     const query: SqlQuery = options.query ?? ((sql, params) => ctx.pool.query(sql, params ? [...params] : undefined).then((result) => ({ rows: result.rows as Record<string, unknown>[] })))
     const now = options.now ?? (() => new Date())
+    const readJson = async (request: IncomingMessage, readOptions: { limitBytes: number }): Promise<Record<string, unknown>> => {
+      const body = await readHttpJson(request, readOptions)
+      if (pathname !== '/v1/admin/failover/fence') options.assertWriteAuthority?.()
+      return body
+    }
 
     try {
       if (pathname === '/v1/admin/replication/durability' || pathname === '/v1/admin/replication/switchover' || pathname === '/v1/admin/failover/fence') {
         requireLoopback(req)
       }
       const auth = await authenticate(ctx, req)
+
+      if (pathname === '/v1/admin/cloud-recovery' && method === 'GET') {
+        requireCapability(auth, BACKUP_CAPABILITY)
+        // The public origin/key are returned only to an authenticated local
+        // backup-capable session. They are public client configuration, not
+        // credentials. Recovery Auth remains independent of Restaurant cloud
+        // sessions, local Bar credentials and reporting transport.
+        const configured = Boolean(ctx.config.cloudRecovery.projectOrigin && ctx.config.cloudRecovery.publishableKey)
+        const recoveryKeyReady = backupKeyAvailable(ctx.config)
+        const uploadAvailable = Boolean(options.cloudRecoveryAuthority && options.cloudRecoveryPackages && recoveryKeyReady)
+        sendJson(res, 200, {
+          ok: true,
+          cloud_recovery: ctx.config.cloudRecovery.projectOrigin ? null : readCloudRecoveryStatus(auth.context.business_id),
+          recovery_auth: configured ? {
+            configured: true,
+            project_origin: ctx.config.cloudRecovery.projectOrigin,
+            publishable_key: ctx.config.cloudRecovery.publishableKey,
+            owner_link_available: Boolean(options.cloudRecoveryAuthority),
+            upload_available: uploadAvailable,
+            upload_reason: uploadAvailable
+              ? null
+              : !recoveryKeyReady
+                ? 'Cloud recovery upload needs the separately held local backup key. The service cannot read a valid key, so it cannot create or retry an encrypted package.'
+              : !options.cloudRecoveryAuthority && !options.cloudRecoveryPackages
+                ? 'Cloud recovery upload needs a protected authority signer and a complete local artifact collector. Neither dependency is provisioned in this service build.'
+                : !options.cloudRecoveryAuthority
+                  ? 'Cloud recovery upload needs a protected authority signer for this Bar. That dependency is not provisioned in this service build.'
+                  : 'Cloud recovery upload needs a complete local artifact collector. That dependency is not provisioned in this service build.',
+            owner_link_reason: options.cloudRecoveryAuthority
+              ? null
+              : 'This local Bar service has no protected authority-signing provider. A recovery account cannot be linked by email alone.'
+          } : {
+            configured: false,
+            owner_link_available: false,
+            reason: ctx.config.cloudRecovery.projectOrigin
+              ? 'The dedicated recovery Auth project key is not configured.'
+              : 'Cloud recovery is not configured for this local Bar.'
+          }
+        }, correlationId)
+        return true
+      }
+
+      if (pathname === '/v1/admin/cloud-recovery/status' && method === 'POST') {
+        requireCapability(auth, BACKUP_CAPABILITY)
+        requireLoopback(req)
+        const body = await readHttpJson(req, { limitBytes: 32 * 1024 })
+        allowOnlyKeys(body, ['auth_jwt'])
+        const jwt = stringField(body, 'auth_jwt', { min: 40, max: 16_384 })
+        const authority = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
+        if (!authority || authority.business_id !== auth.context.business_id
+          || typeof authority.authority_id !== 'string' || !Number.isSafeInteger(Number(authority.authority_epoch))) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'The active Bar authority scope could not be verified for cloud recovery status.', { httpStatus: 409 })
+        }
+        const cloudRecovery = await requestCloudRecoveryStatus({
+          projectOrigin: ctx.config.cloudRecovery.projectOrigin,
+          publishableKey: ctx.config.cloudRecovery.publishableKey,
+          timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+          jwt,
+          scope: { business_id: auth.context.business_id, authority_id: authority.authority_id, authority_epoch: Number(authority.authority_epoch) }
+        })
+        sendJson(res, 200, { ok: true, cloud_recovery: cloudRecovery }, correlationId)
+        return true
+      }
+
+      if ((pathname === '/v1/admin/cloud-recovery/restore-points' || pathname === '/v1/admin/cloud-recovery/download')
+        && method === 'POST') {
+        requireCapability(auth, BACKUP_CAPABILITY)
+        requireLoopback(req)
+        if (auth.context.role !== 'owner') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'Only the signed-in local Bar owner can access private cloud recovery points.', { httpStatus: 403 })
+        }
+        const projectOrigin = ctx.config.cloudRecovery.projectOrigin
+        const publishableKey = ctx.config.cloudRecovery.publishableKey
+        if (typeof projectOrigin !== 'string' || !projectOrigin.trim()
+          || typeof publishableKey !== 'string' || !publishableKey.trim()) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Cloud restore points are unavailable because the dedicated recovery project origin or public key is not configured. No local or cloud data was changed.', { httpStatus: 503 })
+        }
+        const body = await readHttpJson(req, { limitBytes: 32 * 1024 })
+        allowOnlyKeys(body, pathname.endsWith('/download') ? ['auth_jwt', 'package_id'] : ['auth_jwt'])
+        const jwt = stringField(body, 'auth_jwt', { min: 40, max: 16_384 })
+        if (!jwt) throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'Sign in to the separately verified recovery account before reading private restore points.', { httpStatus: 401 })
+        const authority = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
+        const businessId = uuid(auth.context.business_id, 'business_id').toLowerCase()
+        if (!authority || authority.business_id !== businessId || typeof authority.authority_id !== 'string'
+          || !Number.isSafeInteger(authority.authority_epoch) || Number(authority.authority_epoch) < 0) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'The active Bar business and authority epoch could not be verified for cloud recovery.', { httpStatus: 409 })
+        }
+        const scope: CloudRecoveryScopeV1 = {
+          business_id: businessId,
+          authority_id: uuid(authority.authority_id, 'authority_id').toLowerCase(),
+          authority_epoch: authority.authority_epoch as number
+        }
+        if (pathname.endsWith('/restore-points')) {
+          const response = await requestRecoveryAction({
+            projectOrigin, publishableKey, jwt,
+            timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+            maxResponseBytes: 16 * 1024 * 1024,
+            action: { action: 'list_restore_points', ...scope }
+          })
+          if (!Array.isArray(response.restore_points) || response.restore_points.length > 1000) {
+            throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The recovery receiver returned an unavailable or oversized restore-point list. Refresh the authenticated recovery status and try again.', { httpStatus: 503 })
+          }
+          const restorePoints = validateCloudRecoveryRestorePointList(response, scope)
+          if (!restorePoints) {
+            throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The recovery receiver returned a malformed, incomplete, or differently scoped restore point. No point was shown as verified.', { httpStatus: 503 })
+          }
+          await audit(ctx, correlationId, 'admin.cloud_recovery.restore_points_listed', {
+            authority_id: scope.authority_id, authority_epoch: scope.authority_epoch,
+            restore_point_count: restorePoints.length
+          }, auth)
+          sendJson(res, 200, { ok: true, scope, restore_points: restorePoints }, correlationId)
+          return true
+        }
+
+        const packageId = uuid(body.package_id, 'package_id').toLowerCase()
+        const downloaded = await downloadCloudRecoveryPackage({
+          projectOrigin, publishableKey, jwt,
+          timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+          packageRoot: path.join(ctx.config.backup.dir, 'cloud-recovery', 'downloads'),
+          scope, packageId
+        })
+        const totalBytes = downloaded.manifest.objects.reduce((sum, object) => sum + object.bytes, 0)
+        await audit(ctx, correlationId, 'admin.cloud_recovery.package_downloaded', {
+          authority_id: scope.authority_id, authority_epoch: scope.authority_epoch,
+          package_id: downloaded.manifest.package_id,
+          acknowledgement_id: downloaded.acknowledgement.acknowledgement_id,
+          recoverable_at: downloaded.acknowledgement.recoverable_at,
+          object_count: downloaded.files.length, encrypted_bytes: totalBytes,
+          decrypted_or_activated: false
+        }, auth)
+        sendJson(res, 200, {
+          ok: true,
+          scope,
+          download: {
+            package_id: downloaded.manifest.package_id,
+            package_directory: downloaded.package_directory,
+            manifest: downloaded.manifest,
+            manifest_signature_b64: downloaded.manifest_signature_b64,
+            authority_public_key_b64: downloaded.authority_public_key_b64,
+            authority_key_fingerprint: downloaded.authority_key_fingerprint,
+            acknowledgement: downloaded.acknowledgement,
+            files: downloaded.files,
+            encrypted_bytes: totalBytes,
+            state: 'ciphertext_verified',
+            decryption: 'not_attempted',
+            replacement_activation: 'not_attempted'
+          }
+        }, correlationId)
+        return true
+      }
+
+      if (pathname === '/v1/admin/cloud-recovery/link' && method === 'POST') {
+        requireCapability(auth, BACKUP_CAPABILITY)
+        requireLoopback(req)
+        if (auth.context.role !== 'owner') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'Only the signed-in local Bar owner can link a separate recovery account.', { httpStatus: 403 })
+        }
+        if (!options.cloudRecoveryAuthority) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'This Bar has no protected authority-signing provider. No email match or recovery-account sign-in can link it.', { httpStatus: 503 })
+        }
+        options.assertWriteAuthority?.()
+        const body = await readHttpJson(req, { limitBytes: 32 * 1024 })
+        allowOnlyKeys(body, ['auth_jwt'])
+        const jwt = stringField(body, 'auth_jwt', { min: 40, max: 16_384 })
+        const authority = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
+        if (!authority || authority.business_id !== auth.context.business_id
+          || typeof authority.authority_id !== 'string' || !Number.isSafeInteger(Number(authority.authority_epoch))) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'The active Bar authority scope could not be verified for owner linking.', { httpStatus: 409 })
+        }
+        const scope: CloudRecoveryScopeV1 = {
+          business_id: auth.context.business_id,
+          authority_id: authority.authority_id,
+          authority_epoch: Number(authority.authority_epoch)
+        }
+        const signer = await options.cloudRecoveryAuthority.forScope(scope)
+        if (!signer) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The protected local authority key is unavailable for this exact Bar and authority epoch.', { httpStatus: 503 })
+        }
+        await audit(ctx, correlationId, 'admin.cloud_recovery.owner_link_started', {
+          authority_id: scope.authority_id, authority_epoch: scope.authority_epoch
+        }, auth)
+        const ownerLink = await requestCloudRecoveryOwnerBinding({
+          projectOrigin: ctx.config.cloudRecovery.projectOrigin,
+          publishableKey: ctx.config.cloudRecovery.publishableKey,
+          timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+          jwt,
+          scope,
+          localOwnerStaffId: auth.context.staff_id,
+          authorityCertificate: signer.certificate,
+          signChallenge: challenge => signer.signChallenge(challenge)
+        })
+        await audit(ctx, correlationId, 'admin.cloud_recovery.owner_linked', {
+          binding_id: ownerLink.binding_id,
+          auth_user_id: ownerLink.auth_user_id,
+          authority_id: ownerLink.authority_id,
+          authority_epoch: ownerLink.authority_epoch
+        }, auth)
+        sendJson(res, 200, { ok: true, owner_link: ownerLink }, correlationId)
+        return true
+      }
+
+      if (pathname === '/v1/admin/cloud-recovery/upload' && method === 'POST') {
+        requireCapability(auth, BACKUP_CAPABILITY)
+        requireLoopback(req)
+        if (auth.context.role !== 'owner') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'Only the signed-in local Bar owner can request a cloud recovery upload.', { httpStatus: 403 })
+        }
+        const projectOrigin = ctx.config.cloudRecovery.projectOrigin
+        const publishableKey = ctx.config.cloudRecovery.publishableKey
+        const configuredProjectOrigin = typeof projectOrigin === 'string' && projectOrigin.trim() ? projectOrigin : null
+        const configuredPublishableKey = typeof publishableKey === 'string' && publishableKey.trim() ? publishableKey : null
+        const authorityProvider = options.cloudRecoveryAuthority
+        const packageProvider = options.cloudRecoveryPackages
+        if (!configuredProjectOrigin || !configuredPublishableKey || !authorityProvider || !packageProvider) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Cloud recovery upload is unavailable until its public receiver, protected Bar signer, and complete local artifact collector are configured. Local trading and offline recovery continue independently.', { httpStatus: 503 })
+        }
+        const trustedProjectOrigin = configuredProjectOrigin as string
+        const trustedPublishableKey = configuredPublishableKey as string
+        options.assertWriteAuthority?.()
+        const body = await readHttpJson(req, { limitBytes: 32 * 1024 })
+        allowOnlyKeys(body, ['auth_jwt', 'request_id'])
+        const jwtValue = stringField(body, 'auth_jwt', { min: 40, max: 16_384 })
+        if (jwtValue === null) throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'A verified recovery account session is required for this upload.', { httpStatus: 401 })
+        const jwt: string = jwtValue
+        const requestId = uuid(body.request_id, 'request_id')
+        const authority = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
+        if (!authority || authority.business_id !== auth.context.business_id
+          || typeof authority.authority_id !== 'string' || !Number.isSafeInteger(Number(authority.authority_epoch))) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'The active Bar authority scope could not be verified for cloud recovery upload.', { httpStatus: 409 })
+        }
+        const scope: CloudRecoveryScopeV1 = {
+          business_id: auth.context.business_id,
+          authority_id: authority.authority_id,
+          authority_epoch: Number(authority.authority_epoch)
+        }
+        const remoteStatus = await requestCloudRecoveryStatus({
+          projectOrigin: trustedProjectOrigin,
+          publishableKey: trustedPublishableKey,
+          timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+          jwt,
+          scope
+        })
+        if (remoteStatus.owner_link !== 'verified') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'Sign in to the verified recovery account linked to this exact Bar before uploading a recovery point.', { httpStatus: 403 })
+        }
+        const signer = await authorityProvider.forScope(scope)
+        if (!signer) throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The protected authority signer is unavailable for this exact Bar and authority epoch.', { httpStatus: 503 })
+        const packageRoot = path.join(ctx.config.backup.dir, 'cloud-recovery', 'packages')
+        const built = await packageProvider.prepare({
+          scope,
+          requestId,
+          packageRoot,
+          signManifest: manifest => signer.signManifest(manifest)
+        })
+        if (!built || built.manifest.package_id !== requestId
+          || built.manifest.business_id !== scope.business_id || built.manifest.authority_id !== scope.authority_id
+          || built.manifest.authority_epoch !== scope.authority_epoch
+          || path.resolve(built.package_directory).toLowerCase() !== path.resolve(packageRoot, requestId).toLowerCase()) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The local artifact collector did not produce the exact immutable package for this Bar and request. No upload was attempted.', { httpStatus: 503 })
+        }
+        const recoveryKey = loadEncryptionKey({ keyFile: ctx.config.backup.keyFile, env: process.env })
+        let uploaded: Awaited<ReturnType<typeof uploadCloudRecoveryPackage>>
+        try {
+          uploaded = await uploadCloudRecoveryPackage({
+            projectOrigin: trustedProjectOrigin,
+            publishableKey: trustedPublishableKey,
+            jwt,
+            timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+            packageDirectory: built.package_directory,
+            stateDirectory: path.join(ctx.config.backup.dir, 'cloud-recovery', 'upload-state'),
+            stateKey: recoveryKey.material,
+            scope,
+            manifest: built.manifest,
+            manifestSignature: built.manifest_signature,
+            authorityCertificate: signer.certificate,
+            files: built.files
+          })
+        } finally { recoveryKey.material.fill(0) }
+        const manifestSha256 = createHash('sha256').update(canonicalJson(built.manifest)).digest('hex')
+        const exactPointResponse = await requestRecoveryAction({
+          projectOrigin: trustedProjectOrigin,
+          publishableKey: trustedPublishableKey,
+          jwt,
+          timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+          maxResponseBytes: 16 * 1024 * 1024,
+          action: { action: 'begin_download', ...scope, package_id: requestId }
+        })
+        const exactPoint = validateCloudRecoveryRestorePackage(exactPointResponse, scope, trustedProjectOrigin)
+        if (!exactPoint || exactPoint.manifest.package_id !== requestId
+          || canonicalJson(exactPoint.manifest) !== canonicalJson(built.manifest)
+          || exactPoint.manifest_signature_b64 !== built.manifest_signature
+          || exactPoint.acknowledgement.manifest_sha256 !== manifestSha256
+          || exactPoint.acknowledgement.acknowledgement_id !== uploaded.acknowledgement.acknowledgement_id) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The receiver did not read back the exact signed package and acknowledgement. Keep this request ID; do not create a second package.', { httpStatus: 503 })
+        }
+        const confirmedStatus = await requestCloudRecoveryStatus({
+          projectOrigin: trustedProjectOrigin,
+          publishableKey: trustedPublishableKey,
+          timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
+          jwt,
+          scope
+        })
+        if (confirmedStatus.last_recoverable_at !== uploaded.acknowledgement.recoverable_at
+          || confirmedStatus.last_acknowledged_at === null
+          || confirmedStatus.restore_available !== true
+          || confirmedStatus.owner_link !== 'verified') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The receiver acknowledged this package, but the read-back status did not confirm the same recoverable point. Keep the package and retry status for this exact request ID.', { httpStatus: 503 })
+        }
+        await audit(ctx, correlationId, 'admin.cloud_recovery.package_acknowledged', {
+          package_id: built.manifest.package_id,
+          acknowledgement_id: uploaded.acknowledgement.acknowledgement_id,
+          manifest_sha256: uploaded.acknowledgement.manifest_sha256,
+          recoverable_at: uploaded.acknowledgement.recoverable_at,
+          replayed: uploaded.replayed
+        }, auth)
+        sendJson(res, 200, { ok: true, acknowledgement: uploaded.acknowledgement, cloud_recovery: confirmedStatus }, correlationId)
+        return true
+      }
 
       if (pathname === '/v1/admin/replacement') {
         requireCapability(auth, ADMIN_CAPABILITY)
@@ -956,6 +1392,15 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         if (method === 'GET') {
           const response = pathname.endsWith('/job') ? { job: await recoveryJobStatus(ctx.config, url.searchParams.get('id') ?? '') } : { recovery: await recoveryStatus(ctx.config) }
           sendJson(res, 200, { ok: true, ...response }, correlationId)
+          return true
+        }
+        if (pathname.endsWith('/journal-export')) {
+          const body = await readJson(req, { limitBytes: ctx.config.http.bodyLimitBytes })
+          allowOnlyKeys(body, ['confirm', 'reason'])
+          if (body.confirm !== 'EXPORT_SIGNED_DEVICE_JOURNAL') throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'Confirm EXPORT_SIGNED_DEVICE_JOURNAL before exporting a till journal header bundle.')
+          const reason = stringField(body, 'reason', { min: 8, max: 500 })
+          await audit(ctx, correlationId, 'admin.recovery.device_journal_export_requested', { reason }, auth)
+          sendJson(res, 200, { ok: true, result: { authorized: true } }, correlationId)
           return true
         }
         requireLoopback(req)
@@ -1135,15 +1580,19 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         requireCapability(auth, ADMIN_CAPABILITY)
         requireLoopback(req)
         const body = await readJson(req, { limitBytes: ctx.config.http.bodyLimitBytes })
-        allowOnlyKeys(body, ['profile'])
+        allowOnlyKeys(body, ['profile', 'candidate_instance_id'])
         const profile = stringField(body, 'profile', { max: 40 })
-        if (profile !== 'single_host' && profile !== 'synchronous_one_standby') {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'profile must be single_host or synchronous_one_standby.')
+        if (profile !== 'single_host' && profile !== 'synchronous_one_standby' && profile !== 'candidate_remote_apply') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'profile must be single_host, synchronous_one_standby or candidate_remote_apply.')
+        }
+        const candidateId = profile === 'candidate_remote_apply' ? stringField(body, 'candidate_instance_id', { min: 1, max: 63 }) : null
+        if (profile === 'candidate_remote_apply' && (!candidateId || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$/.test(candidateId))) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'candidate_remote_apply requires candidate_instance_id with 1 to 63 safe characters.')
         }
         req.setTimeout(0)
         res.setTimeout(0)
         await audit(ctx, correlationId, 'admin.replication.durability_started', { profile }, auth)
-        const report = await setDurability(ctx.config.replication, profile, options.replicationDependencies)
+        const report = await setDurability(ctx.config.replication, profile, options.replicationDependencies, candidateId)
         await audit(ctx, correlationId, 'admin.replication.durability_set', { ...report }, auth)
         sendJson(res, 200, { command: 'replication-durability', ...report }, correlationId)
         return true
@@ -1454,6 +1903,45 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         return true
       }
 
+      if (pathname === '/v1/admin/entitlement' && method === 'GET') {
+        requireCapability(auth, ADMIN_CAPABILITY)
+        const trust = await describeEntitlementTrust(ctx.config)
+        const entitlement = await readEntitlementState(ctx.pool)
+        sendJson(res, 200, {
+          ok: true,
+          command: 'entitlement-status',
+          trust,
+          entitlement,
+          activation_available: trust.configured,
+          message: trust.configured
+            ? 'Offline owner add-on activation is available on this Bar service.'
+            : 'Offline owner add-on activation is not available: the entitlement signing key has not been provisioned on this Bar service. Contact the vendor for the signed grant and pinned key.'
+        }, correlationId)
+        return true
+      }
+
+      if (pathname === '/v1/admin/entitlement' && method === 'POST') {
+        requireCapability(auth, ADMIN_CAPABILITY)
+        const body = await readJson(req, { limitBytes: 16384 })
+        allowOnlyKeys(body, ['grant'])
+        if (!isRecord(body.grant)) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'Select a signed add-on grant file to activate.')
+        }
+        const result = await activateEntitlementGrant(ctx.config, ctx.pool, {
+          tokenHash: auth.tokenHash,
+          deviceId: auth.deviceId
+        }, body.grant)
+        sendJson(res, 200, {
+          ok: true,
+          command: 'entitlement-activate',
+          activated: true,
+          entitlement: { version: result.version, features: result.features, business_id: result.business_id },
+          key_id: result.key_id,
+          message: 'The signed add-on grant was verified and the local entitlement was updated.'
+        }, correlationId)
+        return true
+      }
+
       if (pathname === '/v1/admin/update') {
         requireCapability(auth, ADMIN_CAPABILITY)
         const schemaState = await readUpdateSchemaState(ctx)
@@ -1581,21 +2069,117 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
           }, {
             now,
             assertNoUnresolvedWork: () => assertNoUnresolvedUpdateWork(ctx),
-            createCheckpoint: async (context) => {
+            createCheckpoint: async (context, onCheckpointCreated) => {
+              const authorityBefore = await readUpdateAuthorityIdentity(ctx)
               const report = await createBackupReport(ctx, `pre-update-${context.version}`)
               const verifiedCheckpoint = await verifyBackupPackage(report.backup.manifest_path)
-              if (verifiedCheckpoint.sha256 !== report.backup.sha256
-                || path.resolve(verifiedCheckpoint.backupPath) !== path.resolve(report.backup.file_path)) {
+              checkpointPath = report.backup.file_path
+              const manifestInfo = await lstat(report.backup.manifest_path).catch(() => null)
+              const packageInfo = await lstat(report.backup.file_path).catch(() => null)
+              const manifestSha256 = await hashFile(report.backup.manifest_path)
+              if (!manifestInfo?.isFile() || manifestInfo.isSymbolicLink()
+                || !packageInfo?.isFile() || packageInfo.isSymbolicLink() || packageInfo.size <= 0
+                || path.resolve(verifiedCheckpoint.backupPath) !== path.resolve(report.backup.file_path)
+                || path.resolve(path.dirname(report.backup.file_path)) !== path.resolve(ctx.config.backup.dir)
+                || path.resolve(path.dirname(report.backup.manifest_path)) !== path.resolve(ctx.config.backup.dir)
+                || verifiedCheckpoint.manifest.file.name !== report.backup.file_name
+                || verifiedCheckpoint.sha256.toLowerCase() !== report.backup.sha256.toLowerCase()
+                || manifestSha256.toLowerCase() !== report.backup.manifest_sha256.toLowerCase()
+                || verifiedCheckpoint.manifest.source.database !== ctx.config.db.database
+                || report.source.database !== ctx.config.db.database) {
                 throw new BackupToolError('BACKUP_TAMPERED', 'The encrypted pre-update checkpoint changed after creation. The update was stopped before changing installed files.')
               }
-              checkpointPath = report.backup.file_path
+              onCheckpointCreated({ path: verifiedCheckpoint.backupPath, sha256: verifiedCheckpoint.sha256 })
+              const authorityAfterBackup = await readUpdateAuthorityIdentity(ctx)
+              assertSameUpdateAuthority(authorityBefore, authorityAfterBackup)
               await audit(ctx, correlationId, 'admin.update.checkpoint_created', {
                 version: context.version,
                 file_name: report.backup.file_name,
                 sha256: verifiedCheckpoint.sha256,
-                manifest_sha256: context.manifestSha256
+                manifest_sha256: manifestSha256,
+                source_database: verifiedCheckpoint.manifest.source.database,
+                authority_id: authorityBefore.authority_id,
+                authority_epoch: authorityBefore.authority_epoch,
+                business_id: authorityBefore.business_id
               }, auth)
-              return { path: verifiedCheckpoint.backupPath, sha256: verifiedCheckpoint.sha256 }
+              const drill = await runRestoreDrill({
+                config: ctx.config,
+                fileName: verifiedCheckpoint.manifest.file.name,
+                authorizedBy,
+                reason: `Pre-update recovery verification: ${reason}`,
+                now
+              })
+              const restoredAuthority = drill.verification.authority
+              const drillChecksPass = drill.checks.total > 0 && drill.checks.failed === 0
+                && drill.checks.passed === drill.checks.total
+                && drill.verification.ok && drill.verification.status === 'verified'
+                && drill.verification.failures.length === 0
+                && drill.verification.checks.length > 0
+                && drill.verification.checks.every((check) => check.status === 'pass')
+              if (!drill.ok || drill.status !== 'verified'
+                || drill.file_name !== verifiedCheckpoint.manifest.file.name
+                || drill.manifest_name !== path.basename(report.backup.manifest_path)
+                || drill.package.created_at !== verifiedCheckpoint.manifest.created_at
+                || drill.package.bytes !== verifiedCheckpoint.manifest.file.bytes
+                || drill.package.sha256.toLowerCase() !== verifiedCheckpoint.sha256.toLowerCase()
+                || drill.package.plaintext_sha256.toLowerCase() !== verifiedCheckpoint.manifest.file.plaintext_sha256.toLowerCase()
+                || drill.package.source_database !== ctx.config.db.database
+                || drill.target.host !== '127.0.0.1' || drill.target.database !== 'bar_local_test_restore_drill'
+                || !Number.isSafeInteger(drill.target.port) || drill.target.port < 1024
+                || drill.target.port === ctx.config.db.port || drill.target.port === 5432
+                || drill.cleanup.cluster_stopped !== true || drill.cleanup.data_removed !== true
+                || !restoredAuthority
+                || restoredAuthority.authority_id.toLowerCase() !== authorityBefore.authority_id
+                || restoredAuthority.authority_epoch !== authorityBefore.authority_epoch
+                || restoredAuthority.business_id.toLowerCase() !== authorityBefore.business_id
+                || !drillChecksPass) {
+                throw new BackupToolError('UPDATE_CHECKPOINT_RESTORE_REQUIRED', 'The exact encrypted pre-update checkpoint did not pass an isolated restore and authority check. No service update was applied.')
+              }
+              const authorityAfterDrill = await readUpdateAuthorityIdentity(ctx)
+              assertSameUpdateAuthority(authorityBefore, authorityAfterDrill)
+              const restoreProof = {
+                status: 'verified' as const,
+                file_name: drill.file_name,
+                manifest_name: drill.manifest_name,
+                checkpoint_sha256: drill.package.sha256,
+                checkpoint_manifest_sha256: manifestSha256,
+                source_database: drill.package.source_database,
+                package_created_at: drill.package.created_at,
+                started_at: drill.started_at,
+                completed_at: drill.completed_at,
+                evidence_path: drill.evidence_path,
+                target_host: drill.target.host,
+                target_port: drill.target.port,
+                target_database: drill.target.database,
+                cluster_stopped: drill.cleanup.cluster_stopped,
+                data_removed: drill.cleanup.data_removed,
+                authority_id: restoredAuthority.authority_id,
+                authority_epoch: restoredAuthority.authority_epoch,
+                business_id: restoredAuthority.business_id,
+                checks: drill.checks
+              }
+              await audit(ctx, correlationId, 'admin.update.checkpoint_restore_verified', {
+                version: context.version,
+                file_name: drill.file_name,
+                manifest_name: drill.manifest_name,
+                checkpoint_sha256: drill.package.sha256,
+                checkpoint_manifest_sha256: manifestSha256,
+                evidence_path: drill.evidence_path,
+                authority_id: restoreProof.authority_id,
+                authority_epoch: restoreProof.authority_epoch,
+                business_id: restoreProof.business_id,
+                target: drill.target,
+                checks: drill.checks,
+                cluster_stopped: drill.cleanup.cluster_stopped,
+                data_removed: drill.cleanup.data_removed
+              }, auth)
+              return {
+                path: verifiedCheckpoint.backupPath,
+                sha256: verifiedCheckpoint.sha256,
+                manifestPath: report.backup.manifest_path,
+                manifestSha256,
+                restoreProof
+              }
             }
           })
           await audit(ctx, correlationId, 'admin.update.applied', {
@@ -1606,6 +2190,18 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
             applied_files: result.applied_files,
             checkpoint_path: result.checkpoint_path,
             checkpoint_sha256: result.checkpoint_sha256,
+            checkpoint_restore: {
+              status: result.checkpoint_restore.status,
+              manifest_name: result.checkpoint_restore.manifest_name,
+              manifest_sha256: result.checkpoint_restore.checkpoint_manifest_sha256,
+              evidence_path: result.checkpoint_restore.evidence_path,
+              authority_id: result.checkpoint_restore.authority_id,
+              authority_epoch: result.checkpoint_restore.authority_epoch,
+              business_id: result.checkpoint_restore.business_id,
+              checks: result.checkpoint_restore.checks,
+              cluster_stopped: result.checkpoint_restore.cluster_stopped,
+              data_removed: result.checkpoint_restore.data_removed
+            },
             signature_key_id: result.signature_key_id,
             staged_package_removed: result.staged_package_removed
           }, auth)

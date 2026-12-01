@@ -105,15 +105,16 @@ function formatWhatsAppPhone(phone) {
 /**
  * Expected joined row fields from bookings:getAll and settings from app context.
  * IPC values are not runtime-validated; this describes the existing consumer
- * contract only.
- * @param {{customer_name: string | null, room_number: string | null, room_type: string | null, check_in: string, check_out: string, adults: number, children: number, total_amount: number | string | null}} b
+ * contract only; the local Date and relational assertions preserve existing
+ * coercion of persisted values without validating them.
+ * @param {{customer_name?: string | null, room_number?: string | null, room_type?: string | null, check_in?: string | null, check_out?: string | null, adults?: number | null, children?: number | string | null, total_amount?: number | string | null}} b
  * @param {Record<string, unknown> | null | undefined} settings
  */
 function buildWhatsAppMessage(b, settings) {
   const vocab = getUiVocabulary({ settings })
   const lodge = getBusinessDisplayName(settings, vocab)
   const currency = settings?.currency || 'P'
-  const nights = Math.max(0, Math.ceil((new Date(b.check_out).getTime() - new Date(b.check_in).getTime()) / 86400000))
+  const nights = Math.max(0, Math.ceil((new Date(/** @type {string} */ (b.check_out)).getTime() - new Date(/** @type {string} */ (b.check_in)).getTime()) / 86400000))
   return [
     `Dear ${b.customer_name},`,
     '',
@@ -122,7 +123,7 @@ function buildWhatsAppMessage(b, settings) {
     `🛏️  Room ${b.room_number} (${b.room_type})`,
     `📅  Check-in:  ${b.check_in}`,
     `📅  Check-out: ${b.check_out}  (${nights} night${nights !== 1 ? 's' : ''})`,
-    `👥  Guests: ${b.adults} adult${b.adults !== 1 ? 's' : ''}${b.children > 0 ? `, ${b.children} child${b.children !== 1 ? 'ren' : ''}` : ''}`,
+    `👥  Guests: ${b.adults} adult${b.adults !== 1 ? 's' : ''}${(/** @type {number} */ (b.children)) > 0 ? `, ${b.children} child${b.children !== 1 ? 'ren' : ''}` : ''}`,
     `💰  Total: ${currency} ${Number(b.total_amount || 0).toFixed(2)}`,
     '',
     `We look forward to welcoming you!`,
@@ -219,7 +220,8 @@ function sanitizeSyncError(raw) {
 
 const emptyCustomer = { name: '', email: '', phone: '', id_number: '', nationality: '' }
 /** @typedef {{adults: number | string, children: number | string, tents: number | string, vehicles: number | string}} BookingRoomGuestFormExpectedView */
-/** @typedef {{customer_id: string, room_id: string, room_ids: string[], room_guests: Record<string, BookingRoomGuestFormExpectedView>, check_in: string, check_out: string, adults: number | string, children: number | string, tents: number | string, vehicles: number | string, deposit_amount?: string, payment_method?: string, notes: string}} BookingFormExpectedView */
+/** Nullable booking IDs and dates remain nullable when an existing row is opened for editing. */
+/** @typedef {{customer_id: string | null | undefined, room_id: string | null | undefined, room_ids: Array<string | null | undefined>, room_guests: Record<string, BookingRoomGuestFormExpectedView>, check_in: string | null | undefined, check_out: string | null | undefined, adults: number | string, children: number | string, tents: number | string, vehicles: number | string, deposit_amount?: string, payment_method?: string, notes: string}} BookingFormExpectedView */
 /**
  * Existing form state shape. The annotation preserves its current values while
  * allowing the room-selection inputs to index the established per-room map.
@@ -239,6 +241,8 @@ const emptyBooking = {
   deposit_amount: '',
   notes: ''
 }
+
+/** @typedef {{new_check_in: string | null | undefined, new_check_out: string | null | undefined, new_room_id: string | null | undefined, reason: string, overpayment_action: string}} BookingRescheduleFormExpectedView */
 
 /** @param {unknown} startA @param {unknown} endA @param {unknown} startB @param {unknown} endB */
 function rangesOverlap(startA, endA, startB, endB) {
@@ -273,8 +277,10 @@ function getMeshLocksForRoom(activeLocks = [], roomId, checkIn, checkOut, localN
  * Expected fields consumed by booking-list grouping, derived counters, and row actions.
  * `bookings:getAll` returns the query projection merged with persisted cache;
  * this is a read-site view only and does not validate IPC or cached rows.
+ * The database stores adults as an integer, and the form parses it before writes;
+ * the number view describes expected rows while cached values remain unchecked.
  * Monetary values retain number/string forms until the existing Number calls.
- * @typedef {{id: string, booking_id?: string, customer_id?: string | null, room_id?: string | null, is_exclusive_event?: boolean | null, notes?: string | null, check_in?: string | null, check_out?: string | null, total_amount?: number | string | null, amount_paid?: number | string | null, charges_total?: number | string | null, payment_status?: string | null, payment_method?: string | null, source?: string | null, status?: string | null, _pending_sync?: boolean, _sync_created_offline?: boolean, _sync_state?: string | null, created_at?: string | null, updated_at?: string | null, customer_name?: string | null, customer_phone?: string | null, customer_email?: string | null, invoice_number?: string | null, _local_invoice_number?: unknown, room_name?: string | null, room_number?: string | null, room_type?: string | null, refund_settled?: boolean}} BookingListRowExpectedView
+ * @typedef {Record<string, unknown> & {id: string, booking_id?: string, customer_id?: string | null, room_id?: string | null, is_exclusive_event?: boolean | null, notes?: string | null, check_in?: string | null, check_out?: string | null, adults?: number | null, children?: number | string | null, room_count?: number, _event_group?: boolean, total_amount?: number | string | null, amount_paid?: number | string | null, charges_total?: number | string | null, payment_status?: string | null, payment_method?: string | null, source?: string | null, status?: string | null, _pending_payment?: boolean, _pending_sync?: boolean, _sync_created_offline?: boolean, _sync_state?: string | null, _sync_error?: string | null, _sync_resolution_suggestions?: unknown, created_at?: string | null, updated_at?: string | null, customer_name?: string | null, customer_phone?: string | null, customer_email?: string | null, invoice_number?: string | null, _local_invoice_number?: unknown, room_name?: string | null, room_number?: string | null, room_type?: string | null, refund_settled?: boolean}} BookingListRowExpectedView
  * @typedef {BookingListRowExpectedView & {room_count: number, total_amount: number, amount_paid: number, _event_group: true, room_number: string}} EventBookingGroupExpectedView
  * `rooms:getAll` returns the database room projection or persisted cache array; row values are not runtime-validated here.
  * @typedef {{id: string, name?: string | null, room_number?: string | null, room_type?: string | null, status?: string | null, rate_per_night?: number | string | null, max_occupancy?: number | string | null, max_tents?: number | string | null, max_vehicles?: number | string | null, accommodation_kind?: string | null, rate_mode?: string | null, rate_per_person?: number | string | null, rate_per_tent?: number | string | null, rate_per_vehicle?: number | string | null, capacity_adults?: number | string | null, capacity_children?: number | string | null}} BookingRoomDerivedExpectedView
@@ -288,9 +294,17 @@ function getMeshLocksForRoom(activeLocks = [], roomId, checkIn, checkOut, localN
  * @typedef {{id: string | number, name: string, email?: string | null, phone?: string | null, id_number?: string | null, nationality?: string | null, is_blacklisted?: boolean, blacklist_reason?: string | null}} BookingCustomerReadExpectedView
  * `usage:getSnapshot` returns the shared usage summary or `{error}` on failure.
  * This read-site view describes those producer variants without validating IPC.
- * @typedef {{plan: string, limits: import('../../../shared/subscriptionPlans.js').UsageLimits, usage: {monthlyBookings?: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}, source: string, statuses?: {bookingTargetMonth?: ReturnType<typeof canCreateBooking>, bookingCreationMonth?: ReturnType<typeof canCreateBooking>}, bookingAllowance?: {targetMonthStatus?: ReturnType<typeof canCreateBooking>, creationMonthStatus?: ReturnType<typeof canCreateBooking>, createdMonthUsed?: number}, recommendation?: unknown}} BookingUsageSnapshotReadExpectedView
+ * @typedef {{plan: string, limits: import('../../../shared/subscriptionPlans.js').UsageLimits, usage: {monthlyBookings?: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}, source: string, statuses?: {bookingTargetMonth?: ReturnType<typeof canCreateBooking>, bookingCreationMonth?: ReturnType<typeof canCreateBooking>}, bookingAllowance?: {targetMonthStatus?: ReturnType<typeof canCreateBooking>, creationMonthStatus?: ReturnType<typeof canCreateBooking>, createdMonthUsed?: number}, recommendation?: Record<string, unknown>}} BookingUsageSnapshotReadExpectedView
  * mesh:lockRoom returns {success, lockId} or {success:false,error}; values are not IPC-validated.
  * @typedef {{success: boolean, lockId?: string | null, error?: string}} BookingRoomLockResultExpectedView
+ * Results from these concrete IPC wrappers are expected read shapes, not runtime validation.
+ * @typedef {{success?: boolean, balance?: unknown, error?: string}} BookingCreditBalanceResultReadView
+ * @typedef {{success: true, id: string} | {success: false, error?: string}} BookingCustomerCreateResultReadView
+ * @typedef {{success?: boolean, error?: string, depositWarning?: string}} BookingSaveResultReadView
+ * @typedef {{success?: boolean, error?: string}} BookingRescheduleResultReadView
+ * @typedef {{success?: boolean, error?: unknown}} BookingStatusMutationResultReadView
+ * @typedef {{message?: string} | null | undefined} BookingCaughtMessageReadView
+ * @typedef {{label?: string, roomNumber?: string}} BookingSyncSuggestionReadView
  * @typedef {{created_at?: string | null, date?: string | null, description: string, amount: number | string, paid_at?: string | null, type?: string | null, method?: string | null}} BookingHistoryChargeExpectedView
  * @typedef {{action?: string, before_snapshot?: Record<string, unknown> | null, after_snapshot?: Record<string, unknown> | null, created_at?: string | null}} BookingHistoryAuditExpectedView
  * @typedef {{amount: number | string, paid_at?: string | null, created_at?: string | null, type?: string | null, method?: string | null}} BookingHistoryPaymentExpectedView
@@ -304,7 +318,7 @@ export default function Bookings() {
   const location = useLocation()
   const navigate = useNavigate()
 
-  const [openMenuId, setOpenMenuId] = useState(null)
+  const [openMenuId, setOpenMenuId] = useState(/** @type {string | null} */ (null))
   const [bookings, setBookings] = useState(/** @type {BookingListRowExpectedView[]} */ ([]))
   const [rooms, setRooms] = useState(/** @type {BookingRoomDerivedExpectedView[]} */ ([]))
   const [customers, setCustomers] = useState(/** @type {BookingCustomerReadExpectedView[]} */ ([]))
@@ -314,9 +328,9 @@ export default function Bookings() {
   const [filterOnline, setFilterOnline] = useState(false) // true = show only online requests
   const [sortBy, setSortBy] = useState('created_desc')
   const [showModal, setShowModal] = useState(false)
-  const [editingId, setEditingId] = useState(null)
-  const [editingGroupId, setEditingGroupId] = useState(null)
-  const [editingBaseUpdatedAt, setEditingBaseUpdatedAt] = useState(null)
+  const [editingId, setEditingId] = useState(/** @type {string | null} */ (null))
+  const [editingGroupId, setEditingGroupId] = useState(/** @type {string | null} */ (null))
+  const [editingBaseUpdatedAt, setEditingBaseUpdatedAt] = useState(/** @type {string | null} */ (null))
   const [form, setForm] = useState(emptyBooking)
   const [newCustomer, setNewCustomer] = useState(emptyCustomer)
   const [useNewCustomer, setUseNewCustomer] = useState(true)
@@ -328,7 +342,7 @@ export default function Bookings() {
   const successTimerRef = useRef(/** @type {number | null} */ (null))
   const [modalWarning, setModalWarning] = useState('')  // amber — booking saved but deposit failed
   const [loading, setLoading] = useState(false)
-  const [statusLoadingId, setStatusLoadingId] = useState(null)
+  const [statusLoadingId, setStatusLoadingId] = useState(/** @type {string | null} */ (null))
   const [statusLoadingAction, setStatusLoadingAction] = useState('')
   const [applicableRate, setApplicableRate] = useState(/** @type {BookingApplicableRateExpectedView | null} */ (null))
   const [receiptBooking, setReceiptBooking] = useState(/** @type {BookingListRowExpectedView | null} */ (null))
@@ -391,7 +405,7 @@ export default function Bookings() {
 
   // Reschedule modal
   const [rescheduleBookingState, setRescheduleBookingState] = useState(/** @type {BookingListRowExpectedView | null} */ (null))
-  const [rescheduleForm, setRescheduleForm] = useState({ new_check_in: '', new_check_out: '', new_room_id: '', reason: '', overpayment_action: 'reject' })
+  const [rescheduleForm, setRescheduleForm] = useState(/** @type {BookingRescheduleFormExpectedView} */ ({ new_check_in: '', new_check_out: '', new_room_id: '', reason: '', overpayment_action: 'reject' }))
   const [rescheduleLoading, setRescheduleLoading] = useState(false)
   const [rescheduleError, setRescheduleError] = useState('')
 
@@ -402,8 +416,8 @@ export default function Bookings() {
 
   // Payment modal
   const [paymentBooking, setPaymentBooking] = useState(/** @type {BookingListRowExpectedView | null} */ (null))
-  const [paymentIntentKey, setPaymentIntentKey] = useState(null)
-  const [payForm, setPayForm] = useState({ payment_status: 'paid', payment_method: 'cash', amount_paid: '' })
+  const [paymentIntentKey, setPaymentIntentKey] = useState(/** @type {string | null} */ (null))
+  const [payForm, setPayForm] = useState(/** @type {{payment_status: string, payment_method: string, amount_paid: string | number}} */ ({ payment_status: 'paid', payment_method: 'cash', amount_paid: '' }))
   const [payLoading, setPayLoading] = useState(false)
   const [payError, setPayError] = useState('')
   const paymentIntentCacheRef = useRef(new Map())
@@ -536,7 +550,7 @@ export default function Bookings() {
     setListLoading(false)
   }, [])
 
-  /** @param {string} bookingId */
+  /** @param {string | undefined} bookingId */
   const isFinanciallySyncBlocked = (bookingId) => (
     financialCacheStale || financialPendingIds.has(bookingId) || financialFailedIds.has(bookingId)
   )
@@ -655,18 +669,21 @@ export default function Bookings() {
       await window.api.mesh.unlockRoom(lockId).catch(() => null)
     }
 
-    if (!showModal || editingId || !form.room_id || !form.check_in || !form.check_out || !window.api?.mesh?.lockRoom) {
+    const roomId = form.room_id
+    const checkIn = form.check_in
+    const checkOut = form.check_out
+    if (!showModal || editingId || !roomId || !checkIn || !checkOut || !window.api?.mesh?.lockRoom) {
       releaseCurrentLock()
       return
     }
 
-    const signature = `${form.room_id}|${form.check_in}|${form.check_out}`
+    const signature = `${roomId}|${checkIn}|${checkOut}`
     if (meshLockSignatureRef.current === signature) return
 
     releaseCurrentLock()
     let cancelled = false
     const timer = window.setTimeout(async () => {
-      const rawResult = await window.api.mesh.lockRoom(form.room_id, form.check_in, form.check_out).catch(() => null)
+      const rawResult = await window.api.mesh.lockRoom(roomId, checkIn, checkOut).catch(() => null)
       // Concrete mesh:lockRoom handler result; this does not validate IPC data.
       const result = /** @type {BookingRoomLockResultExpectedView | null} */ (/** @type {unknown} */ (rawResult))
       if (cancelled) {
@@ -696,13 +713,16 @@ export default function Bookings() {
     let cancelled = false
 
     const loadApplicableRate = async () => {
-      if (!showModal || !form.room_id || !form.check_in || !form.check_out) {
+      const roomId = form.room_id
+      const checkIn = form.check_in
+      const checkOut = form.check_out
+      if (!showModal || !roomId || !checkIn || !checkOut) {
         if (!cancelled) setApplicableRate(null)
         return
       }
 
       try {
-        const result = await window.api.rateOverrides.getApplicable(form.room_id, form.check_in, form.check_out)
+        const result = await window.api.rateOverrides.getApplicable(roomId, checkIn, checkOut)
         if (cancelled) return
         if (result && Number.isFinite(Number((/** @type {BookingApplicableRateReadExpectedView} */ (result)).rate))) {
           setApplicableRate({
@@ -848,11 +868,11 @@ export default function Bookings() {
     if (b.customer_id) {
       setCustomerCreditLoading(true)
       try {
-        const result = await window.api.customerCredit.getBalance(b.customer_id)
+        const result = /** @type {BookingCreditBalanceResultReadView | null | undefined} */ (await window.api.customerCredit.getBalance(b.customer_id))
         if (result?.success === false) throw new Error(result.error)
         setCustomerCreditBalance(Number(result?.balance || 0))
       } catch (error) {
-        setPayError(error?.message || 'Could not load customer credit.')
+        setPayError((/** @type {BookingCaughtMessageReadView} */ (error))?.message || 'Could not load customer credit.')
       } finally {
         setCustomerCreditLoading(false)
       }
@@ -882,7 +902,7 @@ export default function Bookings() {
           setLoading(false)
           return
         }
-        const res = await window.api.customers.create(newCustomer)
+        const res = /** @type {BookingCustomerCreateResultReadView} */ (await window.api.customers.create(newCustomer))
         if (!res.success) throw new Error(res.error)
         customerId = res.id
       }
@@ -948,7 +968,8 @@ export default function Bookings() {
         // Native parseInt applies ToString to these existing number|string form values.
         adults: /** @type {(value: string | number) => number} */ (parseInt)(form.adults),
         children: /** @type {(value: string | number) => number} */ (parseInt)(form.children),
-        created_by: user.id,
+        // The route's ProtectedRoute guard redirects unless the session user exists.
+        created_by: (/** @type {NonNullable<typeof user>} */ (user)).id,
         ...(editingId && editingBaseUpdatedAt ? { expected_updated_at: editingBaseUpdatedAt } : {})
       }
 
@@ -961,12 +982,13 @@ export default function Bookings() {
         return
       }
 
-      let res
+      /** @type {unknown} */
+      let rawResult
       if (editingId) {
-        res = await window.api.bookings.update(editingId, data)
+        rawResult = await window.api.bookings.update(editingId, data)
       } else {
         if (isMultiRoomDraft) {
-          res = await window.api.bookings.createMultiRoom({
+          rawResult = await window.api.bookings.createMultiRoom({
             ...data,
             rooms: buildGroupRoomLines(selectedRooms, form.room_guests, {
               adults: form.adults,
@@ -976,10 +998,13 @@ export default function Bookings() {
             })
           })
         } else {
-          res = await window.api.bookings.create(data)
+          rawResult = await window.api.bookings.create(data)
         }
       }
 
+      // This view follows the existing create/update handler variants; it does
+      // not validate the IPC or RPC payload returned from those operations.
+      const res = /** @type {BookingSaveResultReadView} */ (rawResult)
       if (res.success === false) throw new Error(res.error)
 
       if (res.depositWarning) {
@@ -997,7 +1022,7 @@ export default function Bookings() {
       loadAll()
       showSuccess(editingId ? 'Booking changes saved.' : isMultiRoomDraft ? 'Multi-room booking created successfully.' : 'Booking created successfully.')
     } catch (err) {
-      const message = err.message || 'Failed to save booking'
+      const message = (/** @type {BookingCaughtMessageReadView} */ (err))?.message || 'Failed to save booking'
       if (isSessionExpiredError(message)) {
         setError('Your session has expired. Please sign in again, then create the booking.')
         signOutForExpiredSession()
@@ -1012,13 +1037,18 @@ export default function Bookings() {
     setLoading(false)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handlePaymentSave = async (e) => {
     e.preventDefault()
     if (isFinanciallySyncBlocked(paymentBooking?.id)) {
       setPayError(FINANCIAL_SYNC_BLOCK_MESSAGE)
       return
     }
-    if (isPendingBookingFinancial(paymentBooking)) {
+    // The payment form that calls this handler is rendered only inside
+    // `paymentBooking && (...)` below; retain that existing UI gate as an
+    // expected view without adding a runtime fallback or data validation.
+    const booking = /** @type {BookingListRowExpectedView} */ (paymentBooking)
+    if (isPendingBookingFinancial(booking)) {
       setPayError('Booking money is still pending server confirmation. Sync the booking before recording another payment.')
       return
     }
@@ -1034,21 +1064,23 @@ export default function Bookings() {
         return
       }
       const creditResult = await window.api.customerCredit.applyToBooking({
-        bookingId: paymentBooking.id,
-        customerId: paymentBooking.customer_id,
+        bookingId: booking.id,
+        customerId: booking.customer_id,
         amount: creditAmount,
-        expectedBookingUpdatedAt: paymentBooking.updated_at || null
+        expectedBookingUpdatedAt: booking.updated_at || null
       })
       if (creditResult?.success === false) {
-        setPayError(creditResult.error || 'Credit allocation failed.')
+        // The main IPC wrapper relays the domain Error.message as the failure
+        // display value; this expected view does not validate the payload.
+        setPayError(/** @type {string} */ (creditResult.error || 'Credit allocation failed.'))
         setPayLoading(false)
         return
       }
-      paymentIntentCacheRef.current.delete(paymentBooking.id)
+      paymentIntentCacheRef.current.delete(booking.id)
       closePaymentModal()
       loadAll()
       const newPaid = Number(creditResult?.amount_paid || 0)
-      const totalOwed = getBookingFinancialView(paymentBooking).grandTotal
+      const totalOwed = getBookingFinancialView(booking).grandTotal
       const remaining = Math.max(0, totalOwed - newPaid)
       showSuccess(
         remaining > 0
@@ -1060,7 +1092,7 @@ export default function Bookings() {
     }
 
     // Normal payment path
-    const paymentFinancial = getBookingFinancialView(paymentBooking)
+    const paymentFinancial = getBookingFinancialView(booking)
     let amountToPay = 0
     if (payForm.payment_status === 'paid') {
       amountToPay = paymentFinancial.outstanding
@@ -1069,26 +1101,28 @@ export default function Bookings() {
     }
 
     const resolvedIntentKey = getOrCreatePaymentIntentKey(
-      paymentBooking.id,
+      booking.id,
       payForm.payment_status,
       amountToPay
     )
     setPaymentIntentKey(resolvedIntentKey)
 
     const result = await window.api.bookings.updatePayment(
-      paymentBooking.id,
+      booking.id,
       amountToPay,
       payForm.payment_method,
       resolvedIntentKey
     )
 
     if (result?.success === false) {
-      setPayError(result.error || 'Payment failed. Please try again.')
+      // Main converts the payment domain Error to its existing display message;
+      // this expected view does not validate an RPC/IPC payload.
+      setPayError(/** @type {string} */ (result.error || 'Payment failed. Please try again.'))
       setPayLoading(false)
       return
     }
 
-    paymentIntentCacheRef.current.delete(paymentBooking.id)
+    paymentIntentCacheRef.current.delete(booking.id)
     closePaymentModal()
     loadAll()
     const remaining = Math.max(0, paymentFinancial.outstanding - Number(amountToPay || 0))
@@ -1139,7 +1173,7 @@ export default function Bookings() {
       if (!confirmed) return
     }
     if (status === 'checked_in' && booking) {
-      if (booking.check_in > today()) {
+      if (isCheckInDateFuture(booking)) {
         setWarning(`Cannot check in before the check-in date (${booking.check_in}).`)
         return
       }
@@ -1158,9 +1192,14 @@ export default function Bookings() {
     setStatusLoadingId(id)
     setStatusLoadingAction(status)
     try {
-      const result = await window.api.bookings.updateStatus(id, status)
+      // bookings:updateStatus constructs {success, error} in its main handler;
+      // this expected view does not validate a response crossing IPC.
+      const result = /** @type {BookingStatusMutationResultReadView | null | undefined} */ (await window.api.bookings.updateStatus(id, status))
       if (result?.success === false) {
-        setWarning(`Status update failed: ${result.error || 'Please try again.'}`)
+        // Preserve the original template interpolation for malformed IPC errors;
+        // this is an expected message view, not a runtime string check.
+        const message = /** @type {string} */ (result.error) || 'Please try again.'
+        setWarning(`Status update failed: ${message}`)
       } else {
         loadAll()
         const labels = /** @type {Partial<Record<typeof status, string>>} */ ({
@@ -1191,6 +1230,7 @@ export default function Bookings() {
     })
   }
 
+  /** @param {BookingListRowExpectedView} b */
   const openReschedule = (b) => {
     setRescheduleBookingState(b)
     setRescheduleForm({
@@ -1215,19 +1255,19 @@ export default function Bookings() {
     setRescheduleLoading(true)
     setRescheduleError('')
     try {
-      const res = await window.api.bookings.reschedule(rescheduleBookingState.id, {
+      const res = /** @type {BookingRescheduleResultReadView | null | undefined} */ (await window.api.bookings.reschedule(rescheduleBookingState.id, {
         new_check_in: rescheduleForm.new_check_in,
         new_check_out: rescheduleForm.new_check_out,
         new_room_id: rescheduleForm.new_room_id || rescheduleBookingState.room_id,
         reason: rescheduleForm.reason,
         overpayment_action: rescheduleForm.overpayment_action
-      })
+      }))
       if (res?.success === false) throw new Error(res.error || 'Failed to reschedule booking')
       closeRescheduleModal()
       loadAll()
       showSuccess('Booking rescheduled successfully.')
     } catch (err) {
-      setRescheduleError(err.message || 'Failed to reschedule booking')
+      setRescheduleError((/** @type {BookingCaughtMessageReadView} */ (err))?.message || 'Failed to reschedule booking')
     }
     setRescheduleLoading(false)
   }
@@ -1238,6 +1278,7 @@ export default function Bookings() {
 
   // Show PENDING for offline-queued bookings without a server-assigned invoice number.
   // Once sync completes the cache is refreshed from the server and the real number appears.
+  /** @param {BookingListRowExpectedView} b */
   const fmtBkNum = (b) => b.invoice_number || b._local_invoice_number || (b._pending_sync ? 'PENDING' : '—')
 
   const filtered = useMemo(() => bookings.filter((b) => {
@@ -1253,19 +1294,27 @@ export default function Bookings() {
     return matchSearch && matchStatus && matchPayment && matchOnline
   }), [bookings, filterOnline, filterPayment, filterStatus, search])
 
+  /** @param {string | null | undefined} checkIn @param {string | null | undefined} checkOut */
   const nights = (checkIn, checkOut) => {
     if (!checkIn || !checkOut) return 0
     return Math.max(
       0,
-      Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24))
+      Math.ceil((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / (1000 * 60 * 60 * 24))
     )
   }
 
+  /** @param {BookingListRowExpectedView | null | undefined} b */
   const isEventBooking = (b) => b && (b._event_group || b.is_exclusive_event || b.notes?.includes('[GROUP:'))
 
-  const sortBookings = useCallback((list) => {
-    return sortBookingRows(list, sortBy)
-  }, [sortBy])
+  const sortBookings = useCallback(
+    /** @param {BookingListRowExpectedView[]} list */
+    (list) => {
+      // bookingSort clones and sorts the array but returns the same row objects;
+      // its narrower sort-key typedef does not remove consumer fields at runtime.
+      return sortBookingRows(list, sortBy)
+    },
+    [sortBy]
+  )
 
   // The current array originates at bookings:getAll. This is not runtime
   // validation; failed IPC still supplies the producer's existing empty array.
@@ -1331,7 +1380,7 @@ export default function Bookings() {
     [rooms, form.room_id]
   )
   const selectedRoomIds = useMemo(
-    () => Array.isArray(form.room_ids) && form.room_ids.length ? form.room_ids : (form.room_id ? [form.room_id] : []),
+    () => Array.isArray(form.room_ids) && form.room_ids.length ? /** @type {string[]} */ (form.room_ids.filter(Boolean)) : (form.room_id ? [form.room_id] : []),
     [form.room_id, form.room_ids]
   )
   const selectedRooms = useMemo(
@@ -1732,11 +1781,11 @@ export default function Bookings() {
                           : 'Changes are queued and will sync when the app is online.'}
                       </p>
                     )}
-                    {bookingHasAttentionState(b) && Array.isArray(b._sync_resolution_suggestions) && b._sync_resolution_suggestions.length > 0 && (
+                    {bookingHasAttentionState(b) && Array.isArray(b._sync_resolution_suggestions) && /** @type {BookingSyncSuggestionReadView[]} */ (b._sync_resolution_suggestions).length > 0 && (
                       <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                         <p className="font-semibold">Suggested alternatives</p>
                         <p className="mt-1">
-                          {b._sync_resolution_suggestions.slice(0, 3).map((item) => item.label || `Room ${item.roomNumber}`).join(' · ')}
+                          {/** @type {BookingSyncSuggestionReadView[]} */ (b._sync_resolution_suggestions).slice(0, 3).map((item) => item.label || `Room ${item.roomNumber}`).join(' · ')}
                         </p>
                       </div>
                     )}
@@ -1750,7 +1799,7 @@ export default function Bookings() {
                   <td className="px-5 py-4 text-slate-600"><div className="font-medium text-slate-700">{b.check_in}</div></td>
                   <td className="px-5 py-4 text-slate-600"><div className="font-medium text-slate-700">{b.check_out}</div></td>
                   <td className="px-5 py-4 text-slate-600">
-                    {b.adults}A {b.children > 0 ? `${b.children}C` : ''}
+                    {b.adults}A {/** @type {number} */ (b.children) > 0 ? `${b.children}C` : ''}
                   </td>
                   <td className="px-5 py-4">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1812,7 +1861,7 @@ export default function Bookings() {
                         </p>
                       </>
                     )}
-                    {!isPendingBookingFinancial(b) && b.payment_status === 'partial' && b.amount_paid > 0 && (
+                    {!isPendingBookingFinancial(b) && b.payment_status === 'partial' && Number(b.amount_paid || 0) > 0 && (
                       <p className="mt-1 text-xs text-slate-500">
                         {currency} {Number(b.amount_paid).toFixed(2)} paid
                       </p>
@@ -1872,10 +1921,10 @@ export default function Bookings() {
                           {b.status === 'confirmed' && (
                             <button
                               onClick={() => handleStatusChange(b.id, 'checked_in')}
-                              disabled={b.check_in > today() || statusLoadingId === b.id}
-                              title={b.check_in > today() ? `Check-in date is ${b.check_in}` : statusLoadingId === b.id && statusLoadingAction === 'checked_in' ? 'Checking in…' : undefined}
+                              disabled={isCheckInDateFuture(b) || statusLoadingId === b.id}
+                              title={isCheckInDateFuture(b) ? `Check-in date is ${b.check_in}` : statusLoadingId === b.id && statusLoadingAction === 'checked_in' ? 'Checking in…' : undefined}
                               className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold text-white transition-colors ${
-                                b.check_in > today() || statusLoadingId === b.id
+                                isCheckInDateFuture(b) || statusLoadingId === b.id
                                   ? 'bg-slate-300 text-slate-600 cursor-not-allowed'
                                   : 'bg-emerald-600 hover:bg-emerald-700'
                               }`}
@@ -1985,7 +2034,9 @@ export default function Bookings() {
           onClose={() => setReceiptBooking(null)}
           onCollectPayment={(booking) => {
             setReceiptBooking(null)
-            openPayment(booking)
+            // Receipt forwards this prop unchanged; receiptBooking was selected
+            // from the typed bookings:getAll list immediately above.
+            openPayment(/** @type {BookingListRowExpectedView} */ (booking))
           }}
         />
       )}
@@ -2097,7 +2148,7 @@ export default function Bookings() {
                   <label className="mb-1 block text-xs font-medium text-slate-600">Charge Outlet</label>
                   <select
                     className="input"
-                    value={chargeForm.outlet_id}
+                    value={chargeForm.outlet_id ?? ''}
                     onChange={(e) => setChargeForm({ ...chargeForm, outlet_id: e.target.value })}
                     disabled={chargesUnavailable}
                   >
@@ -2153,7 +2204,7 @@ export default function Bookings() {
           <form onSubmit={handlePaymentSave} className="space-y-4">
             <div className="rounded-2xl border border-slate-200 bg-slate-50/90 p-4 text-sm">
               <p className="font-semibold text-slate-800">{paymentBooking.customer_name}</p>
-              <p className="mt-1 text-slate-500">Room {paymentBooking.room_number} — Total: <span className="font-semibold text-slate-800">{currency} {bookingGrandTotal.toFixed(2)}</span>{paymentBooking.charges_total > 0 && <span className="ml-1 text-xs text-slate-400">(incl. extras)</span>}</p>
+              <p className="mt-1 text-slate-500">Room {paymentBooking.room_number} — Total: <span className="font-semibold text-slate-800">{currency} {bookingGrandTotal.toFixed(2)}</span>{Number(paymentBooking.charges_total || 0) > 0 && <span className="ml-1 text-xs text-slate-400">(incl. extras)</span>}</p>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">Already paid</p>
@@ -2259,7 +2310,7 @@ export default function Bookings() {
                 <p className="mt-1.5 text-xs text-slate-500">
                   Enter only the amount received in this payment. The remaining balance will stay open on the booking.
                 </p>
-                {payForm.amount_paid > 0 && (
+                {Number(payForm.amount_paid) > 0 && (
                   <p className="mt-1 text-xs text-orange-500">
                     Remaining after this payment: {currency} {partialRemaining.toFixed(2)}
                   </p>
@@ -2314,7 +2365,7 @@ export default function Bookings() {
                 <input
                   type="date"
                   required
-                  value={rescheduleForm.new_check_in}
+                  value={rescheduleForm.new_check_in ?? ''}
                   min={localToday()}
                   onChange={(e) => setRescheduleForm({ ...rescheduleForm, new_check_in: e.target.value })}
                   className="input w-full"
@@ -2325,7 +2376,7 @@ export default function Bookings() {
                 <input
                   type="date"
                   required
-                  value={rescheduleForm.new_check_out}
+                  value={rescheduleForm.new_check_out ?? ''}
                   min={rescheduleForm.new_check_in || localToday()}
                   onChange={(e) => setRescheduleForm({ ...rescheduleForm, new_check_out: e.target.value })}
                   className="input w-full"
@@ -2336,7 +2387,7 @@ export default function Bookings() {
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Room</label>
               <select
-                value={rescheduleForm.new_room_id}
+                value={rescheduleForm.new_room_id ?? ''}
                 onChange={(e) => setRescheduleForm({ ...rescheduleForm, new_room_id: e.target.value })}
                 className="input w-full"
               >
@@ -2510,7 +2561,7 @@ export default function Bookings() {
                 <F label={`${selectedRoom && isCampsiteUnit(selectedRoom) ? 'Site' : 'Room'} *`}>
                   <select
                     className="input"
-                    value={form.room_id}
+                    value={form.room_id ?? ''}
                     onChange={(e) => setForm({ ...form, room_id: e.target.value, room_ids: [e.target.value].filter(Boolean) })}
                     data-testid="booking-room-select"
                     required
@@ -2682,7 +2733,7 @@ export default function Bookings() {
                 <input
                   type="date"
                   className="input"
-                  value={form.check_in}
+                  value={form.check_in ?? ''}
                   onChange={(e) => setForm({ ...form, check_in: e.target.value })}
                   data-testid="booking-check-in-input"
                   required
@@ -2692,8 +2743,8 @@ export default function Bookings() {
                 <input
                   type="date"
                   className="input"
-                  value={form.check_out}
-                  min={form.check_in}
+                  value={form.check_out ?? ''}
+                  min={form.check_in ?? ''}
                   onChange={(e) => setForm({ ...form, check_out: e.target.value })}
                   data-testid="booking-check-out-input"
                   required
@@ -2914,7 +2965,7 @@ function BookingHistoryModal({ booking, onClose }) {
   const currency = settings?.currency || 'P'
   // Date construction keeps the existing coercion/invalid-date behavior;
   // this consumer view does not validate cached or IPC date strings.
-  const nights = Math.max(0, Math.ceil((new Date(/** @type {string} */ (booking.check_out)) - new Date(/** @type {string} */ (booking.check_in))) / (1000 * 60 * 60 * 24)))
+  const nights = Math.max(0, Math.ceil((new Date(/** @type {string} */ (booking.check_out)).getTime() - new Date(/** @type {string} */ (booking.check_in)).getTime()) / (1000 * 60 * 60 * 24)))
 
   const events = useMemo(() => {
     const list = /** @type {Array<{at: string | null | undefined, tone: string, title: string, detail: string}>} */ ([])
@@ -2967,7 +3018,7 @@ function BookingHistoryModal({ booking, onClose }) {
         detail: booking.status === 'checked_out' ? 'Booking closed.' : 'Guest is currently in house.'
       })
     }
-    return list.sort((a, b) => new Date(/** @type {string} */ (b.at)) - new Date(/** @type {string} */ (a.at)))
+    return list.sort((a, b) => new Date(/** @type {string} */ (b.at)).getTime() - new Date(/** @type {string} */ (a.at)).getTime())
   }, [booking, charges, payments, auditRows, currency, nights])
 
   return (
@@ -2990,7 +3041,7 @@ function BookingHistoryModal({ booking, onClose }) {
                 <div className="flex items-center gap-2">
                   <p className="text-sm font-bold text-slate-800">{e.title}</p>
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${e.tone}`}>
-                    {new Date(e.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                    {new Date(/** @type {string} */ (e.at)).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">{e.detail}</p>
@@ -3010,11 +3061,12 @@ function BookingHistoryModal({ booking, onClose }) {
  * @param {{b: BookingListRowExpectedView, isOpen: boolean, onToggle: () => void, onClose: () => void, onCheckIn: () => void, onCheckOut: () => void, onCancel: () => void, onEdit: () => void, onReschedule: () => void, onPayment: () => void, onExtras: () => void, onReceipt: () => void, onHistory: () => void, settings: Record<string, unknown> | null | undefined}} props
  */
 function BookingMenu({ b, isOpen, onToggle, onClose, onCheckIn, onCheckOut, onCancel, onEdit, onReschedule, onPayment, onExtras, onReceipt, onHistory, settings }) {
-  const ref = useRef(null)
+  const ref = useRef(/** @type {HTMLDivElement | null} */ (null))
   useEffect(() => {
     if (!isOpen) return
+    /** @param {MouseEvent} e */
     function handleClick(e) {
-      if (ref.current && !ref.current.contains(e.target)) onClose()
+      if (e.target instanceof Node && ref.current && !ref.current.contains(e.target)) onClose()
     }
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
@@ -3060,8 +3112,8 @@ function BookingMenu({ b, isOpen, onToggle, onClose, onCheckIn, onCheckOut, onCa
               <MenuItem
                 icon={LogIn}
                 onClick={() => { onCheckIn(); onClose() }}
-                disabled={b.check_in > today()}
-                title={b.check_in > today() ? `Check-in date is ${b.check_in}` : undefined}
+                disabled={isCheckInDateFuture(b)}
+                title={isCheckInDateFuture(b) ? `Check-in date is ${b.check_in}` : undefined}
                 color="green"
               >
                 Check in
@@ -3192,17 +3244,18 @@ function ActionBtn({ label, color, onClick, disabled, title }) {
   )
 }
 
+/** @param {{status: string}} props */
 function PaymentBadge({ status }) {
-  const styles = {
+  const styles = /** @type {Record<string, string>} */ ({
     paid: 'border-green-200 bg-green-50 text-green-700',
     partial: 'border-yellow-200 bg-yellow-50 text-yellow-700',
     unpaid: 'border-red-200 bg-red-50 text-red-600'
-  }
-  const labels = {
+  })
+  const labels = /** @type {Record<string, string>} */ ({
     paid: 'Paid',
     partial: 'Partial',
     unpaid: 'Unpaid'
-  }
+  })
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${styles[status] || styles.unpaid}`}>
       {labels[status] || '❌ Unpaid'}
@@ -3212,6 +3265,10 @@ function PaymentBadge({ status }) {
 
 function today() {
   return localToday()
+}
+/** Preserve the existing lexicographic date check while handling nullable DB dates. @param {BookingListRowExpectedView} booking */
+function isCheckInDateFuture(booking) {
+  return Boolean(booking.check_in && booking.check_in > today())
 }
 function tomorrow() {
   const d = new Date()

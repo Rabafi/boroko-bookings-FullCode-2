@@ -178,7 +178,7 @@ export default function FnbRoomService({ outletId }) {
         </label>
         <div className="mt-3 grid gap-2">
           {lines.map((line, i) => (
-            <div key={i} className="grid grid-cols-[1fr_90px_40px] items-end gap-2">
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_90px_40px] items-end gap-2 overflow-hidden">
               <label className="fnb-field grid gap-1 text-xs font-semibold text-slate-600">Item {i + 1}
                 <select className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-sm" value={line.menu_item_id} onChange={(e) => setLine(i, { menu_item_id: e.target.value })}>
                   <option value="">Choose from the menu…</option>

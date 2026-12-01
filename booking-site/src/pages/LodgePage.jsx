@@ -183,7 +183,7 @@ export default function LodgePage() {
       }, 120)
     }
 
-    if (hasCachedShell) {
+    if (cachedShell?.found) {
       setLodge({ ...cachedShell, ...(cachedMedia || {}) })
       setLodgeError(null)
       setLoadingLodge(false)
@@ -216,7 +216,7 @@ export default function LodgePage() {
       if (error || !data?.found) {
         if (!hasCachedShell) {
           setLoadingLodge(false)
-          setLodgeError(data?.error || /** @type {string} */ (error?.message) || 'This lodge could not be found.')
+          setLodgeError((/** @type {(PublicLodgeProfileResponse & {error?: string})|null} */ (data))?.error || /** @type {string} */ (error?.message) || 'This lodge could not be found.')
         }
         captureException(error || new Error('Lodge shell not found'), { slug: slug })
         return
@@ -255,7 +255,8 @@ export default function LodgePage() {
     const cachedOffers = /** @type {PublicBookingOffersResponse|null} */ (readSessionCache(cacheKey, PUBLIC_OFFERS_TTL_MS))
     if (cachedOffers?.success) setOffers(cachedOffers)
     let active = true
-    /** @type {Promise<PublicRpcResponse<PublicBookingOffersResponse>>} */ (rpc('get_public_booking_offers', { p_slug: slug })).then(({ data }) => {
+    const offersRequest = /** @type {Promise<PublicRpcResponse<PublicBookingOffersResponse>>} */ (rpc('get_public_booking_offers', { p_slug: slug }))
+    offersRequest.then(({ data }) => {
       if (!active || !data?.success) return
       writeSessionCache(cacheKey, data)
       setOffers(data)
@@ -314,7 +315,7 @@ export default function LodgePage() {
     if (error || !data?.success) {
       setLoadingRooms(false)
       if (!hasCachedRooms) {
-        setRoomError(data?.error || /** @type {string} */ (error?.message) || 'Could not load available rooms or campsites. Please try again.')
+        setRoomError((/** @type {(PublicRoomSearchResponse & {error?: string})|null} */ (data))?.error || /** @type {string} */ (error?.message) || 'Could not load available rooms or campsites. Please try again.')
       }
       captureException(error || new Error('Room search failed'), { slug: slug, checkIn, checkOut })
       return
@@ -327,12 +328,12 @@ export default function LodgePage() {
     setCampsites(campsiteList)
     setSelectedRoomIds([])
     setLoadingRooms(false)
-    trackSearch(slug, checkIn, checkOut, roomList.length + campsiteList.length)
+    trackSearch(/** @type {string} */ (slug), checkIn, checkOut, roomList.length + campsiteList.length)
   }
 
   /** @param {PublicAccommodationUnit} room */
   function handleBook(room) {
-    trackSelectRoom(slug, room.id, /** @type {string} */ (room.room_type), Number(room.nights || 1), Number(room.total_price || 0))
+    trackSelectRoom(/** @type {string} */ (slug), room.id, /** @type {string} */ (room.room_type), Number(room.nights || 1), Number(room.total_price || 0))
     const nights = rooms ? Number(room.nights) : 1
     const bookingState = {
       lodge,
@@ -381,7 +382,7 @@ export default function LodgePage() {
   }
 
   const nights = checkIn && checkOut
-    ? Math.max(0, Math.floor((new Date(checkOut) - new Date(checkIn)) / 86400000))
+    ? Math.max(0, Math.floor((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86400000))
     : 0
 
   if (loadingLodge) {
@@ -406,6 +407,8 @@ export default function LodgePage() {
     )
   }
 
+  // This page reaches its result view only after the lodge-profile RPC succeeds.
+  const lodgeView = /** @type {PublicLodgeProfile} */ (lodge)
   const location = [lodge?.city, lodge?.country].filter(Boolean).join(', ')
   const websiteUrl = sanitizeWebsiteUrl(lodge?.website)
   const hasContact = lodge?.phone || lodge?.email || websiteUrl || lodge?.whatsapp_number
@@ -659,7 +662,7 @@ export default function LodgePage() {
                     <RoomCard
                       key={site.id}
                       room={site}
-                      currency={lodge.currency}
+                      currency={lodgeView.currency}
                       nights={nights}
                       onBook={handleBook}
                       variant="campsite"
@@ -677,7 +680,7 @@ export default function LodgePage() {
               </div>
             )}
 
-            {rooms.length > 1 && (
+            {/** @type {PublicAccommodationUnit[]} */ (rooms).length > 1 && (
               <>
                 <div className="mb-5 flex flex-wrap gap-2">
                   {[
@@ -752,7 +755,7 @@ export default function LodgePage() {
                   )}
                   <RoomCard
                     room={room}
-                    currency={lodge.currency}
+                    currency={lodgeView.currency}
                     nights={nights}
                     onBook={handleBook}
                   />

@@ -362,7 +362,8 @@ async function run() {
 
   // Long-outage normal operations: every non-admin lodge workflow added here
   // must remain queued, locally visible, mesh-shareable, and idempotent on replay.
-  assert.match(database, /queueOperation\('rpc', 'add_booking_charge', \{/)
+  assert.match(database, /queueOperation\('rpc', 'add_booking_charge', chargeRpcData/)
+  assert.match(database, /queueRpcGraph\(\[\s*\{ table: 'add_booking_charge', data: chargeRpcData/)
   assert.match(database, /queueOperation\('rpc', 'delete_booking_charge', \{/)
   assert.match(database, /writeCache\('booking-charges'/)
   assert.match(database, /patchCachedBookingFinancialEstimate/)

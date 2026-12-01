@@ -11,9 +11,12 @@ const runId = '44444444-4444-4444-8444-444444444444'
 const run = {
   id: runId, period_start: '2026-11-01', period_end: '2026-11-30', pay_date: '2026-12-05',
   status: 'prepared', version: 2, gross_total: '1000.00', deductions_total: '100.00', net_total: '900.00',
-  snapshot_hash: 'a'.repeat(64), journal_entry_id: null, payment_status: 'external_required', filing_status: 'external_required'
+  calculation_version: 'local-payroll-v1', snapshot_hash: 'a'.repeat(64), journal_entry_id: null,
+  payment_status: 'external_required', filing_status: 'external_required'
 }
-const lines = [{ employee_ref: 'STAFF-001', gross: '1000.00', deductions: '100.00', net: '900.00' }]
+const employeeId = '66666666-6666-4666-8666-666666666666'
+const employees = [{ id: employeeId, name: 'Test employee' }]
+const lines = [{ staff_id: employeeId, staff_name: 'Test employee', employee_ref: 'STAFF-001', gross: '1000.00', deductions: '100.00', net: '900.00' }]
 const accounts = [
   { account_code: '6000', name: 'Payroll expense', type: 'expense', active: true, version: 1 },
   { account_code: '2100', name: 'Payroll payable', type: 'liability', active: true, version: 1 }
@@ -35,7 +38,9 @@ function bridge(overrides = {}) {
   const value = {
     async query(name, filters) {
       calls.queries.push([name, filters])
-      const row = name === 'accounting.accounts.list' ? accounts : filters.record_id ? [{ ...run, lines }] : []
+      const row = name === 'accounting.accounts.list' ? accounts
+        : name === 'accounting.payroll.workspace' ? [{ employees, terms: [], business_currency: 'BWP', configurations: [], time_inputs: [], runs: [run] }]
+          : filters.record_id ? [{ ...run, lines }] : [run]
       return { data: row, complete: true, unavailable: [], pagination: { has_more: false, next_cursor: null }, scope, snapshot_watermark: 17 }
     },
     async command(request) { calls.commands.push(request); return { outcome: 'committed_local', result: { payroll_run_id: runId } } },
@@ -51,11 +56,13 @@ function makeApi(b) {
   return createBarLocalPayrollApi(b.value, { businessId: scope.business_id, outletId: scope.outlet_id, staffId: scope.actor_staff_id })
 }
 
-test('local payroll reads complete scoped runs, chart accounts and manager-only line detail', async () => {
+test('local payroll reads the scoped calculation workspace, chart accounts and immutable run detail', async () => {
   const b = bridge({
     async query(name, filters) {
       b.calls.queries.push([name, filters])
-      const rows = name === 'accounting.accounts.list' ? accounts : filters.record_id ? [{ ...run, lines }] : [run]
+      const rows = name === 'accounting.accounts.list' ? accounts
+        : name === 'accounting.payroll.workspace' ? [{ employees, terms: [], business_currency: 'BWP', configurations: [], time_inputs: [], runs: [run] }]
+          : filters.record_id ? [{ ...run, lines }] : [run]
       return { data: rows, complete: true, unavailable: [], pagination: { has_more: false, next_cursor: null }, scope, snapshot_watermark: 17 }
     }
   })
@@ -66,7 +73,7 @@ test('local payroll reads complete scoped runs, chart accounts and manager-only 
   assert.equal(snapshot.snapshot_watermark, 17)
   const detail = await api.getRun(runId, 17)
   assert.deepEqual(detail.lines, lines)
-  assert.ok(b.calls.queries.some(([name, filters]) => name === 'accounting.records' && filters.record_id === runId))
+  assert.ok(b.calls.queries.some(([name, filters]) => name === 'accounting.payroll.detail' && filters.record_id === runId))
 })
 
 test('local payroll refuses a result from a different outlet or operator', async () => {
@@ -74,7 +81,7 @@ test('local payroll refuses a result from a different outlet or operator', async
   await assert.rejects(makeApi(b).load(), /different Bar session or outlet/)
 })
 
-test('ambiguous draft creation retries the exact saved payroll command and ID', async () => {
+test('ambiguous calculation retries the exact saved payroll command and ID', async () => {
   const store = storage(), requests = [], retryIds = []
   let open = []
   const b = bridge({
@@ -85,15 +92,14 @@ test('ambiguous draft creation retries the exact saved payroll command and ID', 
   const api = makeApi(b)
   const payload = {
     period_start: '2026-11-01', period_end: '2026-11-30', pay_date: '2026-12-05',
-    expense_account_code: '6000', payable_account_code: '2100', deductions_account_code: '',
-    lines: [{ employee_ref: 'STAFF-001', gross: '1000', deductions: '100' }]
+    expense_account_code: '6000', payable_account_code: '2100', deductions_account_code: ''
   }
-  await assert.rejects(api.create(store, payload), /unresolved/)
+  await assert.rejects(api.calculate(store, payload), /unresolved/)
   const pending = api.pending(store)
   assert.ok(pending)
   assert.equal(requests.length, 1)
-  assert.equal(requests[0].payload.lines[0].gross, '1000.00')
-  open = [{ operation_id: pending.operation_id, command: 'accounting.payroll_run.create' }]
+  assert.equal(requests[0].command, 'accounting.payroll.run.calculate')
+  open = [{ operation_id: pending.operation_id, command: pending.command }]
   const result = await api.retry(store)
   assert.equal(result.outcome, 'committed_local')
   assert.deepEqual(retryIds, [pending.operation_id])

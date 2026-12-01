@@ -214,7 +214,8 @@ export async function getSupportBundle(limit = 20) {
     user_name: state.currentUser?.name || null,
     app_online: state.isOnline,
     pending_operations: {
-      pending: Number(syncDetails?.pendingCount ?? syncStatus?.remaining ?? 0) || 0,
+      // Preserve the legacy optional property read; the current sync status producer omits `remaining`.
+      pending: Number(syncDetails?.pendingCount ?? (/** @type {{remaining?: unknown}|null|undefined} */ (syncStatus))?.remaining ?? 0) || 0,
       failed: Number(syncDetails?.failedCount ?? 0) || 0
     },
     system_health: systemHealth,
@@ -241,6 +242,7 @@ export async function getOfflineSafetyData() {
   const roomById = new Map((rooms || []).map((room) => [room.id, room]));
   const customerById = new Map((customers || []).map((customer) => [customer.id, customer]));
   const activeBookings = (bookings || []).filter((booking) => String(booking?.status || '').toLowerCase() !== 'cancelled');
+  /** @param {OfflineSafetyBookingExpectedData} booking */
   const enrichBooking = (booking) => {
     const room = roomById.get(booking.room_id) || {};
     const customer = customerById.get(booking.customer_id) || {};
@@ -265,7 +267,7 @@ export async function getOfflineSafetyData() {
     source: state.isOnline ? 'online' : 'offline-cache',
     arrivals: activeBookings.filter((booking) => booking.check_in === today).map(enrichBooking),
     departures: activeBookings.filter((booking) => booking.check_out === today).map(enrichBooking),
-    in_house: activeBookings.filter((booking) => booking.check_in <= today && booking.check_out > today).map(enrichBooking),
+    in_house: activeBookings.filter((booking) => booking.check_in != null && booking.check_out != null && booking.check_in <= today && booking.check_out > today).map(enrichBooking),
     due_tomorrow: activeBookings.filter((booking) => booking.check_in === tomorrow || booking.check_out === tomorrow).map(enrichBooking),
     unpaid: activeBookings.
     filter((booking) => ['partial', 'unpaid', ''].includes(String(booking.payment_status || '').toLowerCase())).
@@ -324,7 +326,8 @@ export async function publishDeviceHealth(options = {}) {
     p_unresolved_local_count: details.unresolvedLocal?.length || 0,
     p_replay_auth_ready: !!state.replayAuthReady,
     p_last_successful_sync_at: details.lastSuccessfulSyncAt || null,
-    p_reconciliation_state: reconciliation?.state || 'unknown',
+    // Success results omit `state`; retain this optional property read and its existing fallback.
+    p_reconciliation_state: (/** @type {{state?: unknown}|null|undefined} */ (reconciliation))?.state || 'unknown',
     p_top_fault_types: topFaultTypes,
     p_raw_summary: {
       pendingCount: details.pendingCount || 0,

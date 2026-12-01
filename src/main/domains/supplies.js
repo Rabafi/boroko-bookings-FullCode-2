@@ -1387,13 +1387,18 @@ export async function getSupplySpend(startDate, endDate) {
 
   const supplyMap = new Map(/** @type {SupplyItemExpectedData[]} */ (readCache('supply-items')).map((item) => [item.id, item]));
   const cachedPurchases = /** @type {SupplyPurchaseExpectedData[]} */ (readCache('supply-purchases')).
-  filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate)).
-  map((row) => ({
-    ...row,
-    supply_items: supplyMap.get(row.item_id) ?
-    { name: supplyMap.get(row.item_id).name } :
-    null
-  })).
+  filter((row) => {
+    const date = row.date;
+    if (date == null) return !startDate && !endDate;
+    return (!startDate || date >= startDate) && (!endDate || date <= endDate);
+  }).
+  map((row) => {
+    const supplyItem = supplyMap.get(row.item_id);
+    return {
+      ...row,
+      supply_items: supplyItem ? { name: supplyItem.name } : null
+    };
+  }).
   sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   let purchases = [];
   try {

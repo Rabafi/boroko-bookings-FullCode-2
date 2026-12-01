@@ -9,7 +9,7 @@ import { dedupePromise } from './cacheStore.js'
  * @template {HotelRolesRpcName} Name
  * @param {Name} fn
  * @param {HotelRolesRpcArgs[Name]} args
- * @returns {Promise<unknown>}
+ * @returns {Promise<unknown[]>}
  */
 async function callRolesRpc(fn, args) {
   // Both private callers synchronously guard state.supabase before invoking
@@ -18,7 +18,9 @@ async function callRolesRpc(fn, args) {
   const { data, error } = await client.rpc(fn, args)
   if (error) throw error
   if (data?.success === false) throw new Error(data.error || 'Hotel roles operation failed')
-  return data
+  // The only callers already expose only arrays and otherwise return []; this
+  // keeps that exact outward RPC view while retaining unknown row contents.
+  return Array.isArray(data) ? data : []
 }
 
 /** @returns {Promise<unknown[]>} */
@@ -34,7 +36,8 @@ async function _getHotelRoleTemplates() {
 
 /** @returns {Promise<unknown[]>} */
 export function getHotelRoleTemplates() {
-  return dedupePromise('hotelRoles:templates', () => _getHotelRoleTemplates())
+  // This keyed promise is produced only by the array-returning private loader.
+  return /** @type {ReturnType<typeof _getHotelRoleTemplates>} */ (dedupePromise('hotelRoles:templates', () => _getHotelRoleTemplates()))
 }
 
 /** @param {string} roleKey @returns {Promise<unknown[]>} */
@@ -50,5 +53,6 @@ async function _getRoleCapabilities(roleKey) {
 
 /** @param {string} roleKey @returns {Promise<unknown[]>} */
 export function getRoleCapabilities(roleKey) {
-  return dedupePromise(`hotelRoles:capabilities:${roleKey}`, () => _getRoleCapabilities(roleKey))
+  // Preserve dedupePromise's returned promise identity and the loader's row type.
+  return /** @type {ReturnType<typeof _getRoleCapabilities>} */ (dedupePromise(`hotelRoles:capabilities:${roleKey}`, () => _getRoleCapabilities(roleKey)))
 }

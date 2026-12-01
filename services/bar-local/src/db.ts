@@ -1,5 +1,5 @@
 import pg from 'pg'
-import type { Pool, QueryResult, QueryResultRow } from 'pg'
+import type { Pool, QueryResult, QueryResultRow } from './pg.js'
 import { mapDatabaseError } from './errors.js'
 import type { ServiceConfig } from './config.js'
 

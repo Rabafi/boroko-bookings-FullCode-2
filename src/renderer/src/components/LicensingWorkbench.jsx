@@ -29,6 +29,7 @@ import { ErrorNotice } from './shared/ErrorNotice'
  * Expected top-level views forwarded by AdminCentral after its existing array
  * checks. The views describe main-process normalized rows; no additional IPC
  * row validation is performed by this component.
+ * @typedef {'lodge-camp'|'hotel'|'hospitality-pos'} LicensingProductId
  * @typedef {{lodge_id: string, lodge_name: string|null, company_name: string|null, business_type: string|null, property_type: string|null, operating_profile?: {hospitality_mode?: unknown}}} LicensingCompanyExpectedView
  * @typedef {{id: string, lodge_id: string|null, lodge_name: string|null, business_type: string|null, subscription_plan: string, subscription_state: string, payment_status: string, is_active: boolean|null, monthly_fee: number|string|null, currency: string|null, issued_at: string|null, expires_at: string|null, next_due_date: string|null, last_payment_date: string|null, created_at?: string|null, updated_at?: string|null, license_key?: string|null, notes?: string|null, product_id?: string|null, commercial_package_key?: string|null, commercial_pricing_snapshot?: {selection?: {selected_addon_keys?: unknown, requested_addons?: unknown}|null, selected_addon_keys?: unknown}|null, selected_addon_keys?: unknown, enterprise_addons?: unknown, operating_profile?: {hospitality_mode?: unknown}|null, _product_inferred?: boolean}} LicensingLicenseExpectedView
  * @typedef {{id: string, lodge_id: string|null, lodge_name: string|null, category: string|null, description: string|null, status: string|null}} LicensingSupportTicketExpectedView
@@ -40,8 +41,13 @@ import { ErrorNotice } from './shared/ErrorNotice'
  * @typedef {{id: string, name: string|null, email: string|null, role: string, status: string|null}} LicensingRemediationUserExpectedView
  * @typedef {{success: boolean, error?: string|null, suspended_users?: number}} LicensingUserRemediationResultExpectedView
  * @typedef {{message?: string|null}} LicensingThrownMessageExpectedView
+ * @typedef {{success?: boolean, error?: string|null}} LicensingOverrideMutationResultExpectedView
+ * @typedef {{lodge_id: string|null, lodge_name: string|null, business_type: string, operating_profile: unknown, product_id: string, commercial_package_key: string, subscription_plan: string, payment_status: string, monthly_fee: string|number, currency: string, selected_addon_keys: string[], expires_at: string, next_due_date: string, notes: string, duration: string}} LicensingAssignmentFormState
+ * @typedef {{key: string, label: string, description: string, features: string[]}} LicensingAddonOverrideGroup
+ * @typedef {{feature_name: string, enabled: boolean|null, reason: string|null, expires_at?: string|null, review_at?: string|null}} LicensingLodgeFeatureExpectedView
  */
 
+/** @type {Partial<Record<string, Record<string, boolean>>>} */
 const PLAN_FLAGS = {
   Starter: {
     reports: false, expenses: false, staff: false, pwa: false, audit: false,
@@ -60,6 +66,7 @@ const PLAN_FLAGS = {
   }
 }
 
+/** @type {Partial<Record<string, string>>} */
 const PLAN_COLORS = {
   Starter: 'border-gray-700 bg-gray-800/60',
   Standard: 'border-blue-700 bg-blue-950/30',
@@ -68,6 +75,7 @@ const PLAN_COLORS = {
 
 const FEATURE_ORDER = ['reports', 'expenses', 'staff', 'pwa', 'audit', 'conference', 'pool', 'import', 'pos', 'inventory', 'supplies']
 
+/** @type {LicensingAddonOverrideGroup[]} */
 const ADDON_OVERRIDE_GROUPS = [
   {
     key: 'website_online_payments',
@@ -100,7 +108,7 @@ function normalizePlanName(plan) {
   return normalizeSubscriptionPlan(plan)
 }
 
-/** @param {LicensingCompanyExpectedView|null|undefined} company @param {LicensingLicenseExpectedView|null} [license] */
+/** @param {LicensingCompanyExpectedView|null|undefined} company @param {LicensingLicenseExpectedView|null} [license] @returns {string} */
 function getCompanyProductId(company, license = null) {
   return license?.product_id || resolveProductFamily(company?.property_type || company?.business_type || license?.business_type)
 }
@@ -129,8 +137,36 @@ function getEligibleCommercialOffers({ productId, operatingProfile }) {
 /** @param {{productId: string, propertyType: string|null|undefined, operatingProfile: unknown, commercialPackageKey: string|null|undefined}} input */
 function getEligibleCommercialAddons({ productId, propertyType, operatingProfile, commercialPackageKey }) {
   return getCommercialAddonOffers(productId, propertyType)
-    .filter((addon) => !addon.eligiblePackageKeys || addon.eligiblePackageKeys.includes(commercialPackageKey))
-    .filter((addon) => !addon.eligibleOperatingProfiles || addon.eligibleOperatingProfiles.length === 0 || addon.eligibleOperatingProfiles.includes(operatingProfile))
+    .filter((addon) => !addon.eligiblePackageKeys || (typeof commercialPackageKey === 'string' && addon.eligiblePackageKeys.includes(commercialPackageKey)))
+    .filter((addon) => !addon.eligibleOperatingProfiles || addon.eligibleOperatingProfiles.length === 0 || (typeof operatingProfile === 'string' && addon.eligibleOperatingProfiles.includes(operatingProfile)))
+}
+
+/** @param {string} productId @returns {ReturnType<typeof getCommercialOffers>} */
+function getOffersForSelectedProduct(productId) {
+  return productId ? getCommercialOffers(productId) : []
+}
+
+/** @param {string} productId @param {string|null|undefined} propertyType @returns {ReturnType<typeof getCommercialAddonOffers>} */
+function getAddonsForSelectedProduct(productId, propertyType) {
+  return productId ? getCommercialAddonOffers(productId, propertyType) : []
+}
+
+/** @param {string} key @returns {key is keyof typeof FEATURE_LABELS} */
+function hasFeatureLabel(key) {
+  return Object.prototype.hasOwnProperty.call(FEATURE_LABELS, key)
+}
+
+/**
+ * Only own string labels are displayed; inherited Object.prototype functions are not labels.
+ * Catalogue keys and FEATURE_ORDER keep their existing labels, while missing labels use each
+ * caller's existing humanized-key fallback.
+ * @param {string} key
+ * @returns {string|undefined}
+ */
+function featureLabelFor(key) {
+  if (!hasFeatureLabel(key)) return undefined
+  const label = FEATURE_LABELS[key]
+  return typeof label === 'string' ? label : undefined
 }
 
 /** @param {LicensingCompanyExpectedView|null|undefined} company @param {LicensingLicenseExpectedView|null} [license] */
@@ -188,7 +224,8 @@ function assignmentKey(lodgeId, productId) {
 function normalizeAddonKeyEntry(value) {
   if (typeof value === 'string') return value.trim()
   if (value && typeof value === 'object') {
-    return String(value.addon_key || value.addonKey || value.key || '').trim()
+    const fields = /** @type {Record<string, unknown>} */ (value)
+    return String(fields.addon_key || fields.addonKey || fields.key || '').trim()
   }
   return String(value || '').trim()
 }
@@ -245,6 +282,7 @@ function pickPreferredLicense(current, candidate) {
 
 /** @param {LicensingLicenseExpectedView[]} [licenses] */
 function buildAssignedLicenseMap(licenses = []) {
+  /** @type {Map<string, LicensingLicenseExpectedView>} */
   const map = new Map()
   ;(licenses || []).forEach((license) => {
     if (!isAssignedLicense(license)) return
@@ -294,14 +332,14 @@ function PlanCatalog({ licenses }) {
       const key = `${productId}:${packageKey}`
       accumulator[key] = (accumulator[key] || 0) + 1
       return accumulator
-    }, {})
+    }, /** @type {Record<string, number>} */ ({}))
   }, [licenses])
 
-  const productCatalogs = [
+  const productCatalogs = /** @type {Array<[LicensingProductId, string]>} */ ([
     ['lodge-camp', 'LodgingOS'],
     ['hotel', 'HotelOS'],
     ['hospitality-pos', 'Restaurant & Bar POS']
-  ].map(([productId, label]) => ({ productId, label, offers: getCommercialOffers(productId) }))
+  ]).map(([productId, label]) => ({ productId, label, offers: getCommercialOffers(productId) }))
 
   return (
     <div className="space-y-5">
@@ -334,7 +372,7 @@ function PlanCatalog({ licenses }) {
             <div className="mt-4 space-y-2">
               {included.map((feature) => (
                 <div key={feature} className="flex items-center justify-between text-sm">
-                  <span className="text-gray-300">{FEATURE_LABELS[feature] || feature.replace(/_/g, ' ')}</span>
+                  <span className="text-gray-300">{featureLabelFor(feature) || feature.replace(/_/g, ' ')}</span>
                   <span className="text-green-300">Included</span>
                 </div>
               ))}
@@ -356,7 +394,7 @@ function PlanCatalog({ licenses }) {
  */
 function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill }) {
   const [editingLicense, setEditingLicense] = useState(/** @type {LicensingLicenseExpectedView|null} */ (null))
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(/** @type {LicensingAssignmentFormState} */ ({
     lodge_id: /** @type {string|null} */ (''),
     lodge_name: /** @type {string|null} */ (''),
     business_type: 'lodge',
@@ -372,7 +410,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
     next_due_date: '',
     notes: '',
     duration: ''
-  })
+  }))
   const [saving, setSaving] = useState(false)
   const [assignmentOperationId, setAssignmentOperationId] = useState(() => crypto.randomUUID())
   const [filter, setFilter] = useState('')
@@ -529,7 +567,9 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
           const userBlocker = (result.blockers || []).find((item) => item.code === 'users_over_limit')
           if (userBlocker) {
             // Expected selected columns from getCompanyUsers; the returned rows are not runtime-validated.
-            const users = /** @type {LicensingRemediationUserExpectedView[]|null} */ (await window.api.admin.getCompanyUsers(form.lodge_id).catch(() => []))
+            // A successful pending-remediation assignment proves the lodge-scoped request was accepted;
+            // this assertion preserves the same value and existing getCompanyUsers call.
+            const users = /** @type {LicensingRemediationUserExpectedView[]|null} */ (await window.api.admin.getCompanyUsers(/** @type {string} */ (form.lodge_id)).catch(() => []))
             setRemediationUsers((users || []).filter((user) => String(user.status || 'active').toLowerCase() === 'active'))
             setKeepUserIds([])
             setPendingUserRemediation({ ...userBlocker, targetPackageKey: form.commercial_package_key })
@@ -569,7 +609,9 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
           setNotice(`${form.subscription_plan} is accepted as the target package, but activation is pending remediation. No users or records were changed. ${blockerCopy}`.trim())
           const userBlocker = (result.blockers || []).find((item) => item.code === 'users_over_limit')
           if (userBlocker) {
-            const users = await window.api.admin.getCompanyUsers(form.lodge_id).catch(() => [])
+            // A successful pending-remediation assignment proves the lodge-scoped request was accepted;
+            // this assertion preserves the same value and existing getCompanyUsers call.
+            const users = /** @type {LicensingRemediationUserExpectedView[]|null} */ (await window.api.admin.getCompanyUsers(/** @type {string} */ (form.lodge_id)).catch(() => []))
             setRemediationUsers((users || []).filter((user) => String(user.status || 'active').toLowerCase() === 'active'))
             setKeepUserIds([])
             setPendingUserRemediation({ ...userBlocker, targetPackageKey: form.commercial_package_key })
@@ -750,7 +792,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
           <label className="text-xs text-gray-400 block mb-1">Client</label>
           <select
             className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm text-white"
-            value={form.lodge_id}
+            value={/** @type {string} */ (form.lodge_id)}
             onChange={(event) => {
               const company = companyById.get(lodgeKey(event.target.value))
               setAssignmentOperationId((current) => current || crypto.randomUUID())
@@ -951,8 +993,8 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
 /** @param {{companies: LicensingCompanyExpectedView[], licenses: LicensingLicenseExpectedView[]}} props */
 function LegacyOverrideDesk({ companies, licenses }) {
   const [selectedLodge, setSelectedLodge] = useState('')
-  const [flags, setFlags] = useState({})
-  const [overrideDetails, setOverrideDetails] = useState({})
+  const [flags, setFlags] = useState(/** @type {Record<string, boolean|null>} */ ({}))
+  const [overrideDetails, setOverrideDetails] = useState(/** @type {Record<string, LicensingLodgeFeatureExpectedView>} */ ({}))
   const [loading, setLoading] = useState(false)
   const [savingFeature, setSavingFeature] = useState('')
   const [overrideReason, setOverrideReason] = useState('')
@@ -972,9 +1014,10 @@ function LegacyOverrideDesk({ companies, licenses }) {
     if (!selectedLodge) return
     setLoading(true)
     window.api.admin.getLodgeFeatures(selectedLodge).then((rows) => {
-      const nextFlags = {}
-      const nextDetails = {}
-        ; (rows || []).forEach((row) => {
+      const nextFlags = /** @type {Record<string, boolean|null>} */ ({})
+      const nextDetails = /** @type {Record<string, LicensingLodgeFeatureExpectedView>} */ ({})
+      const featureRows = /** @type {LicensingLodgeFeatureExpectedView[]|null|undefined} */ (rows)
+        ; (featureRows || []).forEach((row) => {
           nextFlags[row.feature_name] = row.enabled
           nextDetails[row.feature_name] = row
         })
@@ -983,6 +1026,7 @@ function LegacyOverrideDesk({ companies, licenses }) {
     }).finally(() => setLoading(false))
   }, [selectedLodge])
 
+  /** @param {string} featureName @param {boolean} enabled */
   const saveOverride = async (featureName, enabled) => {
     if (!selectedLodge) return
     setSavingFeature(featureName)
@@ -1025,6 +1069,7 @@ function LegacyOverrideDesk({ companies, licenses }) {
     }
   }
 
+  /** @param {LicensingAddonOverrideGroup} group @param {boolean} enabled */
   const saveAddonGroup = async (group, enabled) => {
     if (!selectedLodge) return
     setSavingFeature(group.key)
@@ -1157,7 +1202,7 @@ function LegacyOverrideDesk({ companies, licenses }) {
                       <span key={feature} className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                         flags[feature] === true ? 'bg-green-500/15 text-green-300' : 'bg-gray-700/70 text-gray-400'
                       }`}>
-                        {FEATURE_LABELS[feature] || feature.replace(/_/g, ' ')}
+                        {featureLabelFor(feature) || feature.replace(/_/g, ' ')}
                       </span>
                     ))}
                   </div>
@@ -1189,7 +1234,7 @@ function LegacyOverrideDesk({ companies, licenses }) {
                 <div key={feature} className="rounded-2xl border border-gray-700 bg-gray-900/80 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-semibold text-white">{FEATURE_LABELS[feature]}</p>
+                      <p className="font-semibold text-white">{featureLabelFor(feature)}</p>
                       <p className="text-xs text-gray-500 mt-1">
                         Base: {baseEnabled ? 'Enabled' : 'Disabled'}{overrideActive ? ' · overridden' : ''}
                       </p>
@@ -1237,13 +1282,16 @@ function OverrideDesk({ companies, licenses }) {
   const company = useMemo(() => (companies || []).find((row) => lodgeKey(row.lodge_id) === lodgeKey(selectedLodge)) || null, [companies, selectedLodge])
   const products = useMemo(() => {
     if (!selectedLodge) return []
-    const result = new Set((licenses || []).filter((row) => lodgeKey(row.lodge_id) === lodgeKey(selectedLodge)).map((row) => row.product_id).filter(Boolean))
+    const result = new Set((licenses || [])
+      .filter((row) => lodgeKey(row.lodge_id) === lodgeKey(selectedLodge))
+      .map((row) => row.product_id)
+      .filter(Boolean))
     result.add(getCompanyProductId(company))
     return [...result]
   }, [company, licenses, selectedLodge])
   const assigned = useMemo(() => buildAssignedLicenseMap(licenses), [licenses])
   const activeLicense = assigned.get(assignmentKey(selectedLodge, selectedProduct)) || null
-  const productOffers = useMemo(() => getCommercialOffers(selectedProduct), [selectedProduct])
+  const productOffers = useMemo(() => getOffersForSelectedProduct(selectedProduct), [selectedProduct])
   const referenceOffer = productOffers.find((offer) => offer.commercialPackageKey === referencePackageKey)
     || productOffers.find((offer) => offer.commercialPackageKey === activeLicense?.commercial_package_key)
     || productOffers[0]
@@ -1251,15 +1299,17 @@ function OverrideDesk({ companies, licenses }) {
   const selectedPlan = normalizePlanName(referenceOffer?.internalPlan || activeLicense?.subscription_plan || 'Starter')
   const baseFeatures = useMemo(() => new Set(referenceOffer?.includedFeatures || []), [referenceOffer])
   const featureKeys = useMemo(() => {
+    /** @type {Set<string>} */
     const result = new Set()
-    getCommercialOffers(selectedProduct).forEach((offer) => (offer.includedFeatures || []).forEach((key) => {
+    getOffersForSelectedProduct(selectedProduct).forEach((offer) => (offer.includedFeatures || []).forEach((key) => {
       if (/^[a-z][a-z0-9_.-]*$/.test(String(key || ''))) result.add(key)
     }))
-    getCommercialAddonOffers(selectedProduct, company?.property_type || company?.business_type).forEach((addon) => (addon.includedFeatures || []).forEach((key) => result.add(key)))
+    getAddonsForSelectedProduct(selectedProduct, company?.property_type || company?.business_type).forEach((addon) => (addon.includedFeatures || []).forEach((key) => result.add(key)))
     if (selectedProduct === 'lodge-camp') FEATURE_ORDER.forEach((key) => result.add(key))
-    return [...result].sort((a, b) => (FEATURE_LABELS[a] || a).localeCompare(FEATURE_LABELS[b] || b))
+    return [...result].sort((a, b) => (featureLabelFor(a) || a).localeCompare(featureLabelFor(b) || b))
   }, [company?.business_type, company?.property_type, selectedProduct])
   const activeOverrides = useMemo(() => {
+    /** @type {Map<string, CommercialEntitlementOverrideExpectedView>} */
     const result = new Map()
     const now = Date.now()
     for (const row of overrides) {
@@ -1270,6 +1320,7 @@ function OverrideDesk({ companies, licenses }) {
     return result
   }, [overrides])
   const baseLimits = selectedProduct === 'lodge-camp' ? getPlanUsageLimits(selectedPlan) : null
+  /** @type {Array<[string, string, number]>} */
   const limitDefinitions = useMemo(() => baseLimits ? [
     ['users', 'Active users', baseLimits.users],
     ['rooms', 'Rooms', baseLimits.rooms],
@@ -1279,7 +1330,7 @@ function OverrideDesk({ companies, licenses }) {
 
   useEffect(() => { setSelectedProduct(products[0] || '') }, [products])
   useEffect(() => {
-    const offers = getCommercialOffers(selectedProduct)
+    const offers = getOffersForSelectedProduct(selectedProduct)
     const currentKey = activeLicense?.commercial_package_key
     setReferencePackageKey(offers.some((offer) => offer.commercialPackageKey === currentKey) ? currentKey : offers[0]?.commercialPackageKey || '')
   }, [activeLicense?.commercial_package_key, selectedLodge, selectedProduct])
@@ -1296,7 +1347,7 @@ function OverrideDesk({ companies, licenses }) {
       setOverrides(Array.isArray(rows) ? /** @type {CommercialEntitlementOverrideExpectedView[]} */ (rows) : [])
     } catch (err) {
       setOverrides([])
-      setError(err?.message || 'Could not load commercial overrides')
+      setError((/** @type {LicensingThrownMessageExpectedView|null} */ (err))?.message || 'Could not load commercial overrides')
     } finally { setLoading(false) }
   }
 
@@ -1314,26 +1365,31 @@ function OverrideDesk({ companies, licenses }) {
       expires_at: expiresAt ? new Date(`${expiresAt}T23:59:59`).toISOString() : null
     }
   }
+  /** @param {string} key @param {() => Promise<unknown>} action @param {string} successMessage */
   const runMutation = async (key, action, successMessage) => {
     setSavingKey(key); setError(''); setNotice('')
     try {
-      const result = await action()
+      // The main handler returns this RPC result as-is or its existing failure envelope.
+      const result = /** @type {LicensingOverrideMutationResultExpectedView|null|undefined} */ (await action())
       if (!result?.success) throw new Error(result?.error || 'The override was not saved')
       setNotice(successMessage)
       await reload()
-    } catch (err) { setError(err?.message || 'The override was not saved') }
+    } catch (err) { setError((/** @type {LicensingThrownMessageExpectedView|null} */ (err))?.message || 'The override was not saved') }
     finally { setSavingKey('') }
   }
+  /** @param {CommercialEntitlementOverrideExpectedView} row @param {string} label */
   const revoke = (row, label) => runMutation(
     row.feature_key ? `feature:${row.feature_key}` : `limit:${row.limit_key}`,
     () => window.api.admin.revokeCommercialEntitlementOverride({ ...envelope(), override_id: row.id }),
     `${label} now inherits the package default.`
   )
+  /** @param {string} feature @param {boolean} enabled */
   const saveFeature = (feature, enabled) => runMutation(
     `feature:${feature}`,
     () => window.api.admin.setCommercialEntitlementOverride({ ...envelope(), feature_key: feature, enabled }),
-    `${FEATURE_LABELS[feature] || feature.replace(/_/g, ' ')} is explicitly ${enabled ? 'enabled' : 'disabled'} for ${getProductFamilyLabel(selectedProduct)}.`
+    `${featureLabelFor(feature) || feature.replace(/_/g, ' ')} is explicitly ${enabled ? 'enabled' : 'disabled'} for ${getProductFamilyLabel(selectedProduct)}.`
   )
+  /** @param {string} key @param {string} label */
   const saveLimit = (key, label) => {
     const value = Number(limitDrafts[key])
     if (!Number.isInteger(value) || value < 0) return setError(`${label} must be a non-negative whole number.`)
@@ -1375,7 +1431,7 @@ function OverrideDesk({ companies, licenses }) {
         const row = activeOverrides.get(`feature:${feature}`)
         const baseEnabled = baseFeatures.has(feature) || (selectedProduct === 'lodge-camp' && PLAN_FLAGS[selectedPlan]?.[feature] === true)
         const effective = row ? row.enabled !== false : baseEnabled
-        return <div key={feature} className="rounded-2xl border border-gray-700 bg-gray-900/80 p-4"><p className="font-semibold text-white">{FEATURE_LABELS[feature] || feature.replace(/_/g, ' ')}</p><p className="mt-1 text-xs text-gray-500">Package: {baseEnabled ? 'Enabled' : 'Disabled'} · Effective: {effective ? 'Enabled' : 'Disabled'}{row ? ' · overridden' : ''}</p>{row?.reason && <p className="mt-2 text-xs text-gray-500">{row.reason}{row.expires_at ? ` · ends ${fmtDate(row.expires_at)}` : ''}</p>}<div className="mt-3 flex flex-wrap gap-2"><button onClick={() => saveFeature(feature, true)} disabled={savingKey === `feature:${feature}`} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${row?.enabled === true ? 'bg-green-500/20 text-green-300' : 'bg-gray-700 text-gray-300'}`}>Force on</button><button onClick={() => saveFeature(feature, false)} disabled={savingKey === `feature:${feature}`} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${row?.enabled === false ? 'bg-red-500/20 text-red-300' : 'bg-gray-700 text-gray-300'}`}>Force off</button>{row && <button onClick={() => revoke(row, FEATURE_LABELS[feature] || feature)} disabled={savingKey === `feature:${feature}`} className="rounded-full px-3 py-1.5 text-xs font-semibold text-amber-300">Use package default</button>}</div></div>
+        return <div key={feature} className="rounded-2xl border border-gray-700 bg-gray-900/80 p-4"><p className="font-semibold text-white">{featureLabelFor(feature) || feature.replace(/_/g, ' ')}</p><p className="mt-1 text-xs text-gray-500">Package: {baseEnabled ? 'Enabled' : 'Disabled'} · Effective: {effective ? 'Enabled' : 'Disabled'}{row ? ' · overridden' : ''}</p>{row?.reason && <p className="mt-2 text-xs text-gray-500">{row.reason}{row.expires_at ? ` · ends ${fmtDate(row.expires_at)}` : ''}</p>}<div className="mt-3 flex flex-wrap gap-2"><button onClick={() => saveFeature(feature, true)} disabled={savingKey === `feature:${feature}`} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${row?.enabled === true ? 'bg-green-500/20 text-green-300' : 'bg-gray-700 text-gray-300'}`}>Force on</button><button onClick={() => saveFeature(feature, false)} disabled={savingKey === `feature:${feature}`} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${row?.enabled === false ? 'bg-red-500/20 text-red-300' : 'bg-gray-700 text-gray-300'}`}>Force off</button>{row && <button onClick={() => revoke(row, featureLabelFor(feature) || feature)} disabled={savingKey === `feature:${feature}`} className="rounded-full px-3 py-1.5 text-xs font-semibold text-amber-300">Use package default</button>}</div></div>
       })}</div>}
     </section>
   </div>
@@ -1387,7 +1443,7 @@ function ClientHealthDesk({ companies, licenses, tickets, onApprove }) {
   const activeLicenses = Array.from(buildAssignedLicenseMap(licenses).values())
   const assignedLodgeIds = new Set(activeLicenses.map((license) => lodgeKey(license.lodge_id)))
 
-  const expiringSoon = activeLicenses.filter((license) => license.expires_at && new Date(license.expires_at) > today && (new Date(license.expires_at) - today) < 30 * 864e5)
+  const expiringSoon = activeLicenses.filter((license) => license.expires_at && new Date(license.expires_at).getTime() > today.getTime() && (new Date(license.expires_at).getTime() - today.getTime()) < 30 * 864e5)
   const overdue = activeLicenses.filter((license) => ['overdue', 'grace_period', 'suspended'].includes(String(license.subscription_state || license.payment_status || '').toLowerCase()))
   const unlicensed = (companies || []).filter((company) => !assignedLodgeIds.has(lodgeKey(company.lodge_id)))
   const openUpgrades = (tickets || []).filter((ticket) => ticket.status !== 'resolved' && ticket.category === 'Upgrade Request')

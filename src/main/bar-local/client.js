@@ -3,7 +3,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import tls from 'node:tls'
-import { randomUUID } from 'node:crypto'
+import { createHash, createPublicKey, randomUUID, verify as verifyRecoverySignature } from 'node:crypto'
 import {
   AUTHORITY_MODES,
   BarLocalAdapterError,
@@ -24,17 +24,368 @@ import {
 } from './intents.js'
 import { checkCartAgainstSnapshot, loadCatalogueSnapshot } from './catalogue.js'
 
+const PUBLIC_RECOVERY_URL = import.meta.env.VITE_SUPABASE_URL
+const PUBLIC_RECOVERY_KEY = import.meta.env.VITE_SUPABASE_KEY
+const PUBLIC_RECOVERY_TIMEOUT_MS = 15000
+const PUBLIC_RECOVERY_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+const PUBLIC_RECOVERY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+/** @typedef {{access_token:string,refresh_token:string,expires_at:number,user_id:string,email:string}} PublicRecoveryAuthSession */
+
+/** @returns {{origin: string, key: string}} */
+function publicRecoveryProject() {
+  if (typeof PUBLIC_RECOVERY_URL !== 'string' || typeof PUBLIC_RECOVERY_KEY !== 'string' || !PUBLIC_RECOVERY_KEY.trim()) {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_UNAVAILABLE', 'This application build has no trusted Supabase recovery project configured.')
+  }
+  let project
+  try { project = new URL(PUBLIC_RECOVERY_URL) } catch {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_UNAVAILABLE', 'The application recovery project configuration is invalid.')
+  }
+  if (project.protocol !== 'https:' || !/^[a-z0-9-]+\.supabase\.co$/i.test(project.hostname)
+    || (project.pathname !== '/' && project.pathname !== '') || project.search || project.hash || project.username || project.password) {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_UNAVAILABLE', 'The configured application project cannot be used as a trusted cloud-recovery receiver.')
+  }
+  return { origin: project.origin, key: PUBLIC_RECOVERY_KEY.trim() }
+}
+
+/** @param {unknown} value @returns {Record<string, unknown>|null} */
+function recoveryRecord(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+}
+
+/** @param {unknown} value */
+function recoveryTimestamp(value) {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value))
+}
+
+/** @param {Record<string, unknown>} value @param {readonly string[]} expected */
+function recoveryExactKeys(value, expected) {
+  const actual = Object.keys(value).sort()
+  const wanted = [...expected].sort()
+  return actual.length === wanted.length && actual.every((key, index) => key === wanted[index])
+}
+
+/** @param {unknown} value @returns {string} */
+function recoveryCanonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(recoveryCanonicalJson).join(',')}]`
+  const record = /** @type {Record<string, unknown>} */ (value)
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${recoveryCanonicalJson(record[key])}`).join(',')}}`
+}
+
+/** @param {unknown} value @returns {bigint|null} */
+function recoveryLsn(value) {
+  if (typeof value !== 'string' || !/^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$/i.test(value)) return null
+  const [high, low] = value.split('/')
+  try { return (BigInt(`0x${high}`) << 32n) | BigInt(`0x${low}`) } catch { return null }
+}
+
+/** @param {unknown} value @param {unknown} fingerprint @returns {import('node:crypto').KeyObject} */
+function recoveryAuthorityKey(value, fingerprint) {
+  if (typeof value !== 'string' || value.length > 256 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+    || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint)) {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_OWNER_INVALID', 'The recovery service did not return a valid Bar authority signing identity.')
+  }
+  const raw = Buffer.from(value, 'base64')
+  if (raw.length !== 32 || raw.toString('base64') !== value) throw new BarLocalAdapterError('CLOUD_RECOVERY_OWNER_INVALID', 'The Bar authority signing key has an unsupported format.')
+  const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw])
+  if (createHash('sha256').update(spki).digest('hex') !== fingerprint) {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_OWNER_INVALID', 'The Bar authority key fingerprint does not match its public key.')
+  }
+  try { return createPublicKey({ key: spki, format: 'der', type: 'spki' }) } catch {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_OWNER_INVALID', 'The Bar authority public key could not be read.')
+  }
+}
+
+/** Read a bounded response without trusting Content-Length or renderer inputs. */
+/** @param {Response} response @param {string} requestUrl @returns {Promise<unknown>} */
+async function readPublicRecoveryJson(response, requestUrl) {
+  if (response.url && response.url !== requestUrl) {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_REDIRECT', 'The recovery service redirected an authenticated request. Sign-in details were not forwarded.')
+  }
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > PUBLIC_RECOVERY_MAX_RESPONSE_BYTES) {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_RESPONSE_TOO_LARGE', 'The recovery service response exceeds its safe size limit.')
+  }
+  if (!response.body) throw new BarLocalAdapterError('CLOUD_RECOVERY_INVALID_RESPONSE', 'The recovery service returned no response body.')
+  const reader = response.body.getReader()
+  const chunks = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > PUBLIC_RECOVERY_MAX_RESPONSE_BYTES) {
+        await reader.cancel()
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_RESPONSE_TOO_LARGE', 'The recovery service response exceeds its safe size limit.')
+      }
+      chunks.push(Buffer.from(value))
+    }
+  } finally { reader.releaseLock() }
+  let payload
+  try { payload = JSON.parse(Buffer.concat(chunks, size).toString('utf8')) } catch {
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_INVALID_RESPONSE', 'The recovery service returned unreadable data.')
+  }
+  if (!response.ok) {
+    const body = recoveryRecord(payload)
+    const error = recoveryRecord(body?.error) ?? body
+    const description = typeof error?.message === 'string' ? error.message : (typeof error?.error_description === 'string' ? error.error_description : '')
+    const message = description.slice(0, 500)
+    const code = typeof error?.code === 'string' ? error.code.slice(0, 80) : (typeof error?.error === 'string' ? error.error.slice(0, 80) : 'CLOUD_RECOVERY_REQUEST_FAILED')
+    throw new BarLocalAdapterError(code, message || `The recovery service request failed (HTTP ${response.status}).`)
+  }
+  return payload
+}
+
+/** @param {string} pathname @param {{token?: string, body?: unknown, query?: Record<string,string>}} [options] @returns {Promise<unknown>} */
+async function publicRecoveryFetch(pathname, { token, body, query } = {}) {
+  const project = publicRecoveryProject()
+  const target = new URL(pathname, `${project.origin}/`)
+  if (query) for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value)
+  const headers = { apikey: project.key, 'content-type': 'application/json' }
+  if (token) headers.authorization = `Bearer ${token}`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), PUBLIC_RECOVERY_TIMEOUT_MS)
+  try {
+    const response = await fetch(target, {
+      method: 'POST', headers, body: JSON.stringify(body ?? {}), redirect: 'manual', signal: controller.signal
+    })
+    return await readPublicRecoveryJson(response, target.toString())
+  } catch (error) {
+    if (error instanceof BarLocalAdapterError) throw error
+    const message = error?.name === 'AbortError'
+      ? 'The cloud-recovery request timed out. Check the internet connection and retry.'
+      : 'The configured cloud-recovery service could not be reached. Local Bar trading and the saved offline recovery kit are unchanged.'
+    throw new BarLocalAdapterError('CLOUD_RECOVERY_UNAVAILABLE', message, { cause: error })
+  } finally { clearTimeout(timer) }
+}
+
+/** Fixed-project Supabase Recovery Auth and receiver client; callers keep JWTs in main only. */
+export function createPublicBarRecoveryClient() {
+  const auth = {
+    /** Public receiver configuration is read in main only; JWTs never leave this process. */
+    getProjectConfig() {
+      return publicRecoveryProject()
+    },
+    /** @param {unknown} email @param {unknown} password */
+    async signIn(email, password) {
+      if (typeof email !== 'string' || email.trim().length < 3 || email.trim().length > 320
+        || typeof password !== 'string' || password.length < 1 || password.length > 4096) {
+        throw new BarLocalAdapterError('VALIDATION_FAILED', 'Enter the recovery account email and password.')
+      }
+      const result = await publicRecoveryFetch('/auth/v1/token', {
+        body: { email: email.trim(), password }, query: { grant_type: 'password' }
+      })
+      const row = recoveryRecord(result)
+      const user = recoveryRecord(row?.user)
+      if (!row || !user || typeof row.access_token !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(row.access_token)
+        || typeof row.refresh_token !== 'string' || row.refresh_token.length < 16 || row.refresh_token.length > 8192
+        || !PUBLIC_RECOVERY_UUID.test(String(user.id || '')) || !Number.isSafeInteger(row.expires_in) || Number(row.expires_in) < 60 || Number(row.expires_in) > 86400) {
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_AUTH_INVALID', 'The recovery account sign-in response was incomplete. No recovery access was granted.')
+      }
+      if (typeof user.email_confirmed_at !== 'string' || !recoveryTimestamp(user.email_confirmed_at)) {
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_EMAIL_UNVERIFIED', 'Verify this recovery account email, then sign in again. Matching an email address alone does not grant access to a Bar backup.')
+      }
+      const session = {
+        access_token: row.access_token,
+        refresh_token: row.refresh_token,
+        expires_at: Date.now() + Number(row.expires_in) * 1000,
+        user_id: user.id,
+        email: typeof user.email === 'string' ? user.email.slice(0, 320) : email.trim()
+      }
+      return session
+    },
+    /** @param {PublicRecoveryAuthSession} session */
+    async refresh(session) {
+      if (!session || typeof session.refresh_token !== 'string') throw new BarLocalAdapterError('CLOUD_RECOVERY_SIGN_IN_REQUIRED', 'Sign in to the verified recovery account again.')
+      const result = await publicRecoveryFetch('/auth/v1/token', {
+        body: { refresh_token: session.refresh_token }, query: { grant_type: 'refresh_token' }
+      })
+      const row = recoveryRecord(result)
+      const user = recoveryRecord(row?.user)
+      if (!row || !user || user.id !== session.user_id || typeof user.email_confirmed_at !== 'string'
+        || !recoveryTimestamp(user.email_confirmed_at) || typeof row.access_token !== 'string'
+        || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(row.access_token)
+        || typeof row.refresh_token !== 'string' || !Number.isSafeInteger(row.expires_in) || Number(row.expires_in) < 60 || Number(row.expires_in) > 86400) {
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_SESSION_EXPIRED', 'The verified recovery sign-in expired. Sign in again before listing backups.')
+      }
+      return { ...session, access_token: row.access_token, refresh_token: row.refresh_token, expires_at: Date.now() + Number(row.expires_in) * 1000 }
+    },
+    /** @param {string} token */
+    async listOwnedBars(token) {
+      const result = await publicRecoveryFetch('/functions/v1/bar-recovery-v1', { token, body: { action: 'list_owned_bars' } })
+      const envelope = recoveryRecord(result)
+      if (!envelope || !recoveryExactKeys(envelope, ['bars']) || !Array.isArray(envelope.bars) || envelope.bars.length > 100) {
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_RESPONSE_INVALID', 'The recovery service did not return a valid owned-Bar list.')
+      }
+      const seen = new Set()
+      const bars = envelope.bars.map((value, index) => {
+        const bar = recoveryRecord(value)
+        const keys = ['business_id', 'authority_id', 'authority_epoch', 'last_recoverable_at', 'restore_point_count', 'authority_public_key_b64', 'authority_key_fingerprint']
+        if (!bar || !recoveryExactKeys(bar, keys) || !PUBLIC_RECOVERY_UUID.test(String(bar.business_id || ''))
+          || !PUBLIC_RECOVERY_UUID.test(String(bar.authority_id || '')) || !Number.isSafeInteger(bar.authority_epoch) || Number(bar.authority_epoch) < 0
+          || !(bar.last_recoverable_at === null || recoveryTimestamp(bar.last_recoverable_at))
+          || !Number.isSafeInteger(bar.restore_point_count) || Number(bar.restore_point_count) < 0 || Number(bar.restore_point_count) > 1_000_000) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_RESPONSE_INVALID', `The recovery service returned an invalid Bar scope at row ${index + 1}.`)
+        }
+        recoveryAuthorityKey(bar.authority_public_key_b64, bar.authority_key_fingerprint)
+        const identity = `${bar.business_id}:${bar.authority_id}:${bar.authority_epoch}`
+        if (seen.has(identity)) throw new BarLocalAdapterError('CLOUD_RECOVERY_RESPONSE_INVALID', 'The recovery service repeated a Bar authority scope.')
+        seen.add(identity)
+        return Object.freeze({
+          business_id: bar.business_id,
+          authority_id: bar.authority_id,
+          authority_epoch: bar.authority_epoch,
+          last_recoverable_at: bar.last_recoverable_at,
+          restore_point_count: bar.restore_point_count,
+          authority_public_key_b64: bar.authority_public_key_b64,
+          authority_key_fingerprint: bar.authority_key_fingerprint
+        })
+      })
+      return Object.freeze(bars)
+    },
+    /** @param {string} token @param {Record<string, unknown>} scope */
+    async listRestorePoints(token, scope) {
+      if (!scope || !PUBLIC_RECOVERY_UUID.test(String(scope.business_id || '')) || !PUBLIC_RECOVERY_UUID.test(String(scope.authority_id || ''))
+        || !Number.isSafeInteger(scope.authority_epoch) || scope.authority_epoch < 0) {
+        throw new BarLocalAdapterError('VALIDATION_FAILED', 'Select a Bar returned for this verified recovery account.')
+      }
+      const authorityPublicKey = recoveryAuthorityKey(scope.authority_public_key_b64, scope.authority_key_fingerprint)
+      const result = await publicRecoveryFetch('/functions/v1/bar-recovery-v1', {
+        token,
+        body: { action: 'list_restore_points', business_id: scope.business_id, authority_id: scope.authority_id, authority_epoch: scope.authority_epoch }
+      })
+      const envelope = recoveryRecord(result)
+      if (!envelope || !recoveryExactKeys(envelope, ['restore_points']) || !Array.isArray(envelope.restore_points) || envelope.restore_points.length > 10000) {
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_RESPONSE_INVALID', 'The recovery service did not return a valid restore-point list.')
+      }
+      const points = envelope.restore_points.map((value, index) => {
+        const item = recoveryRecord(value)
+        const receipt = recoveryRecord(item?.receipt)
+        const manifest = recoveryRecord(item?.manifest)
+        const manifestKeys = ['contract_version', 'format', 'package_id', 'business_id', 'authority_id', 'authority_epoch', 'created_at', 'recoverable_at', 'postgres_major', 'database_name', 'system_identifier', 'encryption', 'objects', 'wal_chain', 'external_assets', 'device_journals', 'pending_operations']
+        if (!item || !recoveryExactKeys(item, ['receipt', 'manifest', 'manifest_signature_b64', 'authority_public_key_b64', 'authority_key_fingerprint'])
+          || item.authority_public_key_b64 !== scope.authority_public_key_b64 || item.authority_key_fingerprint !== scope.authority_key_fingerprint
+          || !receipt || !manifest || !recoveryExactKeys(manifest, manifestKeys)
+          || manifest.contract_version !== 1 || manifest.format !== 'bar-local-cloud-recovery'
+          || !PUBLIC_RECOVERY_UUID.test(String(manifest.package_id || '')) || manifest.business_id !== scope.business_id
+          || manifest.authority_id !== scope.authority_id || manifest.authority_epoch !== scope.authority_epoch
+          || !recoveryTimestamp(manifest.created_at) || !recoveryTimestamp(manifest.recoverable_at) || Date.parse(manifest.recoverable_at) > Date.parse(manifest.created_at)
+          || !Number.isSafeInteger(manifest.postgres_major) || Number(manifest.postgres_major) < 1
+          || typeof manifest.database_name !== 'string' || !manifest.database_name || manifest.database_name.length > 63
+          || typeof manifest.system_identifier !== 'string' || !/^\d{1,30}$/.test(manifest.system_identifier)) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has incomplete or mismatched Bar identity evidence.`)
+        }
+        const encryption = recoveryRecord(manifest.encryption)
+        if (!encryption || !recoveryExactKeys(encryption, ['algorithm', 'key_fingerprint', 'key_material_included'])
+          || encryption.algorithm !== 'aes-256-gcm' || !/^[a-f0-9]{64}$/.test(String(encryption.key_fingerprint || '')) || encryption.key_material_included !== false
+          || !Array.isArray(manifest.objects) || manifest.objects.length < 2 || manifest.objects.length > 500000) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has invalid encryption or object evidence.`)
+        }
+        const objectIds = new Set()
+        const objects = manifest.objects.map((rawObject) => {
+          const object = recoveryRecord(rawObject)
+          if (!object || !recoveryExactKeys(object, ['object_id', 'kind', 'sha256', 'bytes', 'encrypted'])
+            || !PUBLIC_RECOVERY_UUID.test(String(object.object_id || ''))
+            || !['database_base', 'wal_segment', 'external_asset', 'device_journal', 'pending_operations'].includes(String(object.kind))
+            || !/^[a-f0-9]{64}$/.test(String(object.sha256 || '')) || !Number.isSafeInteger(object.bytes) || Number(object.bytes) < 1 || object.encrypted !== true
+            || objectIds.has(String(object.object_id).toLowerCase())) {
+            throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} contains invalid encrypted-object evidence.`)
+          }
+          objectIds.add(String(object.object_id).toLowerCase())
+          return object
+        })
+        if (objects.filter(object => object.kind === 'database_base').length !== 1) throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} does not contain exactly one database base.`)
+        for (const [field, kind] of [['external_assets', 'external_asset'], ['device_journals', 'device_journal'], ['pending_operations', 'pending_operations']]) {
+          const count = objects.filter(object => object.kind === kind).length
+          if (!((manifest[field] === 'complete' && count > 0) || (manifest[field] === 'verified_empty' && count === 0))) {
+            throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has incomplete ${field} coverage evidence.`)
+          }
+        }
+        const walChain = recoveryRecord(manifest.wal_chain)
+        if (!walChain || !recoveryExactKeys(walChain, ['first_lsn', 'last_lsn', 'segments']) || !Array.isArray(walChain.segments) || walChain.segments.length < 1) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has no complete WAL chain.`)
+        }
+        let previousEnd = recoveryLsn(walChain.first_lsn)
+        const walIds = new Set()
+        const walNames = new Set()
+        if (previousEnd === null) throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has an invalid WAL start position.`)
+        for (const rawSegment of walChain.segments) {
+          const segment = recoveryRecord(rawSegment)
+          const start = recoveryLsn(segment?.start_lsn)
+          const end = recoveryLsn(segment?.end_lsn)
+          const objectId = String(segment?.object_id || '').toLowerCase()
+          const name = String(segment?.segment_name || '').toUpperCase()
+          if (!segment || !recoveryExactKeys(segment, ['object_id', 'segment_name', 'start_lsn', 'end_lsn'])
+            || !PUBLIC_RECOVERY_UUID.test(objectId) || !/^[0-9A-F]{24}$/.test(name) || walIds.has(objectId) || walNames.has(name)
+            || start === null || end === null || start !== previousEnd || end <= start
+            || !objects.some(object => String(object.object_id).toLowerCase() === objectId && object.kind === 'wal_segment')) {
+            throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has a discontinuous WAL chain.`)
+          }
+          previousEnd = end
+          walIds.add(objectId)
+          walNames.add(name)
+        }
+        if (previousEnd !== recoveryLsn(walChain.last_lsn) || objects.filter(object => object.kind === 'wal_segment').length !== walIds.size) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has mismatched WAL object coverage.`)
+        }
+        const ackKeys = ['contract_version', 'status', 'acknowledgement_id', 'package_id', 'business_id', 'authority_id', 'authority_epoch', 'manifest_sha256', 'acknowledged_object_ids', 'recoverable_at', 'chain_integrity_verified', 'coverage_verified', 'key_material_included', 'confirmed_at']
+        if (!recoveryExactKeys(receipt, ackKeys) || receipt.contract_version !== 1 || receipt.status !== 'acknowledged'
+          || !PUBLIC_RECOVERY_UUID.test(String(receipt.acknowledgement_id || '')) || receipt.package_id !== manifest.package_id
+          || receipt.business_id !== scope.business_id || receipt.authority_id !== scope.authority_id || receipt.authority_epoch !== scope.authority_epoch
+          || !/^[a-f0-9]{64}$/.test(String(receipt.manifest_sha256 || ''))
+          || receipt.manifest_sha256 !== createHash('sha256').update(recoveryCanonicalJson(manifest), 'utf8').digest('hex')
+          || receipt.recoverable_at !== manifest.recoverable_at || receipt.chain_integrity_verified !== true || receipt.coverage_verified !== true
+          || receipt.key_material_included !== false || !recoveryTimestamp(receipt.confirmed_at) || !Array.isArray(receipt.acknowledged_object_ids)) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} has no matching receiver acknowledgement.`)
+        }
+        const expectedIds = objects.map(object => String(object.object_id).toLowerCase()).sort()
+        const actualIds = receipt.acknowledged_object_ids.map((id) => String(id).toLowerCase())
+        if (actualIds.length !== expectedIds.length || actualIds.some(id => !PUBLIC_RECOVERY_UUID.test(id))
+          || new Set(actualIds).size !== expectedIds.length || actualIds.sort().some((id, idIndex) => id !== expectedIds[idIndex])) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', `Restore point ${index + 1} acknowledgement does not cover its exact encrypted objects.`)
+        }
+        const signatureText = item.manifest_signature_b64
+        const signature = typeof signatureText === 'string' && signatureText.length <= 128
+          ? Buffer.from(signatureText, 'base64')
+          : Buffer.alloc(0)
+        if (signature.length !== 64 || signature.toString('base64') !== signatureText
+          || !verifyRecoverySignature(null, Buffer.from(recoveryCanonicalJson(manifest), 'utf8'), authorityPublicKey, signature)) {
+          throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_SIGNATURE_INVALID', `Restore point ${index + 1} is not signed by the selected Bar authority.`)
+        }
+        return Object.freeze({
+          package_id: manifest.package_id,
+          recoverable_at: manifest.recoverable_at,
+          created_at: manifest.created_at,
+          postgres_major: manifest.postgres_major,
+          external_assets: manifest.external_assets,
+          device_journals: manifest.device_journals,
+          pending_operations: manifest.pending_operations,
+          object_count: objects.length,
+          acknowledgement_id: receipt.acknowledgement_id,
+          confirmed_at: receipt.confirmed_at,
+          manifest_signature_b64: signatureText
+        })
+      }).sort((left, right) => Date.parse(right.recoverable_at) - Date.parse(left.recoverable_at))
+      return Object.freeze(points)
+    }
+  }
+  return Object.freeze(auth)
+}
+
 export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'sale.commit', 'sale.return', 'sale.void', 'sale.correct_after_close', 'tab.open', 'tab.add', 'tab.settle', 'tab.transfer',
   'tab.split', 'tab.merge', 'shift.open', 'shift.close', 'drawer.movement', 'cashup.submit',
-  'cashup.handover', 'cashup.review', 'cashup.reopen', 'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.lot.release',
-  'stock.transfer', 'supplier.upsert', 'purchase_order.create', 'purchase_order.cancel',
-  'purchase_order.receive', 'customer.create', 'customer.credit.payment', 'voucher.issue',
+  'cashup.handover', 'cashup.delegated_handover', 'cashup.review', 'cashup.reopen', 'reports.close.approve', 'staff.pin.change_own', 'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.liquor_count', 'stock.unit_conversion.update', 'stock.case.receive', 'stock.lot.release',
+  'stock.transfer', 'supplier.upsert', 'supplier_item.set', 'purchase_order.create', 'purchase_order.cancel',
+  'purchase_order.receive', 'customer.create', 'customer.profile.update', 'customer.credit.payment', 'voucher.issue',
   'catalogue.upsert', 'catalogue.bar_product.save', 'catalogue.stock_item.save', 'stock.batch.record', 'catalogue.availability.set', 'expense.create', 'expense.void',
   'accounting.account.upsert', 'control.checklist.start', 'control.checklist.item.set',
   'control.incident.log', 'control.incident.resolve', 'workforce.shift.schedule',
-  'workforce.shift.cancel', 'workforce.clock.in', 'workforce.clock.out', 'staff.create',
-  'staff.status', 'settings.update', 'accounting.journal.post', 'accounting.period.close',
+  'workforce.shift.cancel', 'workforce.clock.in', 'workforce.clock.out',
+  'workforce.attendance.self.clock.in', 'workforce.attendance.self.clock.out', 'staff.create',
+  'staff.status', 'staff.update', 'settings.update', 'outlet.cash_model.update', 'business.profile.update', 'accounting.manual.submit', 'accounting.manual.approve', 'accounting.manual.post', 'accounting.journal.post',
+  'accounting.period_close.prepare', 'accounting.period_close.close', 'accounting.period_close.reopen',
   'catalogue.modifier_group.upsert', 'catalogue.modifier_option.upsert',
   'catalogue.product_modifier.set', 'catalogue.recipe.set', 'promotion.upsert',
   'loyalty.program.upsert', 'loyalty.account.enrol', 'loyalty.points.earn',
@@ -44,26 +395,74 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'accounting.ap.payment.post', 'accounting.ap.payment.reverse', 'accounting.bank_account.upsert',
   'accounting.bank_statement.import', 'accounting.bank.reconcile', 'accounting.tax_code.upsert',
   'accounting.tax_return.prepare', 'accounting.payroll_run.create',
-  'accounting.payroll_run.prepare', 'accounting.payroll_run.finalise', 'accounting.budget.upsert'
+  'accounting.payroll_run.prepare', 'accounting.payroll_run.finalise', 'accounting.budget.upsert',
+  'accounting.payroll.terms.upsert', 'accounting.payroll.terms.approve',
+  'accounting.payroll.config.upsert', 'accounting.payroll.config.approve',
+  'accounting.payroll.time.upsert', 'accounting.payroll.time.approve',
+  'accounting.payroll.roster.upsert', 'accounting.payroll.roster.approve',
+  'accounting.payroll.run.calculate', 'accounting.payroll.export',
+  'catalogue.combo.save', 'catalogue.combo.delete', 'catalogue.prep_item.save',
+  'stock.prep_batch.create', 'stock.prep_batch.post',
+  'drawer.period.open', 'drawer.period.movement', 'drawer.period.count',
+  'drawer.period.submit', 'drawer.period.review', 'drawer.period.handover',
+  // Additional authoritative local Bar workflows (Areas 2, 3, 4 and 6).
+  'accounting.journal.reverse', 'accounting.pos_mapping.upsert', 'accounting.pos_order.post',
+  'accounting.ap.credit_note.upsert', 'accounting.ap.credit_note.submit', 'accounting.ap.credit_note.approve',
+  'accounting.bank.reconciliation.create', 'accounting.bank.reconciliation.complete',
+  'accounting.bank.transaction.except', 'accounting.bank.allocation.propose', 'accounting.bank.allocation.review',
+  'outlet.upsert', 'table.save', 'reservation.create', 'reservation.update', 'reservation.action',
+  'waitlist.create', 'waitlist.update', 'waitlist.seat', 'waitlist.remove', 'ticket.status',
+  'station.save', 'station.delete', 'customer_display.write', 'device.preferences.update', 'lot.register', 'lot.expiry.correct'
 ]))
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
-  'accounting.records', 'accounting.journal_entries',
+  'accounting.records', 'accounting.manual_journal', 'accounting.journal_entries', 'accounting.period_close.checklist',
+  'accounting.payroll.workspace', 'accounting.payroll.detail', 'accounting.payroll.roster', 'accounting.payroll.roster.snapshot',
   'drawer.open_shifts',
   'workforce.tip_payouts',
   'bootstrap', 'menu.list', 'menu.availability', 'menu.promotions', 'menu.modifiers', 'expenses.list', 'expense.get',
-  'accounting.accounts.list', 'tabs.list', 'tab.get', 'sales.list', 'sales.mine', 'reports.sales_summary',
+  'accounting.accounts.list', 'tabs.list', 'tab.get', 'sales.list', 'sales.mine', 'sales.quote', 'tabs.settlement_quote', 'reports.sales_summary',
   'control.templates.list', 'control.checklists.list', 'control.checklist.get',
-  'control.incidents.list', 'workforce.roster', 'workforce.attendance.list',
-  'workforce.attendance.current', 'sale.get', 'shift.current', 'cashup.summary', 'cashup.pending', 'cashup.mine', 'stock.list', 'stock.history', 'stock.aging', 'stock.lot_expiry', 'stock.lot_balances',
-  'suppliers.list', 'purchase_orders.list', 'purchase_order.get', 'customers.list', 'vouchers.list',
+  'control.incidents.list', 'workforce.roster', 'workforce.performance', 'workforce.attendance.list', 'cashup.delegated_candidates',
+  'workforce.attendance.current', 'workforce.attendance.self', 'sale.get', 'shift.current', 'cashup.summary', 'cashup.pending', 'cashup.mine', 'cashup.returned_mine', 'stock.list', 'stock.history', 'stock.aging', 'stock.lot_expiry', 'stock.lot_balances',
+  'suppliers.list', 'supplier_items.list', 'purchase_orders.list', 'purchase_order.get', 'customers.list', 'vouchers.list',
   'staff.list', 'audit.search', 'outbox.status', 'outbox.bundle.get', 'loyalty.programs.list', 'loyalty.account.get', 'accounting.trial_balance',
-  'reports.stock', 'reports.cashup', 'reports.post_close_corrections', 'support.reports.list'
+  'reports.stock', 'reports.cashup', 'reports.post_close_corrections', 'support.reports.list',
+  'menu.combos', 'menu.prep_items', 'menu.prep_batches',
+  'reports.recipe_variance', 'reports.liquor_count_variance', 'reports.prep_yield_variance', 'reports.preparation_loss', 'reports.preparation_loss_by_ingredient', 'stock.unit_conversions', 'outlets.overview',
+  'drawer.period',
+  // Additional authoritative local Bar reads (Areas 4 and 6).
+  'accounting.pos_mappings', 'accounting.ap_supplier_statement', 'outlets.admin_list',
+  'pos.tables', 'pos.reservations', 'pos.waitlist', 'pos.tickets', 'pos.stations',
+  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'device.receipt_profile', 'business.profile'
 ]))
+
+// Setup and authenticated maintenance must remain available for a newly
+// commissioned Bar with no products. Each command still goes through its
+// registered capability, scope, transaction and operation-recovery checks in
+// the local service. Financial/trading commands retain the readiness fence.
+const TRADING_READINESS_EXEMPT_COMMANDS = new Set([
+  'staff.create', 'staff.status', 'staff.update', 'staff.pin.change_own',
+  'settings.update', 'outlet.cash_model.update', 'business.profile.update', 'outlet.upsert',
+  'station.save', 'station.delete', 'table.save', 'customer_display.write', 'device.preferences.update',
+  'reports.close.approve', 'stock.unit_conversion.update', 'stock.case.receive',
+  'workforce.attendance.self.clock.in', 'workforce.attendance.self.clock.out'
+])
+
+/** @param {string} command */
+function commandRequiresTradingReadiness(command) {
+  return !command.startsWith('catalogue.') && !TRADING_READINESS_EXEMPT_COMMANDS.has(command)
+}
 
 const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'drawer.movement': 'pos.cashup',
+  'drawer.period.movement': 'pos.view',
+  'drawer.period.count': 'pos.view',
+  'drawer.period.handover': 'pos.view',
+  'drawer.period.review': 'pos.cashup',
+  'cashup.delegated_handover': 'pos.cashup',
   'sale.commit': 'pos.discount',
+  'sale.comp': 'pos.discount',
   'sale.return': 'pos.void',
   'sale.void': 'pos.void',
   'sale.correct_after_close': 'pos.void',
@@ -73,23 +472,44 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'tab.merge': 'pos.manage',
   'cashup.review': 'pos.cashup',
   'cashup.reopen': 'pos.cashup',
+  'reports.close.approve': 'pos.cashup',
   'stock.adjust': 'inventory.approve',
   'stock.waste': 'inventory.approve',
   'stock.lot.waste': 'inventory.approve',
+  'stock.liquor_count': 'inventory.approve',
+  'stock.unit_conversion.update': 'inventory.approve',
   'stock.lot.release': 'inventory.approve',
   'purchase_order.create': 'inventory.approve',
   'purchase_order.cancel': 'inventory.approve',
   'voucher.issue': 'vouchers.manage',
   'expense.void': 'accounting.approve',
   'staff.status': 'staff.manage',
-  'accounting.period.close': 'accounting.approve',
+  'staff.update': 'staff.manage',
+  'accounting.period_close.close': 'accounting.approve',
+  'accounting.period_close.reopen': 'accounting.approve',
   'loyalty.points.adjust': 'accounting.approve',
   'workforce.tip.payout': 'pos.cashup',
   'workforce.tip.payout.reverse': 'pos.cashup',
   'accounting.ap.invoice.approve': 'accounting.approve',
   'accounting.ap.payment.post': 'accounting.approve',
   'accounting.ap.payment.reverse': 'accounting.approve',
-  'accounting.payroll_run.finalise': 'accounting.approve'
+  'accounting.payroll_run.finalise': 'accounting.approve',
+  'accounting.payroll.terms.approve': 'accounting.approve',
+  'accounting.payroll.config.approve': 'accounting.approve',
+  'accounting.payroll.time.approve': 'accounting.approve',
+  'accounting.payroll.roster.approve': 'accounting.approve',
+  // Staff-entered attendance PIN proof and additional authorisation-gated work.
+  'workforce.clock.in': 'staff.manage',
+  'workforce.clock.out': 'staff.manage',
+  'workforce.attendance.self.clock.in': 'pos.view',
+  'workforce.attendance.self.clock.out': 'pos.view',
+  'accounting.journal.reverse': 'accounting.approve',
+  'accounting.pos_order.post': 'accounting.approve',
+  'accounting.ap.credit_note.approve': 'accounting.approve',
+  'accounting.bank.reconciliation.complete': 'accounting.approve',
+  'accounting.bank.allocation.review': 'accounting.approve',
+  'lot.register': 'inventory.approve',
+  'lot.expiry.correct': 'inventory.approve'
 })
 
 export const CATALOGUE_QUERY = 'menu.availability'
@@ -181,6 +601,15 @@ function requirePayload(value, field) {
     throw new BarLocalAdapterError('VALIDATION_FAILED', `${field} must be a plain object.`)
   }
   return /** @type {Payload} */ (value)
+}
+
+/** @param {unknown} value @param {string} field @returns {number} */
+function requireEventSequence(value, field) {
+  if (typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)) {
+    const parsed = BigInt(value)
+    if (parsed <= BigInt(Number.MAX_SAFE_INTEGER)) return requireInteger(Number(parsed), field, { min: 0 })
+  }
+  return requireInteger(value, field, { min: 0 })
 }
 
 /**
@@ -532,15 +961,15 @@ export class BarLocalClient {
   /**
    * @param {{
    *   router: ReturnType<typeof createAuthorityRouter>,
-   *   transport?: ReturnType<typeof createHttpTransport>,
+   *   transport?: ReturnType<typeof createHttpTransport>|undefined,
    *   journal?: IntentJournal,
    *   device_store?: DeviceCredentialStore,
    *   deviceStore?: DeviceCredentialStore,
    *   logger?: ClientLogger|null,
    *   clock?: () => Date,
    *   identity?: IdentityMapping|null,
-   *   request_timeout_ms?: number,
-   *   connect_timeout_ms?: number
+   *   request_timeout_ms?: number|undefined,
+   *   connect_timeout_ms?: number|undefined
    * }} options
    */
   constructor(options) {
@@ -926,13 +1355,14 @@ export class BarLocalClient {
     if (operation.device_id !== credential.device_id) {
       throw new BarLocalAdapterError('AUTH_INVALID', 'The approval operation belongs to a different device.')
     }
-    this.#localRoute(`approval:${operation.command}`, true)
+    this.#localRoute(`approval:${operation.command}`, commandRequiresTradingReadiness(operation.command))
     const response = await this.transport.post('/v1/approvals', {
       operation,
       capability: requireString(payload.capability, 'capability', { max: 60 }),
       pin: requireString(payload.pin, 'pin', { min: 4, max: 12 }),
       target_type: payload.target_type === undefined ? 'operation' : requireString(payload.target_type, 'target_type', { max: 60 }),
-      target_id: payload.target_id ?? null
+      target_id: payload.target_id ?? null,
+      ...(payload.approver_staff_id ? { approver_staff_id: requireUuid(payload.approver_staff_id, 'approver_staff_id') } : {})
     }, {
       token: session.token,
       deviceId: credential.device_id,
@@ -949,7 +1379,9 @@ export class BarLocalClient {
   }
 
   /** Verify the signed-in staff member's manager PIN without creating a
-   * transferable command approval or changing the active session. */
+   * transferable command approval or changing the active session.
+   * @param {unknown} request Renderer-originated IPC data is narrowed by requirePayload below.
+   */
   async verifyManagerPin(request) {
     const payload = requirePayload(request, 'manager PIN verification request')
     const staffId = requireUuid(payload.staff_id, 'staff_id')
@@ -978,12 +1410,12 @@ export class BarLocalClient {
    * Request an approval for a fixed command using trusted authority scope.
    * The renderer supplies only command data and a PIN; it cannot choose the
    * authority, business, outlet, device, or operation envelope scope.
-   * @param {{command: string, payload: Payload, pin: string, operation_id?: string}} request
+   * @param {{command: string, payload: Payload, pin: string, operation_id?: string, approver_staff_id?: string}} request
    */
   async requestApprovalForCommand(request) {
     const command = requireString(request.command, 'command', { max: 80 })
     const payload = requirePayload(request.payload, 'payload')
-    const route = this.#localRoute(`approval:${command}`, true)
+    const route = this.#localRoute(`approval:${command}`, commandRequiresTradingReadiness(command))
     const { credential } = await this.#requireAuth()
     const capability = /** @type {Readonly<Record<string, string>>} */ (APPROVAL_CAPABILITY_BY_COMMAND)[command]
     if (!capability) throw new BarLocalAdapterError('VALIDATION_FAILED', 'This local workflow has no registered approval capability.')
@@ -1002,7 +1434,16 @@ export class BarLocalClient {
       dependencies: [],
       client_occurred_at: this.clock().toISOString()
     })
-    return this.requestApproval({ operation, capability, pin: request.pin, target_type: command })
+    const saleDiscountApproval = command === 'sale.commit'
+      && Number(operation.payload.discount_percent || 0) > 0
+      && Number(operation.payload.discount_amount || 0) > 0
+    const approvalTarget = command === 'sale.comp'
+      ? { target_type: 'sale_comp', target_id: operation.operation_id }
+      : saleDiscountApproval
+        ? { target_type: 'sale_discount', target_id: operation.operation_id }
+        : { target_type: command }
+    return this.requestApproval({ operation, capability, pin: request.pin, ...approvalTarget,
+      ...(request.approver_staff_id ? { approver_staff_id: requireUuid(request.approver_staff_id, 'approver_staff_id') } : {}) })
   }
 
   /**
@@ -1020,8 +1461,56 @@ export class BarLocalClient {
     const command = requireString(request.command, 'command', { max: 80 })
     this.#assertAllowedCommand(command)
     const payload = requirePayload(request.payload, 'payload')
-    const route = this.#localRoute(`command:${command}`, !command.startsWith('catalogue.'))
+    const route = this.#localRoute(`command:${command}`, commandRequiresTradingReadiness(command))
     const { session, credential } = await this.#requireAuth()
+    if (command === 'customer_display.write' && ['live_basket', 'committed_sale'].includes(String(payload.source || ''))) {
+      // Guest-facing previews and committed receipt projections are replaceable
+      // presentation state. The service validates a committed sale ID and
+      // sources every displayed amount and line from that sale; neither path
+      // enters the financial intent journal or its unresolved-operation fence.
+      const envelope = assertCommandEnvelope({
+        contract_version: 1,
+        authority_id: route.authority_id,
+        authority_epoch: route.authority_epoch,
+        business_id: route.business_id,
+        outlet_id: route.outlet_id,
+        device_id: credential.device_id,
+        operation_id: request.operation_id === undefined ? randomUUID() : requireUuid(request.operation_id, 'operation_id'),
+        command,
+        payload_version: 1,
+        payload,
+        expected_versions: request.expected_versions ?? {},
+        dependencies: request.dependencies ?? [],
+        client_occurred_at: request.client_occurred_at ?? this.clock().toISOString()
+      })
+      const correlationId = this.#newCorrelationId()
+      const response = await this.transport.post('/v1/commands', envelope, {
+        token: session.token,
+        deviceId: credential.device_id,
+        correlationId
+      })
+      if (response.too_large || response.parse_error || response.body === null) {
+        throw new BarLocalAdapterError('DISPLAY_UPDATE_UNAVAILABLE', 'The guest display update could not be confirmed. The live preview will refresh with the next basket change.')
+      }
+      const body = this.#expectObject(response.body, 'customer display response')
+      if (response.status < 200 || response.status >= 300 || body.ok !== true
+        || body.outcome !== 'presentation_updated') {
+        // The remote error payload is not validated here; this view only types
+        // the same property reads after the existing object check.
+        const error = body.error && typeof body.error === 'object' ? /** @type {Record<string, unknown>} */ (body.error) : {}
+        throw new BarLocalAdapterError(
+          typeof error.code === 'string' ? error.code : 'DISPLAY_UPDATE_UNAVAILABLE',
+          typeof error.message === 'string' ? error.message : 'The guest display update was refused. Refresh the Till and try again.'
+        )
+      }
+      const result = this.#expectObject(body.result, 'customer display result')
+      if (result.authority_id !== route.authority_id || result.authority_epoch !== route.authority_epoch
+        || result.business_id !== route.business_id || result.outlet_id !== route.outlet_id
+        || result.device_id !== credential.device_id) {
+        throw new BarLocalAdapterError('WRONG_AUTHORITY_EPOCH', 'The guest display update belongs to another local authority or device.')
+      }
+      return { ok: true, outcome: 'presentation_updated', result }
+    }
     const record = this.journal
     if (record.filePath === null) {
       throw new BarLocalAdapterError('RECOVERY_REQUIRED', 'A durable intent journal file is required before dispatching financial commands.')
@@ -1063,7 +1552,8 @@ export class BarLocalClient {
           operationId: unresolved.operation_id, retrySameOperation: true
         })
       }
-      record.createIntent(envelope)
+      const actorStaffId = requireUuid(session.staff.staff_id ?? session.staff.id, 'actor_staff_id')
+      record.createIntent(envelope, actorStaffId)
     }
     return this.#dispatch(operationId, route, session, credential)
   }
@@ -1354,8 +1844,12 @@ export class BarLocalClient {
    * @param {Payload|null} [body]
    * @returns {Promise<Record<string, unknown>>}
    */
-  async #adminRequest(method, path, body = null) {
-    const route = this.#localRoute(`admin:${method}:${path}`, true)
+  async #adminRequest(method, path, body = null, requireTradingReady = method !== 'GET') {
+    // Authenticated status reads and the signed till-journal export audit are
+    // maintenance paths available during first-run setup. Other mutations
+    // remain behind trading readiness; the service enforces capability and
+    // action-specific authority fences.
+    const route = this.#localRoute(`admin:${method}:${path}`, requireTradingReady)
     const { session, credential } = await this.#requireAuth()
     const correlationId = this.#newCorrelationId()
     const response = method === 'GET'
@@ -1510,6 +2004,23 @@ export class BarLocalClient {
   async adminRecoveryStatus() {
     return this.#adminRequest('GET', '/v1/admin/recovery')
   }
+
+  /** @returns {Promise<Record<string, unknown>>} */
+  async adminRecoveryCheckpointRecipient() {
+    return this.#adminRequest('GET', '/v1/recovery/checkpoints/recipient')
+  }
+
+  /** @param {Record<string, unknown>} checkpoint */
+  async adminStoreRecoveryCheckpoint(checkpoint) {
+    return this.#adminRequest('POST', '/v1/recovery/checkpoints', { checkpoint }, false)
+  }
+
+  /** @param {string} reason */
+  async adminAuthorizeJournalExport(reason) {
+    return this.#adminRequest('POST', '/v1/admin/recovery/journal-export', {
+      confirm: 'EXPORT_SIGNED_DEVICE_JOURNAL', reason
+    }, false)
+  }
   /** @param {Record<string, unknown>} request */
   async adminCopyRecoverySet(request) {
     return this.#adminRequest('POST', '/v1/admin/recovery/copy', request)
@@ -1570,6 +2081,49 @@ export class BarLocalClient {
    */
   async adminCloudSyncStatus() {
     return this.#adminRequest('GET', '/v1/admin/cloud-sync')
+  }
+
+  /**
+   * Status for disaster-recovery backups. This is a distinct contract from
+   * event/reporting upload status and never enables hosted recovery writes.
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async adminCloudRecoveryStatus(jwt = null) {
+    if (jwt === null) return this.#adminRequest('GET', '/v1/admin/cloud-recovery')
+    const authJwt = requireString(jwt, 'recovery_auth_jwt', { min: 40, max: 16_384 })
+    return this.#adminRequest('POST', '/v1/admin/cloud-recovery/status', { auth_jwt: authJwt })
+  }
+
+  async adminCloudRecoveryLink(jwt) {
+    const authJwt = requireString(jwt, 'recovery_auth_jwt', { min: 40, max: 16_384 })
+    return this.#adminRequest('POST', '/v1/admin/cloud-recovery/link', { auth_jwt: authJwt })
+  }
+
+  async adminCloudRecoveryUpload(jwt, requestId) {
+    const authJwt = requireString(jwt, 'recovery_auth_jwt', { min: 40, max: 16_384 })
+    const stableRequestId = requireString(requestId, 'request_id', { min: 36, max: 36, pattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i })
+    return this.#adminRequest('POST', '/v1/admin/cloud-recovery/upload', { auth_jwt: authJwt, request_id: stableRequestId })
+  }
+
+  /**
+   * Read the pinned add-on grant trust and the installed entitlement. The
+   * service decides availability; this method never widens it.
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async adminEntitlement() {
+    return this.#adminRequest('GET', '/v1/admin/entitlement')
+  }
+
+  /**
+   * Send one already-parsed signed grant to the local service for verification
+   * and scoped activation. Signature, tenant binding and staleness are all
+   * checked by the service, not here.
+   * @param {unknown} grant
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async adminActivateEntitlement(grant) {
+    const payload = requirePayload(grant, 'add-on grant')
+    return this.#adminRequest('POST', '/v1/admin/entitlement', { grant: payload })
   }
 
   /**
@@ -1661,6 +2215,7 @@ export class BarLocalClient {
     this.#assertAllowedQuery(name)
     const route = this.#localRoute(`query:${name}`, false)
     const { session, credential } = await this.#requireAuth()
+    this.#assertSessionScope(session, route)
     const response = await this.transport.post(`/v1/queries/${encodeURIComponent(name)}`, {
       contract_version: 1,
       authority_id: route.authority_id,
@@ -1676,7 +2231,7 @@ export class BarLocalClient {
     const body = this.#expectObject(response.body, 'query response')
     const error = normalizeErrorEnvelope(body, { status: response.status })
     if (error) throw error
-    const validated = this.#validateQueryResult(body, route, credential, name)
+    const validated = this.#validateQueryResult(body, route, credential, session, name)
     return validated
   }
 
@@ -1684,9 +2239,11 @@ export class BarLocalClient {
    * @param {Record<string, unknown>} body
    * @param {LocalRoute} route
    * @param {DeviceCredential} credential
+   * @param {SessionState} session
+   * @param {string} queryName
    * @returns {Record<string, unknown>}
    */
-  #validateQueryResult(body, route, credential, queryName) {
+  #validateQueryResult(body, route, credential, session, queryName) {
     if (!(queryName === 'shift.current' && body.data === null)
       && !Array.isArray(body.data) && (body.data === null || typeof body.data !== 'object')) {
       throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar query returned an invalid data section.')
@@ -1697,6 +2254,9 @@ export class BarLocalClient {
     }
     if (typeof pagination.has_more !== 'boolean') {
       throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar query returned invalid pagination metadata.')
+    }
+    if (pagination.has_more && (typeof pagination.next_cursor !== 'string' || pagination.next_cursor.length === 0)) {
+      throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar query said another page exists but did not return its cursor.')
     }
     if (!Number.isSafeInteger(body.snapshot_watermark) || /** @type {number} */ (body.snapshot_watermark) < 0) {
       throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar query returned an invalid snapshot watermark.')
@@ -1713,6 +2273,19 @@ export class BarLocalClient {
     }
     if (scope.device_id !== credential.device_id) {
       throw new BarLocalAdapterError('TENANT_SCOPE_MISMATCH', 'The local Bar query was answered for a different device.')
+    }
+    if (typeof scope.actor_staff_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.actor_staff_id)) {
+      throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar query returned an invalid authenticated staff scope.')
+    }
+    if (typeof scope.role !== 'string' || scope.role.trim() !== scope.role || scope.role.length < 1 || scope.role.length > 40) {
+      throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar query returned an invalid authenticated role scope.')
+    }
+    const sessionStaffId = session.staff.staff_id ?? session.staff.id
+    if (typeof sessionStaffId !== 'string' || scope.actor_staff_id !== sessionStaffId) {
+      throw new BarLocalAdapterError('TENANT_SCOPE_MISMATCH', 'The local Bar query was answered for a different staff session.')
+    }
+    if (typeof session.staff.role !== 'string' || scope.role !== session.staff.role) {
+      throw new BarLocalAdapterError('TENANT_SCOPE_MISMATCH', 'The local Bar query role does not match the authenticated staff session.')
     }
     return body
   }
@@ -1742,28 +2315,31 @@ export class BarLocalClient {
     if (!Array.isArray(body.events)) {
       throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar event feed is missing its events.')
     }
-    for (const [index, rawEvent] of body.events.entries()) {
+    const events = body.events.map((rawEvent, index) => {
       const event = this.#expectObject(rawEvent, `events[${index}]`)
-      requireInteger(event.commit_sequence, `events[${index}].commit_sequence`, { min: 0 })
-      requireInteger(event.event_index, `events[${index}].event_index`, { min: 0 })
+      const commitSequence = requireEventSequence(event.commit_sequence, `events[${index}].commit_sequence`)
+      const eventIndex = requireEventSequence(event.event_index, `events[${index}].event_index`)
       requireString(event.event_type, `events[${index}].event_type`, { max: 120 })
-    }
-    const nextCursor = requireInteger(body.next_cursor, 'events.next_cursor', { min: 0 })
-    const latestCommit = requireInteger(body.latest_commit_sequence, 'events.latest_commit_sequence', { min: 0 })
+      return { ...event, commit_sequence: commitSequence, event_index: eventIndex }
+    })
+    const eventCount = requireEventSequence(body.event_count, 'events.event_count')
+    const nextCursor = requireEventSequence(body.next_cursor, 'events.next_cursor')
+    const latestCommit = requireEventSequence(body.latest_commit_sequence, 'events.latest_commit_sequence')
     // Older installed local authorities may return PostgreSQL's NULL max()
     // for an empty outbox. This is the one safe normalization: a non-empty
     // page or non-zero count with a NULL latest event remains invalid.
     const latestEventRaw = body.latest_event_sequence
-    const emptyOutboxNullWatermark = latestEventRaw === null
+    const emptyOutboxNullWatermark = (latestEventRaw === null || latestEventRaw === undefined)
       && body.events.length === 0
-      && body.event_count === 0
-    const latestEvent = requireInteger(emptyOutboxNullWatermark ? 0 : latestEventRaw, 'events.latest_event_sequence', { min: 0 })
+      && eventCount === 0
+    const latestEvent = requireEventSequence(emptyOutboxNullWatermark ? 0 : latestEventRaw, 'events.latest_event_sequence')
     const gapDetected = body.gap_detected === true
-    if (gapDetected) {
-      const floor = body.retention_floor_sequence
-      if (!Number.isSafeInteger(floor) || /** @type {number} */ (floor) < 0) {
-        throw new BarLocalAdapterError('INTERNAL_ERROR', 'A gapped local Bar event feed must report its retention floor.')
-      }
+    const retentionFloorRaw = body.retention_floor_sequence
+    const retentionFloor = retentionFloorRaw === undefined || retentionFloorRaw === null
+      ? null
+      : requireEventSequence(retentionFloorRaw, 'events.retention_floor_sequence')
+    if (gapDetected && retentionFloor === null) {
+      throw new BarLocalAdapterError('INTERNAL_ERROR', 'A gapped local Bar event feed must report its retention floor.')
     }
     const scope = requirePayload(body.scope, 'events.scope')
     if (scope.business_id !== route.business_id) {
@@ -1785,12 +2361,12 @@ export class BarLocalClient {
       throw new BarLocalAdapterError('INTERNAL_ERROR', 'The local Bar event feed cursor moved backwards.')
     }
     return /** @type {LocalEventFeedExpectedData} */ ({
-      events: body.events,
-      event_count: body.event_count,
+      events,
+      event_count: eventCount,
       next_cursor: nextCursor,
       latest_commit_sequence: latestCommit,
       latest_event_sequence: latestEvent,
-      retention_floor_sequence: body.retention_floor_sequence ?? null,
+      retention_floor_sequence: retentionFloor,
       gap_detected: gapDetected,
       complete: body.complete === true,
       scope

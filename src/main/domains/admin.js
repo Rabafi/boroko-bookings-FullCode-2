@@ -530,14 +530,13 @@ export async function updateCompanyUserPwaAccess(targetLodgeId, userId, payload 
 /** @param {string|null} targetLodgeId @param {string|null} targetLodgeName @param {string} action @param {Record<string, unknown>} [details] */
 export async function logAdminActivity(targetLodgeId, targetLodgeName, action, details = {}) {
   if (!state.isOnline || !state.adminDb) return { recorded: false, reason: 'audit_service_unavailable' };
-  const actor = state.currentUser || {};
   const { entity_type, entity_id, ...rest } = details;
   const { error } = await state.adminDb.rpc('log_admin_audit', {
     p_lodge_id: targetLodgeId,
     p_lodge_name: targetLodgeName || null,
     p_action: action,
-    p_actor_id: actor.id || null,
-    p_actor_email: actor.email || null,
+    p_actor_id: state.currentUser?.id || null,
+    p_actor_email: state.currentUser?.email || null,
     p_entity_type: entity_type || null,
     p_entity_id: entity_id || null,
     p_details: rest
@@ -620,18 +619,23 @@ export async function getCompanyStats(targetLodgeId) {
   db.from('maintenance_tickets').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId).eq('status', 'open')]
   );
   // The array literal below is a list of [query label, awaited Supabase result] pairs.
-  const queryFailures = /** @type {Array<[string, {error?: {message: string}|null}]>} */ ([
+  // Supabase's PostgREST result pairs share the same optional error envelope;
+  // the expected-data view documents that SDK shape without validating data.
+  const queryResults = /** @type {Array<[string, {error?: {message: string}|null}]>} */ ([
     ['rooms', rooms], ['users', users], ['bookings', bookings],
     ['monthly confirmed bookings', monthlyConfirmedBookings],
     ['monthly created bookings', monthlyCreatedBookings],
     ['latest booking activity', latestCreatedBooking],
     ['latest stay activity', latestCheckInBooking],
     ['expenses', expenses], ['maintenance', maintenance]
-  ].filter(([, result]) => result?.error));
+  ]);
+  const queryFailures = queryResults.filter(([, result]) => result?.error);
   if (queryFailures.length > 0) {
     throw new Error(`Company statistics are unavailable: ${queryFailures.map(([label, result]) => {
       // The preceding filter selects results with a truthy error; this view does not alter that existing path.
-      const queryError = /** @type {{message: string}} */ (result.error);
+      // Supabase's query result is the concrete producer of this expected error shape.
+      const failedResult = /** @type {{error: {message: string}}} */ (result);
+      const queryError = failedResult.error;
       return `${label}: ${queryError.message}`;
     }).join('; ')}`);
   }

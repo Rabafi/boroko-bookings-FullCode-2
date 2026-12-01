@@ -506,7 +506,7 @@ test('master-admin sessions use a short online control-plane lifetime', () => {
   assert.equal(getSessionMaxAgeMs({ isMasterAdmin: true }, { trustedUnlock: true }), MASTER_ADMIN_SESSION_MAX_AGE_MS)
   assert.ok(getSessionMaxAgeMs({ isMasterAdmin: false }, { trustedUnlock: true }) > MASTER_ADMIN_SESSION_MAX_AGE_MS)
   const authSession = fs.readFileSync(new URL('../src/main/domains/authSession.js', import.meta.url), 'utf8')
-  assert.match(authSession, /if \(session\?\.isMasterAdmin\) return false/)
+  assert.match(authSession, /if \(sessionView\?\.isMasterAdmin\) return false/)
   assert.match(authSession, /password && !record\.isMasterAdmin/)
   assert.match(authSession, /forgetTrustedSession \|\| wasMasterAdmin/)
 })

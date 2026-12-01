@@ -21,6 +21,11 @@ export const SITES = {
   hub: {
     id: 'hub',
     origin: 'https://tsabonno.com',
+    brand: {
+      name: 'Tsa Bonno HospitalityOS',
+      logo: './assets/tsa-bonno-hospitalityos-logo-color.png',
+      footerLogo: './assets/tsa-bonno-hospitalityos-logo-light.png'
+    },
     favicon: './assets/tsa-bonno-hospitalityos-logo.svg',
     defaultProduct: null,
     functions: true, // enterprise quote download (/api/quote-download)
@@ -31,28 +36,22 @@ export const SITES = {
       secondary: { label: 'See packages', page: 'packages' }
     },
     footerCopy:
-      'Built to help lodges operate smoothly, make better decisions, and grow into stronger hospitality businesses.',
+      'Built to help hospitality businesses run clearly, make better decisions, and grow with control.',
     nav: [
-      { label: 'Lodge', page: 'lodge-app', nav: 'lodge-app' },
-      { label: 'Restaurant POS', page: 'restaurant-pos', nav: 'restaurant-pos' },
-      { label: 'Bar POS', page: 'bar-pos', nav: 'bar-pos' },
-      { label: 'Hotel', page: 'hotel', nav: 'hotel' },
-      { label: 'Property', page: 'property', nav: 'property' },
-      { label: 'Packages', page: 'packages', nav: 'packages' },
+      { label: 'Products', href: './index.html#product-apps' },
+      { label: 'Pricing', page: 'packages', nav: 'packages' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'index', nav: 'home' },
-      { label: 'Lodge &amp; Camp', page: 'lodge-app', nav: 'lodge-app' },
-      { label: 'Restaurant POS', page: 'restaurant-pos', nav: 'restaurant-pos' },
-      { label: 'Bar POS', page: 'bar-pos', nav: 'bar-pos' },
-      { label: 'Hotel', page: 'hotel', nav: 'hotel' },
-      { label: 'Property', page: 'property', nav: 'property' },
-      { label: 'Packages', page: 'packages', nav: 'packages' },
+      { label: 'Products', href: './index.html#product-apps' },
+      { label: 'Pricing', page: 'packages', nav: 'packages' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     footerLinks: [
-      { label: 'Lodge &amp; Camp', page: 'lodge-app' },
+      { label: 'LodgingOS', page: 'lodge-app' },
       { label: 'Restaurant POS', page: 'restaurant-pos' },
       { label: 'Bar POS', page: 'bar-pos' },
       { label: 'Hotel', page: 'hotel' },
@@ -75,6 +74,11 @@ export const SITES = {
   lodge: {
     id: 'lodge',
     origin: 'https://lodge.tsabonno.com',
+    brand: {
+      name: 'Tsa Bonno LodgingOS',
+      logo: './assets/tsa-bonno-lodgingos-logo-color.png',
+      footerLogo: './assets/tsa-bonno-lodgingos-logo-light.png'
+    },
     favicon: './assets/tsa-bonno-lodgingos-logo.svg',
     defaultProduct: 'lodge-camp',
     functions: false,
@@ -85,28 +89,22 @@ export const SITES = {
       secondary: { label: 'See packages', page: 'packages' }
     },
     footerCopy:
-      'Built to help lodges operate smoothly, make better decisions, and grow into stronger hospitality businesses.',
+      'Built to help guest houses, B&amp;Bs, lodges, camps and motels operate smoothly, make better decisions, and grow with control.',
     nav: [
       { label: 'Features', page: 'features', nav: 'features' },
       { label: 'Packages', page: 'packages', nav: 'packages' },
-      { label: 'Why Switch', page: 'why-switch', nav: 'why-switch' },
-      { label: 'Manager App', page: 'manager-app', nav: 'manager-app' },
-      { label: 'Booking Site', page: 'booking-site', nav: 'booking-site' },
-      { label: 'Control Center', page: 'control-center', nav: 'control-center' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'lodge-app', nav: 'lodge-app' },
       { label: 'Features', page: 'features', nav: 'features' },
       { label: 'Packages', page: 'packages', nav: 'packages' },
-      { label: 'Why Switch', page: 'why-switch', nav: 'why-switch' },
-      { label: 'Manager App', page: 'manager-app', nav: 'manager-app' },
-      { label: 'Booking Site', page: 'booking-site', nav: 'booking-site' },
-      { label: 'Control Center', page: 'control-center', nav: 'control-center' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     footerLinks: [
-      { label: 'Lodge &amp; Camp', page: 'lodge-app' },
+      { label: 'LodgingOS', page: 'lodge-app' },
       { label: 'Features', page: 'features' },
       { label: 'Packages', page: 'packages' },
       { label: 'Why Switch', page: 'why-switch' },
@@ -130,6 +128,11 @@ export const SITES = {
   restaurant: {
     id: 'restaurant',
     origin: 'https://restaurant.tsabonno.com',
+    brand: {
+      name: 'Tsa Bonno Restaurant &amp; Bar POS',
+      logo: './assets/tsa-bonno-restaurant-bar-os-logo-color.png',
+      footerLogo: './assets/tsa-bonno-restaurant-bar-os-logo-light.png'
+    },
     favicon: './assets/tsa-bonno-restaurant-bar-os-logo.svg',
     defaultProduct: 'hospitality-pos',
     functions: false,
@@ -144,17 +147,19 @@ export const SITES = {
     nav: [
       { label: 'Restaurant POS', page: 'restaurant-pos', nav: 'restaurant-pos' },
       { label: 'Download', page: 'download', nav: 'download' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'restaurant-pos', nav: 'restaurant-pos' },
       { label: 'Download', page: 'download', nav: 'download' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     footerLinks: [
       { label: 'Restaurant POS', page: 'restaurant-pos' },
       { label: 'Download', page: 'download' },
-      { label: 'Lodge &amp; Camp', page: 'lodge-app' },
+      { label: 'LodgingOS', page: 'lodge-app' },
       { label: 'Bar POS', page: 'bar-pos' },
       { label: 'Hotel', page: 'hotel' },
       { label: 'PropertyOS', page: 'property' },
@@ -170,6 +175,11 @@ export const SITES = {
   bar: {
     id: 'bar',
     origin: 'https://bar.tsabonno.com',
+    brand: {
+      name: 'Tsa Bonno Restaurant &amp; Bar POS',
+      logo: './assets/tsa-bonno-restaurant-bar-os-logo-color.png',
+      footerLogo: './assets/tsa-bonno-restaurant-bar-os-logo-light.png'
+    },
     favicon: './assets/tsa-bonno-restaurant-bar-os-logo.svg',
     defaultProduct: 'hospitality-pos',
     functions: false,
@@ -187,19 +197,21 @@ export const SITES = {
       { label: 'Bar POS', page: 'bar-pos', nav: 'bar-pos' },
       { label: 'Pricing', href: './index.html#pricing' },
       { label: 'Download', page: 'download', nav: 'download' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'bar-pos', nav: 'bar-pos' },
       { label: 'Pricing', href: './index.html#pricing' },
       { label: 'Download', page: 'download', nav: 'download' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     footerLinks: [
       { label: 'Bar POS', page: 'bar-pos' },
       { label: 'Pricing', href: './index.html#pricing' },
       { label: 'Download', page: 'download' },
-      { label: 'Lodge &amp; Camp', page: 'lodge-app' },
+      { label: 'LodgingOS', page: 'lodge-app' },
       { label: 'Restaurant POS', page: 'restaurant-pos' },
       { label: 'Hotel', page: 'hotel' },
       { label: 'PropertyOS', page: 'property' },
@@ -215,6 +227,11 @@ export const SITES = {
   hotel: {
     id: 'hotel',
     origin: 'https://hotel.tsabonno.com',
+    brand: {
+      name: 'Tsa Bonno HotelOS',
+      logo: './assets/tsa-bonno-hotelos-logo-color.png',
+      footerLogo: './assets/tsa-bonno-hotelos-logo-light.png'
+    },
     favicon: './assets/tsa-bonno-hotelos-logo.svg',
     defaultProduct: 'hotel',
     functions: false,
@@ -228,11 +245,13 @@ export const SITES = {
     nav: [
       { label: 'Hotel', page: 'hotel', nav: 'hotel' },
       { label: 'Capabilities', href: './index.html#capabilities' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'hotel', nav: 'hotel' },
       { label: 'Capabilities', href: './index.html#capabilities' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     footerLinks: [
@@ -240,7 +259,7 @@ export const SITES = {
       { label: 'Capabilities', href: './index.html#capabilities' },
       { label: 'Register interest', href: './index.html#interest' },
       { label: 'PropertyOS', page: 'property' },
-      { label: 'Lodge &amp; Camp', page: 'lodge-app' },
+      { label: 'LodgingOS', page: 'lodge-app' },
       { label: 'Restaurant POS', page: 'restaurant-pos' },
       { label: 'Bar POS', page: 'bar-pos' },
       { label: 'Blog', page: 'blog' },
@@ -255,6 +274,11 @@ export const SITES = {
   property: {
     id: 'property',
     origin: 'https://property.tsabonno.com',
+    brand: {
+      name: 'Tsa Bonno PropertyOS',
+      logo: './assets/tsa-bonno-hospitalityos-logo-color.png',
+      footerLogo: './assets/tsa-bonno-hospitalityos-logo-light.png'
+    },
     favicon: './assets/tsa-bonno-hospitalityos-logo.svg',
     defaultProduct: 'property-os',
     functions: false,
@@ -269,18 +293,20 @@ export const SITES = {
     nav: [
       { label: 'PropertyOS', page: 'property', nav: 'property' },
       { label: 'Modules', href: './index.html#modules' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'property', nav: 'property' },
       { label: 'Modules', href: './index.html#modules' },
+      { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     footerLinks: [
       { label: 'PropertyOS', page: 'property' },
       { label: 'Modules', href: './index.html#modules' },
       { label: 'Register interest', href: './index.html#interest' },
-      { label: 'Lodge &amp; Camp', page: 'lodge-app' },
+      { label: 'LodgingOS', page: 'lodge-app' },
       { label: 'Restaurant POS', page: 'restaurant-pos' },
       { label: 'Bar POS', page: 'bar-pos' },
       { label: 'Hotel', page: 'hotel' },

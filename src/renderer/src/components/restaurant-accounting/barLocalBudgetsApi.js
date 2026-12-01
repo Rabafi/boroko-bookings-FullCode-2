@@ -120,7 +120,7 @@ export function createBarLocalBudgetsApi(bridge, expectedScope) {
       if (typeof bridge.getOpenIntents !== 'function' || typeof bridge.retryOperation !== 'function') throw new Error('Local budget operation recovery is unavailable. No change was submitted.')
       const storage = globalThis.localStorage
       if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') throw new Error('Durable local retry storage is unavailable. No budget change was submitted.')
-      const key = `bar-local:budget:${scope.business_id}:${scope.actor_staff_id}:${operationKey}`
+      const key = `bar-local:budget:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:${operationKey}`
       let saved = null
       try { saved = JSON.parse(storage.getItem(key) || 'null') } catch { throw new Error('Saved budget recovery data could not be read. Stop before retrying this operation.') }
       if (saved && (saved.command !== 'accounting.budget.upsert' || JSON.stringify(saved.payload) !== JSON.stringify(payload)

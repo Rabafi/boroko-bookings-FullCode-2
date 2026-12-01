@@ -54,22 +54,53 @@ import { getProductDefinition, getRuntimeProductId } from '../../../shared/produ
 const HotelRolesConfig = lazy(() => import('./HotelRolesConfig'))
 const StaffProductivityPanel = lazy(() => import('./shared/StaffProductivityPanel'))
 
-/** Expected safe-user projection from users:getAll / getAllUsers; renderer IPC rows remain unvalidated. */
-/** @typedef {{id: unknown, name: unknown, email: string, role: unknown, status: string, created_at?: string|null, last_sign_in_at?: string|null, last_desktop_sign_in_at?: string|null, last_pwa_sign_in_at?: string|null, last_activity_at?: string|null, invite_sent_at?: string|null, password_updated_at?: string|null, pwa_password_set_at?: string|null, pwa_enabled?: boolean, pwa_disabled_reason?: string|null, allowed_outlet_ids?: unknown, capability_overrides?: Record<string, unknown>, local_capabilities?: string[], version?: number, has_pin?: unknown}} StaffUserExpectedView */
+/** Expected users:getAll projection after the main process removes password and PIN verifiers; IPC data is not runtime-validated. */
+/** @typedef {{id: string, auth_user_id?: string|null, name?: string|null, email: string, role?: string|null, status?: string|null, created_at?: string|null, last_sign_in_at?: string|null, last_desktop_sign_in_at?: string|null, last_pwa_sign_in_at?: string|null, last_activity_at?: string|null, invite_sent_at?: string|null, password_updated_at?: string|null, pwa_password_set_at?: string|null, pwa_enabled?: boolean|null, pwa_disabled_reason?: string|null, allowed_outlet_ids?: unknown, capability_overrides?: Record<string, unknown>, local_capabilities?: string[], version?: number, has_pin?: unknown}} StaffUserExpectedView */
 /** Form fields sent to users:create/update; optional PWA fields preserve the existing omitted-property behavior. */
-/** @typedef {{name: string, email: string, pin: string, role: string, status: string, pwa_enabled: boolean, pwa_password: string, pwa_disabled_reason: string, allowed_outlet_ids: unknown[], capability_overrides: Record<string, unknown>}} StaffFormExpectedView */
+/** @typedef {{name: string, email: string, pin: string, role: string, status: string, pwa_enabled: boolean, pwa_password: string, pwa_disabled_reason: string, allowed_outlet_ids: unknown[], capability_overrides: Record<string, unknown>, local_capabilities?: string[]}} StaffFormExpectedView */
+/** Existing users:create/update payload fields; this type does not validate renderer or IPC data. */
+/** @typedef {{name: string, email: string, role: string, status: string, allowed_outlet_ids: unknown[], capability_overrides: Record<string, unknown>, pin?: string, pwa_enabled?: boolean, pwa_password?: string, pwa_disabled_reason?: string}} StaffUserMutationPayloadExpectedView */
 /** `usage:getSnapshot` forwards getUsageLimitSnapshot output or `{error}` on a caught failure; this view does not validate IPC. */
-/** @typedef {{plan?: string, limits?: Record<string, number>, statuses?: {users?: {isBlocked?: boolean, isAbovePlan?: boolean}}, usage?: {monthlyBookings?: number, rooms?: number, users?: number}, monthlyResetCopy?: string, recommendation?: unknown, error?: unknown}} StaffUsageSnapshotExpectedView */
+/** @typedef {{plan?: string, limits?: Record<string, number>, statuses?: {users?: {isBlocked: boolean, isAbovePlan?: boolean, isInGrace: boolean, remainingGrace: number|null}}, usage?: Record<string, unknown>, monthlyResetCopy?: string, recommendation?: unknown, error?: unknown}} StaffUsageSnapshotExpectedView */
+/** Access-audit RPC rows are passed through without runtime validation. */
+/** @typedef {{id: string|number, action: string, created_at: string, actor_name?: string|null, staff_name?: string|null, before_snapshot?: Record<string, unknown>|null, after_snapshot?: Record<string, unknown>|null}} StaffRestaurantAuditRowExpectedView */
+/** Expected users:getAccessAudit result; the handler may instead return `{success:false,error}`. */
+/** @typedef {{success?: boolean, error?: string, entries?: StaffRestaurantAuditRowExpectedView[]}} StaffAccessAuditResultExpectedView */
+/** activity:getAll rows are passed through from the database/cache without runtime validation. */
+/** @typedef {{id: string|number, action: string, timestamp: string, description: string, user_name?: string|null}} StaffActivityEntryExpectedView */
+/** Expected mutation results returned by these main IPC handlers; the assertion does not validate IPC data. */
+/** @typedef {{success?: boolean, error?: string, id?: string, mode?: string}} StaffMutationResultExpectedView */
+/** Outlet projection used by this page; getAll IPC data is not runtime-validated here. */
+/** @typedef {{id: string|null, name: string, type?: string|null}} StaffOutletExpectedView */
+/** @typedef {{message?: string|null}|null|undefined} StaffCaughtErrorExpectedView */
+/** Entitlement fields read from the auth/access provider by this page. */
+/** @typedef {{plan?: string, lodge_id?: string|null, lodge_name?: string|null}} StaffEntitlementExpectedView */
+/** Lodge identity fields read from settings; this expected view does not validate context data. */
+/** @typedef {{lodge_id?: string|null, lodge_name?: string|null, company_name?: string|null}} StaffLodgeSettingsExpectedView */
+/** @typedef {{icon: typeof ClipboardList, color: string, bg: string, label: string}} StaffActionConfigExpectedView */
 /** @typedef {import('../../../shared/desktopIpcContracts.js').BackupInfoReadResult} StaffBackupInfoExpectedView */
 /** @typedef {{capabilities?: Record<string, boolean|undefined>}} StaffCapabilitySnapshotExpectedView */
 /** @typedef {{value: string, label?: string}} StaffRoleOptionExpectedView */
 /** Return value read by the existing Local Staff API from its browser storage key. */
 /** @typedef {ReturnType<ReturnType<typeof createLocalStaffApi>['pending']>} StaffPendingLocalOperationView */
+/** Protected local status intent projection. It contains no approval PIN. */
+/** @typedef {{key:string, command:'staff.status', operation_id:string, payload:{staff_id:string, status:'active'|'suspended', reason:string, approval_id?:string}, target_staff_id:string, target_name:string}} StaffStatusRecoveryExpectedView */
+/** Protected local profile-update projection. It contains no new PIN or approver PIN. */
+/** @typedef {{key:string,command:'staff.update',operation_id:string,payload:{staff_id:string,expected_version:number,display_name:string,role:string,reason:string,approval_id?:string},pin_required:boolean,target_staff_id:string,target_name:string}} StaffUpdateRecoveryExpectedView */
 
 // Performance (staff activity) lives inside the Staff page for the lodging
 // app so Starter teams can see it. Other products keep the existing
 // Enterprise Workforce surface untouched.
 const IS_LODGE_APP = getProductDefinition(getRuntimeProductId()).id === 'lodge-camp'
+
+// Keep aligned with packages/bar-contracts/src/registry.ts. Local profile
+// editing can remove permissions from a template, never add to it.
+const LOCAL_ROLE_CAPABILITIES = Object.freeze({
+  cashier: ['pos.view', 'pos.manage', 'pos.reports', 'inventory.view', 'customers.manage'],
+  manager: ['pos.view', 'pos.manage', 'pos.void', 'pos.discount', 'pos.cashup', 'pos.reports', 'pos.menu_manage',
+    'inventory.view', 'inventory.manage', 'inventory.approve', 'customers.manage', 'vouchers.manage', 'staff.manage',
+    'accounting.read', 'accounting.manage', 'export.manage']
+})
 
 /** @type {StaffFormExpectedView} */
 const emptyForm = {
@@ -82,7 +113,8 @@ const emptyForm = {
   pwa_password: '',
   pwa_disabled_reason: '',
   allowed_outlet_ids: [],
-  capability_overrides: {}
+  capability_overrides: {},
+  local_capabilities: []
 }
 
 const emptyResetForm = {
@@ -200,13 +232,15 @@ function summarizeActivity(staffUser) {
   if (staffUser.last_activity_at) items.push(`Last activity ${formatDateTime(staffUser.last_activity_at)}`)
   if (staffUser.invite_sent_at && !staffUser.last_sign_in_at) items.push(`Invite sent ${formatDateTime(staffUser.invite_sent_at)}`)
   if (staffUser.password_updated_at) items.push(`Password updated ${formatDateTime(staffUser.password_updated_at)}`)
-  items.push(staffUser.has_pin || staffUser.pin_hash ? 'Approval PIN set' : 'No approval PIN')
+  // `users:getAll` strips pin_hash; retain the historical fallback read for any legacy local projection without claiming the IPC producer returns it.
+  items.push(staffUser.has_pin || (/** @type {{pin_hash?: unknown}} */ (staffUser)).pin_hash ? 'Approval PIN set' : 'No approval PIN')
   return items
 }
 
 /** @param {StaffFormExpectedView} form @param {StaffUserExpectedView|null} [existingUser] */
-/** @param {StaffFormExpectedView} form @param {StaffUserExpectedView|null} [existingUser] @returns {Record<string, unknown>} */
+/** @param {StaffFormExpectedView} form @param {StaffUserExpectedView|null} [existingUser] @returns {StaffUserMutationPayloadExpectedView} */
 function buildUserPayload(form, existingUser = null) {
+  /** @type {StaffUserMutationPayloadExpectedView} */
   const payload = {
     name: form.name,
     email: form.email,
@@ -252,12 +286,22 @@ function StaffMembers() {
   const starterAccessLite = features?.staff_basic === true && features?.staff !== true
   const pwaFeatureEnabled = features?.pwa === true
   const { settings } = useSettings()
+  const entitlementView = /** @type {StaffEntitlementExpectedView|null|undefined} */ (access?.entitlement)
   const propertyType = settings?.property_type || settings?.business_type || 'lodge'
   const restaurantMode = isRestaurantOnly(propertyType)
   const barOnly = isBarOnlyMode(settings)
   const localAuthority = settings?.authority_mode === 'bar_local'
-  const localStaffApi = useMemo(() => localAuthority ? createLocalStaffApi(window.api?.barLocal, { businessId: settings?.lodge_id || settings?.id, outletId: settings?.outlet_id, staffId: currentUser?.id }) : null, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, currentUser?.id])
+  // The local client deliberately receives raw optional scope values: its existing typeof checks normalize malformed values to empty strings and preserve the current error path.
+  const localStaffApi = useMemo(() => localAuthority ? createLocalStaffApi(window.api?.barLocal, {
+    businessId: /** @type {string|undefined} */ (settings?.lodge_id || settings?.id),
+    outletId: /** @type {string|undefined} */ (settings?.outlet_id),
+    staffId: /** @type {string|undefined} */ (currentUser?.id)
+  }) : null, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, currentUser?.id])
   const [pendingLocalStaff, setPendingLocalStaff] = useState(/** @type {StaffPendingLocalOperationView} */ (null))
+  const [pendingLocalStatus, setPendingLocalStatus] = useState(/** @type {StaffStatusRecoveryExpectedView[]} */ ([]))
+  const [pendingLocalUpdates, setPendingLocalUpdates] = useState(/** @type {StaffUpdateRecoveryExpectedView[]} */ ([]))
+  const [localEditReason, setLocalEditReason] = useState('')
+  const [localApprovalPin, setLocalApprovalPin] = useState('')
   const propertyLabel = barOnly ? 'bar' : restaurantMode ? 'restaurant' : 'lodge'
   const currentRole = normalizeAppRole(currentUser?.role)
   const canManageStaff = canAccessCapability(access, 'staff.manage')
@@ -265,24 +309,25 @@ function StaffMembers() {
   const isLimitedStaffManager = canManageStaff && currentRole === 'manager'
 
   const [users, setUsers] = useState(/** @type {StaffUserExpectedView[]} */ ([]))
-  const [usageSnapshot, setUsageSnapshot] = useState(/** @type {StaffUsageSnapshotExpectedView|null} */ (null))
-  const usageLimits = usageSnapshot?.limits || getEffectiveUsageLimits(access?.entitlement || {})
+  const [usageSnapshot, setUsageSnapshot] = useState(/** @type {StaffUsageSnapshotExpectedView|null|undefined} */ (null))
+  // The auth/access provider supplies this entitlement object; this view names only fields read by this component.
+  const usageLimits = usageSnapshot?.limits || getEffectiveUsageLimits(/** @type {StaffEntitlementExpectedView} */ (entitlementView || {}))
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false)
   const [showModal, setShowModal] = useState(false)
-  const [editingId, setEditingId] = useState(null)
-  const [editingUser, setEditingUser] = useState(null)
+  const [editingId, setEditingId] = useState(/** @type {StaffUserExpectedView['id']|null} */ (null))
+  const [editingUser, setEditingUser] = useState(/** @type {StaffUserExpectedView|null} */ (null))
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [outlets, setOutlets] = useState(/** @type {{id: string|null, name: string, type?: string|null}[]} */ ([]))
   const [outletsReady, setOutletsReady] = useState(false)
-  const [resetTarget, setResetTarget] = useState(null)
+  const [resetTarget, setResetTarget] = useState(/** @type {StaffUserExpectedView|null} */ (null))
   const [resetForm, setResetForm] = useState(emptyResetForm)
   const [resetError, setResetError] = useState('')
   const [resetLoading, setResetLoading] = useState(false)
-  const [inviteLoadingId, setInviteLoadingId] = useState(null)
+  const [inviteLoadingId, setInviteLoadingId] = useState(/** @type {StaffUserExpectedView['id']|null} */ (null))
   const [inviteNotice, setInviteNotice] = useState('')
-  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleteTarget, setDeleteTarget] = useState(/** @type {StaffUserExpectedView|null} */ (null))
   const [deleteError, setDeleteError] = useState('')
   const [deleteLoading, setDeleteLoading] = useState(false)
   const [showCreatePassword, setShowCreatePassword] = useState(false)
@@ -290,23 +335,38 @@ function StaffMembers() {
   const [showPwaPassword, setShowPwaPassword] = useState(false)
   const [showResetPassword, setShowResetPassword] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
-  const [sortBy, setSortBy] = useState('role_asc')
+  const [sortBy, setSortBy] = useState(/** @type {'role_asc'|'name_asc'|'name_desc'|'created_desc'|'pwa_first'} */ ('role_asc'))
   const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('active')
+  const [statusFilter, setStatusFilter] = useState(/** @type {'active'|'suspended'|'archived'|'all'} */ ('active'))
   const [loadingUsers, setLoadingUsers] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [statusTarget, setStatusTarget] = useState(/** @type {{staff: StaffUserExpectedView, status: 'active'|'suspended'}|null} */ (null))
+  const [statusReason, setStatusReason] = useState('')
+  const [statusPin, setStatusPin] = useState('')
+  const [statusError, setStatusError] = useState('')
+  const [statusSaving, setStatusSaving] = useState(false)
+  const [pendingStatusPins, setPendingStatusPins] = useState(/** @type {Record<string,string>} */ ({}))
+  const [pendingUpdatePins, setPendingUpdatePins] = useState(/** @type {Record<string,string>} */ ({}))
+  const [pendingUpdateApprovalPins, setPendingUpdateApprovalPins] = useState(/** @type {Record<string,string>} */ ({}))
   const [showPermissionOverrides, setShowPermissionOverrides] = useState(false)
-  const currentPlan = normalizeSubscriptionPlan(usageSnapshot?.plan || access?.entitlement?.plan || 'Starter')
+  const currentPlan = normalizeSubscriptionPlan(usageSnapshot?.plan || entitlementView?.plan || 'Starter')
+  const statusTargetHasPending = Boolean(statusTarget && pendingLocalStatus.some((action) => action.target_staff_id === statusTarget.staff.id))
+  const statusTargetApprovalSaved = Boolean(statusTarget && pendingLocalStatus.some((action) => action.target_staff_id === statusTarget.staff.id
+    && action.payload.status === statusTarget.status && action.payload.reason === statusReason && action.payload.approval_id))
 
   useEffect(() => {
     if (localAuthority) {
       setOutlets(settings?.outlet_id ? [{ id: settings.outlet_id, name: settings.outlet_name || 'Bar', type: 'bar' }] : [])
       setOutletsReady(true)
-      setPendingLocalStaff(localStaffApi?.pending(window.localStorage) || null)
+      // `localStaffApi` is constructed from this same authority flag inside this render.
+      const localApi = /** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)
+      setPendingLocalStaff(localApi.pending(window.localStorage) || null)
+      setPendingLocalStatus([])
+      setPendingLocalUpdates([])
       return
     }
     window.api.outlets.getAll()
-      .then(d => setOutlets(d || []))
+      .then(d => setOutlets(/** @type {StaffOutletExpectedView[]} */ (d || [])))
       .catch(() => setOutlets([]))
       .finally(() => setOutletsReady(true))
   }, [localAuthority, localStaffApi, settings?.outlet_id, settings?.outlet_name])
@@ -328,15 +388,22 @@ function StaffMembers() {
     setLoadError('')
     try {
       if (localAuthority) {
-        const data = await localStaffApi.list()
+        // The local client is created exactly when localAuthority is true.
+        const localApi = /** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)
+        const data = await localApi.list()
         setUsers(/** @type {StaffUserExpectedView[]} */ (data))
-        setPendingLocalStaff(localStaffApi.pending(window.localStorage))
+        setPendingLocalStaff(localApi.pending(window.localStorage))
+        setPendingLocalStatus(await localApi.listPendingStatusActions(data))
+        setPendingLocalUpdates(await localApi.listPendingUpdateActions(data))
         return
       }
       const data = await window.api.users.getAll()
       setUsers(/** @type {StaffUserExpectedView[]} */ (Array.isArray(data) ? data : []))
-      window.api.usage.getSnapshot?.().then(/** @param {StaffUsageSnapshotExpectedView|null|undefined} snapshot */ (snapshot) => {
-        if (!snapshot?.error) setUsageSnapshot(snapshot)
+      setPendingLocalStatus([])
+      setPendingLocalUpdates([])
+      window.api.usage?.getSnapshot?.(undefined).then((snapshot) => {
+        const expectedSnapshot = /** @type {StaffUsageSnapshotExpectedView|null|undefined} */ (snapshot)
+        if (!expectedSnapshot?.error) setUsageSnapshot(expectedSnapshot)
       }).catch(() => {})
     } catch (loadFailure) {
       setUsers([])
@@ -350,7 +417,7 @@ function StaffMembers() {
     () => users.filter((user) => normalizeAppRole(user.role) === 'admin' && ['active', 'suspended'].includes(normalizeStaffStatus(user.status))).length,
     [users]
   )
-  const userLimitStatus = usageSnapshot?.statuses?.users || canCreateUser({ plan: access?.entitlement?.plan || 'Starter', used: users.length, limits: usageLimits })
+  const userLimitStatus = usageSnapshot?.statuses?.users || canCreateUser({ plan: entitlementView?.plan || 'Starter', used: users.length, limits: usageLimits })
   const staffEarlyPrompt = getEarlyUpgradePromptState({
     plan: currentPlan,
     bookingsUsage: usageSnapshot?.usage?.monthlyBookings ?? 0,
@@ -361,7 +428,7 @@ function StaffMembers() {
   const showStaffEarlyPrompt = !userLimitStatus.isBlocked && staffEarlyPrompt.shouldPrompt
 
   const sortedUsers = useMemo(() => {
-    const roleLabel = (user) => {
+    const roleLabel = (/** @type {StaffUserExpectedView} */ user) => {
       const snapshot = buildCapabilitySnapshot({
         role: user.role,
         features: access?.features || {}
@@ -407,9 +474,9 @@ function StaffMembers() {
   }, [access?.features, restaurantMode, searchQuery, sortedUsers, statusFilter])
   const hasStaffFilters = Boolean(searchQuery.trim()) || statusFilter !== 'active'
   const userLimitMessage = userLimitStatus.isAbovePlan
-    ? `This ${propertyLabel} is above the ${usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'} plan limits. Existing records remain available, but new records are restricted until usage is reduced or the plan is upgraded.`
+    ? `This ${propertyLabel} is above the ${usageSnapshot?.plan || entitlementView?.plan || 'Starter'} plan limits. Existing records remain available, but new records are restricted until usage is reduced or the plan is upgraded.`
     : userLimitStatus.isBlocked
-      ? `Staff creation is restricted because this ${propertyLabel} has reached the ${usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'} user limit.`
+      ? `Staff creation is restricted because this ${propertyLabel} has reached the ${usageSnapshot?.plan || entitlementView?.plan || 'Starter'} user limit.`
       : ''
   const rolePreview = useMemo(() => {
     const previousRole = editingUser?.role || (restaurantMode ? 'cashier' : 'receptionist')
@@ -448,6 +515,8 @@ function StaffMembers() {
     }
     setEditingId(null)
     setEditingUser(null)
+    setLocalEditReason('')
+    setLocalApprovalPin('')
     setForm({ ...emptyForm, role: localAuthority ? 'cashier' : restaurantMode ? 'cashier' : 'receptionist' })
     setResetForm(emptyResetForm)
     setShowCreatePassword(false)
@@ -458,9 +527,11 @@ function StaffMembers() {
     setShowModal(true)
   }
 
-  const openEdit = (user) => {
+  const openEdit = (/** @type {StaffUserExpectedView} */ user) => {
     setEditingId(user.id)
     setEditingUser(user)
+    setLocalEditReason('')
+    setLocalApprovalPin('')
     setForm({
       // users:getAll preserves the raw database/cache name; the edit form
       // expects the producer's ordinary text value without validating it.
@@ -474,16 +545,21 @@ function StaffMembers() {
       pwa_password: '',
       pwa_disabled_reason: user.pwa_disabled_reason || '',
       allowed_outlet_ids: Array.isArray(user.allowed_outlet_ids) ? user.allowed_outlet_ids : [],
-      capability_overrides: user.capability_overrides && typeof user.capability_overrides === 'object' ? user.capability_overrides : {}
+      capability_overrides: user.capability_overrides && typeof user.capability_overrides === 'object' ? user.capability_overrides : {},
+      local_capabilities: Array.isArray(user.local_capabilities) ? user.local_capabilities : []
     })
     setShowPin(false)
     setShowPwaPassword(false)
-    setShowPermissionOverrides(Object.keys(user.capability_overrides || {}).length > 0)
+    const roleCapabilities = LOCAL_ROLE_CAPABILITIES[user.role] || []
+    const selectedLocalCapabilities = Array.isArray(user.local_capabilities) ? user.local_capabilities : roleCapabilities
+    setShowPermissionOverrides(localAuthority
+      ? selectedLocalCapabilities.length !== roleCapabilities.length || roleCapabilities.some((capability) => !selectedLocalCapabilities.includes(capability))
+      : Object.keys(user.capability_overrides || {}).length > 0)
     setError('')
     setShowModal(true)
   }
 
-  const openResetPassword = (user) => {
+  const openResetPassword = (/** @type {StaffUserExpectedView} */ user) => {
     setResetTarget(user)
     setResetForm(emptyResetForm)
     setShowResetPassword(false)
@@ -491,25 +567,43 @@ function StaffMembers() {
     setResetError('')
   }
 
-  const openDelete = (user) => {
+  const openDelete = (/** @type {StaffUserExpectedView} */ user) => {
     setDeleteTarget(user)
     setDeleteError('')
   }
 
-  const handleSave = async (event) => {
+  const handleSave = async (/** @type {React.FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     setLoading(true)
     setError('')
 
     if (localAuthority) {
-      if (editingId) { setLoading(false); setError('Editing local staff roles and PINs is not enabled. No hosted request was sent.'); return }
       if (!form.name.trim()) { setLoading(false); setError('Enter the staff member’s name.'); return }
       try {
-        await localStaffApi.create(window.localStorage, { display_name: form.name, role: form.role, pin: form.pin })
-        setPendingLocalStaff(null)
-        setInviteNotice(`${form.name.trim()} was created in the local Bar database. Give the staff member their ID from the list and their PIN in person.`)
+        if (editingId && editingUser) {
+          await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).update({
+            targetStaffId: editingId, expectedVersion: editingUser.version, displayName: form.name,
+            role: form.role, capabilities: form.local_capabilities || [],
+            newPin: form.pin, reason: localEditReason, approverPin: localApprovalPin
+          })
+          setInviteNotice(`${form.name.trim()} was updated in the local Bar database. Their active sessions were revoked.`)
+        } else if (editingId) {
+          throw new Error('The selected local staff record could not be verified. Refresh the Staff page before editing.')
+        } else {
+          await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).create(window.localStorage, { display_name: form.name, role: form.role, pin: form.pin })
+          setInviteNotice(`${form.name.trim()} was created in the local Bar database. Give the staff member their ID from the list and their PIN in person.`)
+        }
+        setPendingLocalStaff(null); setLocalApprovalPin(''); setLocalEditReason('')
         setShowModal(false); setForm({ ...emptyForm, role: 'cashier' }); await load()
-      } catch (cause) { setError(cause?.message || 'The local staff operation remains unresolved. Retry its saved operation before creating another account.'); setPendingLocalStaff(localStaffApi.pending(window.localStorage)) }
+      } catch (cause) {
+        setError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The local staff operation remains unresolved. Retry its saved operation before starting another update.')
+        setPendingLocalStaff((/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).pending(window.localStorage))
+        try {
+          const rows = await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).list()
+          setPendingLocalStatus(await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).listPendingStatusActions(rows))
+          setPendingLocalUpdates(await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).listPendingUpdateActions(rows))
+        } catch { /* keep the exact protected recovery marker and current form visible */ }
+      }
       finally { setLoading(false) }
       return
     }
@@ -580,9 +674,9 @@ function StaffMembers() {
     if (editingId) {
       result = await window.api.users.update(editingId, buildUserPayload(form, editingUser))
     } else {
-      const userLimitStatus = canCreateUser({ plan: access?.entitlement?.plan || 'Starter', used: users.length, limits: usageLimits })
+      const userLimitStatus = canCreateUser({ plan: entitlementView?.plan || 'Starter', used: users.length, limits: usageLimits })
       if (userLimitStatus.isBlocked) {
-        const plan = access?.entitlement?.plan || 'Starter'
+        const plan = entitlementView?.plan || 'Starter'
         const nextPlan = plan === 'Starter' ? 'Standard' : 'Pro'
         setLoading(false)
         setError(`User limit reached: ${plan} allows up to ${usageLimits.users} staff accounts. Upgrade to ${nextPlan} for ${nextPlan === 'Standard' ? '5' : 'unlimited'} users.`)
@@ -605,8 +699,9 @@ function StaffMembers() {
     }
 
     setLoading(false)
-    if (result?.success === false) {
-      setError(result.error || 'Failed to save staff account.')
+    const expectedResult = /** @type {StaffMutationResultExpectedView} */ (result)
+    if (expectedResult?.success === false) {
+      setError(expectedResult.error || 'Failed to save staff account.')
       return
     }
 
@@ -619,13 +714,13 @@ function StaffMembers() {
     if (!localAuthority || !pendingLocalStaff || loading) return
     setLoading(true); setError('')
     try {
-      await localStaffApi.retry(window.localStorage)
+      await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).retry(window.localStorage)
       setPendingLocalStaff(null); setInviteNotice('The saved local staff operation was confirmed by the local authority.'); await load()
-    } catch (cause) { setError(cause?.message || 'The saved local staff operation remains unresolved.'); setPendingLocalStaff(localStaffApi.pending(window.localStorage)) }
+    } catch (cause) { setError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The saved local staff operation remains unresolved.'); setPendingLocalStaff((/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).pending(window.localStorage)) }
     finally { setLoading(false) }
   }
 
-  const handleResetPassword = async (event) => {
+  const handleResetPassword = async (/** @type {React.FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     if (localAuthority) { setResetError('Password reset is not available for local Bar identities. No hosted request was sent.'); return }
     setResetLoading(true)
@@ -643,7 +738,7 @@ function StaffMembers() {
       return
     }
 
-    const result = await window.api.users.resetPassword(resetTarget?.id, resetForm.password)
+    const result = /** @type {StaffMutationResultExpectedView} */ (await window.api.users.resetPassword(resetTarget?.id, resetForm.password))
     setResetLoading(false)
 
     if (result?.success === false) {
@@ -657,12 +752,12 @@ function StaffMembers() {
     await load()
   }
 
-  const handleSendInvite = async (staffUser) => {
+  const handleSendInvite = async (/** @type {StaffUserExpectedView} */ staffUser) => {
     if (localAuthority) { setInviteNotice('Local Bar staff sign in with their staff ID and PIN. No hosted request was sent.'); return }
     setInviteLoadingId(staffUser.id)
     setInviteNotice('')
     try {
-      const result = await window.api.users.sendInvite(staffUser.id)
+      const result = /** @type {StaffMutationResultExpectedView} */ (await window.api.users.sendInvite(staffUser.id))
       if (result?.success === false) {
         setInviteNotice(result.error || 'Could not send invite or reset link.')
         return
@@ -671,7 +766,7 @@ function StaffMembers() {
       setInviteNotice(`${action} sent to ${staffUser.email}.`)
       await load()
     } catch (e) {
-      setInviteNotice(e.message || 'Could not send invite or reset link.')
+      setInviteNotice((/** @type {StaffCaughtErrorExpectedView} */ (e))?.message || 'Could not send invite or reset link.')
     } finally {
       setInviteLoadingId(null)
     }
@@ -682,7 +777,7 @@ function StaffMembers() {
     setDeleteLoading(true)
     setDeleteError('')
 
-    const result = await window.api.users.delete(deleteTarget?.id)
+    const result = /** @type {StaffMutationResultExpectedView} */ (await window.api.users.delete(deleteTarget?.id))
     setDeleteLoading(false)
 
     if (result?.success === false) {
@@ -695,18 +790,108 @@ function StaffMembers() {
   }
 
   const handleStatusChange = async (staffUser, status) => {
-    if (localAuthority) { setInviteNotice('Local staff status changes are managed through the local Bar operations workflow. No hosted request was sent.'); return }
     const nextStatus = normalizeStaffStatus(status)
+    if (localAuthority) {
+      const role = String(staffUser?.role || '').toLowerCase()
+      const ownerOnlyTarget = ['owner', 'manager', 'stock', 'finance'].includes(role)
+      if (!canManageStaff || staffUser?.id === currentUser?.id) { setInviteNotice('You cannot change your own status, and staff-management access is required. No request was sent.'); return }
+      if (ownerOnlyTarget && String(currentUser?.role || '').toLowerCase() !== 'owner') { setInviteNotice('Only an owner can change this staff role. No request was sent.'); return }
+      if (!['active', 'suspended'].includes(nextStatus)) { setInviteNotice('Local staff status supports Suspend or Reactivate only. No request was sent.'); return }
+      setStatusTarget({ staff: staffUser, status: /** @type {'active'|'suspended'} */ (nextStatus) })
+      setStatusReason(''); setStatusPin(''); setStatusError('')
+      return
+    }
     const result = await window.api.users.update(staffUser.id, { status: nextStatus })
     if (result?.success === false) {
       setInviteNotice(result.error || 'Could not update staff status.')
       return
     }
-    setInviteNotice(`${staffUser.name} is now ${STAFF_STATUS_LABELS[nextStatus].toLowerCase()}.`)
+    const mobileAccessStep = nextStatus === 'active' && pwaFeatureEnabled && isPwaEligibleRole(staffUser.role) && staffUser.pwa_enabled !== true
+      ? ' To restore Manager app access, open Edit and enable Manager mobile app access.'
+      : ''
+    setInviteNotice(`${staffUser.name} is now ${STAFF_STATUS_LABELS[nextStatus].toLowerCase()}.${mobileAccessStep}`)
     await load()
   }
 
-  const setCapabilityOverride = (capability, value) => {
+  const loadLocalStatusRecoveries = async () => {
+    if (!localAuthority || !localStaffApi) return
+    const rows = await localStaffApi.list()
+    setUsers(/** @type {StaffUserExpectedView[]} */ (rows))
+    setPendingLocalStaff(localStaffApi.pending(window.localStorage))
+    setPendingLocalStatus(await localStaffApi.listPendingStatusActions(rows))
+    setPendingLocalUpdates(await localStaffApi.listPendingUpdateActions(rows))
+  }
+
+  const openLocalStaffUpdateRecovery = (action) => {
+    const target = users.find((row) => row.id === action.target_staff_id)
+    if (!target) { setStatusError('The saved staff update target is not in the current local staff list. Keep the recovery record and refresh.'); return }
+    openEdit(target)
+    setForm((current) => ({ ...current, name: action.payload.display_name, role: action.payload.role, pin: '' }))
+    setLocalEditReason(action.payload.reason)
+    setLocalApprovalPin('')
+  }
+
+  const submitLocalStaffStatus = async (/** @type {React.FormEvent<HTMLFormElement>} */ event) => {
+    event.preventDefault()
+    if (!localAuthority || !localStaffApi || !statusTarget || statusSaving) return
+    setStatusSaving(true); setStatusError(''); setInviteNotice('')
+    try {
+      await localStaffApi.changeStatus({
+        targetStaffId: statusTarget.staff.id,
+        status: statusTarget.status,
+        reason: statusReason,
+        pin: statusPin
+      })
+      setInviteNotice(`${statusTarget.staff.name || 'Staff member'} is now ${STAFF_STATUS_LABELS[statusTarget.status].toLowerCase()}.`)
+      setStatusTarget(null); setStatusReason(''); setStatusPin('')
+      await load()
+    } catch (cause) {
+      setStatusError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The local status action remains saved for exact retry.')
+      try { await loadLocalStatusRecoveries() } catch { /* retain the exact submitted details and visible error */ }
+    } finally { setStatusSaving(false); setStatusPin('') }
+  }
+
+  const retryLocalStaffStatus = async (action) => {
+    if (!localAuthority || !localStaffApi || statusSaving) return
+    setStatusSaving(true); setStatusError(''); setInviteNotice('')
+    try {
+      await localStaffApi.retryStatus({
+        targetStaffId: action.target_staff_id,
+        pin: String(pendingStatusPins[action.operation_id] || '')
+      })
+      setInviteNotice(`${action.target_name || 'Staff member'} is now ${STAFF_STATUS_LABELS[action.payload.status].toLowerCase()}.`)
+      await load()
+    } catch (cause) {
+      setStatusError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The saved local status action remains unresolved.')
+      try { await loadLocalStatusRecoveries() } catch { /* keep saved recovery visible until it can be verified */ }
+    } finally {
+      setPendingStatusPins((current) => ({ ...current, [action.operation_id]: '' }))
+      setStatusSaving(false)
+    }
+  }
+
+  const retryLocalStaffUpdate = async (action) => {
+    if (!localAuthority || !localStaffApi || statusSaving) return
+    setStatusSaving(true); setStatusError(''); setInviteNotice('')
+    try {
+      await localStaffApi.retryUpdate({
+        targetStaffId: action.target_staff_id,
+        pin: String(pendingUpdatePins[action.operation_id] || ''),
+        approverPin: String(pendingUpdateApprovalPins[action.operation_id] || '')
+      })
+      setInviteNotice(`${action.target_name || 'Staff member'} was updated in the local Bar database. Active sessions were revoked.`)
+      await load()
+    } catch (cause) {
+      setStatusError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The saved local staff update remains unresolved.')
+      try { await loadLocalStatusRecoveries() } catch { /* keep saved recovery visible until it can be verified */ }
+    } finally {
+      setPendingUpdatePins((current) => ({ ...current, [action.operation_id]: '' }))
+      setPendingUpdateApprovalPins((current) => ({ ...current, [action.operation_id]: '' }))
+      setStatusSaving(false)
+    }
+  }
+
+  const setCapabilityOverride = (/** @type {string} */ capability, /** @type {boolean|null} */ value) => {
     setForm((current) => {
       const next = { ...(current.capability_overrides || {}) }
       if (value === null) {
@@ -745,8 +930,8 @@ function StaffMembers() {
               visible={showStaffEarlyPrompt}
               message="You’re approaching your plan limits. Consider upgrading to avoid interruptions."
               sessionKey="boroko:upgrade-nudge:staff"
-              lodgeId={access?.entitlement?.lodge_id || settings?.lodge_id || ''}
-              lodgeName={access?.entitlement?.lodge_name || settings?.lodge_name || settings?.company_name || ''}
+              lodgeId={entitlementView?.lodge_id || (/** @type {StaffLodgeSettingsExpectedView|null|undefined} */ (settings))?.lodge_id || ''}
+              lodgeName={entitlementView?.lodge_name || (/** @type {StaffLodgeSettingsExpectedView|null|undefined} */ (settings))?.lodge_name || (/** @type {StaffLodgeSettingsExpectedView|null|undefined} */ (settings))?.company_name || ''}
               plan={currentPlan}
               usage={usageSnapshot?.usage || { monthlyBookings: 0, rooms: 0, users: users.length }}
               recommendation={staffEarlyPrompt}
@@ -755,7 +940,13 @@ function StaffMembers() {
             />
           </div>}
           {localAuthority && <p className="mt-2 text-xs text-slate-500">Staff identities, roles and PIN verifiers are stored by this Bar’s local authority.</p>}
-          {pendingLocalStaff && <div role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><p>The last staff change has an unresolved result. Retry the same saved operation before creating another account.</p><button type="button" onClick={retryLocalStaffCreate} disabled={loading} className="mt-2 rounded-lg border border-amber-500 px-3 py-1.5 font-medium disabled:opacity-50">Retry saved operation</button></div>}
+          {pendingLocalStaff && <div role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><p>The last staff change has an unresolved result. Retry the same saved operation before creating another account.</p><button type="button" onClick={retryLocalStaffCreate} disabled={loading || statusSaving} className="mt-2 rounded-lg border border-amber-500 px-3 py-1.5 font-medium disabled:opacity-50">Retry saved operation</button></div>}
+          {pendingLocalStatus.map((action) => <div key={action.operation_id} role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <p><strong>Staff access change unresolved.</strong> {action.target_name || action.target_staff_id} is saved as {STAFF_STATUS_LABELS[action.payload.status].toLowerCase()}. Reason: {action.payload.reason} Operation ID: {action.operation_id}. Retry reuses the same action.</p>
+            {!action.payload.approval_id && <label className="mt-3 block"><span>Independent approver Staff PIN</span><input type="password" inputMode="numeric" autoComplete="one-time-code" value={pendingStatusPins[action.operation_id] || ''} onChange={(event) => setPendingStatusPins((current) => ({ ...current, [action.operation_id]: event.target.value.replace(/\D/g, '').slice(0, 12) }))} disabled={statusSaving} className="input mt-1 w-48" placeholder="4–12 digits" /><small className="mt-1 block text-xs">The PIN is used for approval only and is never saved.</small></label>}
+            <button type="button" onClick={() => void retryLocalStaffStatus(action)} disabled={statusSaving || (!action.payload.approval_id && !/^\d{4,12}$/.test(pendingStatusPins[action.operation_id] || ''))} className="mt-2 rounded-lg border border-amber-500 px-3 py-1.5 font-medium disabled:opacity-50">{statusSaving ? 'Checking saved change…' : 'Retry saved status change'}</button>
+          </div>)}
+          {statusError && !statusTarget && <ErrorNotice className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{statusError}</ErrorNotice>}
           {inviteNotice && (
             <p className={`mt-2 text-xs ${/could not|requires|failed|error/i.test(inviteNotice) ? 'text-red-600' : 'text-emerald-600'}`}>
               {inviteNotice}
@@ -797,7 +988,7 @@ function StaffMembers() {
           {canManageStaff && (
             <button
               onClick={openAdd}
-              disabled={!localAuthority && userLimitStatus.isBlocked}
+              disabled={(!localAuthority && userLimitStatus.isBlocked) || Boolean(pendingLocalStaff) || pendingLocalStatus.length > 0}
               className="restaurant-staff-add btn-primary disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Plus size={15} /> {starterAccessLite ? 'Add User' : 'Add Staff'}
@@ -854,6 +1045,15 @@ function StaffMembers() {
           const isSelf = staffUser.id === currentUser?.id
           const canManageThisStaff = canManageStaff && (!isLimitedStaffManager || isManagerManagedRole(snapshot.role))
           const isLastAdmin = normalizeAppRole(staffUser.role) === 'admin' && ['active', 'suspended'].includes(normalizeStaffStatus(staffUser.status)) && adminCount <= 1
+          const localOwner = String(currentUser?.role || '').toLowerCase() === 'owner'
+          const localOwnerOnlyRole = ['owner', 'manager', 'stock', 'finance'].includes(String(staffUser.role || '').toLowerCase())
+          const localActiveOwners = users.filter((row) => String(row.role || '').toLowerCase() === 'owner' && normalizeStaffStatus(row.status) === 'active').length
+          const localLastActiveOwner = String(staffUser.role || '').toLowerCase() === 'owner' && normalizeStaffStatus(staffUser.status) === 'active' && localActiveOwners <= 1
+          const canManageLocalStatus = canManageThisStaff && !isSelf && (localOwner || !localOwnerOnlyRole)
+           const localTargetRole = String(staffUser.role || '').toLowerCase()
+           const canManageLocalProfile = canManageThisStaff && !isSelf
+             && ['manager', 'cashier'].includes(localTargetRole)
+             && (localOwner || localTargetRole === 'cashier')
           const activitySummary = summarizeActivity(staffUser)
           const hasOverrides = Object.keys(staffUser.capability_overrides || {}).length > 0
           const deleteBlockedReason = isSelf
@@ -927,6 +1127,19 @@ function StaffMembers() {
                     )}
                   </div>
                 )}
+                {localAuthority && canManageLocalProfile && (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(staffUser)}
+                    disabled={loading || statusSaving || Boolean(pendingLocalStaff) || pendingLocalStatus.length > 0 || pendingLocalUpdates.length > 0}
+                    title="Edit the local staff profile; an independent manager approval is required."
+                    className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-500 transition-colors hover:bg-green-50 hover:text-green-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Pencil size={13} /> Edit
+                  </button>
+                  </div>
+                )}
               </div>
 
               <p className="mt-4 text-sm text-slate-500">{roleDescription(snapshot.role, restaurantMode)}</p>
@@ -969,9 +1182,11 @@ function StaffMembers() {
                   </span>
                 ))}
               </div>
-              {!localAuthority && pwaFeatureEnabled && pwaEligible && !pwaEnabled && staffUser.pwa_disabled_reason && (
+              {!localAuthority && pwaFeatureEnabled && pwaEligible && !pwaEnabled && normalizeStaffStatus(staffUser.status) === 'active' && (
                 <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 mt-3">
-                  {staffUser.pwa_disabled_reason}
+                  {canManageThisStaff
+                    ? 'To allow sign-in to the Manager app, open Edit and enable Manager mobile app access.'
+                    : 'An administrator can enable Manager app sign-in in Users & Access.'}
                 </p>
               )}
 
@@ -1000,6 +1215,27 @@ function StaffMembers() {
                     >
                       Restore Active
                     </button>
+                  )}
+                </div>
+              )}
+              {localAuthority && canManageLocalStatus && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {normalizeStaffStatus(staffUser.status) === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(staffUser, 'suspended')}
+                      disabled={statusSaving || loading || Boolean(pendingLocalStaff) || pendingLocalStatus.length > 0 || localLastActiveOwner}
+                      title={localLastActiveOwner ? 'At least one active owner must remain.' : 'Suspend staff access'}
+                      className="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >Suspend</button>
+                  )}
+                  {normalizeStaffStatus(staffUser.status) === 'suspended' && (
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(staffUser, 'active')}
+                      disabled={statusSaving || loading || Boolean(pendingLocalStaff) || pendingLocalStatus.length > 0}
+                      className="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >Reactivate</button>
                   )}
                 </div>
               )}
@@ -1120,6 +1356,11 @@ function StaffMembers() {
                   setForm((current) => ({
                     ...current,
                     role: nextRole,
+                    ...(localAuthority ? {
+                      // Retain only permissions common to both templates. An owner can
+                      // explicitly select additional permissions in the new template.
+                      local_capabilities: (current.local_capabilities || []).filter((capability) => (LOCAL_ROLE_CAPABILITIES[nextRole] || []).includes(capability))
+                    } : {}),
                     allowed_outlet_ids: [], // reset outlet access when role changes
                     pwa_enabled: isPwaEligibleRole(nextRole) ? current.pwa_enabled : false,
                     pwa_disabled_reason: isPwaEligibleRole(nextRole)
@@ -1153,7 +1394,7 @@ function StaffMembers() {
               </p>
             </div>}
 
-            {!starterAccessLite && (rolePreview.gained.length > 0 || rolePreview.lost.length > 0) && (
+            {!localAuthority && !starterAccessLite && (rolePreview.gained.length > 0 || rolePreview.lost.length > 0) && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-sm font-medium text-slate-800">Role change preview</p>
                 {rolePreview.gained.length > 0 && (
@@ -1178,6 +1419,51 @@ function StaffMembers() {
                         </span>
                       ))}
                     </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {localAuthority && editingId && editingUser && ['manager', 'cashier'].includes(form.role) && (
+              <div className="restaurant-staff-permissions rounded-2xl border border-slate-200 bg-slate-50">
+                <button
+                  type="button"
+                  className="restaurant-staff-permissions-toggle"
+                  onClick={() => setShowPermissionOverrides((current) => !current)}
+                  aria-expanded={showPermissionOverrides}
+                >
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-800">Local permissions</span>
+                    <span className="mt-1 block text-xs text-slate-500">
+                      {(form.local_capabilities || []).length} of {(LOCAL_ROLE_CAPABILITIES[form.role] || []).length} permissions enabled. A different authorised staff member must approve changes.
+                    </span>
+                  </span>
+                  {showPermissionOverrides ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                </button>
+                {showPermissionOverrides && (
+                  <div className="border-t border-slate-200 px-4 pb-4 pt-3">
+                    <p className="mb-3 text-xs text-slate-600">Choose from this role’s local permissions. The local authority rejects any permission outside the role template.</p>
+                    <div className="space-y-2">
+                      {(LOCAL_ROLE_CAPABILITIES[form.role] || []).map((capability) => (
+                        <label key={capability} className="flex cursor-pointer items-center gap-3 rounded-lg bg-white px-3 py-2 text-sm text-slate-700">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded"
+                            checked={(form.local_capabilities || []).includes(capability)}
+                            onChange={(event) => setForm((current) => {
+                              const selected = new Set(current.local_capabilities || [])
+                              if (event.target.checked) selected.add(capability)
+                              else selected.delete(capability)
+                              return { ...current, local_capabilities: [...selected].sort() }
+                            })}
+                          />
+                          <span>{CAPABILITY_LABELS[capability] || capability}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {!(form.local_capabilities || []).includes('pos.view') && (
+                      <p className="mt-3 text-xs text-amber-800">Keep “View POS” enabled so this account can sign in to the local Bar.</p>
+                    )}
                   </div>
                 )}
               </div>
@@ -1294,7 +1580,7 @@ function StaffMembers() {
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <div>
                   <p className="text-sm font-medium text-slate-800">Manager mobile app access</p>
-                  <p className="mt-1 text-xs text-slate-500">This sets up separate access for the manager mobile app, independent of the desktop password.</p>
+                  <p className="mt-1 text-xs text-slate-500">An active Manager or Admin also needs this setting enabled to sign in to the Manager app with their account password.</p>
                 </div>
 
                 <>
@@ -1376,16 +1662,16 @@ function StaffMembers() {
           navigate('/settings', { state: { activeTab: 'license' } })
         }}
         resourceLabel="Staff users"
-        currentPlan={usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'}
+        currentPlan={usageSnapshot?.plan || entitlementView?.plan || 'Starter'}
         used={usageSnapshot?.usage?.users ?? users.length}
         limit={usageLimits.users}
         grace={0}
         status={userLimitStatus}
         message={userLimitMessage || `Upgrade to add more staff users for this ${propertyLabel}.`}
         usage={usageSnapshot?.usage}
-        recommendation={usageSnapshot?.recommendation}
-        lodgeName={access?.entitlement?.lodge_name || settings?.lodge_name || settings?.company_name || ''}
-        lodgeId={access?.entitlement?.lodge_id || settings?.lodge_id || ''}
+        recommendation={/** @type {Record<string, unknown>|null|undefined} */ (usageSnapshot?.recommendation)}
+        lodgeName={entitlementView?.lodge_name || (/** @type {StaffLodgeSettingsExpectedView|null|undefined} */ (settings))?.lodge_name || (/** @type {StaffLodgeSettingsExpectedView|null|undefined} */ (settings))?.company_name || ''}
+        lodgeId={entitlementView?.lodge_id || (/** @type {StaffLodgeSettingsExpectedView|null|undefined} */ (settings))?.lodge_id || ''}
       />
 
       {resetTarget && (
@@ -1448,6 +1734,32 @@ function StaffMembers() {
               <button type="submit" disabled={resetLoading} className="btn-primary flex-1">
                 {resetLoading ? 'Saving...' : 'Reset Password'}
               </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {statusTarget && (
+        <Modal
+          title={`${statusTarget.status === 'suspended' ? 'Suspend' : 'Reactivate'} ${statusTarget.staff.name || 'staff member'}`}
+          onClose={() => {
+            if (!statusSaving) { setStatusTarget(null); setStatusReason(''); setStatusPin(''); setStatusError('') }
+          }}
+          size="sm"
+        >
+          <form onSubmit={submitLocalStaffStatus} className="space-y-4">
+            <p className="text-sm text-slate-600">This action changes local sign-in access and revokes the staff member’s active sessions. Another authorized staff member must approve it with their PIN.</p>
+            <label className="block text-sm font-medium text-slate-700">Reason for this access change
+              <textarea required maxLength={500} rows={3} className="input mt-1 w-full" value={statusReason} onChange={(event) => setStatusReason(event.target.value)} disabled={statusSaving || statusTargetHasPending} placeholder="Explain why access is changing" />
+            </label>
+            <label className="block text-sm font-medium text-slate-700">{statusTargetApprovalSaved ? 'Staff PIN approval already saved' : 'Independent approver Staff PIN'}
+              {!statusTargetApprovalSaved && <input required type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={12} className="input mt-1 w-full" value={statusPin} onChange={(event) => setStatusPin(event.target.value.replace(/\D/g, '').slice(0, 12))} disabled={statusSaving} placeholder="4–12 digits" />}
+              <small className="mt-1 block text-xs text-slate-500">{statusTargetApprovalSaved ? 'Retry uses the same saved approval and operation ID.' : 'The local authority checks that this PIN belongs to a different authorized staff member. It is never saved.'}</small>
+            </label>
+            {statusError && <ErrorNotice className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{statusError}</ErrorNotice>}
+            <div className="flex gap-3 pt-2">
+              <button type="button" onClick={() => { setStatusTarget(null); setStatusReason(''); setStatusPin(''); setStatusError('') }} disabled={statusSaving} className="btn-secondary flex-1">Cancel</button>
+              <button type="submit" disabled={statusSaving || !statusReason.trim() || (!statusTargetApprovalSaved && !/^\d{4,12}$/.test(statusPin))} className="btn-primary flex-1 disabled:cursor-not-allowed disabled:opacity-60">{statusSaving ? 'Saving…' : statusTargetHasPending ? 'Retry saved status change' : statusTarget.status === 'suspended' ? 'Approve suspension' : 'Approve reactivation'}</button>
             </div>
           </form>
         </Modal>
@@ -1529,10 +1841,12 @@ const RESTAURANT_AUDIT_FILTER_OPTIONS = [
   { value: 'security', label: 'Security' }
 ]
 
+/** @param {string} action */
 function isRestaurantSecurityAudit(action) {
   return ['staff_password_changed', 'staff_approval_pin_changed', 'staff_mobile_access_changed', 'staff_auth_linked'].includes(action)
 }
 
+/** @param {StaffRestaurantAuditRowExpectedView} row */
 function formatRestaurantAuditEntry(row) {
   const before = row?.before_snapshot || {}
   const after = row?.after_snapshot || {}
@@ -1570,10 +1884,12 @@ function formatRestaurantAuditEntry(row) {
   }
 }
 
+/** @param {string} iso */
 function fmt(iso) {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+/** @param {string} iso */
 function fmtDate(iso) {
   const date = new Date(iso)
   const today = new Date()
@@ -1584,6 +1900,7 @@ function fmtDate(iso) {
   return date.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+/** @param {number} bytes */
 function fmtSize(bytes) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -1593,7 +1910,7 @@ function fmtSize(bytes) {
 function ActivityLog({ restaurantMode = false }) {
   const access = useAccess()
   const canClear = !restaurantMode && canAccessCapability(access, 'sync.manage')
-  const [entries, setEntries] = useState([])
+  const [entries, setEntries] = useState(/** @type {StaffActivityEntryExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
   const [backupInfo, setBackupInfo] = useState(/** @type {StaffBackupInfoExpectedView|null} */ (null))
@@ -1605,7 +1922,7 @@ function ActivityLog({ restaurantMode = false }) {
     setAuditError('')
     try {
       if (restaurantMode) {
-        const result = await window.api.users.getAccessAudit()
+        const result = /** @type {StaffAccessAuditResultExpectedView} */ (await window.api.users.getAccessAudit())
         if (result?.success === false) throw new Error(result.error || 'Could not load the staff access audit.')
         setEntries((result?.entries || []).map((row) => ({
           ...row,
@@ -1624,7 +1941,7 @@ function ActivityLog({ restaurantMode = false }) {
       setBackupInfo(info)
     } catch (error) {
       setEntries([])
-      setAuditError(error?.message || 'Could not load this activity record.')
+      setAuditError((/** @type {StaffCaughtErrorExpectedView} */ (error))?.message || 'Could not load this activity record.')
     } finally {
       setLoading(false)
     }
@@ -1640,7 +1957,7 @@ function ActivityLog({ restaurantMode = false }) {
     setEntries([])
   }
 
-  const restaurantEntries = restaurantMode ? entries : entries
+  const restaurantEntries = /** @type {StaffActivityEntryExpectedView[]} */ (restaurantMode ? entries : entries)
   const visibleFilters = restaurantMode ? RESTAURANT_AUDIT_FILTER_OPTIONS : FILTER_OPTIONS
   const filtered = filter === 'all'
     ? restaurantEntries
@@ -1723,7 +2040,9 @@ function ActivityLog({ restaurantMode = false }) {
               </p>
               <div className="space-y-1">
                 {dayEntries.map((entry) => {
-                  const config = ACTION_CONFIG[entry.action] || {
+                  // The fixed config object is indexed by persisted action strings; the fallback remains for unmapped actions.
+                  const actionConfigByString = /** @type {Record<string, StaffActionConfigExpectedView|undefined>} */ (ACTION_CONFIG)
+                  const config = actionConfigByString[entry.action] || {
                     icon: ClipboardList, color: 'text-gray-500', bg: 'bg-gray-50', label: entry.action
                   }
                   const Icon = config.icon
@@ -1778,7 +2097,7 @@ function ActivityLog({ restaurantMode = false }) {
             {/* Keep the original comparison: optional chaining yields undefined when absent, and JavaScript's `undefined > 0` is false. */}
             {/** @type {number} */ (backupInfo?.backups?.length) > 0 ? (
               <div className="space-y-1.5 mb-3">
-                {backupInfo.backups.map((backup, index) => (
+                {/** @type {StaffBackupInfoExpectedView} */ (backupInfo).backups.map((backup, index) => (
                   <div key={backup.name} className="flex items-center justify-between text-xs text-gray-600 bg-gray-50 rounded px-3 py-2">
                     <div className="flex items-center gap-2">
                       {index === 0 && (

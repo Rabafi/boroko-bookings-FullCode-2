@@ -18,7 +18,7 @@ const EMAIL_LEGAL_OWNER = ECOSYSTEM_BRAND.legalOwner
 /** @typedef {Record<string, unknown>} EmailConfigRecord */
 /** @typedef {{provider: unknown, host: unknown, port: number, user: unknown, pass: unknown, from: unknown, to: unknown, reply_to: unknown, allow_insecure_tls: boolean, auto_send_quotations: boolean, auto_send_booking_invoice: boolean, auto_send_booking_confirmation: boolean, auto_send_booking_cancellation: boolean}} NormalizedEmailConfig */
 /** @typedef {NormalizedEmailConfig & {pass_encrypted?: unknown, pass_encryption?: string}} PersistedEmailConfig */
-/** @typedef {Record<string, unknown> & {status?: string | null | undefined, issued_date?: string | number, due_date?: string | number, paid_date?: string | number, issued_at?: string | number, created_at?: string | number, check_in?: string | number, check_out?: string | number, valid_until?: string | number}} EmailTemplateRecord */
+/** @typedef {Record<string, unknown> & {status?: string | null | undefined, issued_date?: string | number | null, due_date?: string | number | null, paid_date?: string | number | null, issued_at?: string | number, created_at?: string | number | null, check_in?: string | number | null, check_out?: string | number | null, valid_until?: string | number | null}} EmailTemplateRecord */
 /** @typedef {EmailTemplateRecord & {status: string}} InvoiceEmailTemplateRecord */
 /** @typedef {{to: string, purchaseOrder: EmailTemplateRecord & {supplier?: {name?: unknown}}, businessName: unknown, currency?: unknown, pdfBuffer?: Buffer | null, filename?: string}} PurchaseOrderEmailInput */
 /** @typedef {{to: string, licenseKey: unknown, lodgeName: unknown, plan: unknown, expiresAt?: string | number | null, lodgeId: unknown, notes?: unknown, invoice: EmailTemplateRecord}} LicenseEmailInput */
@@ -41,7 +41,7 @@ function configPath() {
   return path.join(app.getPath('userData'), 'email-config.json')
 }
 
-/** @param {EmailConfigRecord} [config] */
+/** @param {EmailConfigRecord|null} [config] */
 function decryptStoredPassword(config = {}) {
   if (config?.pass_encrypted && safeStorage?.isEncryptionAvailable?.()) {
     try {
@@ -56,9 +56,9 @@ function decryptStoredPassword(config = {}) {
 /**
  * Config values come from disk or an IPC form and remain unvalidated here.
  * This record view only describes the property reads already performed.
- * @param {EmailConfigRecord} [config]
+ * @param {EmailConfigRecord|null} [config]
  */
-/** @param {EmailConfigRecord} [config] @returns {NormalizedEmailConfig} */
+/** @param {EmailConfigRecord|null} [config] @returns {NormalizedEmailConfig} */
 function normalizeEmailConfig(config = {}) {
   return {
     provider: config?.provider || 'custom',
@@ -97,7 +97,9 @@ export function saveEmailConfig(config) {
     /** @type {PersistedEmailConfig} */
     const persisted = { ...normalized }
     if (persisted.pass && safeStorage?.isEncryptionAvailable?.()) {
-      persisted.pass_encrypted = safeStorage.encryptString(persisted.pass).toString('base64')
+      // The Electron form supplies a password string; this expected-data view
+      // does not validate malformed persisted or IPC values.
+      persisted.pass_encrypted = safeStorage.encryptString(/** @type {string} */ (persisted.pass)).toString('base64')
       persisted.pass_encryption = 'electron-safe-storage-v1'
       persisted.pass = ''
     }
@@ -115,12 +117,14 @@ function createTransporter(config) {
   const normalized = normalizeEmailConfig(config)
   const allowInsecureTls = normalized.allow_insecure_tls === true
   return nodemailer.createTransport({
-    host: normalized.host,
+    // These assertions retain the existing unvalidated config values at the
+    // Nodemailer boundary; they do not validate JSON or renderer form data.
+    host: /** @type {string} */ (normalized.host),
     port: Number(normalized.port) || 587,
     secure: Number(normalized.port) === 465,
     auth: {
-      user: normalized.user,
-      pass: normalized.pass
+      user: /** @type {string} */ (normalized.user),
+      pass: /** @type {string} */ (normalized.pass)
     },
     tls: {
       rejectUnauthorized: !allowInsecureTls
@@ -152,6 +156,65 @@ async function sendStoredConfigEmail({ to, subject, html, text, from, replyTo, a
     // Nodemailer's sendMail rejection is an Error from its transport API.
     return { success: false, error: /** @type {Error} */ (e).message }
   }
+}
+
+/**
+ * Optional local Bar receipt email.
+ *
+ * This is deliberately separate from the sale commit: a receipt is only ever
+ * emailed after the local authority has confirmed the saved sale, and a mail
+ * failure must never change or reverse the committed financial record. A
+ * sender address must be explicitly configured — the stored SMTP user is not
+ * silently reused as the From address because an operator may send on behalf
+ * of a different mailbox.
+ *
+ * @param {{to: string, subject: string, html: string, text?: string, transportConfig?: EmailConfigRecord}} input
+ * @returns {Promise<{success: boolean, error?: string, code?: string, subject?: string}>}
+ */
+export async function sendReceiptEmail({ to, subject, html, text, transportConfig }) {
+  const config = transportConfig ?? getEmailConfig()
+  if (!config) {
+    return { success: false, code: 'EMAIL_NOT_CONFIGURED', error: 'Receipt email is not configured for this local Bar. Open Manage > Settings > Receipt email and save the SMTP details and explicit From address.' }
+  }
+  const sender = String(config.from || '').trim()
+  if (!config.host || !config.user || !config.pass) {
+    return { success: false, code: 'EMAIL_NOT_CONFIGURED', error: 'Receipt email is not configured for this local Bar. Open Manage > Settings > Receipt email and save the SMTP details and explicit From address.' }
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) {
+    return { success: false, code: 'EMAIL_SENDER_NOT_CONFIGURED', error: 'Receipt email needs an explicit From address. Open Manage > Settings > Receipt email and set the address used for receipts.' }
+  }
+  const recipient = String(to || '').trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    return { success: false, code: 'EMAIL_RECIPIENT_INVALID', error: 'Enter a valid customer email address before sending the receipt.' }
+  }
+  try {
+    const transporter = createTransporter(config)
+    await transporter.sendMail({
+      from: sender,
+      to: recipient,
+      replyTo: config.reply_to || undefined,
+      subject,
+      html,
+      text: text || html.replace(/<[^>]+>/g, ' ')
+    })
+    return { success: true, subject }
+  } catch (e) {
+    return { success: false, code: 'EMAIL_SEND_FAILED', error: `The mail server did not accept the receipt: ${/** @type {Error} */ (e).message}` }
+  }
+}
+
+/** Truthful receipt-email status. Local Bar callers pass their protected per-Bar settings. */
+/** @param {EmailConfigRecord|null|undefined} [transportConfig] */
+export function describeReceiptEmailStatus(transportConfig) {
+  const config = transportConfig === undefined ? getEmailConfig() : normalizeEmailConfig(transportConfig)
+  if (!config || !config.host || !config.user || !config.pass) {
+    return { configured: false, sender_configured: false, from: '', reason: 'Save the SMTP host, user, password and explicit From address in Manage > Settings > Receipt email.' }
+  }
+  const sender = String(config.from || '').trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) {
+    return { configured: false, sender_configured: false, from: '', reason: 'Set the explicit From address in Manage > Settings > Receipt email.' }
+  }
+  return { configured: true, sender_configured: true, from: sender, reason: null }
 }
 
 /** @param {PurchaseOrderEmailInput} input */
@@ -637,7 +700,7 @@ export async function sendBookingInvoiceEmail({ to, invoice, lodgeName, currency
 
   return sendStoredConfigEmail({
     to,
-    from: config.from || `"${lodgeName || EMAIL_BRAND_NAME}" <${config.user}>`,
+    from: /** @type {string} */ (config.from) || `"${lodgeName || EMAIL_BRAND_NAME}" <${config.user}>`,
     subject: `Invoice ${invoice?.invoice_number || ''} — ${lodgeName || EMAIL_BRAND_NAME}`.trim(),
     html,
     text: `Invoice ${invoice?.invoice_number || ''}\nGuest: ${invoice?.customer_name || 'Guest'}\nStay: ${fmtD(invoice?.check_in)} to ${fmtD(invoice?.check_out)}\nTotal: ${currency} ${totalAmount.toFixed(2)}\nPaid: ${currency} ${amountPaid.toFixed(2)}\nBalance: ${currency} ${balanceDue.toFixed(2)}`
@@ -726,7 +789,7 @@ export async function sendQuotationEmail({ to, quotation, lodgeName, settings = 
 
   return sendStoredConfigEmail({
     to,
-    from: config.from || `"${lodgeName || settings?.lodge_name || EMAIL_BRAND_NAME}" <${config.user}>`,
+    from: /** @type {string} */ (config.from) || `"${lodgeName || settings?.lodge_name || EMAIL_BRAND_NAME}" <${config.user}>`,
     subject: `Quotation ${quotation?.quotation_number || ''} — ${lodgeName || settings?.lodge_name || 'Your lodge'}`.trim(),
     html,
     text: `Quotation ${quotation?.quotation_number || ''}\nGuest: ${quotation?.customer_name || 'Guest'}\n${isEventQuotation ? `Event: ${quotation?.event_name || 'Exclusive event'}\nReservation: Full Lodge\nDaily rate: ${safeCurrency} ${safeDailyRate}` : `Room: ${quotation?.room_name || 'To be confirmed'}`}\nCheck-in: ${safeCheckIn}\nCheck-out: ${safeCheckOut}\nValid until: ${safeValidUntil}\nQuoted total: ${safeCurrency} ${safeTotal}`

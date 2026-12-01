@@ -212,7 +212,9 @@ async function _getCheckinChecklist(bookingId) {
       }
     }
     // Never convert a live failure into empty success
-    throw new Error(errorView?.message || 'Could not load check-in checklist')
+    // Preserve Error's existing runtime coercion for unusual thrown values;
+    // PostgREST and Error messages on this path are expected to be strings.
+    throw new Error(/** @type {string} */ (errorView?.message || 'Could not load check-in checklist'))
   }
 }
 
@@ -274,7 +276,8 @@ async function _getCheckoutChecklist(bookingId) {
         warning: errorView?.message || 'Using cached checklist; live load failed'
       }
     }
-    throw new Error(errorView?.message || 'Could not load check-out checklist')
+    // This expected view does not validate arbitrary thrown values.
+    throw new Error(/** @type {string} */ (errorView?.message || 'Could not load check-out checklist'))
   }
 }
 
@@ -327,7 +330,8 @@ async function _getCheckinConfig() {
     if (cached) {
       return { ...cached, stale: true, from_cache: true, warning: errorView?.message || 'Using cached config' }
     }
-    throw new Error(errorView?.message || 'Could not load check-in config')
+    // This expected view does not validate arbitrary thrown values.
+    throw new Error(/** @type {string} */ (errorView?.message || 'Could not load check-in config'))
   }
 }
 
@@ -444,7 +448,7 @@ export async function quoteRoomStay(roomId, checkIn, checkOut, corporateAccountI
 
 /** @type {(...args: Parameters<typeof _getCheckinChecklist>) => ReturnType<typeof _getCheckinChecklist>} */
 export const getCheckinChecklist = (...args) =>
-  dedupePromise('getCheckinChecklist', () => _getCheckinChecklist(...args))
+  /** @type {ReturnType<typeof _getCheckinChecklist>} */ (dedupePromise('getCheckinChecklist', () => _getCheckinChecklist(...args)))
 /** @type {(...args: Parameters<typeof _completeCheckinStep>) => ReturnType<typeof _completeCheckinStep>} */
 export const completeCheckinStep = (...args) =>
   dedupePromise('completeCheckinStep', () => _completeCheckinStep(...args))
@@ -453,7 +457,7 @@ export const resetCheckinStep = (...args) =>
   dedupePromise('resetCheckinStep', () => _resetCheckinStep(...args))
 /** @type {(...args: Parameters<typeof _getCheckoutChecklist>) => ReturnType<typeof _getCheckoutChecklist>} */
 export const getCheckoutChecklist = (...args) =>
-  dedupePromise('getCheckoutChecklist', () => _getCheckoutChecklist(...args))
+  /** @type {ReturnType<typeof _getCheckoutChecklist>} */ (dedupePromise('getCheckoutChecklist', () => _getCheckoutChecklist(...args)))
 /** @type {(...args: Parameters<typeof _completeCheckoutStep>) => ReturnType<typeof _completeCheckoutStep>} */
 export const completeCheckoutStep = (...args) =>
   dedupePromise('completeCheckoutStep', () => _completeCheckoutStep(...args))

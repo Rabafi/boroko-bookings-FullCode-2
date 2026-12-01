@@ -83,7 +83,7 @@ async function refused(h, envelope, code) {
 }
 
 test('modifiers, recipes and promotions price atomically and leave auditable evidence', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'inventory_advanced'] })
   const shiftId = await h.openShift()
 
   const burger = await createProduct(h, 'BURGER-1', 'Burger', '20.00', { tax: '0.10', track: true })

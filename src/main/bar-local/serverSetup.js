@@ -25,7 +25,7 @@
  * a PostgreSQL data directory, or falls back to cloud.
  */
 
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -91,6 +91,19 @@ const STATE_PHASE_LABELS = Object.freeze({
  *   phase: ServerSetupPhase,
  *   created_at: string,
  *   updated_at: string,
+ *   workflow?: 'commission'|'replacement_restore',
+ *   replacement_import_request_id?: string,
+ *   replacement_import_staged_directory?: string,
+ *   replacement_import_payload_hmac?: string,
+ *   replacement_import_target_time?: string|null,
+ *   replacement_import_attempts?: unknown[],
+ *   replacement_cloud_package_id?: string,
+ *   replacement_cloud_business_id?: string,
+ *   replacement_cloud_authority_id?: string,
+ *   replacement_cloud_authority_epoch?: number,
+ *   replacement_cloud_key_bundle_sha256?: string,
+ *   replacement_cloud_recoverable_at?: string,
+ *   replacement_cloud_target_time?: string,
  *   owner: {business_name: string, outlet_name: string, owner_name: string, owner_email: string, currency: string, timezone: string, device_name: string, business_profile: Record<string, string>},
  *   install: {
  *     install_dir: string, data_dir: string, pg_data_dir: string, backup_dir: string,
@@ -577,6 +590,7 @@ export function installerErrorMessage(value) {
 
 /** @param {ServerSetupState} state */
 export function publicSetupState(state) {
+  const replacementRestore = state.workflow === 'replacement_restore'
   return {
     version: state.version,
     attempt_id: state.attempt_id,
@@ -584,11 +598,15 @@ export function publicSetupState(state) {
     phase_label: STATE_PHASE_LABELS[state.phase],
     created_at: state.created_at,
     updated_at: state.updated_at,
-    business_name: state.owner.business_name,
-    outlet_name: state.owner.outlet_name,
-    owner_name: state.owner.owner_name,
-    owner_email: state.owner.owner_email,
-    owner_setup_stage: state.phase === 'installed' && state.installed_at ? 'first' : state.installed_at && ['owner_pending', 'failed'].includes(state.phase) ? 'resume' : null,
+    workflow: replacementRestore ? 'replacement_restore' : 'commission',
+    replacement_import_started: replacementRestore && typeof state.replacement_import_request_id === 'string',
+    replacement_target_time: replacementRestore && typeof state.replacement_import_target_time === 'string' ? state.replacement_import_target_time : null,
+    replacement_recovery_kit_selected: replacementRestore && typeof state.replacement_import_staged_directory === 'string',
+    business_name: replacementRestore ? null : state.owner.business_name,
+    outlet_name: replacementRestore ? null : state.owner.outlet_name,
+    owner_name: replacementRestore ? null : state.owner.owner_name,
+    owner_email: replacementRestore ? null : state.owner.owner_email,
+    owner_setup_stage: replacementRestore ? null : state.phase === 'installed' && state.installed_at ? 'first' : state.installed_at && ['owner_pending', 'failed'].includes(state.phase) ? 'resume' : null,
     base_url: state.install.base_url,
     install_dir: state.install.install_dir,
     data_dir: state.install.data_dir,
@@ -599,7 +617,7 @@ export function publicSetupState(state) {
     payload_manifest_sha256: state.payload.manifest_sha256,
     can_resume: ['prepared', 'installing', 'installed', 'owner_pending', 'failed'].includes(state.phase),
     can_cancel: state.phase === 'prepared',
-    pin_required: ['installed', 'owner_pending'].includes(state.phase),
+    pin_required: !replacementRestore && ['installed', 'owner_pending'].includes(state.phase),
     last_error: state.last_error
   }
 }
@@ -672,7 +690,7 @@ export async function defaultElevatedRunner({ wrapperPath, cwd }) {
 export class ServerSetupOrchestrator {
   /**
    * @param {{
-   *   runtime: {status: () => Record<string, any>, assertNoSavedCloudBusiness: () => void, setupOwner: (request: Record<string, unknown>) => Promise<Record<string, any>>, recoverOwnerPassword?: (request: Record<string, unknown>) => Promise<Record<string, unknown>>},
+   *   runtime: {status: () => Record<string, any>, assertNoSavedCloudBusiness: () => void, setupOwner: (request: {base_url: string, certificate_fingerprint?: string | undefined, setup_secret: string, business_name?: string, outlet_name?: string, owner_name?: string, owner_email?: string, owner_password?: string, pin?: string, currency?: string, timezone?: string, device_name?: string, business_profile?: Record<string, string>, device_platform?: string}) => Promise<unknown>, recoverOwnerPassword?: (request: Record<string, unknown>) => Promise<Record<string, unknown>>},
    *   userDataPath: string,
    *   basePath: string,
    *   isPackaged: boolean,
@@ -754,7 +772,7 @@ export class ServerSetupOrchestrator {
     // This credential-free identity hint is display-only. The chooser still
     // requires the selected child profile to validate its protected authority.
     try {
-      this.publishChooserSummary({ label: state.owner.business_name, completion: state.phase === 'complete' ? 'complete' : 'draft' })
+      if (state.workflow !== 'replacement_restore') this.publishChooserSummary({ label: state.owner.business_name, completion: state.phase === 'complete' ? 'complete' : 'draft' })
     } catch (error) {
       console.warn('[BarLocal] Could not refresh the credential-free chooser name.', error)
     }
@@ -919,7 +937,14 @@ export class ServerSetupOrchestrator {
       if (existing) {
         throw new BarLocalAdapterError('SETUP_ALREADY_IN_PROGRESS', `A saved Bar server setup is at phase ${existing.phase}. Resume it instead of starting another setup.`, { details: { phase: existing.phase } })
       }
-      const owner = normalizeOwnerDraft(request)
+      const replacementRestore = request?.workflow === 'replacement_restore'
+      if (request?.workflow !== undefined && request.workflow !== 'commission' && !replacementRestore) {
+        throw new BarLocalAdapterError('VALIDATION_FAILED', 'The local Bar setup workflow is unsupported.')
+      }
+      const owner = replacementRestore ? {
+        business_name: '', outlet_name: '', owner_name: '', owner_email: '', currency: 'BWP',
+        timezone: 'Africa/Gaborone', device_name: '', business_profile: {}, pin: ''
+      } : normalizeOwnerDraft(request)
       const pre = await this.preflight()
       if (!pre.ready) {
         const first = pre.blockers[0]
@@ -945,6 +970,7 @@ export class ServerSetupOrchestrator {
       /** @type {ServerSetupState} */
       const state = {
         version: 1,
+        ...(replacementRestore ? { workflow: 'replacement_restore' } : {}),
         attempt_id: attemptId,
         phase: 'prepared',
         created_at: now,
@@ -1064,6 +1090,136 @@ export class ServerSetupOrchestrator {
     } finally { this.busy = false }
   }
 
+  /** Persist the exact replacement-import id before sending a potentially
+   * ambiguous local request. Recovery-kit contents and passphrases are never
+   * written to the setup record. */
+  /** @param {string} directory @param {{package_id:string,business_id:string,authority_id:string,authority_epoch:number,key_bundle_sha256:string,recoverable_at:string,target_time:string}|null} [cloudPoint] */
+  setReplacementRecoveryKitDirectory(directory, cloudPoint = null) {
+    const state = this.readState()
+    if (!state || state.workflow !== 'replacement_restore' || state.replacement_import_request_id) {
+      throw new BarLocalAdapterError('RECOVERY_REQUEST_LOCKED', 'This restore already has a saved request. Check its status before changing the recovery kit.')
+    }
+    const expectedRoot = resolve(join(state.install.data_dir, 'recovery-import'))
+    const selected = resolve(directory)
+    const child = relative(expectedRoot, selected)
+    if (!isAbsolute(directory) || !child || child.startsWith('..') || isAbsolute(child) || child.includes('/') || child.includes('\\')
+      || !/^kit-[0-9a-f-]{36}$/i.test(child)) {
+      throw new BarLocalAdapterError('RECOVERY_KIT_INVALID', 'The staged recovery folder is outside the protected local import area.')
+    }
+    try {
+      const info = lstatSync(selected)
+      if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('not a normal directory')
+    } catch (error) {
+      throw new BarLocalAdapterError('RECOVERY_KIT_INVALID', 'The staged recovery folder could not be verified.', { cause: error })
+    }
+    state.replacement_import_staged_directory = selected
+    if (cloudPoint !== null) {
+      /** @param {unknown} value */
+      const isId = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+      /** @param {unknown} value */
+      const isExplicitTime = (value) => typeof value === 'string'
+        && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+        && Number.isFinite(Date.parse(value))
+      if (!cloudPoint || !isId(cloudPoint.package_id) || !isId(cloudPoint.business_id) || !isId(cloudPoint.authority_id)
+        || !Number.isSafeInteger(cloudPoint.authority_epoch) || cloudPoint.authority_epoch < 0
+        || !/^[a-f0-9]{64}$/.test(String(cloudPoint.key_bundle_sha256 || ''))
+        || !isExplicitTime(cloudPoint.recoverable_at) || !isExplicitTime(cloudPoint.target_time)
+        || Date.parse(cloudPoint.target_time) > Date.parse(cloudPoint.recoverable_at)) {
+        throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_INVALID', 'The authenticated cloud recovery identity or timezone-aware time limit is invalid. The replacement kit was not selected.')
+      }
+      state.replacement_cloud_package_id = cloudPoint.package_id
+      state.replacement_cloud_business_id = cloudPoint.business_id
+      state.replacement_cloud_authority_id = cloudPoint.authority_id
+      state.replacement_cloud_authority_epoch = cloudPoint.authority_epoch
+      state.replacement_cloud_key_bundle_sha256 = cloudPoint.key_bundle_sha256
+      state.replacement_cloud_recoverable_at = cloudPoint.recoverable_at
+      state.replacement_cloud_target_time = cloudPoint.target_time
+    } else {
+      delete state.replacement_cloud_package_id
+      delete state.replacement_cloud_business_id
+      delete state.replacement_cloud_authority_id
+      delete state.replacement_cloud_authority_epoch
+      delete state.replacement_cloud_key_bundle_sha256
+      delete state.replacement_cloud_recoverable_at
+      delete state.replacement_cloud_target_time
+    }
+    this.#writeState(state)
+    return publicSetupState(state)
+  }
+
+  /** @param {Record<string, unknown>} payload */
+  replacementImportRequestId(payload) {
+    const state = this.readState()
+    if (!state || state.workflow !== 'replacement_restore') {
+      throw new BarLocalAdapterError('WRONG_SETUP_WORKFLOW', 'This saved setup is not a replacement recovery. No Bar was changed.')
+    }
+    if (state.phase !== 'installed' && !(state.phase === 'failed' && state.installed_at)) {
+      throw new BarLocalAdapterError('SERVICE_NOT_READY', 'Finish installing the local Bar service before importing a recovery kit.')
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new BarLocalAdapterError('VALIDATION_FAILED', 'The exact recovery import request is required.')
+    if (typeof state.replacement_import_staged_directory !== 'string'
+      || resolve(String(payload.set_directory || '')).toLowerCase() !== resolve(state.replacement_import_staged_directory).toLowerCase()) {
+      throw new BarLocalAdapterError('RECOVERY_KIT_REQUIRED', 'Choose the recovery kit into the protected import area before starting recovery.')
+    }
+    const canonical = JSON.stringify(payload)
+    const payloadHmac = createHmac('sha256', state.secrets.setup_secret).update(canonical).digest('hex')
+    if (typeof state.replacement_import_request_id === 'string' && /^[0-9a-f-]{36}$/i.test(state.replacement_import_request_id)) {
+      if (state.replacement_import_payload_hmac !== payloadHmac) {
+        throw new BarLocalAdapterError('RECOVERY_REQUEST_CONFLICT', 'A recovery import is already saved for different kit details. Check its exact status before choosing different files or a time; do not repeat the restore under a new request.')
+      }
+      return state.replacement_import_request_id
+    }
+    const requestId = randomUUID()
+    state.replacement_import_request_id = requestId
+    state.replacement_import_payload_hmac = payloadHmac
+    state.replacement_import_target_time = typeof payload.target_time === 'string' ? payload.target_time : null
+    this.#writeState(state)
+    return requestId
+  }
+
+  /** Reset the saved request only after the service authoritatively reports
+   * that this exact import failed and did not create a candidate. */
+  /** @param {string} requestId */
+  resetReplacementImportAfterFailedRequest(requestId) {
+    const state = this.readState()
+    if (!state || state.workflow !== 'replacement_restore' || state.replacement_import_request_id !== requestId
+      || typeof state.replacement_import_payload_hmac !== 'string') {
+      throw new BarLocalAdapterError('RECOVERY_REQUEST_MISMATCH', 'The saved recovery request changed. Refresh its status before choosing different files.')
+    }
+    const history = Array.isArray(state.replacement_import_attempts) ? state.replacement_import_attempts : []
+    history.push({ request_id: state.replacement_import_request_id, payload_hmac: state.replacement_import_payload_hmac, failed_at: this.now().toISOString() })
+    state.replacement_import_attempts = history.slice(-10)
+    delete state.replacement_import_request_id
+    delete state.replacement_import_payload_hmac
+    delete state.replacement_import_target_time
+    delete state.replacement_import_staged_directory
+    delete state.replacement_cloud_package_id
+    delete state.replacement_cloud_business_id
+    delete state.replacement_cloud_authority_id
+    delete state.replacement_cloud_authority_epoch
+    delete state.replacement_cloud_key_bundle_sha256
+    delete state.replacement_cloud_recoverable_at
+    delete state.replacement_cloud_target_time
+    this.#writeState(state)
+    return publicSetupState(state)
+  }
+
+  /** @param {string} directory */
+  clearReplacementRecoveryKitDirectory(directory) {
+    const state = this.readState()
+    if (!state || state.workflow !== 'replacement_restore' || state.replacement_import_staged_directory !== directory) return false
+    delete state.replacement_import_staged_directory
+    delete state.replacement_cloud_package_id
+    delete state.replacement_cloud_business_id
+    delete state.replacement_cloud_authority_id
+    delete state.replacement_cloud_authority_epoch
+    delete state.replacement_cloud_key_bundle_sha256
+    delete state.replacement_cloud_recoverable_at
+    delete state.replacement_cloud_target_time
+    this.#writeState(state)
+    return true
+  }
+
   /** @param {Record<string, unknown>} [request] */
   async resume(request = {}) {
     if (this.busy) throw new BarLocalAdapterError('SETUP_IN_PROGRESS', 'Another Bar server setup operation is already running.')
@@ -1083,7 +1239,7 @@ export class ServerSetupOrchestrator {
       }
       if (state.phase === 'prepared' || state.phase === 'failed') {
         if (state.installed_at) {
-          this.#setPhase(state, 'owner_pending')
+          this.#setPhase(state, state.workflow === 'replacement_restore' ? 'installed' : 'owner_pending')
           return await this.status()
         }
         const previous = (() => { try { return JSON.parse(readFileSync(state.staging.status_path, 'utf8')) } catch { return null } })()
@@ -1104,6 +1260,11 @@ export class ServerSetupOrchestrator {
         }
         this.#writeState(state)
         this.#startInstall(state)
+        return await this.status()
+      }
+      if (state.workflow === 'replacement_restore') {
+        const live = await this.serviceLive(state.install.base_url, { certificate_fingerprint: state.install.certificate_fingerprint }).catch(() => false)
+        if (!live) throw new BarLocalAdapterError('SERVICE_NOT_READY', 'The replacement computer service is not responding yet. Wait, then check its recovery setup again. No owner or new Bar was created.')
         return await this.status()
       }
       const pin = typeof request.pin === 'string' ? request.pin : ''

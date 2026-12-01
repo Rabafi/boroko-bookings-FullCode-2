@@ -33,16 +33,16 @@ test('local chart create and deactivate use a saved versioned authority command 
 test('opening balance creates an exact balanced journal and rejects invalid amounts',async t=>{
  const storageValue=storage(),commands=[]
  const api=createBarLocalAccountingApi({async query(){return page([])},async command(intent){commands.push(intent);return {outcome:'committed_local'}}},scope)
- await api.postOpening(storageValue,{account_code:'1010',account_type:'asset',equity_code:'3000',entry_date:'2026-11-05',amount:'12.5'})
- assert.equal(commands[0].command,'accounting.journal.post')
+ await api.postOpening(storageValue,{account_code:'1010',account_type:'asset',equity_code:'3000',entry_date:'2026-11-05',amount:'12.5',evidence_ref:'opening-document'})
+ assert.equal(commands[0].command,'accounting.manual.submit')
  assert.deepEqual(commands[0].payload.lines,[
-  {account_code:'1010',debit:'12.50',credit:'0.00',description:'Opening balance'},
-  {account_code:'3000',debit:'0.00',credit:'12.50',description:'Opening balance equity offset'}
+  {account_id:'1010',debit:'12.50',credit:'0.00',memo:'Opening balance'},
+  {account_id:'3000',debit:'0.00',credit:'12.50',memo:'Opening balance equity offset'}
  ])
- await api.postOpening(storageValue,{account_code:'2100',account_type:'liability',equity_code:'3000',entry_date:'2026-11-05',amount:'8'})
+ await api.postOpening(storageValue,{account_code:'2100',account_type:'liability',equity_code:'3000',entry_date:'2026-11-05',amount:'8',evidence_ref:'opening-document'})
  assert.deepEqual(commands[1].payload.lines,[
-  {account_code:'2100',debit:'0.00',credit:'8.00',description:'Opening balance'},
-  {account_code:'3000',debit:'8.00',credit:'0.00',description:'Opening balance equity offset'}
+  {account_id:'2100',debit:'0.00',credit:'8.00',memo:'Opening balance'},
+  {account_id:'3000',debit:'8.00',credit:'0.00',memo:'Opening balance equity offset'}
  ])
  for(const amount of ['0','1.999','1,00','-1']) await t.test(amount,()=>assert.throws(()=>api.postOpening(storageValue,{account_code:'1010',account_type:'asset',equity_code:'3000',entry_date:'2026-11-05',amount})))
 })

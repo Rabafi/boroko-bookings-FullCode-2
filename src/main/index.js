@@ -4,6 +4,8 @@ import { handleStartupRetry } from './startupRetry.js'
 /** @typedef {{message?: unknown, code?: unknown}} ErrorMessageReadView */
 /** The catch sites below read existing error-like fields directly; leaves remain unknown and no validation or coercion is claimed. */
 /** @typedef {{message?: unknown, code?: unknown, booking_id?: unknown, invoice_number?: unknown}} CaughtErrorExpectedData */
+/** Electron updater rejection messages follow the existing Error.message convention; this expected-data view does not validate rejected values or change malformed runtime values. */
+/** @typedef {{message?: string}} AutoUpdaterDownloadFailureExpectedView */
 /** Expected message field used by IPC error wrappers; this view does not validate thrown values. */
 /** @typedef {{message?: string}} IpcCaughtErrorExpectedView */
 /** Read view for caught values; `message` remains untrusted and this view does not validate or coerce thrown data. */
@@ -70,7 +72,6 @@ const TRANSPORT_ENVELOPE_CHANNELS = new Set([
 ])
 /** @typedef {{ __rowsTransport: true, rows: unknown[], _source?: unknown, _complete?: unknown, _tender_complete?: unknown, _item_detail_complete?: unknown, _available?: unknown }} IpcRowsTransportEnvelope */
 /** @typedef {{ success: false, error: unknown, code?: unknown }} MainIpcFailure */
-/** This IPC keeps forwarding proposalId unchanged; the concrete execute producer ignores extra arguments and always rejects. The narrow view preserves that call while using its actual rejecting result. @typedef {(payload: {proposalId: string}) => Promise<never>} AiExecuteIpcExpectedView */
 /** @typedef {{ success: true, offline: true, queued: true } | (Record<string, unknown> & { success: unknown, offline: unknown }) | MainIpcFailure} BookingPaymentIpcResult */
 /** @typedef {import('../shared/desktopIpcContracts.js').BookingRefundSuccessResult | MainIpcFailure} BookingRefundIpcResult */
 /** The IPC handler forwards the domain result unchanged, adding a till session only on its existing success branch. @typedef {Awaited<ReturnType<typeof db.createPosOrder>> | (Record<string, unknown> & {till_session: {staffId: string, staffName: unknown, outletId: string|null, shiftId: string|null, mode: 'strict'|'shift', inactivityMinutes: number, lastActivityAt: number, expiresAt: number}}) | MainIpcFailure} PosCreateOrderIpcResult */
@@ -179,8 +180,8 @@ import { getTillOperatorPolicy, TILL_OPERATOR_MODES } from '../shared/tillOperat
 import { resolveAuthorizeShiftId } from '../shared/tillAuthorizeShift.js'
 import { isBarOnlyMode } from '../shared/propertyTypes.js'
 import { cloudCompanySetupRefusal } from '../shared/barLocalCompanySetup.js'
-import { LOCAL_BAR_WORKSPACE_DIR, isDedicatedLocalBarWorkspaceArgv } from '../shared/barLocalWorkspace.js'
-import { BAR_WORKSPACE_SELECTION_FILE, parseBarWorkspaceSelection, selectedWorkspaceUserDataPath } from '../shared/barWorkspaceSelection.js'
+import { LOCAL_BAR_WORKSPACE_DIR } from '../shared/barLocalWorkspace.js'
+import { WorkspaceHost } from './workspaceHost.js'
 import { createTillOperatorSessionStore, TILL_OPERATOR_SESSION_CODES } from './domains/tillOperatorSession.js'
 import { resolveSharedTillHistoryAccess } from './domains/tillOperatorHistory.js'
 import { calculatePosFinancialTruth, hasRecordedPosTenderEnvelope } from '../shared/posFinancialTruth.js'
@@ -229,9 +230,14 @@ function buildWasteExportSection(movementRead, includeWaste) {
 import { writePosHistoryExcelArtifact, writePosHistoryJsonArtifact, writePosHistoryPdfArtifact } from './posHistoryExportArtifacts.js'
 import { registerBarGuideIpc } from './barGuidesIpc.js'
 import { registerBarLocalIpc } from './bar-local/electronRuntime.js'
-import { registerLocalDesktopUpdateStatus } from './bar-local/desktopUpdateStatus.js'
-import { AUTHORITY_MODES } from './bar-local/authority.js'
+import { localDesktopUpdateState } from './bar-local/desktopUpdateStatus.js'
+import { createProfileStoragePool, startProfileStorageHost, PROFILE_STORAGE_HOST_FLAG } from './bar-local/profileStorage.js'
 
+// A private storage host must stop here: no window, cloud bootstrap or single-instance lock.
+if (process.argv.includes(PROFILE_STORAGE_HOST_FLAG)) {
+  if (getRuntimeProductId() !== 'hospitality-pos') app.exit(1)
+  else startProfileStorageHost({ app, safeStorage })
+} else {
 const currentDir = dirname(fileURLToPath(import.meta.url))
 const BUILD_PRODUCT_ID = getRuntimeProductId()
 const BUILD_PRODUCT = getProductDefinition(BUILD_PRODUCT_ID)
@@ -251,6 +257,9 @@ const APP_LOGO_FILENAME = `${APP_LOGO_STEM}-logo-color.png`
 const APP_DARK_LOGO_FILENAME = `${APP_LOGO_STEM}-logo-light.png`
 /** @type {BrowserWindow | null} */
 let activeSplashWindow = null
+/** The one persistent application window. Workspace switches reload its renderer. */
+/** @type {BrowserWindow | null} */
+let persistentMainWindow = null
 const sharedTillOperatorSessions = createTillOperatorSessionStore()
 
 /**
@@ -394,7 +403,7 @@ if (process.env.BOROKO_TEST_USER_DATA_DIR) {
   const appDataDir = app.getPath('appData')
   const devUserDataDir = join(appDataDir, devDeskName)
   const installedUserDataDir = join(appDataDir, installedDeskName)
-  if (!process.argv.includes('--bar-training') && !isDedicatedLocalBarWorkspaceArgv(process.argv)) {
+  if (!process.argv.includes('--bar-training')) {
     seedDevDeskFromInstalledApp(installedUserDataDir, devUserDataDir)
     ensureDevDeskMeshSecret(appDataDir, devUserDataDir)
   }
@@ -413,25 +422,21 @@ if (process.argv.includes('--bar-training')) {
   app.setPath('userData', join(app.getPath('userData'), 'bar-training', 'workspace'))
   app.setName(`${BUILD_PRODUCT.name} — TRAINING`)
 }
-// A separate local Bar workspace for an owner who already runs a cloud business
-// on this computer. It uses its own userData root, so its protected authority
-// profile, device credential, intent journal and caches never touch the cloud
-// business, and it takes its own single-instance lock. The cloud workspace is
-// never imported, converted or erased by this flow.
-const selectedBarWorkspace = (() => {
-  if (BUILD_PRODUCT_ID !== 'hospitality-pos' || process.env.BOROKO_TEST_USER_DATA_DIR) return null
-  if (isDedicatedLocalBarWorkspaceArgv(process.argv)) return 'local_bar'
-  try {
-    const selectionFile = join(app.getPath('userData'), BAR_WORKSPACE_SELECTION_FILE)
-    return parseBarWorkspaceSelection(fs.readFileSync(selectionFile, 'utf8'))
-  } catch { return null }
-})()
-if (selectedBarWorkspace === 'local_bar') {
-  if (BUILD_PRODUCT_ID !== 'hospitality-pos') throw new Error('A separate local Bar workspace is available only in Bar POS.')
-  if (process.argv.includes('--bar-training')) throw new Error('Practice mode cannot open a live local Bar workspace.')
-  app.setPath('userData', selectedWorkspaceUserDataPath(app.getPath('userData'), 'local_bar'))
-  app.setName(`${BUILD_PRODUCT.name} — Local Bar`)
+// The single visible window owns exactly one active business workspace at a
+// time. Hospitality POS starts at the neutral chooser; every other product is
+// an ordinary cloud application with no local Bar workspace.
+const workspaceHost = new WorkspaceHost({ state: BUILD_PRODUCT_ID === 'hospitality-pos' ? 'chooser' : 'cloud' })
+/**
+ * Cloud/Restaurant background work is allowed only while that workspace is
+ * active. Other products have no second workspace and stay cloud-active.
+ */
+function isCloudWorkspaceActive() {
+  return BUILD_PRODUCT_ID !== 'hospitality-pos' || workspaceHost.isCloudActive()
 }
+/** @type {Promise<unknown>|null} */
+let cloudWorkspaceStartPromise = null
+/** @type {unknown} */
+let cloudWorkspaceStartError = null
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) {
   app.quit()
@@ -646,6 +651,8 @@ function createAppLogoNativeImage() {
     return null
   }
 }
+
+/** @typedef {Omit<import('electron').BrowserWindowConstructorOptions, 'icon'> & { icon: import('electron').NativeImage | undefined }} BrowserWindowOptionsWithExpectedIcon */
 
 /** @param {string} value @param {string} fallback @returns {string} */
 function normalizeImportHeader(value, fallback) {
@@ -3243,6 +3250,10 @@ function getDesktopDeviceIdForUpdater() {
 }
 
 async function gateUpdateCheck() {
+  if (!isCloudWorkspaceActive()) {
+    console.log('[Updater] cloud update gate skipped while another business workspace is active')
+    return false
+  }
   try {
     const res = await db.checkUpdateAvailability(app.getVersion(), getDesktopDeviceIdForUpdater())
     if (!res?.ok) {
@@ -3332,17 +3343,20 @@ function setupAutoUpdater(mainWindow) {
 
   // Check on startup (after a short delay so the app feels snappy)
   setTimeout(async () => {
+    if (!isCloudWorkspaceActive()) return
     if (await gateUpdateCheck()) autoUpdater.checkForUpdates()
   }, 8000)
 
   // Then re-check every 4 hours (gated through Command Central rollout)
   setInterval(async () => {
+    if (!isCloudWorkspaceActive()) return
     if (await gateUpdateCheck()) autoUpdater.checkForUpdates()
   }, 4 * 60 * 60 * 1000)
 }
 
 /** @returns {import('electron').BrowserWindow} */
 function createWindow() {
+  if (persistentMainWindow && !persistentMainWindow.isDestroyed()) return persistentMainWindow
   startupTrace('window-create-start')
   const existingSplashWindow = activeSplashWindow && !activeSplashWindow.isDestroyed()
     ? activeSplashWindow
@@ -3350,7 +3364,10 @@ function createWindow() {
   const appIcon = createAppLogoNativeImage() || undefined
   const splashWindow = existingSplashWindow || createStartupSplashWindow()
 
-  const mainWindow = new BrowserWindow({
+  // Check every option against Electron, with only its exact-optional icon
+  // incompatibility represented in this local view. The producer returns
+  // NativeImage|null; preserve the existing own `icon` property when absent.
+  const mainWindowOptions = /** @satisfies {BrowserWindowOptionsWithExpectedIcon} */ ({
     width: 1280,
     height: 800,
     minWidth: 900,
@@ -3373,7 +3390,11 @@ function createWindow() {
       backgroundThrottling: false
     }
   })
+  // Electron's constructor type excludes an explicitly present undefined icon;
+  // this call-boundary assertion retains the checked options and own property.
+  const mainWindow = new BrowserWindow(/** @type {import('electron').BrowserWindowConstructorOptions} */ (mainWindowOptions))
   state.emitAuthRuntimeStatus = (status) => {
+    if (BUILD_PRODUCT_ID === 'hospitality-pos' && !workspaceHost.isCloudActive()) return
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send('auth:runtime-status', status)
   }
   state.emitAuthRuntimeStatus(db.getAuthRuntimeStatus?.() || state.authRuntimeStatus)
@@ -3510,6 +3531,10 @@ function createWindow() {
   mainWindow.on('show', closeSplashWindow)
   mainWindow.on('closed', closeSplashWindow)
   mainWindow.on('closed', () => { state.emitAuthRuntimeStatus = undefined })
+  mainWindow.on('closed', () => {
+    if (persistentMainWindow === mainWindow) persistentMainWindow = null
+    mainWindowVisible = false
+  })
 
   mainWindow.webContents.on('did-finish-load', () => {
     startupTrace('renderer-document-loaded')
@@ -3627,7 +3652,7 @@ function createWindow() {
     } else if (params.selectionText.length > 0) {
       items.push({ label: 'Copy', role: 'copy' })
     }
-    if (items.length > 0) Menu.buildFromTemplate(items).popup(mainWindow)
+    if (items.length > 0) Menu.buildFromTemplate(items).popup({ window: mainWindow })
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -3654,6 +3679,7 @@ function createWindow() {
   // It emits ai:alert events consumed by the floating UI layer.
   startAiWatcher()
 
+  persistentMainWindow = mainWindow
   return mainWindow
 }
 
@@ -3683,10 +3709,12 @@ function getPosDisplayLayoutsPath() {
   return join(app.getPath('userData'), POS_DISPLAY_LAYOUTS_FILENAME)
 }
 
-/** @returns {Record<string, unknown>} */
+/** @returns {Record<string, PosDisplayLayoutExpectedData | undefined>} */
 function readPosDisplayLayouts() {
   const layouts = readStartupJson(getPosDisplayLayoutsPath(), {})
-  return layouts && typeof layouts === 'object' && !Array.isArray(layouts) ? /** @type {Record<string, unknown>} */ (layouts) : {}
+  // Persisted JSON is still unvalidated; this expected-data view reflects the
+  // fields written by savePosDisplayWindowLayout and keeps leaves unknown.
+  return layouts && typeof layouts === 'object' && !Array.isArray(layouts) ? /** @type {Record<string, PosDisplayLayoutExpectedData | undefined>} */ (layouts) : {}
 }
 
 /** @param {unknown} layouts */
@@ -3753,7 +3781,7 @@ function centerBoundsOnDisplay(kind, display, fullScreen) {
 /**
  * @typedef {{ bounds: import('electron').Rectangle | null, fullScreen: boolean, restored: boolean, displayId: number | null }} SavedDisplayWindowState
  * Persisted local JSON view written by savePosDisplayWindowLayout; it is not validated on read.
- * @typedef {{ bounds?: unknown, displayId?: unknown, fullScreen?: unknown }} PosDisplayLayoutExpectedData
+ * @typedef {{ kind?: unknown, bounds?: unknown, displayId?: unknown, displayLabel?: unknown, fullScreen?: unknown, updated_at?: unknown }} PosDisplayLayoutExpectedData
  * @param {string} kind
  * @param {{ displayId?: unknown, fullScreen?: unknown }} [options]
  * @returns {SavedDisplayWindowState}
@@ -3881,7 +3909,9 @@ function openPosDisplayWindow(kind = 'customer', options = {}) {
   const windowBounds = windowState.bounds || defaultSize
   const openFullScreen = windowState.fullScreen === true
   const appIcon = createAppLogoNativeImage() || undefined
-  const displayWindow = new BrowserWindow({
+  // Check every option against Electron while modeling the icon value returned
+  // by createAppLogoNativeImage; keep the existing own property either way.
+  const displayWindowOptions = /** @satisfies {BrowserWindowOptionsWithExpectedIcon} */ ({
     ...windowBounds,
     minWidth: 800,
     minHeight: 560,
@@ -3897,6 +3927,9 @@ function openPosDisplayWindow(kind = 'customer', options = {}) {
       backgroundThrottling: false
     }
   })
+  // The constructor omits undefined from its exact-optional icon type, while
+  // runtime compatibility requires passing this checked object unchanged.
+  const displayWindow = new BrowserWindow(/** @type {import('electron').BrowserWindowConstructorOptions} */ (displayWindowOptions))
   rememberPosDisplayWindow(displayKind, displayWindow)
 
   displayWindow.webContents.setWindowOpenHandler((details) => {
@@ -4058,8 +4091,10 @@ function normalizeExportOptions(options = {}) {
   return {
     preset,
     sections: [...new Set(selected)],
-    startDate: /^\d{4}-\d{2}-\d{2}$/.test(String(options?.startDate || '')) ? options.startDate : '2000-01-01',
-    endDate: /^\d{4}-\d{2}-\d{2}$/.test(String(options?.endDate || '')) ? options.endDate : '2099-12-31',
+    // The renderer export form supplies these as strings (or omits them); keep
+    // the existing coercion/fallback behavior for other inputs unchanged.
+    startDate: /^\d{4}-\d{2}-\d{2}$/.test(String(options?.startDate || '')) ? /** @type {string} */ (options.startDate) : '2000-01-01',
+    endDate: /^\d{4}-\d{2}-\d{2}$/.test(String(options?.endDate || '')) ? /** @type {string} */ (options.endDate) : '2099-12-31',
     privacyMode: options?.privacyMode === true,
     requiresComplete: [...new Set(selected)].some((section) => FINANCIAL_EXPORT_SECTIONS.has(section))
   }
@@ -4929,12 +4964,79 @@ app.whenReady().then(async () => {
   // local profile fails closed when its service is unavailable.
   // The committed profile is loaded here, before any cloud database or queue
   // initialization, so internet reachability can never select authority.
-  /** @type {import('./bar-local/electronRuntime.js').BarLocalElectronRuntime|null} */
+  /**
+   * These are the status shapes produced by the signed local update reader and
+   * the fail-closed no-runtime fallback. The fallback has no `notes` property;
+   * this expected-data view does not validate IPC or persisted data.
+   * @typedef {Awaited<ReturnType<typeof import('./bar-local/desktopAppUpdate.js').readDesktopUpdateState>> | (ReturnType<typeof localDesktopUpdateState> & { notes?: string })} DesktopUpdateStatusProducerExpectedView
+   */
+  /**
+   * The registration function installs these optional application update methods
+   * on the returned runtime instance; its public class declaration omits them.
+   * @typedef {import('./bar-local/electronRuntime.js').BarLocalElectronRuntime & {
+   *   desktopUpdateStatus?: () => Promise<DesktopUpdateStatusProducerExpectedView>,
+   *   desktopUpdateInstall?: (request: unknown) => unknown
+   * }} BarLocalRuntimeWithDesktopUpdatesExpectedView
+   */
+  /** @type {BarLocalRuntimeWithDesktopUpdatesExpectedView|null} */
   let barLocalRuntime = null
   /** @type {unknown} */
   let barLocalStartupError = null
+  /** True only for the Bar product, whose single window owns both businesses. */
+  const hostManagedWorkspaces = BUILD_PRODUCT_ID === 'hospitality-pos'
+  /**
+   * Reload the one visible window after the triggering IPC response has been
+   * delivered. The generation check rejects a stale scheduled reload after a
+   * newer business switch.
+   * @param {number} generation
+   */
+  const reloadWorkspaceRenderer = (generation) => {
+    const win = persistentMainWindow
+    if (!win || win.isDestroyed()) return
+    localWorkspaceRendererReady = false
+    setTimeout(() => {
+      if (!workspaceHost.isCurrentGeneration(generation)) return
+      if (win.isDestroyed()) return
+      try { win.webContents.reload() } catch (error) { console.error('[Workspace] Could not reload the visible window:', error) }
+    }, 120)
+  }
+  /** Pause cloud timers before a workspace root is swapped. */
+  const onWorkspacePrepare = () => {
+    try { db.setBackgroundWorkSuspended(true) } catch (error) { console.error('[Workspace] Could not suspend cloud background work:', error) }
+  }
+  /** Start any application-level services the target workspace needs. */
+  /** @param {{target:'chooser'|'cloud'|'local_bar', mode?:'open'|'setup'|'recovery'|undefined}} request */
+  const onWorkspaceStart = async ({ target }) => {
+    if (target === 'cloud') await startCloudWorkspace()
+  }
+  /** Resume or keep cloud background work suspended, then re-enter the renderer. */
+  /** @param {{target:'chooser'|'cloud'|'local_bar', mode?:'open'|'setup'|'recovery'|undefined, generation?:number}} request */
+  const onWorkspaceSelected = async ({ target, generation }) => {
+    if (target === 'cloud') {
+      try { db.setBackgroundWorkSuspended(false) } catch (error) { console.error('[Workspace] Could not resume cloud background work:', error) }
+    } else {
+      try { db.setBackgroundWorkSuspended(true) } catch (error) { console.error('[Workspace] Could not suspend cloud background work:', error) }
+    }
+    if (typeof generation === 'number') reloadWorkspaceRenderer(generation)
+  }
+  const profileStorage = hostManagedWorkspaces ? createProfileStoragePool({ nativeStorage: safeStorage, basePath: app.getPath('userData'), workerPath: join(currentDir, 'barStorageWorker.js'), electronPath: process.execPath, appPath: app.getAppPath(), packaged: app.isPackaged }) : null
+  app.once('will-quit', () => profileStorage?.close())
   try {
-    barLocalRuntime = registerBarLocalIpc({ ipcMain, app, safeStorage, dialog, buildProductId: BUILD_PRODUCT_ID })
+    barLocalRuntime = registerBarLocalIpc({
+      ipcMain,
+      app,
+      safeStorage,
+      dialog,
+      buildProductId: BUILD_PRODUCT_ID,
+      openDisplayWindow: openPosDisplayWindow,
+      storageForPath: profileStorage ? (path) => profileStorage.forPath(path) : undefined,
+      workspaceHost: hostManagedWorkspaces ? workspaceHost : null,
+      baseUserDataPath: app.getPath('userData'),
+      localWorkspaceUserDataPath: join(app.getPath('userData'), LOCAL_BAR_WORKSPACE_DIR),
+      onWorkspacePrepare: hostManagedWorkspaces ? onWorkspacePrepare : null,
+      onWorkspaceStart: hostManagedWorkspaces ? onWorkspaceStart : null,
+      onWorkspaceSelected: hostManagedWorkspaces ? onWorkspaceSelected : null
+    })
     if (barLocalRuntime.training && barLocalRuntime.status().configured) {
       await barLocalRuntime.trainingSupervisor?.start(barLocalRuntime)
     }
@@ -4976,23 +5078,161 @@ app.whenReady().then(async () => {
     return
   }
 
-  if (barLocalRuntime?.mode === AUTHORITY_MODES.BAR_LOCAL || barLocalRuntime?.cloudStartupDeferred) {
-    // Local authority owns this installation. Cloud database, queues, mesh,
-    // timers, background sync and cloud IPC handlers must not start. The
-    // renderer opens the fixed local Bar workspace; the registered local IPC
-    // surface fails closed and never falls back to Supabase.
-    try { console.log('[BOOT] bar_local authority: cloud startup disabled'); } catch {}
-    // Local Bar desktop release delivery is explicitly unavailable until an
-    // approved app-release source and safe install lifecycle are implemented.
-    registerLocalDesktopUpdateStatus({ ipcMain, getVersion: () => app.getVersion() })
+  // Application-level version read used by the chooser, login and About screens
+  // in every workspace. It has no cloud dependency.
+  ipcMain.handle('app:getVersion', /** @returns {import('../shared/desktopIpcContracts.js').DesktopIpcResult<'app:getVersion'>} */ () => app.getVersion())
+
+  // -- Desktop update IPC (application-level) ----------------------------------
+  // Registered once so the chooser, local Bar and Restaurant screens all get a
+  // truthful answer instead of a missing handler. A cloud update check never
+  // runs while the local Bar authority is active. Desktop release delivery is a
+  // separate, still-unapproved channel; signed local service packages are not
+  // application releases and are handled only by the service admin API.
+  const localUpdateState = () => localDesktopUpdateState(() => app.getVersion())
+  /** @returns {Promise<DesktopUpdateStatusProducerExpectedView>} */
+  const localDesktopUpdateStatus = async () => {
+    if (!barLocalRuntime || typeof barLocalRuntime.desktopUpdateStatus !== 'function') {
+      return localUpdateState()
+    }
+    return barLocalRuntime.desktopUpdateStatus()
+  }
+  ipcMain.handle('update:install', (_event, request) => {
+    if (!isCloudWorkspaceActive()) {
+      // Desktop application delivery in local Bar mode is a signed offline
+      // package verified and installed through the local authority. It never
+      // contacts a hosted release feed and never uses the cloud installer path.
+      if (!barLocalRuntime || typeof barLocalRuntime.desktopUpdateInstall !== 'function') {
+        return { success: false, code: 'UPDATE_UNAVAILABLE', error: localUpdateState().message, state: localUpdateState() }
+      }
+      return barLocalRuntime.desktopUpdateInstall(request)
+    }
+    autoUpdater.quitAndInstall(false, true) // isSilent=false, isForceRunAfter=true
+    return { success: true }
+  })
+  ipcMain.handle('update:check', async () => {
+    if (is.dev) return { success: true, updateAvailable: false, dev: true }
+    if (!isCloudWorkspaceActive()) {
+      try {
+        const state = await localDesktopUpdateStatus()
+        return {
+          success: true,
+          local: true,
+          updateAvailable: state.availability === 'ready',
+          latestVersion: state.version || '',
+          releaseName: '',
+          releaseNotes: state.notes || '',
+          message: state.message,
+          availability: state.availability,
+          state: { ...state, phase: state.availability, error: state.availability === 'failed' || state.availability === 'not_configured' ? state.message : '' }
+        }
+      } catch (error) {
+        return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (error)).message, state: localUpdateState() }
+      }
+    }
+    try {
+      setUpdateState({ phase: 'checking', error: '' })
+      const allowed = await gateUpdateCheck()
+      if (!allowed) {
+        return { success: true, updateAvailable: false, gated: true, state: { ...updateState } }
+      }
+      const result = await autoUpdater.checkForUpdates()
+      const info = result?.updateInfo
+      const latestVersion = info?.version
+      const updateAvailable = latestVersion && latestVersion !== app.getVersion()
+      return {
+        success: true,
+        updateAvailable,
+        latestVersion,
+        releaseName: info?.releaseName || '',
+        releaseDate: info?.releaseDate || '',
+        releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
+        state: { ...updateState }
+      }
+    }
+    catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
+  })
+  ipcMain.handle('update:download', async () => {
+    if (is.dev) return { success: true, dev: true }
+    if (!isCloudWorkspaceActive()) {
+      try {
+        const state = await localDesktopUpdateStatus()
+        if (state.availability === 'ready') return { success: true, local: true, alreadyStaged: true, state }
+        return {
+          success: false,
+          local: true,
+          code: state.availability === 'not_configured' ? 'UPDATE_SIGNING_UNAVAILABLE' : 'UPDATE_PACKAGE_REQUIRED',
+          error: state.availability === 'not_configured'
+            ? state.message
+            : 'Choose a signed desktop update package from Manage > System Health. Local Bar never downloads an application release from a hosted feed.',
+          state
+        }
+      } catch (error) {
+        return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (error)).message, state: localUpdateState() }
+      }
+    }
+    try {
+      setUpdateState({ phase: 'downloading', error: '' })
+      await autoUpdater.downloadUpdate()
+      return { success: true }
+    } catch (e) {
+      setUpdateState({ phase: 'error', error: (/** @type {AutoUpdaterDownloadFailureExpectedView} */ (e)).message || 'Download failed.' })
+      return { success: false, error: (/** @type {AutoUpdaterDownloadFailureExpectedView} */ (e)).message || 'Download failed.' }
+    }
+  })
+  ipcMain.handle('update:getState', async () => {
+    if (isCloudWorkspaceActive()) return { ...updateState }
+    const state = await localDesktopUpdateStatus()
+    return { ...state, phase: state.availability, error: state.availability === 'failed' || state.availability === 'not_configured' ? state.message : '' }
+  })
+
+  if (hostManagedWorkspaces) {
+    // The Bar product opens the neutral business chooser first. The cloud
+    // database, queues, mesh, timers and cloud IPC handlers start only when
+    // Restaurant is explicitly selected. The single visible window is created
+    // immediately and survives every later workspace switch.
     createWindow()
-    try { console.log('[BOOT] local Bar main window created'); } catch {}
+    try { console.log('[BOOT] neutral workspace chooser window created'); } catch {}
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
     return
   }
 
+  // Lodge/Hotel builds have no local Bar workspace and boot Restaurant directly.
+  await startCloudWorkspace()
+
+  /**
+   * Boot the Restaurant workspace exactly once, inside the same visible window.
+   * A failure is recorded and rethrown; retrying would re-register cloud IPC
+   * handlers and risk a half-initialized authority, so the chooser must ask the
+   * operator to restart instead.
+   */
+  async function startCloudWorkspace() {
+    if (workspaceHost.cloudStarted) return
+    if (cloudWorkspaceStartError) throw cloudWorkspaceStartError
+    if (cloudWorkspaceStartPromise) return cloudWorkspaceStartPromise
+    cloudWorkspaceStartPromise = (async () => {
+      try {
+        await initializeCloudWorkspace()
+        workspaceHost.markCloudStarted()
+      } catch (error) {
+        cloudWorkspaceStartError = error
+        // Keep both original getter reads: guard once, then select the value again.
+        // The second-read type assertion preserves that value without validating it.
+        const startupErrorView = /** @type {ErrorMessageReadView} */ (error)
+        const message = error && typeof error === 'object' && typeof startupErrorView.message === 'string'
+          ? /** @type {string} */ (startupErrorView.message)
+          : 'The Restaurant workspace could not start.'
+        workspaceHost.markCloudStartupFailed(message)
+        try { console.error('[BOOT] cloud workspace startup failed:', error) } catch {}
+        throw error
+      }
+    })()
+    return cloudWorkspaceStartPromise
+  }
+
+  /** @returns {Promise<void>} */
+  async function initializeCloudWorkspace() {
   // Init DB
   try { console.log('[BOOT] initDatabase start'); } catch {}
   await db.initDatabase()
@@ -5017,6 +5257,7 @@ app.whenReady().then(async () => {
 
       if (masterAdmin) {
         console.log('[AUTH] Logging in as MASTER ADMIN')
+        commandCentralElevation.clear()
         db.clearBackendSession()
         db.setCurrentUser(masterAdmin)
         db.runScheduledFinancialValidation('startup').catch(() => {})
@@ -5193,7 +5434,9 @@ app.whenReady().then(async () => {
 
   function requireFreshCommandCentralReauth() {
     const user = requireMasterAdmin()
-    commandCentralElevation.assertFresh(user.id)
+    // The elevation gate stores the raw actor ID passed at reauthentication.
+    // This expected string view does not validate or coerce that auth data.
+    commandCentralElevation.assertFresh(/** @type {string} */ (user.id))
     return user
   }
 
@@ -5227,7 +5470,7 @@ app.whenReady().then(async () => {
    * }} CommercialEntitlementExpectedData
    * @typedef {Omit<import('../shared/accessControl.js').CapabilitySnapshot, 'commercialPackageKey'|'commercialAddonKeys'> & {
    *   entitlement?: CommercialEntitlementExpectedData,
-   *   commercialPackageKey?: unknown,
+   *   commercialPackageKey?: string|null,
    *   commercialAddonKeys?: unknown
    * }} AccessSnapshotExpectedData
    */
@@ -5362,7 +5605,11 @@ app.whenReady().then(async () => {
       throw new Error('This subscription has expired. Activate or renew the lodge license to continue.')
     }
 
-    if (featureName && entitlement?.effective_features?.[featureName] === false) {
+    // The online RPC path merges response features through
+    // coerceEntitlementResponse; offline cache paths may return stored features
+    // as-is. This expected view does not validate cache or RPC data.
+    const effectiveFeatures = /** @type {Record<string, unknown>|null|undefined} */ (entitlement?.effective_features)
+    if (featureName && effectiveFeatures?.[featureName] === false) {
       throw new Error('This feature is not included in the current subscription plan.')
     }
   }
@@ -5653,8 +5900,10 @@ app.whenReady().then(async () => {
       await requireCapability('dashboard.view')
       const proposalId = String(payload?.proposalId || '').trim()
       if (!proposalId) return { success: false, error: 'proposalId is required.' }
-      const result = await (/** @type {AiExecuteIpcExpectedView} */ (ai.execute))({ proposalId })
-      return { success: true, ...result }
+      // The concrete executor ignores arguments, writes its rejection audit,
+      // and always throws; await it directly so the existing caught error is
+      // returned without asserting a successful result shape.
+      await ai.execute()
     } catch (e) {
       return { success: false, error: (/** @type {ErrorMessageReadView} */ (e)).message || 'AI action failed.' }
     }
@@ -5988,16 +6237,19 @@ app.whenReady().then(async () => {
   ipcMain.handle('admin:exists', async () => db.masterAdminExists().catch(() => false))
   ipcMain.handle('admin:getCommandCentralReauthStatus', async () => {
     const user = requireMasterAdmin()
-    const status = commandCentralElevation.status(user.id)
+    const status = commandCentralElevation.status(/** @type {string} */ (user.id))
     return { ok: true, verified: status.verified, expires_at: status.expiresAt }
   })
   ipcMain.handle('admin:reauthenticateCommandCentral', async (_, password) => {
     try {
       const user = requireMasterAdmin()
       if (!String(password || '')) throw new Error('Master password is required')
-      const verified = await db.checkMasterAdmin(user.email, String(password))
+      // Current and restored sessions normalize email but leave ids unvalidated.
+      // Gate calls retain the expected string actor-id contract without coercion.
+      const verified = await db.checkMasterAdmin(/** @type {string} */ (user.email), String(password))
       if (!verified?.isMasterAdmin || verified.id !== user.id) throw new Error('Master password was not accepted')
-      const status = commandCentralElevation.grant(user.id)
+      if (db.getCurrentUser() !== user) throw new Error('The Command Central session changed. Sign in and try again.')
+      const status = commandCentralElevation.grant(/** @type {string} */ (user.id))
       return { ok: true, verified: true, expires_at: status.expiresAt }
     } catch (error) {
       commandCentralElevation.clear()
@@ -7606,7 +7858,9 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('reports:savePDF', async (event, payload = {}) => {
     await requireCapability('reports.view')
-    const win = BrowserWindow.fromWebContents(event.sender)
+    // The IPC event supplies its live sender; preserve the existing null
+    // dereference behavior if Electron cannot associate a window.
+    const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
     const {
       reportType = 'report',
       reportTitle = 'Report',
@@ -7636,7 +7890,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('reports:printCurrent', async (event) => {
     try {
       await requireCapability('reports.view')
-      const win = BrowserWindow.fromWebContents(event.sender)
+      // The originating window is an existing caller assumption, not runtime validation.
+      const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
       return await printWebContentsSafely(win.webContents, {
         silent: false,
         printBackground: true,
@@ -8775,6 +9030,7 @@ app.whenReady().then(async () => {
     'payload', 'tables', 'sanitizedTables', 'remappedTables', 'decryptedTables',
     'decryptedRows', 'rawRows', 'rows', 'passphrase', 'passphrase_hash'
   ])
+  /** The verification producer constructs these outer keys before this recursive sanitizer; nested persisted/server values remain unknown. This is an expected producer view, not validation. @typedef {{success: unknown, operation_id: unknown, recovery_lodge_id: unknown, server_checks: unknown, server: unknown, local_supplemental: unknown}} StarterRecoveryVerificationIpcExpectedView */
   /** @param {unknown} value @returns {unknown} */
   const stripRecoveryIpcData = (value) => {
     if (Array.isArray(value)) return value.map(stripRecoveryIpcData)
@@ -8787,7 +9043,7 @@ app.whenReady().then(async () => {
   }
   /** @param {unknown} payload The renderer IPC value remains unvalidated; this helper only preserves the existing object spread behavior. */
   const stripRendererLodgeScope = (payload) => {
-    const source = payload && typeof payload === 'object' ? payload : {}
+    const source = payload && typeof payload === 'object' ? /** @type {Record<string, unknown>} */ (payload) : {}
     const { lodge_id: _lodgeId, lodgeId: _camelLodgeId, ...safePayload } = source
     return safePayload
   }
@@ -9033,7 +9289,7 @@ app.whenReady().then(async () => {
       await requireCapability('command_central.recovery.manage')
       const result = await db.verifyStarterRecoveryOperation(String(operationId || ''))
       // Ensure report tables are not leaked; report already contains only counts/hashes.
-      return { success: true, ...stripRecoveryIpcData(result) }
+      return { success: true, .../** @type {StarterRecoveryVerificationIpcExpectedView} */ (stripRecoveryIpcData(result)) }
     } catch (e) { return { success: false, error: (/** @type {IpcCaughtErrorExpectedView|null|undefined} */ (e))?.message || 'Recovery verification failed.' } }
   })
   // The user session and sanitized active profile expose the same expected
@@ -9130,8 +9386,20 @@ app.whenReady().then(async () => {
   /** @typedef {{message?: unknown}} TradingBackupCaughtValueExpectedData */
   /** Successful results are produced after validateBarTradingPackage verifies the package fields and hashes. */
   /** @typedef {{success: true, fileName: string, bytes: number, destination: string, packageSha256: string, snapshot: Record<string, unknown> & {lodge_id?: unknown, captured_at?: unknown, complete?: unknown, warnings?: unknown}, complete: boolean, warnings: unknown[]}} TradingPackageVerificationSuccessExpectedData */
-  const resolveTradingLodgeId = () => db.getCurrentUser?.()?.lodge_id || db.getActiveProfile?.()?.lodge_id || null
-  /** @param {unknown} filePath */
+  // The current-user/profile snapshots expose the lodge UUID used by the
+  // existing backup scope. Restored fields may come from persisted JSON; this
+  // expected view does not validate or coerce that value.
+  const resolveTradingLodgeId = () => /** @type {BackupAutomationLodgeScopeExpectedView} */ (
+    db.getCurrentUser?.()?.lodge_id || db.getActiveProfile?.()?.lodge_id || null
+  )
+  /**
+   * The helper returns only these concrete results; the exact nonempty error variants let the existing truthiness checks narrow without adding validation.
+   * @typedef {{path: string, error?: never} | {error: 'No Bar trading recovery target is configured yet. Set up the scheduled recovery backup first.' | 'Choose a recovery package inside the configured recovery target folder.', path?: never}} TradingPackagePathResolutionExpectedResult
+   */
+  /**
+   * @param {unknown} filePath
+   * @returns {TradingPackagePathResolutionExpectedResult}
+   */
   function resolveConfiguredTradingPackagePath(filePath) {
     const targetDir = readBarTradingBackupAutomationTargetForHealth()
     if (!targetDir) return { error: 'No Bar trading recovery target is configured yet. Set up the scheduled recovery backup first.' }
@@ -9421,7 +9689,8 @@ app.whenReady().then(async () => {
       await assertBasicReportPage(event.sender)
       const rangeDays = Number(payload?.rangeDays)
       if (![1, 7, 30].includes(rangeDays)) return { success: false, error: 'Choose a 1, 7, or 30-day report period before saving.' }
-      const win = BrowserWindow.fromWebContents(event.sender)
+      // The originating window is an existing caller assumption, not runtime validation.
+      const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
       const result = await showSaveDialogForWindow(win, {
         title: 'Save Starter Basic Report as PDF',
         defaultPath: buildReportExportFilename({
@@ -9469,7 +9738,8 @@ app.whenReady().then(async () => {
       if (!STARTER_PRINT_OPERATION_ID_PATTERN.test(operationId)) {
         return { success: false, auditRecorded: false, error: 'A valid print operation ID is required. Refresh the report and try again.' }
       }
-      const win = BrowserWindow.fromWebContents(event.sender)
+      // The originating window is an existing caller assumption, not runtime validation.
+      const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
       const printResult = await printWebContentsSafely(win.webContents, {
         silent: false,
         printBackground: true,
@@ -9589,7 +9859,9 @@ app.whenReady().then(async () => {
 
   // -- Receipt PDF Save ------------------------------------------------------
   ipcMain.handle('receipts:savePDF', async (event, guestName) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
+    // The IPC event supplies its live sender; preserve the existing null
+    // dereference behavior if Electron cannot associate a window.
+    const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
     const receiptPayload = typeof guestName === 'object' && guestName !== null ? guestName : { guestName }
     const safe = (receiptPayload?.defaultFilename || receiptPayload?.guestName || 'receipt').replace(/[^a-z0-9]/gi, '-').toLowerCase()
     const isPrepayment = receiptPayload?.documentType === 'prepayment'
@@ -9639,14 +9911,17 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('receipts:listPrinters', async (event) => {
     try {
-      const win = BrowserWindow.fromWebContents(event.sender)
+      // The originating window is an existing caller assumption, not runtime validation.
+      const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
       return await win.webContents.getPrintersAsync()
     } catch {
       return []
     }
   })
   ipcMain.handle('receipts:printCurrent', async (event, options = {}) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
+    // The IPC event supplies its live sender; preserve the existing null
+    // dereference behavior if Electron cannot associate a window.
+    const win = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
     if (options?.order && !options.order.receipt_number && options.order._pending_sync !== true) {
       return { success: false, error: 'Printing is blocked until the server-issued receipt number is available.' }
     }
@@ -9684,7 +9959,9 @@ app.whenReady().then(async () => {
   // -- Quotation PDF Save ----------------------------------------------------
   // quotationId is used to reliably auto-set status='sent' in the backend
   ipcMain.handle('quotations:savePDF', async (event, quotationId, quotationNumber, customerName) => {
-    const win      = BrowserWindow.fromWebContents(event.sender)
+    // The IPC event supplies its live sender; preserve the existing null
+    // dereference behavior if Electron cannot associate a window.
+    const win      = /** @type {BrowserWindow} */ (BrowserWindow.fromWebContents(event.sender))
     const safeName = (customerName    || '').replace(/[^a-z0-9]/gi, '-').toLowerCase()
     const safeNum  = (quotationNumber || 'quotation').replace(/[^a-z0-9]/gi, '-').toLowerCase()
     const safe     = safeName ? `${safeNum}-${safeName}` : safeNum
@@ -10526,7 +10803,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('pos:createCashup', async (_, data) => {
     try {
-      await requireCapability('pos.view')
+      await requireCapability('pos.cashup')
       const outletFilter = db.getUserPosOutletFilter()
       if (outletFilter !== null && data?.outlet_id && !outletFilter.includes(data.outlet_id)) {
         return { success: false, error: 'Access denied: you do not have access to this outlet.' }
@@ -10706,7 +10983,9 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('pos:getTickets', async (_, filters) => {
     try { await requireCapability('pos.view'); await requireCommercialFeature('kitchen_tickets'); return await db.getPosTickets(filters || {}) }
-    catch { return [] }
+    catch {
+      throw new Error('Prep tickets could not be loaded. Retry the read; if it continues, ask an owner to check POS and kitchen access or the service connection.')
+    }
   })
   ipcMain.handle('pos:updateTicketStatus', async (_, id, status) => {
     try { await requireCapability('pos.manage'); await requireCommercialFeature('kitchen_tickets'); return await db.updatePosTicketStatus(id, status) }
@@ -11518,7 +11797,9 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('pos:getCustomerDisplay', async () => {
     try { await requireCapability('pos.view'); return await db.getPosCustomerDisplay() }
-    catch { return null }
+    catch {
+      throw new Error('The customer display could not be loaded. Refresh it; if the problem continues, ask an owner to check POS access or the service connection.')
+    }
   })
   ipcMain.handle('pos:openDisplay', async (_, kind, options) => {
     try {
@@ -11644,10 +11925,13 @@ app.whenReady().then(async () => {
     try {
       await requireCapability('inventory.view')
       const rows = await db.getInventoryItems()
+      // getInventoryItems attaches this read-status metadata before returning;
+      // this expected view does not validate cache/RPC rows or their source.
+      const readStatus = /** @type {import('../shared/desktopIpcContracts.js').ReadMetadataRows|null|undefined} */ (rows)
       return {
         items: Array.isArray(rows) ? rows : [],
-        source: rows?._source || 'unknown',
-        complete: rows?._complete === true
+        source: readStatus?._source || 'unknown',
+        complete: readStatus?._complete === true
       }
     } catch (e) {
       console.error('inventory:getItemsWithReadStatus failed:', e)
@@ -11674,18 +11958,19 @@ app.whenReady().then(async () => {
       return await db.sendUserInviteOrReset(id)
     } catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
   })
-  ipcMain.handle('inventory:createItem', async (_, data) => {
+  // The domain and catch branches already construct these outer variants; the expected-data views preserve unknown RPC IDs and error values.
+  ipcMain.handle('inventory:createItem', /** @returns {Promise<import('../shared/desktopIpcContracts.js').InventoryCreateItemIpcResult>} */ async (_, data) => {
     try {
       await requireCapability('inventory.manage')
-      return await db.createInventoryItem(data)
-    } catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
+      return /** @type {import('../shared/desktopIpcContracts.js').InventoryCreateItemIpcResult} */ (await db.createInventoryItem(data))
+    } catch (e) { return /** @type {import('../shared/desktopIpcContracts.js').InventoryCreateItemIpcResult} */ ({ success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message }) }
   })
-  ipcMain.handle('inventory:updateItem', async (_, id, data) => {
+  ipcMain.handle('inventory:updateItem', /** @returns {Promise<import('../shared/desktopIpcContracts.js').InventoryUpdateItemIpcResult>} */ async (_, id, data) => {
     try {
       await requireCapability('inventory.manage')
       await assertResourceBelongsToCurrentLodge('Inventory item', id, db.getInventoryItemById)
-      return await db.updateInventoryItem(id, data)
-    } catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
+      return /** @type {import('../shared/desktopIpcContracts.js').InventoryUpdateItemIpcResult} */ (await db.updateInventoryItem(id, data))
+    } catch (e) { return /** @type {import('../shared/desktopIpcContracts.js').InventoryUpdateItemIpcResult} */ ({ success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message }) }
   })
   ipcMain.handle('inventory:deleteItem', async (_, id) => {
     try {
@@ -11911,7 +12196,7 @@ app.whenReady().then(async () => {
       return await db.findInventoryItemByBarcode(barcode, outletId || null)
     } catch (e) { return { success: false, error: (/** @type {IpcCaughtErrorExpectedView} */ (e))?.message || 'Could not look up that barcode.' } }
   })
-  ipcMain.handle('inventory:printBarcodeLabels', async (_, labels = []) => {
+  ipcMain.handle('inventory:printBarcodeLabels', /** @returns {Promise<import('../shared/desktopIpcContracts.js').InventoryBarcodeLabelPrintIpcResult>} */ async (_, labels = []) => {
     try {
       await requireCapability('inventory.manage')
       const hardware = /** @type {InventoryBarcodeLabelHardwareExpectedData} */ (await db.getPosHardwareSettings().catch(() => ({})))
@@ -12558,8 +12843,14 @@ app.whenReady().then(async () => {
 
   // -- Day Use Entries -------------------------------------------------------
   ipcMain.handle('dayuse:getAll', async (_, start, end) => {
-    try { await requireCapability('pool.view'); return await db.getDayUseEntries(start, end).catch(() => []) }
-    catch { return [] }
+    try {
+      await requireCapability('pool.view')
+      return await db.getDayUseEntries(start, end)
+    } catch (e) {
+      // A failed read must not look like an empty day. The renderer keeps its
+      // last good rows and shows a retry notice instead.
+      throw new (/** @type {ErrorConstructorWithRuntimeMessage} */ (Error))((/** @type {CaughtErrorMessageReadView | null | undefined} */ (e))?.message || 'Could not load Day Use entries')
+    }
   })
   ipcMain.handle('dayuse:add', async (_, data) => {
     await requireCapability('pool.manage')
@@ -12595,6 +12886,39 @@ app.whenReady().then(async () => {
   ipcMain.handle('dayuse:saveConfig', async (_, data) => {
     await requireCapability('pool.manage')
     return await db.saveDayUseConfig(data, { includeMeta: true })
+  })
+  ipcMain.handle('dayuse:markChargeOutcome', async (_, id, options) => {
+    await requireCapability('pool.manage')
+    return await db.markDayUseBookingCharge(id, options)
+  })
+  ipcMain.handle('dayuse:confirmQueuedCharge', async (_, id, options) => {
+    await requireCapability('pool.manage')
+    await assertResourceBelongsToCurrentLodge('Day use entry', id, db.getDayUseEntryById)
+    return await db.confirmQueuedDayUseCharge(id, options)
+  })
+  ipcMain.handle('dayuse:resolveBookingCharge', async (_, id, paymentMethod) => {
+    await requireCapability('payments.record')
+    await assertResourceBelongsToCurrentLodge('Day use entry', id, db.getDayUseEntryById)
+    return await db.resolveDayUseBookingCharge(id, paymentMethod)
+  })
+  ipcMain.handle('dayuse:getBillingStatus', async (_, id) => {
+    await requireCapability('payments.record')
+    await assertResourceBelongsToCurrentLodge('Day use entry', id, db.getDayUseEntryById)
+    return await db.getDayUseBillingStatus(id)
+  })
+  ipcMain.handle('dayuse:updatePaymentMethod', async (_, id, paymentMethod) => {
+    await requireCapability('pool.manage')
+    await assertResourceBelongsToCurrentLodge('Day use entry', id, db.getDayUseEntryById)
+    return await db.updatePoolDayUsePaymentMethod(id, paymentMethod)
+  })
+  ipcMain.handle('dayuse:getPendingCharges', async () => {
+    try {
+      await requireCapability('pool.view')
+      return await db.getPendingDayUseCharges()
+    } catch (e) {
+      // Never return an empty recovery list for an unknown financial state.
+      throw new (/** @type {ErrorConstructorWithRuntimeMessage} */ (Error))((/** @type {CaughtErrorMessageReadView | null | undefined} */ (e))?.message || 'Could not load unresolved Day Use charges')
+    }
   })
 
   // -- Analytics & Cost Reports -----------------------------------------------
@@ -13226,6 +13550,7 @@ app.whenReady().then(async () => {
   setupAutoUpdater(mainWindow)
 
   setTimeout(() => {
+    if (!isCloudWorkspaceActive()) return
     runManagedBackupPolicy(false).catch((error) => {
       console.error('Managed weekly backup check failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
@@ -13243,7 +13568,7 @@ app.whenReady().then(async () => {
         if (hardware.customer_display_enabled === false) return
         // The layout writer stores this shape. Keep persisted JSON unvalidated and
         // preserve direct property access if malformed non-object values are present.
-        /** @type {PosDisplayLayoutExpectedData} */
+        /** @type {PosDisplayLayoutExpectedData | undefined} */
         const saved = readPosDisplayLayouts()?.customer
         const pinnedId = String(hardware.display_customer_display_id || '').trim()
         if (!pinnedId && (!saved || (!saved.bounds && !saved.displayId))) return
@@ -13264,23 +13589,26 @@ app.whenReady().then(async () => {
   }, 15_000)
 
   setInterval(() => {
+    if (!isCloudWorkspaceActive()) return
     runManagedBackupPolicy(false).catch((error) => {
       console.error('Managed weekly backup check failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
   }, 60 * 60 * 1000)
 
   let starterAutomationSchedulerRunning = false
+  /** The startup check deliberately omits its candidate so the producer resolves active state.lodgeId. @typedef {(lodgeIdOverride?: string|null, options?: Parameters<typeof db.evaluateAutomationDueAtStartup>[1]) => ReturnType<typeof db.evaluateAutomationDueAtStartup>} StarterAutomationDueCheckExpectedView */
+  /** The run receives the scheduler trigger as historical metadata; the concrete producer ignores it. @typedef {Parameters<typeof db.runStarterBackupAutomationOnce>[0] & {trigger: 'startup'|'periodic_or_reconnect'}} StarterAutomationRunExpectedView */
   /** @param {'startup'|'periodic_or_reconnect'} trigger */
   const runStarterAutomationScheduler = async (trigger) => {
     if (starterAutomationSchedulerRunning) return
     starterAutomationSchedulerRunning = true
     try {
-      const due = db.evaluateAutomationDueAtStartup()
+      const due = (/** @type {StarterAutomationDueCheckExpectedView} */ (db.evaluateAutomationDueAtStartup))()
       if (due?.due === true) {
-        await db.runStarterBackupAutomationOnce({
+        await db.runStarterBackupAutomationOnce(/** @type {StarterAutomationRunExpectedView} */ ({
           trigger,
           appVersion: app.getVersion()
-        })
+        }))
       }
     } catch (error) {
       console.warn('Starter weekly backup check did not complete:', (/** @type {ErrorMessageReadView | null | undefined} */ (error))?.message || error)
@@ -13290,16 +13618,18 @@ app.whenReady().then(async () => {
   }
 
   setTimeout(() => {
+    if (!isCloudWorkspaceActive()) return
     runStarterAutomationScheduler('startup')
   }, 25_000)
 
   let tradingAutomationSchedulerRunning = false
+  /** The startup check deliberately omits its candidate so the producer resolves active state.lodgeId. @typedef {(lodgeIdOverride?: unknown, options?: Parameters<typeof evaluateBarTradingBackupAutomationDueAtStartup>[1]) => ReturnType<typeof evaluateBarTradingBackupAutomationDueAtStartup>} TradingAutomationDueCheckExpectedView */
   /** @param {'startup'|'interval'} trigger */
   const runTradingAutomationScheduler = async (trigger) => {
     if (tradingAutomationSchedulerRunning) return
     tradingAutomationSchedulerRunning = true
     try {
-      const due = evaluateBarTradingBackupAutomationDueAtStartup()
+      const due = (/** @type {TradingAutomationDueCheckExpectedView} */ (evaluateBarTradingBackupAutomationDueAtStartup))()
       if (due?.due === true) {
         await runBarTradingBackupAutomationOnce({
           trigger,
@@ -13315,26 +13645,31 @@ app.whenReady().then(async () => {
   }
 
   setTimeout(() => {
+    if (!isCloudWorkspaceActive()) return
     runTradingAutomationScheduler('startup')
   }, 30_000)
 
   setInterval(() => {
+    if (!isCloudWorkspaceActive()) return
     runTradingAutomationScheduler('interval')
   }, 60 * 60 * 1000)
 
   // Connectivity is checked more frequently than the weekly schedule, so a
   // backup deferred while offline is retried shortly after the app reconnects.
   setInterval(() => {
+    if (!isCloudWorkspaceActive()) return
     runStarterAutomationScheduler('periodic_or_reconnect')
   }, 15 * 60 * 1000)
 
   setTimeout(() => {
+    if (!isCloudWorkspaceActive()) return
     db.runScheduledFinancialValidation('startup').catch((error) => {
       console.error('Startup financial validation check failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
   }, 30_000)
 
   setInterval(() => {
+    if (!isCloudWorkspaceActive()) return
     db.runScheduledFinancialValidation('scheduled').catch((error) => {
       console.error('Scheduled financial validation check failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
@@ -13343,28 +13678,33 @@ app.whenReady().then(async () => {
   // Recover interrupted product saves and pending catalog publications on
   // startup and periodically (which covers reconnects). Publication pauses
   // while all desktops are closed; pending jobs survive and resume here.
-  /** @param {'startup'|'periodic_or_reconnect'} trigger */
-  const runCatalogRecoveryScheduler = (trigger) => {
-    db.recoverPendingProductRequests({ trigger }).catch((error) => {
+  const runCatalogRecoveryScheduler = () => {
+    // The producer takes no trigger argument; startup and periodic calls run
+    // the same recovery sweep.
+    db.recoverPendingProductRequests().catch((error) => {
       console.warn('Catalog recovery check did not complete:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
   }
   setTimeout(() => {
-    runCatalogRecoveryScheduler('startup')
+    if (!isCloudWorkspaceActive()) return
+    runCatalogRecoveryScheduler()
   }, 45_000)
 
   setInterval(() => {
-    runCatalogRecoveryScheduler('periodic_or_reconnect')
+    if (!isCloudWorkspaceActive()) return
+    runCatalogRecoveryScheduler()
   }, 15 * 60 * 1000)
 
   // Keep Command Central fleet health current while this desktop app is active.
   setTimeout(() => {
+    if (!isCloudWorkspaceActive()) return
     db.publishDeviceHealth().catch((error) => {
       console.warn('Initial device health heartbeat failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
   }, 60_000)
 
   setInterval(() => {
+    if (!isCloudWorkspaceActive()) return
     db.publishDeviceHealth().catch((error) => {
       console.warn('Scheduled device health heartbeat failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
@@ -13372,59 +13712,19 @@ app.whenReady().then(async () => {
 
   // -- Notification Automation Scheduler --------------------------------------
   setTimeout(() => {
+    if (!isCloudWorkspaceActive()) return
     db.evaluateAllRules().catch((error) => {
       console.error('Initial notification automation check failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
   }, 5 * 60_000)
 
   setInterval(() => {
+    if (!isCloudWorkspaceActive()) return
     db.evaluateAllRules().catch((error) => {
       console.error('Scheduled notification automation check failed:', (/** @type {CaughtErrorMessageReadView | null | undefined} */ (error))?.message || error)
     })
   }, 60 * 60 * 1000)
 
-  // -- Update IPC --------------------------------------------------------------
-  ipcMain.handle('update:install', () => {
-    autoUpdater.quitAndInstall(false, true) // isSilent=false, isForceRunAfter=true
-  })
-  ipcMain.handle('update:check', async () => {
-    if (is.dev) return { success: true, updateAvailable: false, dev: true }
-    try {
-      setUpdateState({ phase: 'checking', error: '' })
-      const allowed = await gateUpdateCheck()
-      if (!allowed) {
-        return { success: true, updateAvailable: false, gated: true, state: { ...updateState } }
-      }
-      const result = await autoUpdater.checkForUpdates()
-      const info = result?.updateInfo
-      const latestVersion = info?.version
-      const updateAvailable = latestVersion && latestVersion !== app.getVersion()
-      return {
-        success: true,
-        updateAvailable,
-        latestVersion,
-        releaseName: info?.releaseName || '',
-        releaseDate: info?.releaseDate || '',
-        releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
-        state: { ...updateState }
-      }
-    }
-    catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
-  })
-  ipcMain.handle('update:download', async () => {
-    if (is.dev) return { success: true, dev: true }
-    try {
-      setUpdateState({ phase: 'downloading', error: '' })
-      await autoUpdater.downloadUpdate()
-      return { success: true }
-    } catch (e) {
-      setUpdateState({ phase: 'error', error: (/** @type {CaughtErrorExpectedData} */ (e)).message || 'Download failed.' })
-      return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message || 'Download failed.' }
-    }
-  })
-  ipcMain.handle('update:getState', () => ({ ...updateState }))
-  // Electron's app.getVersion() is forwarded as its string value.
-  ipcMain.handle('app:getVersion', /** @returns {import('../shared/desktopIpcContracts.js').DesktopIpcResult<'app:getVersion'>} */ () => app.getVersion())
   ipcMain.handle('app:notify', async (_, payload = {}) => {
     showDesktopNotification({
       title: payload?.title || APP_BRAND_NAME,
@@ -14764,7 +15064,7 @@ app.whenReady().then(async () => {
       await requireCapability('channel_manager.manage')
       return await db.confirmImport(importId)
     } catch (error) {
-      throw new Error(/** @type {IpcCaughtErrorExpectedView} */ (error)?.message || 'Failed to confirm import')
+      throw new Error(/** @type {IpcCaughtErrorExpectedView} */ (error)?.message || 'Could not confirm the imported reservation')
     }
   })
   ipcMain.handle('channelManager:rejectImport', async (_, importId, reason) => {
@@ -14772,7 +15072,7 @@ app.whenReady().then(async () => {
       await requireCapability('channel_manager.manage')
       return await db.rejectImport(importId, reason)
     } catch (error) {
-      throw new Error(/** @type {IpcCaughtErrorExpectedView} */ (error)?.message || 'Failed to reject import')
+      throw new Error(/** @type {IpcCaughtErrorExpectedView} */ (error)?.message || 'Failed to reject this reservation')
     }
   })
 
@@ -15195,7 +15495,9 @@ app.whenReady().then(async () => {
     try {
       await requireCapability('revenue_manager.view')
       // Always fail closed — never silently apply rates
-      return await db.applyRevenueRecommendation(recommendation)
+      // The current producer is an unconditional no-op refusal and accepts no
+      // arguments; the IPC request is still received unchanged above.
+      return await db.applyRevenueRecommendation()
     } catch (error) {
       throw new Error((/** @type {RateManagementCaughtErrorView} */ (error))?.message || 'Failed to apply revenue recommendation')
     }
@@ -16394,7 +16696,8 @@ app.whenReady().then(async () => {
     }
   })
 
-  const restaurantAccountingV2Operations = {
+  /** @typedef {import('../shared/desktopIpcContracts.js').RestaurantAccountingArguments} RestaurantAccountingArguments */
+  const restaurantAccountingV2Operations = /** @satisfies {Record<keyof RestaurantAccountingArguments, unknown>} */ ({
     getAccounts: ['accounting.read', db.getRestaurantAccountsV2],
     exportChart: ['accounting.export', db.getRestaurantChartExportV3],
     createAccount: ['accounting.manage', db.createRestaurantAccountV2],
@@ -16497,7 +16800,7 @@ app.whenReady().then(async () => {
     preparePeriodClose: ['accounting.close', db.prepareRestaurantPeriodCloseV2],
     approvePeriodClose: ['accounting.close', db.approveRestaurantPeriodCloseV2],
     reopenPeriodClose: ['accounting.close', db.reopenRestaurantPeriodCloseV2]
-  }
+  })
   ipcMain.handle('restaurantAccountingV2:invoke', async (_, operation, args = []) => {
     // The operation table is the concrete IPC dispatch map. Keep its existing
     // truthiness rejection below; this indexed view adds no runtime validation.
@@ -16640,11 +16943,16 @@ app.whenReady().then(async () => {
       }
     }
   })
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
+  if (!hostManagedWorkspaces) {
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  }
+  }
 })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+
+} // ordinary application startup; hidden storage host never enters this branch

@@ -20,7 +20,7 @@ test('non-stock Bar products remain sellable without creating a phantom stock id
 })
 
 test('Bar product, shared pack stock and one-time opening receipt commit atomically and replay by the same operation', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'inventory_advanced'] })
   const envelope = h.envelope('catalogue.bar_product.save', {
     name: 'Bottled Water', category: 'Drinks', price: '12.00', barcode: 'WATER-BASE',
     depletion_qty: '1', is_available: true, stock_mode: 'create', track_stock: true,

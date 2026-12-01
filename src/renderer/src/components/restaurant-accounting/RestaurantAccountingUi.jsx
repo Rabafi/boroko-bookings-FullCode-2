@@ -8,6 +8,18 @@ import { ErrorNotice } from '../shared/ErrorNotice'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { BarAddonBadge, HposPageHero } from '../hospitality-pos/HposUi'
 
+/** @typedef {import('../../types/desktop-api').RestaurantAccountingArguments} RestaurantAccountingArguments */
+/** @typedef {Extract<keyof RestaurantAccountingArguments, `export${string}`>} RestaurantAccountingExportOperation */
+/** @typedef {RestaurantAccountingArguments[RestaurantAccountingExportOperation]} RestaurantAccountingExportArguments */
+/** @typedef {{completeness?: unknown, report_run_id?: unknown, data_hash?: unknown}} AccountingExportManifestExpectedView */
+/** Expected property view for the legacy JSON fallback; the response itself is not validated here. @typedef {{complete: boolean, export_manifest?: AccountingExportManifestExpectedView | null, exportManifest?: AccountingExportManifestExpectedView | null, export_version?: unknown, source?: unknown, generated_at?: unknown, report_run_id?: unknown, data_hash?: unknown}} AccountingExportDataExpectedView */
+
+/**
+ * @template {keyof RestaurantAccountingArguments} K
+ * @param {K} operation
+ * @param {RestaurantAccountingArguments[K]} args
+ * @returns {Promise<unknown>}
+ */
 export async function accountingInvoke(operation, ...args) {
   const bridge = window.api?.restaurantAccountingV2?.invoke
   if (!bridge) throw new Error('Accounting is unavailable in this desktop build. Restart after updating the app.')
@@ -36,12 +48,19 @@ export async function runIdempotent(scope, action) {
   }
 }
 
-export const unwrap = (result, fallback = null) => result?.data ?? result ?? fallback
+/**
+ * Read the existing optional RPC envelope without validating its payload.
+ * @param {unknown} result
+ * @param {unknown} [fallback]
+ * @returns {unknown}
+ */
+export const unwrap = (result, fallback = null) => (/** @type {{data?: unknown} | null | undefined} */ (result))?.data ?? result ?? fallback
 export const money = (value, currency = 'BWP') => new Intl.NumberFormat('en-BW', { style: 'currency', currency }).format(Number(value || 0))
 export const today = (timeZone = 'Africa/Gaborone') => new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
 export const firstOfMonth = (timeZone = 'Africa/Gaborone') => `${today(timeZone).slice(0, 7)}-01`
 
-export function AccountingExportButton({ fileName, data, disabled = false, exportOperation, exportArgs = [], onError }) {
+/** @param {{fileName?: string, data?: AccountingExportDataExpectedView | null, disabled?: boolean, exportOperation?: RestaurantAccountingExportOperation, exportArgs?: RestaurantAccountingExportArguments, onError?: (message: string) => void}} props */
+export function AccountingExportButton({ fileName, data, disabled = false, exportOperation, exportArgs = /** @type {RestaurantAccountingExportArguments} */ ([]), onError }) {
   const access = useAccess()
   const requiredCapability = exportOperation === 'exportPayrollRegister' ? 'accounting.payroll_export' : 'accounting.export'
   const canExport = canAccessCapability(access, requiredCapability)
@@ -58,7 +77,7 @@ export function AccountingExportButton({ fileName, data, disabled = false, expor
       const source = data
       const complete = source != null && source.complete === true && (source.export_manifest?.completeness === 'COMPLETE' || source.exportManifest?.completeness === 'COMPLETE')
       const completeness = complete ? 'COMPLETE' : 'INCOMPLETE'
-      if (!complete) throw new Error(`Accounting export is ${completeness}: the server did not certify this export as complete. Resolve the named source or reconciliation exception first.`)
+      if (!complete || source == null) throw new Error(`Accounting export is ${completeness}: the server did not certify this export as complete. Resolve the named source or reconciliation exception first.`)
       const canonical = JSON.stringify(source)
       let localHash = null
       if (window.crypto?.subtle) {
@@ -94,6 +113,9 @@ export function AccountingExportButton({ fileName, data, disabled = false, expor
   </div>
 }
 
+/**
+ * @param {{eyebrow?: string | null, title: string, description?: string, actions?: import('react').ReactNode, children?: import('react').ReactNode, localAuthorityReady?: boolean}} props
+ */
 export function AccountingPage({ eyebrow, title, description, actions, children, localAuthorityReady = false }) {
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
@@ -156,6 +178,9 @@ export function AccountingButton({ children, tone = 'primary', busy = false, dis
   return <button type={type} disabled={disabled || busy} className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${tones[tone] || tones.primary}`} {...props}>{busy && <Loader2 size={15} className="animate-spin" />}{children}</button>
 }
 
+/**
+ * @param {{title?: import('react').ReactNode, description?: string, actions?: import('react').ReactNode, children?: import('react').ReactNode, className?: string}} props
+ */
 export function AccountingPanel({ title, description, actions, children, className = '' }) {
   return <section className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-5 ${className}`}>
     {(title || actions) && <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><h2 className="font-extrabold text-slate-900">{title}</h2>{description && <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>}</div>{actions}</div>}
@@ -181,6 +206,9 @@ export function AccountingError({ error, onRetry }) {
   return <ErrorNotice className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-rose-900"><div className="flex gap-3"><AlertTriangle className="shrink-0" /><div><h2 className="font-extrabold">This accounting view could not be loaded</h2><p className="mt-1 text-sm">{error || 'Unknown error'}</p>{onRetry && <AccountingButton tone="secondary" className="mt-4" onClick={onRetry}><RefreshCw size={15} />Retry</AccountingButton>}</div></div></ErrorNotice>
 }
 
+/**
+ * @param {{title: import('react').ReactNode, description?: import('react').ReactNode}} props
+ */
 export function EmptyState({ title, description }) {
   return <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center"><p className="font-bold text-slate-700">{title}</p>{description && <p className="mt-1 text-sm text-slate-500">{description}</p>}</div>
 }

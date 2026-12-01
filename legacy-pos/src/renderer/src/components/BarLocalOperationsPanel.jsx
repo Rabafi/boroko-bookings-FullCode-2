@@ -14,7 +14,7 @@ const TIME_VALUE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const PIN_VALUE = /^\d{4,12}$/;
 
 /** @typedef {{movement_id: string, name: string, sku?: string, lot_code?: string | null, received_quantity: string | number, expires_on?: string | null, expiry_status: string, supplier_reference?: string | null}} BarLocalOperationsStockLotRowView */
-/** @typedef {{lot_id:string,product_id:string,name:string,sku?:string,lot_code?:string|null,expires_on?:string|null,remaining_quantity:string|number,sale_eligible:boolean,version:number,expiry_status:string}} BarLocalOperationsStockLotBalanceView */
+/** @typedef {{lot_id:string,product_id:string,name:string,sku?:string,lot_code?:string|null,expires_on?:string|null,remaining_quantity:string|number,sale_eligible:unknown,version:unknown,expiry_status:string}} BarLocalOperationsStockLotBalanceView */
 /** Expected service/query views used by this panel; these declarations do not validate IPC or query data. */
 /** @typedef {{supplier_id: string | number, name: string, version: string | number, active?: boolean, contact_name?: string | null, phone?: string | null, email?: string | null, address?: string | null, notes?: string | null}} SupplierView */
 /** @typedef {{purchase_order_line_id: string | number, name_snapshot: string, quantity_ordered: string | number, quantity_received: string | number, quantity_remaining: string | number, unit_cost: string | number}} PurchaseOrderLineView */
@@ -23,7 +23,10 @@ const PIN_VALUE = /^\d{4,12}$/;
 /** @typedef {{customer_id: string | number, name: string, outstanding: string | number, credit_limit: string | number, status: string, phone?: string | null, email?: string | null}} CustomerView */
 /** @typedef {{voucher_id: string | number, code: string, status: string, balance: string | number, initial_amount: string | number}} VoucherView */
 /** @typedef {{type?: string, status?: string, points_balance?: string | number, redemption_value?: string | number}} LoyaltyResultView */
-/** @typedef {{result?: LoyaltyResultView}} LoyaltyCommandResultView */
+/** @typedef {{operation_id: string, command: string, payload: Record<string, unknown>, state?: string, attempts?: number, recovered?: boolean}} BarLocalPendingOperationView */
+/** @typedef {{code: string, message: string, retry_same_operation?: false, requires_manager?: boolean}} BarLocalCommandErrorExpectedView */
+/** @typedef {{outcome?: string, operation_id?: string, result?: Record<string, unknown>|null, error?: BarLocalCommandErrorExpectedView}} BarLocalCommandResultExpectedView */
+/** @typedef {BarLocalCommandResultExpectedView} LoyaltyCommandResultView */
 /** @typedef {{points_balance: string | number, status: string}} LoyaltyBalanceView */
 /** @typedef {{template_key: string, name: string}} ChecklistTemplateView */
 /** @typedef {{item_id: string | number, label: string, required?: boolean, completed?: boolean, note: string | null}} ChecklistItemView */
@@ -39,13 +42,18 @@ const PIN_VALUE = /^\d{4,12}$/;
 /** @typedef {{product_id: string, quantity: string, unit_cost: string, tax_rate: string}} PurchaseOrderDraftLine */
 /** @typedef {{quantity: string, unit_cost: string, lot_code: string, expires_on: string}} PurchaseOrderReceiveLineDraft */
 /** @typedef {{account_code: string, debit: string, credit: string, description: string}} JournalDraftLine */
-/** @typedef {{mode: 'receive' | 'adjust' | 'stocktake' | 'waste' | 'transfer', product_id: string, quantity: string, unit_cost: string, supplier_ref: string, lot_code: string, expires_on: string, delta: string, counted_quantity: string, reason: string, to_outlet_id: string, pin: string}} StockMovementDraft */
+/** @typedef {{mode: 'receive' | 'adjust' | 'stocktake' | 'waste' | 'transfer', product_id: string, quantity: string, unit_cost: string, supplier_ref: string, lot_code: string, expires_on: string, delta: string, counted_quantity: string, reason: string, to_outlet_id: string, lot_id: string, pin: string}} StockMovementDraft */
+/** @typedef {{complete: unknown, data: unknown, unavailable?: unknown, scope: unknown, as_of?: unknown}} BarLocalQueryEnvelopeExpectedView */
+/** @typedef {{approval_id?: unknown}} BarLocalApprovalExpectedView */
+/** @typedef {{data: unknown, complete?: boolean, scope?: Record<string, unknown>, snapshot_watermark?: number, pagination?: {has_more?: boolean, next_cursor?: string | null}}} BarLocalExpectedPageView */
 
-/** @typedef {{section: string, onCommand: (command: string, payload: object, arg3: null, afterCommit?: (result: LoyaltyCommandResultView) => void, operationId?: string) => unknown, busy: boolean, pending: unknown, localReady: boolean, capabilities: string[], staff: unknown, shift: {business_date?: string, shift_id?: string | number} | null, stock: StockProductView[], stockLotRows?: BarLocalOperationsStockLotRowView[], stockLotBalanceRows?: BarLocalOperationsStockLotBalanceView[], authority: {business_id: string, outlet_id: string}, panelVersion: number}} BarLocalOperationsPanelProps */
+/** @typedef {{section: string, onCommand: (command: string, payload: Record<string, unknown>, prior?: BarLocalPendingOperationView|null, afterCommit?: ((result: BarLocalCommandResultExpectedView) => void|Promise<void>)|null, operationIdOverride?: string|null, allowBusy?: boolean) => Promise<unknown>, busy: boolean, pending: unknown, localReady: boolean, capabilities: string[], staff: unknown, shift: {business_date?: string, shift_id?: string | number} | null, stock: StockProductView[], stockLotRows?: BarLocalOperationsStockLotRowView[], stockLotBalanceRows?: BarLocalOperationsStockLotBalanceView[], authority: {business_id: string, outlet_id: string}, panelVersion: number}} BarLocalOperationsPanelProps */
 
 /** @param {unknown} cause */
 function getMessage(cause) {
-  return cause && typeof cause.message === 'string' ? cause.message : 'The local Bar operation could not be completed.';
+  return cause && typeof /** @type {{message?: unknown}} */ (cause).message === 'string'
+    ? /** @type {{message: string}} */ (cause).message
+    : 'The local Bar operation could not be completed.';
 }
 
 function today() {
@@ -107,15 +115,15 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
   const [notice, setNotice] = useState('');
 
   /** @type {[SupplierView[], import('react').Dispatch<import('react').SetStateAction<SupplierView[]>>]} */
-  const [suppliers, setSuppliers] = useState([]);
+  const [suppliers, setSuppliers] = useState(/** @type {SupplierView[]} */ ([]));
   /** @type {[PurchaseOrderView[], import('react').Dispatch<import('react').SetStateAction<PurchaseOrderView[]>>]} */
-  const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [purchaseOrders, setPurchaseOrders] = useState(/** @type {PurchaseOrderView[]} */ ([]));
   /** @type {[StockMovementDraft, import('react').Dispatch<import('react').SetStateAction<StockMovementDraft>>]} */
-  const [stockForm, setStockForm] = useState({ mode: 'receive', product_id: '', quantity: '', unit_cost: '', supplier_ref: '', lot_code: '', expires_on: '', delta: '', counted_quantity: '', reason: '', to_outlet_id: '', lot_id: '', pin: '' });
+  const [stockForm, setStockForm] = useState(/** @type {StockMovementDraft} */ ({ mode: 'receive', product_id: '', quantity: '', unit_cost: '', supplier_ref: '', lot_code: '', expires_on: '', delta: '', counted_quantity: '', reason: '', to_outlet_id: '', lot_id: '', pin: '' }));
   const [lotReleaseDraft, setLotReleaseDraft] = useState({ lot_id: '', verified_lot_code: '', verified_expires_on: '', no_expiry_confirmed: false, reason: '', pin: '' });
   const [selectedPoId, setSelectedPoId] = useState('');
   /** @type {[SelectedPurchaseOrderView | null, import('react').Dispatch<import('react').SetStateAction<SelectedPurchaseOrderView | null>>]} */
-  const [selectedPo, setSelectedPo] = useState(null);
+  const [selectedPo, setSelectedPo] = useState(/** @type {SelectedPurchaseOrderView | null} */ (null));
   const [supplierDraft, setSupplierDraft] = useState({ name: '', contact_name: '', phone: '', email: '', address: '', notes: '', active: true });
   /** @type {[{supplier_id: string, expected_supplier_version: string, expected_on: string, notes: string, lines: PurchaseOrderDraftLine[]}, import('react').Dispatch<import('react').SetStateAction<{supplier_id: string, expected_supplier_version: string, expected_on: string, notes: string, lines: PurchaseOrderDraftLine[]}>>]} */
   const [poDraft, setPoDraft] = useState({ supplier_id: '', expected_supplier_version: '', expected_on: '', notes: '', lines: [{ product_id: '', quantity: '', unit_cost: '', tax_rate: '' }] });
@@ -125,52 +133,52 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
   const [cancelDraft, setCancelDraft] = useState({ reason: '', pin: '' });
 
   /** @type {[CustomerView[], import('react').Dispatch<import('react').SetStateAction<CustomerView[]>>]} */
-  const [customers, setCustomers] = useState([]);
+  const [customers, setCustomers] = useState(/** @type {CustomerView[]} */ ([]));
   /** @type {[VoucherView[], import('react').Dispatch<import('react').SetStateAction<VoucherView[]>>]} */
-  const [vouchers, setVouchers] = useState([]);
+  const [vouchers, setVouchers] = useState(/** @type {VoucherView[]} */ ([]));
   const [customerDraft, setCustomerDraft] = useState({ name: '', phone: '', email: '', credit_limit: '0.00' });
   const [creditDraft, setCreditDraft] = useState({ customer_id: '', amount: '', method: 'cash', reference: '' });
   const [voucherDraft, setVoucherDraft] = useState({ customer_id: '', amount: '', code: '', expires_on: '', pin: '' });
   const [loyaltyDraft, setLoyaltyDraft] = useState({ customer_id: '', sale_id: '', points: '', reference: '' });
   /** @type {[LoyaltyResultView | null, import('react').Dispatch<import('react').SetStateAction<LoyaltyResultView | null>>]} */
-  const [loyaltyResult, setLoyaltyResult] = useState(null);
+  const [loyaltyResult, setLoyaltyResult] = useState(/** @type {LoyaltyResultView | null} */ (null));
   /** @type {[LoyaltyBalanceView | null, import('react').Dispatch<import('react').SetStateAction<LoyaltyBalanceView | null>>]} */
-  const [loyaltyBalance, setLoyaltyBalance] = useState(null);
+  const [loyaltyBalance, setLoyaltyBalance] = useState(/** @type {LoyaltyBalanceView | null} */ (null));
   const [loyaltyBalanceAsOf, setLoyaltyBalanceAsOf] = useState('');
   const [loyaltyBalanceError, setLoyaltyBalanceError] = useState('');
   const [loyaltyBalanceLoading, setLoyaltyBalanceLoading] = useState(false);
   const loyaltyBalanceRequest = useRef(0);
 
   /** @type {[ChecklistTemplateView[], import('react').Dispatch<import('react').SetStateAction<ChecklistTemplateView[]>>]} */
-  const [templates, setTemplates] = useState([]);
+  const [templates, setTemplates] = useState(/** @type {ChecklistTemplateView[]} */ ([]));
   /** @type {[ChecklistView[], import('react').Dispatch<import('react').SetStateAction<ChecklistView[]>>]} */
-  const [checklists, setChecklists] = useState([]);
+  const [checklists, setChecklists] = useState(/** @type {ChecklistView[]} */ ([]));
   /** @type {[IncidentView[], import('react').Dispatch<import('react').SetStateAction<IncidentView[]>>]} */
-  const [incidents, setIncidents] = useState([]);
+  const [incidents, setIncidents] = useState(/** @type {IncidentView[]} */ ([]));
   const [checklistDraft, setChecklistDraft] = useState({ template_key: '' });
   const [incidentDraft, setIncidentDraft] = useState({ category: 'operations', severity: 'medium', description: '', immediate_action: '' });
   const [selectedIncidentId, setSelectedIncidentId] = useState('');
   const [incidentResolution, setIncidentResolution] = useState('');
 
   /** @type {[WorkforceStaffView[], import('react').Dispatch<import('react').SetStateAction<WorkforceStaffView[]>>]} */
-  const [staffRows, setStaffRows] = useState([]);
+  const [staffRows, setStaffRows] = useState(/** @type {WorkforceStaffView[]} */ ([]));
   /** @type {[RosterView[], import('react').Dispatch<import('react').SetStateAction<RosterView[]>>]} */
-  const [roster, setRoster] = useState([]);
+  const [roster, setRoster] = useState(/** @type {RosterView[]} */ ([]));
   /** @type {[AttendanceView[], import('react').Dispatch<import('react').SetStateAction<AttendanceView[]>>]} */
-  const [attendanceCurrent, setAttendanceCurrent] = useState([]);
+  const [attendanceCurrent, setAttendanceCurrent] = useState(/** @type {AttendanceView[]} */ ([]));
   /** @type {[AttendanceView[], import('react').Dispatch<import('react').SetStateAction<AttendanceView[]>>]} */
-  const [attendanceRows, setAttendanceRows] = useState([]);
+  const [attendanceRows, setAttendanceRows] = useState(/** @type {AttendanceView[]} */ ([]));
   const [rosterDraft, setRosterDraft] = useState({ shift_id: '', staff_id: '', expected_version: '', work_date: today(), starts_at: '09:00', ends_at: '17:00', break_minutes: '0', role_label: '', notes: '' });
   const [clockInDraft, setClockInDraft] = useState({ staff_id: '', workforce_shift_id: '', note: '' });
   const [clockOutDraft, setClockOutDraft] = useState({ attendance_id: '', note: '' });
   const [cancelShiftDraft, setCancelShiftDraft] = useState({ shift_id: '', expected_version: '', reason: '' });
 
   /** @type {[AccountingAccountView[], import('react').Dispatch<import('react').SetStateAction<AccountingAccountView[]>>]} */
-  const [accounts, setAccounts] = useState([]);
+  const [accounts, setAccounts] = useState(/** @type {AccountingAccountView[]} */ ([]));
   /** @type {[ExpenseView[], import('react').Dispatch<import('react').SetStateAction<ExpenseView[]>>]} */
-  const [expenses, setExpenses] = useState([]);
+  const [expenses, setExpenses] = useState(/** @type {ExpenseView[]} */ ([]));
   /** @type {[TrialBalanceView[], import('react').Dispatch<import('react').SetStateAction<TrialBalanceView[]>>]} */
-  const [trialBalance, setTrialBalance] = useState([]);
+  const [trialBalance, setTrialBalance] = useState(/** @type {TrialBalanceView[]} */ ([]));
   const [expenseDraft, setExpenseDraft] = useState({ expense_date: today(), category: '', description: '', amount: '', expense_account_code: '', payment_account_code: '', reference: '' });
   const [voidExpenseDraft, setVoidExpenseDraft] = useState({ expense_id: '', expected_version: '', reason: '', pin: '' });
   const [journalDraft, setJournalDraft] = useState({ entry_date: today(), memo: '', source_type: 'manual_adjustment', lines: [{ account_code: '', debit: '', credit: '', description: '' }, { account_code: '', debit: '', credit: '', description: '' }] });
@@ -184,18 +192,21 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
   const canManageAccounting = can('accounting.manage');
   const selectedStockProduct = (Array.isArray(stock) ? stock : []).find((item) => String(item.product_id) === stockForm.product_id);
 
-  /** @param {string} name @param {Record<string, unknown>} [filters] */
+  /** @param {string} name @param {Record<string, unknown>} [filters] @returns {Promise<unknown[]>} */
   const query = async (name, filters = {}) => {
-    const result = await window.api.pos.barLocal.query(name, filters);
+    // LegacyBarLocalClient.query checks that the response root is a plain object with ok=true;
+    // this view does not validate its nested query data or rows.
+    const result = /** @type {BarLocalQueryEnvelopeExpectedView} */ (await window.api.pos.barLocal.query(name, filters));
     if (!result || result.complete !== true || !Array.isArray(result.data)
       || (Array.isArray(result.unavailable) && result.unavailable.length)
-      || result.scope?.business_id !== authority.business_id || result.scope?.outlet_id !== authority.outlet_id) {
+      || /** @type {{business_id?: unknown, outlet_id?: unknown} | null | undefined} */ (result.scope)?.business_id !== authority.business_id
+      || /** @type {{business_id?: unknown, outlet_id?: unknown} | null | undefined} */ (result.scope)?.outlet_id !== authority.outlet_id) {
       throw new Error(`The local ${name} result is incomplete or outside this outlet. Refresh before relying on it.`);
     }
     return result.data;
   };
 
-  /** @param {string} command @param {object} payload @param {(result: LoyaltyCommandResultView) => void} [afterCommit] */
+  /** @param {string} command @param {Record<string, unknown>} payload @param {(result: BarLocalCommandResultExpectedView) => void|Promise<void>} [afterCommit] */
   const run = (command, payload, afterCommit) => {
     setError('');
     setNotice('');
@@ -212,14 +223,17 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
     }
     setLoyaltyBalanceLoading(true); setLoyaltyBalanceError('');
     try {
-      const result = await window.api.pos.barLocal.query('loyalty.account.get', { customer_id: customerId });
-      if (!result || result.complete !== true || result.scope?.business_id !== authority.business_id
-        || result.scope?.outlet_id !== authority.outlet_id
+      // The query client checks only the outer response envelope; nested fields remain unvalidated.
+      const result = /** @type {BarLocalQueryEnvelopeExpectedView} */ (await window.api.pos.barLocal.query('loyalty.account.get', { customer_id: customerId }));
+      if (!result || result.complete !== true
+        || /** @type {{business_id?: unknown, outlet_id?: unknown} | null | undefined} */ (result.scope)?.business_id !== authority.business_id
+        || /** @type {{business_id?: unknown, outlet_id?: unknown} | null | undefined} */ (result.scope)?.outlet_id !== authority.outlet_id
         || (Array.isArray(result.unavailable) && result.unavailable.length)) {
         throw new Error('The local loyalty balance is incomplete or outside this outlet.');
       }
       if (requestId !== loyaltyBalanceRequest.current) return;
-      setLoyaltyBalance(result.data && typeof result.data === 'object' ? result.data : null);
+      // The query client validates only the outer envelope; this remains an expected nested-data view.
+      setLoyaltyBalance(result.data && typeof result.data === 'object' ? /** @type {LoyaltyBalanceView} */ (result.data) : null);
       setLoyaltyBalanceAsOf(String(result.as_of || ''));
     } catch (cause) {
       if (requestId !== loyaltyBalanceRequest.current) return;
@@ -229,7 +243,7 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
     }
   };
 
-  /** @param {string} command @param {object} payload @param {string} pin @param {(result: LoyaltyCommandResultView) => void} [afterCommit] */
+  /** @param {string} command @param {Record<string, unknown>} payload @param {string} pin @param {(result: BarLocalCommandResultExpectedView) => void|Promise<void>} [afterCommit] */
   const approveAndRun = async (command, payload, pin, afterCommit) => {
     if (blocked || approvalBusy) return;
     if (!PIN_VALUE.test(String(pin || ''))) {
@@ -241,7 +255,8 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
     setError('');
     setNotice('');
     try {
-      const approval = await window.api.pos.barLocal.requestApproval(command, payload, pin, { operationId });
+      // requestApproval validates the approval id and binds it to this operation id in its response.
+      const approval = /** @type {BarLocalApprovalExpectedView} */ (await window.api.pos.barLocal.requestApproval(command, payload, pin, { operationId }));
       if (!approval?.approval_id) throw new Error('Manager approval was not confirmed. No operation was submitted.');
       return await onCommand(command, { ...payload, approval_id: approval.approval_id }, null, afterCommit, operationId);
     } catch (cause) {
@@ -262,20 +277,20 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
             query('suppliers.list', { limit: 200 }),
             query('purchase_orders.list', { limit: 100 })
           ]);
-          if (!cancelled) { setSuppliers(supplierRows); setPurchaseOrders(poRows); }
+          if (!cancelled) { setSuppliers(/** @type {SupplierView[]} */ (supplierRows)); setPurchaseOrders(/** @type {PurchaseOrderView[]} */ (poRows)); }
         } else if (section === 'customers') {
           const [customerRows, voucherRows] = await Promise.all([
             query('customers.list', { limit: 200 }),
             can('vouchers.manage') ? query('vouchers.list', { limit: 200 }) : Promise.resolve([])
           ]);
-          if (!cancelled) { setCustomers(customerRows); setVouchers(voucherRows); }
+          if (!cancelled) { setCustomers(/** @type {CustomerView[]} */ (customerRows)); setVouchers(/** @type {VoucherView[]} */ (voucherRows)); }
         } else if (section === 'control') {
           const [templateRows, checklistRows, incidentRows] = await Promise.all([
             query('control.templates.list', {}),
             query('control.checklists.list', { from: businessDate, to: businessDate, limit: 100 }),
             query('control.incidents.list', { from: businessDate, to: businessDate, limit: 100 })
           ]);
-          if (!cancelled) { setTemplates(templateRows); setChecklists(checklistRows); setIncidents(incidentRows); }
+          if (!cancelled) { setTemplates(/** @type {ChecklistTemplateView[]} */ (templateRows)); setChecklists(/** @type {ChecklistView[]} */ (checklistRows)); setIncidents(/** @type {IncidentView[]} */ (incidentRows)); }
         } else if (section === 'workforce') {
           const [staffList, rosterRows, currentRows, attendanceList] = await Promise.all([
             query('staff.list', { include_suspended: true }),
@@ -284,7 +299,7 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
             query('workforce.attendance.list', { from: businessDate, to: businessDate, limit: 200 })
           ]);
           if (!cancelled) {
-            setStaffRows(staffList); setRoster(rosterRows); setAttendanceCurrent(currentRows); setAttendanceRows(attendanceList);
+            setStaffRows(/** @type {WorkforceStaffView[]} */ (staffList)); setRoster(/** @type {RosterView[]} */ (rosterRows)); setAttendanceCurrent(/** @type {AttendanceView[]} */ (currentRows)); setAttendanceRows(/** @type {AttendanceView[]} */ (attendanceList));
           }
         } else if (section === 'accounting') {
           const [accountRows, expenseRows, balanceRows] = await Promise.all([
@@ -292,7 +307,7 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
             query('expenses.list', { limit: 100 }),
             query('accounting.trial_balance', {})
           ]);
-          if (!cancelled) { setAccounts(accountRows); setExpenses(expenseRows); setTrialBalance(balanceRows); }
+          if (!cancelled) { setAccounts(/** @type {AccountingAccountView[]} */ (accountRows)); setExpenses(/** @type {ExpenseView[]} */ (expenseRows)); setTrialBalance(/** @type {TrialBalanceView[]} */ (balanceRows)); }
         }
       } catch (cause) {
         if (!cancelled) setError(getMessage(cause));
@@ -309,12 +324,12 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
     if (section !== 'purchasing' || !selectedPoId) { setSelectedPo(null); return undefined; }
     void query('purchase_order.get', { purchase_order_id: selectedPoId }).then((data) => {
       if (!cancelled) {
-        setSelectedPo(data);
+        setSelectedPo((data));
         setReceiveDraft({
           supplier_reference: '',
           notes: '',
           received_on: today(),
-          lines: Object.fromEntries((Array.isArray(data.lines) ? data.lines : []).map((line) => [String(line.purchase_order_line_id), {
+          lines: Object.fromEntries((Array.isArray((data).lines) ? (data).lines : []).map((line) => [String(line.purchase_order_line_id), {
             quantity: Number(line.quantity_remaining) > 0 ? String(line.quantity_remaining) : '',
             unit_cost: String(line.unit_cost ?? ''),
             lot_code: '',
@@ -465,7 +480,8 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
   const enrolLoyalty = (customerId) => {
     if (!customerId) { setError('Select a customer before enrolling them.'); return; }
     void run('loyalty.account.enrol', { customer_id: customerId }, (result) => {
-      setLoyaltyResult(result?.result || null);
+      // The command result is expected to carry the loyalty view; the consumer does not runtime-validate these fields.
+      setLoyaltyResult(/** @type {LoyaltyResultView|null|undefined} */ (result?.result) || null);
       setLoyaltyDraft((draft) => ({ ...draft, customer_id: customerId }));
       void refreshLoyaltyBalance(customerId);
     });
@@ -477,7 +493,8 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
     if (!loyaltyDraft.customer_id) { setError('Select a customer for this loyalty earning.'); return; }
     if (!UUID_VALUE.test(loyaltyDraft.sale_id)) { setError('Enter the UUID of a committed local sale.'); return; }
     void run('loyalty.points.earn', { customer_id: loyaltyDraft.customer_id, sale_id: loyaltyDraft.sale_id }, (result) => {
-      setLoyaltyResult(result?.result || null);
+      // The command result is expected to carry the loyalty view; the consumer does not runtime-validate these fields.
+      setLoyaltyResult(/** @type {LoyaltyResultView|null|undefined} */ (result?.result) || null);
       setLoyaltyDraft((draft) => ({ ...draft, sale_id: '' }));
       void refreshLoyaltyBalance(loyaltyDraft.customer_id);
     });
@@ -494,7 +511,8 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
       points: Number(loyaltyDraft.points),
       reference: loyaltyDraft.reference.trim()
     }, (result) => {
-      setLoyaltyResult(result?.result || null);
+      // The command result is expected to carry the loyalty view; the consumer does not runtime-validate these fields.
+      setLoyaltyResult(/** @type {LoyaltyResultView|null|undefined} */ (result?.result) || null);
       setLoyaltyDraft((draft) => ({ ...draft, points: '', reference: '' }));
       void refreshLoyaltyBalance(loyaltyDraft.customer_id);
     });
@@ -730,6 +748,7 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
     }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitLotRelease = (event) => {
     event.preventDefault(); setError(''); setNotice('');
     const lot = stockLotBalanceRows.find((row) => row.lot_id === lotReleaseDraft.lot_id && row.sale_eligible === false && Number(row.remaining_quantity) > 0);
@@ -775,7 +794,13 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
         </Panel>
         <Panel title="Stock movement" description="Record receipts, negative adjustments, counts, waste or outlet transfers.">
           {canManageInventory ? <form onSubmit={submitStockMovement} className="mt-3 space-y-2">
-            <Field label="Movement"><select value={stockForm.mode} onChange={(event) => setStockForm((draft) => ({ ...draft, mode: event.target.value, pin: '', reason: '' }))} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm"><option value="receive">Receive stock</option><option value="adjust">Negative adjustment (approval)</option><option value="stocktake">Stocktake count</option><option value="waste">Record waste (approval)</option><option value="transfer">Transfer to another outlet</option></select></Field>
+            <Field label="Movement"><select value={stockForm.mode} onChange={(event) => setStockForm((draft) => ({
+              ...draft,
+              // Expected DOM-selection view from the five option values above; this assertion does not validate the event value at runtime.
+              mode: /** @type {StockMovementDraft['mode']} */ (event.target.value),
+              pin: '',
+              reason: ''
+            }))} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm"><option value="receive">Receive stock</option><option value="adjust">Negative adjustment (approval)</option><option value="stocktake">Stocktake count</option><option value="waste">Record waste (approval)</option><option value="transfer">Transfer to another outlet</option></select></Field>
             <Field label="Product"><select required value={stockForm.product_id} onChange={(event) => setStockForm((draft) => ({ ...draft, product_id: event.target.value }))} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm"><option value="">Select a product</option>{(Array.isArray(stock) ? stock : []).map((product) => <option key={String(product.product_id)} value={String(product.product_id)}>{String(product.name)} ({String(product.sku)}) · {displayMoney(product.quantity)}</option>)}</select></Field>
 
             {stockForm.mode === 'stocktake' ? (
@@ -1003,13 +1028,15 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
         </Panel>
       </div>}
       {section === 'accounting' && canManageAccounting && <BarLocalFinanceWorkspace
-        query={(name,filters)=>window.api.pos.barLocal.query(name,filters)}
+        // The imported pagination loader checks completeness, scope, watermark, row containers, and cursors.
+        query={(name,filters)=>/** @type {Promise<BarLocalExpectedPageView>} */ (window.api.pos.barLocal.query(name,filters))}
         onRun={(command,payload,pin)=>pin?approveAndRun(command,payload,pin):run(command,payload)}
         blocked={blocked || approvalBusy} refreshKey={panelVersion} />}
       {section === 'customers' && canManageAccounting && <BarLocalLoyaltyAdjustment customers={customers}
         blocked={blocked||approvalBusy} onApproved={approveAndRun} onCommitted={()=>refreshLoyaltyBalance(loyaltyDraft.customer_id)}/>}
       {section === 'workforce' && can('pos.cashup') && <BarLocalTipActions
-        query={(name,filters)=>window.api.pos.barLocal.query(name,filters)} staffRows={staffRows} shift={shift}
+        // The imported pagination loader checks completeness, scope, watermark, row containers, and cursors.
+        query={(name,filters)=>/** @type {Promise<BarLocalExpectedPageView>} */ (window.api.pos.barLocal.query(name,filters))} staffRows={staffRows} shift={shift}
         blocked={blocked||approvalBusy} canReadSales={can('pos.reports')}
         onRun={(command,payload,pin)=>pin?approveAndRun(command,payload,pin):run(command,payload)} refreshKey={panelVersion}/>}
     </div>

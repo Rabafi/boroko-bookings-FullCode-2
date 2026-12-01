@@ -8,7 +8,7 @@ import { RefreshCw, Wifi, WifiOff, AlertTriangle, CheckCircle, Clock, ChevronDow
 /** @typedef {{error: 'No lodge context'}|{error: string|null, lodge_id: string, outlet_filter: string[]|null, cached_count: number, remote_count: number|null, bar_outlet_count: number|null, bar_outlet_ids: string[], bar_outlet_names: string[], linked_menu_inventory_count: number, unlinked_bar_inventory_count: number|null}} LegacyInventoryDiagnosticsExpectedView */
 /** @typedef {{phase: string, currentVersion: string, version: string|null, releaseName: string, releaseDate: string, releaseNotes: string, progress: {percent: number, transferred: number, total: number, bytesPerSecond: number}|null, error: string, safety?: {blocked: boolean, blockers: string[], pendingCount: number, failedCount: number, openShiftCount: number, openTabCount: number, unfinalizedCashupCount: number}}} LegacyUpdateStateExpectedView */
 /** @typedef {{running: boolean, peerCount: number, lastError: string, lastMergeAt: string|null, httpPort: number|null, rememberedPeerCount: number, localInterfaces: {name: string, address: string}[], warnings: string[]}} LegacyMeshStatusExpectedView */
-/** @typedef {{skipped: true}|{skipped: true, reason: 'offline'}|{synced: number, failed: number}} LegacySyncRetryResultExpectedView */
+/** @typedef {{skipped?: boolean, reason?: string, synced?: number, failed?: number}} LegacySyncRetryResultExpectedView */
 /** @typedef {{success: true, updateAvailable: boolean, dev?: true, gated?: true, latestVersion?: string|null, releaseName?: string, releaseDate?: string, releaseNotes?: string, state: LegacyUpdateStateExpectedView}|{success: false, offline?: true, error: string, state: LegacyUpdateStateExpectedView}} LegacyUpdateCheckResultExpectedView */
 /** @typedef {{success: true, dev?: true, state: LegacyUpdateStateExpectedView}|{success: false, offline?: true, error: string, state: LegacyUpdateStateExpectedView}} LegacyUpdateDownloadResultExpectedView */
 /** @typedef {{success: false, blocked: true, safety: NonNullable<LegacyUpdateStateExpectedView['safety']>, error: string}|{success: true, dev: true, safety: NonNullable<LegacyUpdateStateExpectedView['safety']>}|{success: true, safety: NonNullable<LegacyUpdateStateExpectedView['safety']>}} LegacyUpdateInstallResultExpectedView */
@@ -91,8 +91,9 @@ export default function Sync({ user, isOnline, setIsOnline, barOnly = false }) {
     try {
       /** Expected variants returned by the existing sync-retry handler. */
       const result = /** @type {LegacySyncRetryResultExpectedView} */ (await window.api.pos.syncRetry());
-      if (result?.synced > 0) {
-        alert(`Synced ${result.synced} item(s).${result?.failed > 0 ? ` ${result.failed} failed.` : ''}`);
+      if (/** @type {number} */ (/** @type {{synced?: number}|null|undefined} */ (result)?.synced) > 0) {
+        // The existing handler's non-skipped result contains both counters; these views narrow reads only.
+        alert(`Synced ${(/** @type {{synced: number}} */ (result)).synced} item(s).${/** @type {number} */ ((/** @type {{failed: number}|null|undefined} */ (result))?.failed) > 0 ? ` ${(/** @type {{failed: number}} */ (result)).failed} failed.` : ''}`);
       } else if (result?.reason === 'offline') {
         alert('Cannot sync while offline.');
       } else if (result?.skipped) {

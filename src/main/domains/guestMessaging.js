@@ -355,10 +355,15 @@ export async function dispatchMessage(messageId, options = {}) {
       }
     }
     const transporter = nodemailer.createTransport({
-      host: config.host,
+      // Email config is normalized but remains unvalidated; mirror the existing
+      // Nodemailer boundary assertions in emailNotifications.js.
+      host: /** @type {string} */ (config.host),
       port: Number(config.port) || 587,
       secure: Number(config.port) === 465,
-      auth: { user: config.user, pass: config.pass },
+      auth: {
+        user: /** @type {string} */ (config.user),
+        pass: /** @type {string} */ (config.pass)
+      },
       tls: { rejectUnauthorized: config.allow_insecure_tls !== true }
     })
     const info = await transporter.sendMail({

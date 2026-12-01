@@ -179,7 +179,7 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
     if (email === saved) setEmail('')
   }
 
-  const attemptLogin = async (selectedLodgeId = null) => {
+  const attemptLogin = async (selectedLodgeId = null, openLocalRecoverySetup = false) => {
     if (loading || loginInFlightRef.current) return
     loginInFlightRef.current = true
     setError('')
@@ -203,7 +203,10 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
             onLocalSetupNoticeConsumed()
           } catch { /* A transient notice cannot undo an authenticated local session. */ }
         }
-        navigate('/hpos/pos', { replace: true })
+        const localStaff = result.session.staff
+        const capabilities = Array.isArray(localStaff.capabilities) ? localStaff.capabilities : []
+        const canOpenRecoverySetup = localStaff.role === 'owner' && capabilities.includes('backup.manage')
+        navigate(openLocalRecoverySetup && canOpenRecoverySetup ? '/hpos/system-health?tab=local' : '/hpos/pos', { replace: true })
       } catch (e) {
         setError(e?.message || 'Local Bar sign-in failed. Check the email and password, then try again.')
       } finally {
@@ -222,7 +225,8 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
     }
 
     if (!latestStatus?.online && (latestStatus?.hasTrustedSession || authStatus.hasTrustedSession)) {
-      await handleOpenSavedSession()
+      try { await handleOpenSavedSession(true) }
+      finally { loginInFlightRef.current = false }
       return
     }
 
@@ -285,7 +289,7 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
     }
   }
 
-  const handleOpenSavedSession = async () => {
+  const handleOpenSavedSession = async (alreadyLocked = false) => {
     setError('')
     setWarning('')
     setResetMessage('')
@@ -297,6 +301,10 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
     if (!password) {
       setError('Enter this user password to open the saved offline session.')
       return
+    }
+    if (!alreadyLocked) {
+      if (loading || loginInFlightRef.current) return
+      loginInFlightRef.current = true
     }
     setLoading(true)
     try {
@@ -310,6 +318,7 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
       setError(e.message || 'Could not open the saved trusted session.')
     } finally {
       setLoading(false)
+      if (!alreadyLocked) loginInFlightRef.current = false
     }
   }
 
@@ -329,6 +338,24 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
 
   const handleCheckUpdates = async () => {
     if (localBarAuthority) {
+      // Local Bar uses a signed offline desktop package verified by the local
+      // authority. Nothing is fetched from a hosted release feed.
+      setUpdateStatus({ checking: true, available: false, version: '', error: '' })
+      try {
+        const res = await window.api.updates.check()
+        if (res.success) {
+          setUpdateStatus({
+            checking: false,
+            available: res.updateAvailable === true,
+            version: res.latestVersion || '',
+            error: res.updateAvailable ? '' : (res.message || 'No signed desktop update package is staged on this computer.')
+          })
+        } else {
+          setUpdateStatus({ checking: false, available: false, version: '', error: res.error || 'Desktop update status could not be read.' })
+        }
+      } catch (e) {
+        setUpdateStatus({ checking: false, available: false, version: '', error: e.message })
+      }
       return
     }
     if (!navigator.onLine) {
@@ -364,7 +391,7 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
 
   const handleBackToWelcome = async () => {
     setError('')
-    if (!localBarAuthority) {
+    if (!IS_HOSPITALITY_POS || !window.api?.barLocal?.showWorkspaceChooser) {
       navigate(hasProfiles ? '/choose-lodge' : '/welcome')
       return
     }
@@ -372,12 +399,8 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
     setSwitchingWorkspace(true)
     let handoffScheduled = false
     try {
-      const result = await window.api.barLocal.selectCloudWorkspace()
-      if (result?.restart_required) { handoffScheduled = true; return }
-      if (result?.workspace === 'cloud') {
-        navigate('/welcome', { replace: true })
-        return
-      }
+      const result = await window.api.barLocal.showWorkspaceChooser()
+      if (result?.workspace === 'chooser' && result?.switched === true) { handoffScheduled = true; return }
       throw new Error('The app could not open the business welcome screen. Your Bar setup was kept unchanged.')
     } catch (cause) {
       setError(cause?.message || 'Could not return to the business welcome screen. Your Bar setup was kept unchanged.')
@@ -576,6 +599,17 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
               ? 'Sign In'
               : 'Sign In / Command Central'}
           </button>
+          {localBarAuthority && consumeLocalSetupNotice && <div className="space-y-2">
+            <button
+              type="button"
+              disabled={loading || !email.trim() || !password}
+              onClick={() => void attemptLogin(null, true)}
+              className="mt-2 w-full rounded-xl border border-[#c95635] bg-white px-4 py-3 text-sm font-semibold text-[#a3452d] transition-colors hover:bg-[#fff5f0] disabled:opacity-60"
+            >
+              Owner: sign in and set up cloud recovery
+            </button>
+            <p className="text-xs text-slate-500">Use the Bar owner sign-in above. After local authentication, this opens the existing Local Recovery setup. The separate recovery account still needs a verified email and the Bar’s protected authority signature.</p>
+          </div>}
         </form>
 
         {!localBarAuthority && !authStatus.online && authStatus.hasTrustedSession && (
@@ -665,7 +699,6 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
 
         <div className="mt-5 border-t border-slate-100 pt-4">
           <div className="flex items-center justify-between">
-            {localBarAuthority ? <p className="text-sm text-slate-600">Desktop software update availability is not checked from this local Bar sign-in screen. Ask your administrator for approved release instructions.</p> : <>
             <button
               type="button"
               onClick={handleCheckUpdates}
@@ -676,37 +709,42 @@ export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice
               {updateStatus.checking ? 'Checking for updates...' : 'Update Software'}
             </button>
             <span className="text-[10px] text-slate-400 font-mono">v{diagnostics?.app_version || '...'}</span>
-            </>}
           </div>
 
-          {!localBarAuthority && updateStatus.error && (
+          {updateStatus.error && (
             <div className="mt-3 rounded-xl bg-red-50 border border-red-100 p-3 text-xs text-red-700">
               {updateStatus.error}
             </div>
           )}
 
-          {!localBarAuthority && updateStatus.available && (
+          {updateStatus.available && (
             <div className="mt-3 rounded-xl bg-blue-50 border border-blue-200 p-4">
               <p className="text-sm font-bold text-blue-900">New version available!</p>
               <p className="text-xs text-blue-700 mt-1">Version {updateStatus.version} is ready to be installed.</p>
-              <button
-                onClick={handleInstallUpdate}
-                className="mt-3 w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
-              >
-                Install & Restart Now
-              </button>
+              {localBarAuthority ? (
+                <p className="mt-2 text-xs text-blue-700">Sign in, open Manage &gt; System Health, and install it with a manager authorisation. A signed offline package is verified locally; nothing is downloaded from a hosted feed.</p>
+              ) : (
+                <button
+                  onClick={handleInstallUpdate}
+                  className="mt-3 w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
+                >
+                  Install & Restart Now
+                </button>
+              )}
             </div>
           )}
 
-          {!localBarAuthority && !updateStatus.checking && !updateStatus.available && !updateStatus.error && updateStatus.version === '' && (
+          {!updateStatus.checking && !updateStatus.available && !updateStatus.error && updateStatus.version === '' && (
              <p className="mt-2 text-[10px] text-slate-400">
-               Auto-updates run in the background. Use the button above to manually check if you're missing a version.
+               {localBarAuthority
+                 ? 'Desktop updates use a signed offline package chosen by an administrator. Nothing is downloaded from a hosted release feed.'
+                 : "Auto-updates run in the background. Use the button above to manually check if you're missing a version."}
              </p>
           )}
-          
-          {!localBarAuthority && updateStatus.version && !updateStatus.available && !updateStatus.error && (
+
+          {updateStatus.version && !updateStatus.available && !updateStatus.error && (
             <div className="mt-3 rounded-xl bg-green-50 border border-green-200 p-3 text-xs text-green-700">
-              ✓ You are running the latest version.
+              ✓ This computer is running the latest verified version.
             </div>
           )}
         </div>

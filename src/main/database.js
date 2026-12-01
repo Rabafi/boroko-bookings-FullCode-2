@@ -16,7 +16,8 @@ export {
 
 export {
   initDatabase,
-  checkOnline
+  checkOnline,
+  setBackgroundWorkSuspended
 } from './domains/infrastructure.js'
 export {
   getProfiles,
@@ -637,13 +638,18 @@ export {
   getDayUseConfig,
   saveDayUseConfig
 } from './domains/dayUseConfig.js'
+export { getDayUseBillingStatus, resolveDayUseBookingCharge } from './domains/dayUseBillingRecovery.js'
 export {
   getPoolDayUse,
   getPoolDayUseById,
   addPoolDayUse,
   deletePoolDayUse,
   getPoolDayUseSummary,
-  updatePoolDayUseStatus
+  updatePoolDayUseStatus,
+  markDayUseBookingCharge,
+  confirmQueuedDayUseCharge,
+  updatePoolDayUsePaymentMethod,
+  getPendingDayUseCharges
 } from './domains/pool.js'
 export {
   checkMasterAdmin,

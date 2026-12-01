@@ -17,6 +17,8 @@ export interface LegacyBarLocalApi {
   logout(): Promise<unknown>;
   startPairing(request: unknown): Promise<unknown>;
   adminStatus(): Promise<unknown>;
+  adminExportDeviceJournal(request: unknown): Promise<unknown>;
+  adminExportRecoveryOperations(request: unknown): Promise<unknown>;
   adminBackups(): Promise<unknown>;
   adminRunBackup(request: unknown): Promise<unknown>;
   adminVerifyBackup(request: unknown): Promise<unknown>;
@@ -29,6 +31,7 @@ export interface LegacyBarLocalApi {
   adminCloudSyncConfig(request: unknown): Promise<unknown>;
   adminCloudSyncRun(request: unknown): Promise<unknown>;
   query(name: string, filters: unknown): Promise<unknown>;
+  writeCustomerDisplay(snapshot: unknown): Promise<unknown>;
   events(after: unknown, limit: number): Promise<unknown>;
   requestApproval(command: string, payload: unknown, pin: string, options: unknown): Promise<unknown>;
   command(command: string, payload: unknown, options: unknown): Promise<unknown>;

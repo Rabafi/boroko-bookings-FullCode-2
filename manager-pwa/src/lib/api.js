@@ -2,6 +2,7 @@
 import { signInWithSupabaseAuth, supabase } from './supabase'
 import { assertCapability, getStoredEntitlement, normalizeSessionUser, storeEntitlement } from './access'
 import { normalizeSupportTickets } from '@shared/supportThreads'
+import { isDayUseRevenueProjectionEligible } from '@shared/dayUseReporting'
 import { titleCase } from './format'
 import {
   appendIssueLog,
@@ -320,7 +321,7 @@ async function safeSelectPaged(buildQuery, fallback = [], { pageSize = 1000, max
 
 const INVENTORY_ITEM_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at, updated_at, sku, barcode, is_active'
 const INVENTORY_ITEM_LEGACY_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at'
-const DAY_USE_LIST_SELECT = 'id, date, resource_key, resource_name, start_time, end_time, status, total, adults, children, notes, created_at, updated_at, deposit_amount, balance_due, fee_per_adult, fee_per_child, flat_fee, hourly_rate, package_fee, pricing_mode, created_by'
+const DAY_USE_LIST_SELECT = 'id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by'
 const BOOKING_LIST_SELECT = 'id, customer_id, room_id, check_in, check_out, adults, children, total_amount, status, payment_status, amount_paid, charges_total, deposit_amount, notes, is_exclusive_event, invoice_number, created_at, updated_at, created_by, payment_method, source, quotation_id, event_daily_rate, customer:customers(name), room:rooms(room_number)'
 const CONFERENCE_BOOKING_SELECT = 'id, booking_date, start_time, end_time, client_name, company, attendees, setup_type, room_name, includes_catering, catering_notes, total_amount, deposit_paid, payment_status, payment_method, notes, created_at, lodge_id, event_name, event_type, reservation_scope, status, adults, children, amount_paid, balance_due, currency'
 const QUOTATION_SELECT = 'id, customer_id, customer_name, customer_phone, quotation_type, event_name, event_daily_rate, room_id, room_name, check_in, check_out, adults, children, subtotal, tax_amount, total_amount, currency, notes, status, valid_until, quotation_number, created_at, updated_at, created_by, lodge_id, parent_quotation_id, converted_booking_id'
@@ -613,7 +614,11 @@ async function buildDashboardSnapshotLegacy(lodgeId, today = formatDate(new Date
     upcomingArrivals,
     conferenceUpcoming: conference.slice(0, 4),
     quotationsOpenCount: quotations.filter((quotation) => ['draft', 'sent', 'accepted'].some((status) => status === quotation.status)).length,
-    dayUseRevenue: dayUse.reduce((sum, entry) => sum + Number(entry.total || 0), 0),
+    // Conservative value estimate, not cash collected or ledger revenue.
+    // Booking-owned and unresolved entries cannot add a second projection.
+    dayUseRevenue: dayUse
+      .filter(isDayUseRevenueProjectionEligible)
+      .reduce((sum, entry) => sum + Number(entry.total || 0), 0),
     lowStock: lowStock.slice(0, 5),
     revenueTrend,
     occupancyTrend,
@@ -654,7 +659,7 @@ async function buildReportsSnapshotLegacy(lodgeId, today = formatDate(new Date()
     safeSelect(supabase.from('expenses').select('amount, date').eq('lodge_id', lodgeId).gte('date', monthStart).lte('date', monthEnd), []),
     safeSelect(supabase.from('pos_orders').select('total, created_at, payment_method, event_booking_id, booking_id').eq('lodge_id', lodgeId).gte('created_at', monthStart).neq('status', 'voided'), []),
     safeSelect(supabase.from('conference_bookings').select('total_amount, payment_status').eq('lodge_id', lodgeId).gte('booking_date', monthStart).lte('booking_date', monthEnd).neq('payment_status', 'cancelled'), []),
-    safeSelect(supabase.from('pool_day_use').select('total').eq('lodge_id', lodgeId).gte('date', monthStart).lte('date', monthEnd), [])
+    safeSelect(supabase.from('pool_day_use').select('total, payment_method, status').eq('lodge_id', lodgeId).gte('date', monthStart).lte('date', monthEnd), [])
   ])
 
   const totalRooms = rooms.length
@@ -751,7 +756,9 @@ async function buildReportsSnapshotLegacy(lodgeId, today = formatDate(new Date()
       .filter((order) => String(order.payment_method || '').toLowerCase() !== 'folio')
       .reduce((sum, order) => sum + Number(order.total || 0), 0),
     conferenceRevenue: conferenceBookings.reduce((sum, booking) => sum + Number(booking.total_amount || 0), 0),
-    poolRevenue: poolDayUse.reduce((sum, entry) => sum + Number(entry.total || 0), 0),
+    poolRevenue: poolDayUse
+      .filter(isDayUseRevenueProjectionEligible)
+      .reduce((sum, entry) => sum + Number(entry.total || 0), 0),
     source: 'legacy_estimate',
     financial_truth: 'estimated_until_server_reconciled'
   }
@@ -962,6 +969,14 @@ async function executeDayUse(mode, payload) {
   if (mode === 'create') {
     const { data, error } = await supabase.rpc('add_pool_day_use', { payload })
     ensureSuccess(data, error, 'Could not create day-use entry')
+    if (readDirectField(data, 'deleted') === true) {
+      const reviewError = /** @type {Error & {code?: string, manualReviewRequired?: boolean}} */ (
+        new Error('This saved Day Use entry was already deleted. Check the booking ledger before creating a replacement.')
+      )
+      reviewError.code = 'DAY_USE_CREATE_DELETED'
+      reviewError.manualReviewRequired = true
+      throw reviewError
+    }
     return data
   }
   const { data, error } = await supabase.rpc('delete_pool_day_use', {
@@ -1338,12 +1353,13 @@ export async function getManagerPosTransactions(lodgeId, options = {}) {
   }
 }
 
-/** @param {string} lodgeId */
-export async function listRooms(lodgeId) {
+/** @param {string} lodgeId @param {{forceFresh?: boolean}} [options] */
+export async function listRooms(lodgeId, options = {}) {
   return queryWithCache({
     lodgeId,
     key: 'rooms',
     fallback: [],
+    forceFresh: options.forceFresh === true,
     fetcher: () => safeSelect(supabase.from('rooms').select('id, room_number, room_type, rate_per_night, max_occupancy, status, amenities, description, photo, photos, lodge_id, created_at, updated_at, housekeeping_status, housekeeping_notes').eq('lodge_id', lodgeId).order('room_number').limit(200), [])
   })
 }
@@ -2056,6 +2072,10 @@ async function performOfflineQueueFlush(lodgeId) {
 
   for (const item of queue) {
     try {
+      if (readDirectField(item, 'manualReviewRequired') === true) {
+        remaining.push(item)
+        continue
+      }
       const blockedType = readDirectField(item, 'type')
       if (typeof blockedType === 'string' && BLOCKED_PWA_MUTATION_TYPES.has(blockedType)) {
         remaining.push({
@@ -2121,7 +2141,16 @@ async function performOfflineQueueFlush(lodgeId) {
       }
       processed += 1
     } catch (error) {
-      remaining.push({ ...spreadEnumerableProperties(item), lastError: readDirectField(error, 'message'), lastAttemptedAt: new Date().toISOString() })
+      const manualReviewRequired = readDirectField(error, 'manualReviewRequired') === true
+      remaining.push({
+        ...spreadEnumerableProperties(item),
+        lastError: readDirectField(error, 'message'),
+        lastAttemptedAt: new Date().toISOString(),
+        ...(manualReviewRequired ? {
+          manualReviewRequired: true,
+          lastErrorCode: readDirectField(error, 'code') || null
+        } : {})
+      })
     }
   }
 
@@ -2254,7 +2283,7 @@ export function isManagerPwaMembershipSelectable(row) {
 /** @param {unknown} row @returns {unknown} */
 export function getManagerPwaMembershipBlockReason(row) {
   if (readField(row, 'pwa_feature_enabled') !== true) return PWA_PLAN_REQUIRED_MESSAGE
-  if (readField(row, 'pwa_enabled') !== true) return readField(row, 'pwa_disabled_reason') || 'Manager mobile access is disabled for this business.'
+  if (readField(row, 'pwa_enabled') !== true) return 'Manager app access is turned off for your account at this business. Ask your administrator to enable it in Users & Access.'
   return ''
 }
 
@@ -2330,7 +2359,10 @@ export async function authenticateManager(identifier, password) {
 
   try {
     await signInWithSupabaseAuth(email, password)
-  } catch {
+  } catch (error) {
+    if (isOfflineMode() || readField(error, 'name') === 'AuthRetryableFetchError') {
+      throw new Error('Could not reach the sign-in server. Check your connection and try again.')
+    }
     throw new Error('Login failed. Please try again.')
   }
 

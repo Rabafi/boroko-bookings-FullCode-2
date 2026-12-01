@@ -1,4 +1,4 @@
-import { array, boolean, fail, integer, object, optionalBoolean, optionalString, string, uuid } from './validation.js'
+import { array, boolean, fail, integer, object, optionalBoolean, optionalString, safeIntegerFromJson, string, uuid } from './validation.js'
 import type { Payload } from './validation.js'
 
 const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
@@ -30,7 +30,7 @@ export interface CommandRefusal extends Payload {
 
 export interface CommandOutcome extends Payload {
   ok: boolean
-  outcome: 'committed_local' | 'refused'
+  outcome: 'committed_local' | 'refused' | 'presentation_updated'
   replayed?: boolean
   receipt?: CommandReceipt
   result?: Payload
@@ -142,6 +142,17 @@ export function validateCommandOutcome(value: unknown): CommandOutcome {
   const state = string(outcome.outcome, 'command.outcome', { min: 1, max: 40 })
   optionalBoolean(outcome.replayed, 'command.replayed')
   if (ok) {
+    if (state === 'presentation_updated') {
+      const result = object(outcome.result, 'command.result')
+      uuid(result.authority_id, 'command.result.authority_id')
+      integer(result.authority_epoch, 'command.result.authority_epoch', { min: 1 })
+      uuid(result.business_id, 'command.result.business_id')
+      uuid(result.outlet_id, 'command.result.outlet_id')
+      uuid(result.device_id, 'command.result.device_id')
+      uuid(result.display_id, 'command.result.display_id')
+      string(result.updated_at, 'command.result.updated_at', { pattern: DATABASE_TIMESTAMP_RE })
+      return outcome as CommandOutcome
+    }
     if (state !== 'committed_local') fail('command.outcome', 'must be committed_local for a successful command')
     validateReceipt(outcome.receipt)
     object(outcome.result, 'command.result')
@@ -224,14 +235,14 @@ function validateRefusal(value: unknown, field: string): CommandRefusal {
 
 function validateEventRecord(value: unknown, index: number): EventRecord {
   const event = object(value, `events[${index}]`)
-  integer(event.commit_sequence, `events[${index}].commit_sequence`, { min: 1 })
-  integer(event.event_index, `events[${index}].event_index`, { min: 0 })
+  const commitSequence = safeIntegerFromJson(event.commit_sequence, `events[${index}].commit_sequence`, { min: 1 })
+  const eventIndex = safeIntegerFromJson(event.event_index, `events[${index}].event_index`, { min: 0 })
   string(event.event_type, `events[${index}].event_type`, { min: 1, max: 120 })
   uuid(event.operation_id, `events[${index}].operation_id`)
   object(event.payload, `events[${index}].payload`)
   string(event.payload_hash, `events[${index}].payload_hash`, { pattern: HASH_RE })
   string(event.created_at, `events[${index}].created_at`, { pattern: DATABASE_TIMESTAMP_RE })
-  return event as EventRecord
+  return { ...event, commit_sequence: commitSequence, event_index: eventIndex } as EventRecord
 }
 
 export function validateEventFeed(value: unknown): EventFeed {
@@ -239,7 +250,7 @@ export function validateEventFeed(value: unknown): EventFeed {
   // PostgreSQL max(commit_sequence) is NULL on an empty outbox in older local
   // schemas. An empty event page has an exact zero watermark; normalize only
   // that known aggregate case while continuing to reject other null cursors.
-  const feed = rawFeed.latest_event_sequence === null
+  const feed = (rawFeed.latest_event_sequence === null || rawFeed.latest_event_sequence === undefined)
     && Array.isArray(rawFeed.events)
     && rawFeed.events.length === 0
     && rawFeed.event_count === 0
@@ -250,11 +261,14 @@ export function validateEventFeed(value: unknown): EventFeed {
   const eventCount = integer(feed.event_count, 'events.event_count', { min: 0, max: 1000 })
   if (eventCount !== events.length) fail('events.event_count', 'must equal the number of returned events')
 
-  const nextCursor = integer(feed.next_cursor, 'events.next_cursor', { min: 0 })
-  const latestCommit = integer(feed.latest_commit_sequence, 'events.latest_commit_sequence', { min: 0 })
-  const latestEvent = integer(feed.latest_event_sequence, 'events.latest_event_sequence', { min: 0 })
+  const nextCursor = safeIntegerFromJson(feed.next_cursor, 'events.next_cursor', { min: 0 })
+  const latestCommit = safeIntegerFromJson(feed.latest_commit_sequence, 'events.latest_commit_sequence', { min: 0 })
+  const latestEvent = safeIntegerFromJson(feed.latest_event_sequence, 'events.latest_event_sequence', { min: 0 })
   if (latestCommit < latestEvent) fail('events.latest_commit_sequence', 'must not be below the latest event sequence')
-  const retentionFloor = nullableInteger(feed.retention_floor_sequence, 'events.retention_floor_sequence', { min: 0 })
+  const rawRetentionFloor = feed.retention_floor_sequence
+  const retentionFloor = rawRetentionFloor === undefined || rawRetentionFloor === null
+    ? null
+    : safeIntegerFromJson(rawRetentionFloor, 'events.retention_floor_sequence', { min: 0 })
   const gapDetected = boolean(feed.gap_detected, 'events.gap_detected')
   const complete = boolean(feed.complete, 'events.complete')
   if (gapDetected && retentionFloor === null) fail('events.retention_floor_sequence', 'must be present when a gap is detected')
@@ -275,7 +289,14 @@ export function validateEventFeed(value: unknown): EventFeed {
   uuid(scope.business_id, 'events.scope.business_id')
   uuid(scope.outlet_id, 'events.scope.outlet_id')
   uuid(scope.device_id, 'events.scope.device_id')
-  return feed as EventFeed
+  return {
+    ...feed,
+    events,
+    next_cursor: nextCursor,
+    latest_commit_sequence: latestCommit,
+    latest_event_sequence: latestEvent,
+    retention_floor_sequence: retentionFloor
+  } as EventFeed
 }
 
 export function validateOperationStatus(value: unknown): OperationStatusResult {

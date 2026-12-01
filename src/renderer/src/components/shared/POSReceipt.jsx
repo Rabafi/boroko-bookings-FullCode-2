@@ -1,6 +1,6 @@
 // @ts-check
 import { useEffect, useRef, useState } from 'react'
-import { Printer, X, Download, ShoppingBag } from 'lucide-react'
+import { Printer, X, Download, ShoppingBag, Mail } from 'lucide-react'
 import { useSettings } from '../../app-context'
 import { hasRecordedPosTenderEnvelope, posTenderRows } from '../../../../shared/posFinancialTruth'
 
@@ -17,8 +17,10 @@ function formatDateTime(value) {
   })
 }
 
-function itemLineTotal(item = {}) {
-  const authoritative = item.net_subtotal ?? item.subtotal ?? item.gross_subtotal
+function itemLineTotal(item = {}, localAuthority = false) {
+  const authoritative = localAuthority
+    ? item.line_total ?? item.net_subtotal ?? item.subtotal ?? item.gross_subtotal
+    : item.net_subtotal ?? item.subtotal ?? item.gross_subtotal
   if (authoritative !== null && authoritative !== undefined && Number.isFinite(Number(authoritative))) {
     return Number(authoritative)
   }
@@ -37,6 +39,13 @@ function recordedMoney(value) {
 export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null, onRepeatSale = null }) {
   const { settings } = useSettings()
   const [saving, setSaving] = useState(false)
+  const [printing, setPrinting] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
+  const [emailTo, setEmailTo] = useState('')
+  const [emailBusy, setEmailBusy] = useState(false)
+  const [emailNotice, setEmailNotice] = useState('')
+  const [emailStatus, setEmailStatus] = useState({ configured: false, sender_configured: false, from: '', reason: '' })
+  const printBusyRef = useRef(false)
   const autoPrintDoneRef = useRef(false)
   // One cash-drawer kick per receipt view, even across auto-print + manual
   // reprint in the same modal. Reprints from history never carry the flag.
@@ -48,7 +57,82 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
   // the empty state. Do not move this guard back above the hooks.
   const safeOrder = order || null
 
+  const localSaleId = String(safeOrder?.id || safeOrder?.sale_id || '')
+  const hasLocalFooterFields = safeOrder !== null
+    && Object.hasOwn(safeOrder, 'receipt_footer_snapshot')
+    && Object.hasOwn(safeOrder, 'receipt_footer_version')
+  const [localFooterRead, setLocalFooterRead] = useState({ saleId: '', status: 'idle', value: null, version: null })
+  useEffect(() => {
+    if (settings?.authority_mode !== 'bar_local' || !localSaleId || hasLocalFooterFields) return undefined
+    let active = true
+    setLocalFooterRead({ saleId: localSaleId, status: 'loading', value: null, version: null })
+    const businessId = String(settings?.business_id || settings?.businessId || settings?.id || settings?.lodge_id || '')
+    const outletId = String(settings?.outlet_id || '')
+    const deviceId = String(settings?.device_id || '')
+    if (!businessId || !outletId || !deviceId || typeof window.api?.barLocal?.query !== 'function') {
+      setLocalFooterRead({ saleId: localSaleId, status: 'error', value: null, version: null })
+      return () => { active = false }
+    }
+    window.api.barLocal.query('sale.get', { sale_id: localSaleId }).then((result) => {
+      const receipt = result?.data
+      const scope = result?.scope
+      const actorMatches = !safeOrder?.actor_staff_id || scope?.actor_staff_id === safeOrder.actor_staff_id
+      if (result?.complete !== true || result?.pagination?.has_more !== false
+        || scope?.business_id !== businessId || scope?.outlet_id !== outletId
+        || scope?.device_id !== deviceId || typeof scope?.role !== 'string' || !actorMatches
+        || !Number.isSafeInteger(result?.snapshot_watermark) || result.snapshot_watermark < 0
+        || !Array.isArray(result?.unavailable) || result.unavailable.length > 0
+        || receipt?.sale_id !== localSaleId
+        || !Object.hasOwn(receipt, 'receipt_footer_snapshot') || !Object.hasOwn(receipt, 'receipt_footer_version')) {
+        throw new Error('The saved receipt footer could not be verified in the active Bar outlet.')
+      }
+      const value = receipt.receipt_footer_snapshot
+      const version = receipt.receipt_footer_version
+      const validSnapshot = typeof value === 'string' && value.length <= 500
+        && Number.isSafeInteger(version) && version > 0
+      const historicalUnknown = value === null && version === null
+      if (!validSnapshot && !historicalUnknown) throw new Error('The saved receipt footer snapshot is malformed.')
+      if (active) setLocalFooterRead({ saleId: localSaleId, status: 'verified', value, version })
+    }).catch(() => {
+      if (active) setLocalFooterRead({ saleId: localSaleId, status: 'error', value: null, version: null })
+    })
+    return () => { active = false }
+  }, [settings?.authority_mode, settings?.business_id, settings?.businessId, settings?.id, settings?.lodge_id, settings?.outlet_id, settings?.device_id, localSaleId, hasLocalFooterFields, safeOrder?.actor_staff_id])
+
+  // Optional receipt email is only offered when the local Bar authority is
+  // active and the mail transport plus an explicit sender are configured.
+  // A missing configuration shows as absent, never as a working button.
+  useEffect(() => {
+    if (settings?.authority_mode !== 'bar_local' || typeof window.api?.barLocal?.receiptEmailStatus !== 'function') return undefined
+    let active = true
+    window.api.barLocal.receiptEmailStatus().then((status) => {
+      if (!active || !status) return
+      setEmailStatus({
+        configured: status.configured === true,
+        sender_configured: status.sender_configured === true,
+        from: typeof status.from === 'string' ? status.from : '',
+        reason: typeof status.reason === 'string' ? status.reason : ''
+      })
+    }).catch(() => {
+      if (active) setEmailStatus({ configured: false, sender_configured: false, from: '', reason: 'Receipt email status could not be read.' })
+    })
+    return () => { active = false }
+  }, [settings?.authority_mode])
+
   const currency = settings?.currency || 'P'
+  const localAuthority = settings?.authority_mode === 'bar_local'
+  const inclusiveTax = localAuthority && safeOrder?.tax_mode === 'inclusive'
+  const taxModeKnown = !localAuthority || safeOrder?.tax_mode === 'inclusive' || safeOrder?.tax_mode === 'exclusive'
+  const taxLabel = localAuthority
+    ? inclusiveTax ? 'Tax included' : taxModeKnown ? 'Tax/VAT' : 'Recorded tax (mode unavailable)'
+    : 'Tax/VAT'
+  const displayGrossSubtotal = inclusiveTax
+    ? recordedMoney(safeOrder?.gross_subtotal)
+    : recordedMoney(safeOrder?.gross_total)
+  const displayDiscount = inclusiveTax
+    ? recordedMoney(safeOrder?.gross_discount)
+    : recordedMoney(safeOrder?.discount_total)
+  const displayTax = recordedMoney(safeOrder?.tax_total ?? safeOrder?.tax)
   const logo = settings?.logo || ''
   const lodgeName = settings?.company_name || settings?.lodge_name || settings?.property_name || 'Bar'
   const companyName = settings?.company_name && settings?.lodge_name && settings.company_name !== settings.lodge_name
@@ -75,49 +159,84 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
     })()
     : 'Tender unavailable'
 
-  const receiptNo = safeOrder?.receipt_number || (safeOrder?._pending_sync === true ? 'PROVISIONAL — PENDING SERVER NUMBER' : 'RECEIPT NUMBER UNAVAILABLE')
+  const receiptSeriesValid = !localAuthority
+    || (typeof safeOrder?.receipt_series === 'string' && /^[A-Za-z0-9_-]{1,8}$/.test(safeOrder.receipt_series))
+  const receiptSeries = localAuthority && receiptSeriesValid ? safeOrder?.receipt_series : ''
+  const receiptNo = safeOrder?.receipt_number
+    ? localAuthority ? receiptSeriesValid ? `${receiptSeries}-${safeOrder.receipt_number}` : 'RECEIPT PREFIX UNAVAILABLE' : safeOrder.receipt_number
+    : safeOrder?._pending_sync === true ? 'PROVISIONAL — PENDING SERVER NUMBER' : 'RECEIPT NUMBER UNAVAILABLE'
+  const footerEvidence = hasLocalFooterFields
+    ? { value: safeOrder?.receipt_footer_snapshot, version: safeOrder?.receipt_footer_version, present: true }
+    : localFooterRead.saleId === localSaleId && localFooterRead.status === 'verified'
+      ? { value: localFooterRead.value, version: localFooterRead.version, present: true }
+      : { value: null, version: null, present: false }
+  const footerSnapshotValid = !localAuthority || (typeof footerEvidence.value === 'string'
+    && footerEvidence.value.length <= 500
+    && Number.isSafeInteger(footerEvidence.version)
+    && footerEvidence.version > 0)
+  const footerSnapshotUnknown = localAuthority && footerEvidence.present
+    && footerEvidence.value === null && footerEvidence.version === null
+  const receiptFooter = localAuthority
+    ? footerSnapshotValid ? footerEvidence.value.trim() : ''
+    : typeof settings?.receipt_footer === 'string' ? settings.receipt_footer.trim() : ''
   const guestLabel = safeOrder?.walk_in_name || (safeOrder?.room_id ? `Room Guest` : 'Walk-in')
 
   const handlePrint = async () => {
-    if (!safeOrder?.receipt_number && safeOrder?._pending_sync !== true) {
-      window.alert?.('This sale has no server-issued receipt number. Printing is blocked until the sale is refreshed or resolved.')
-      return
-    }
-    if (settings?.authority_mode === 'bar_local') { window.print(); return }
-    let hardware = {}
+    if (printBusyRef.current || saving) return
+    printBusyRef.current = true
+    setPrinting(true)
     try {
-      hardware = await window.api?.pos?.getHardwareSettings?.() || {}
-    } catch {
-      hardware = {}
-    }
-    const printerName = hardware?.receipt_printer_name || ''
-    // The automatic post-sale drawer kick is bound to the first print attempt
-    // for this receipt view. It is spent even if the print failed (a failed
-    // ESC/POS buffer never gated a pulse safely), so a retry or a manual
-    // reprint in this modal can never open the drawer twice.
-    const drawerKick = safeOrder?._open_drawer_on_print === true && !drawerKickSpentRef.current
-    drawerKickSpentRef.current = true
-    let result = null
-    try {
-      result = await window.api?.receipts?.printCurrent?.({
-        mode: hardware?.receipt_print_mode || 'windows',
-        order: safeOrder,
-        business: settings || {},
-        deviceName: printerName,
-        silent: Boolean(printerName),
-        openDrawer: drawerKick
-      })
-    } catch (error) {
-      result = { success: false, error: error?.message || 'Print could not be started.' }
-    }
-    if (!result?.success) {
-      // Distinguish "sale committed; print pending" from "saved locally, still
-      // unconfirmed" so a printer fault never reads as financial uncertainty
-      // and never invites ringing the sale again.
-      const saleState = safeOrder?._pending_sync === true
-        ? 'The sale is saved on this till and still awaiting server confirmation; only printing failed.'
-        : `The sale is already recorded${safeOrder?.receipt_number ? ` (receipt ${safeOrder.receipt_number})` : ''}; only printing failed.`
-      window.alert?.(`${saleState} ${result?.error || 'Print could not be started.'} Fix the printer and press Print receipt again — do not ring this sale again.`)
+      if (!safeOrder?.receipt_number && safeOrder?._pending_sync !== true) {
+        window.alert?.('This sale has no server-issued receipt number. Printing is blocked until the sale is refreshed or resolved.')
+        return
+      }
+      if (settings?.authority_mode === 'bar_local') {
+        try {
+          const result = await window.api?.barLocal?.receiptOutput?.({ mode: 'print', saleId: String(safeOrder?.id || safeOrder?.sale_id || '') })
+          if (!result?.success) window.alert?.(result?.error || 'The saved local receipt could not be printed. It remains recorded; open Sales and retry the same receipt.')
+        } catch (error) {
+          window.alert?.(error?.message || 'The saved local receipt could not be printed. It remains recorded; open Sales and retry the same receipt.')
+        }
+        return
+      }
+      let hardware = {}
+      try {
+        hardware = await window.api?.pos?.getHardwareSettings?.() || {}
+      } catch {
+        hardware = {}
+      }
+      const printerName = hardware?.receipt_printer_name || ''
+      // The automatic post-sale drawer kick is bound to the first print attempt
+      // for this receipt view. It is spent even if the print failed (a failed
+      // ESC/POS buffer never gated a pulse safely), so a retry or a manual
+      // reprint in this modal can never open the drawer twice.
+      const drawerKick = safeOrder?._open_drawer_on_print === true && !drawerKickSpentRef.current
+      drawerKickSpentRef.current = true
+      let result = null
+      try {
+        result = await window.api?.receipts?.printCurrent?.({
+          mode: hardware?.receipt_print_mode || 'windows',
+          order: safeOrder,
+          business: settings || {},
+          deviceName: printerName,
+          silent: Boolean(printerName),
+          openDrawer: drawerKick
+        })
+      } catch (error) {
+        result = { success: false, error: error?.message || 'Print could not be started.' }
+      }
+      if (!result?.success) {
+        // Distinguish "sale committed; print pending" from "saved locally, still
+        // unconfirmed" so a printer fault never reads as financial uncertainty
+        // and never invites ringing the sale again.
+        const saleState = safeOrder?._pending_sync === true
+          ? 'The sale is saved on this till and still awaiting server confirmation; only printing failed.'
+          : `The sale is already recorded${safeOrder?.receipt_number ? ` (receipt ${safeOrder.receipt_number})` : ''}; only printing failed.`
+        window.alert?.(`${saleState} ${result?.error || 'Print could not be started.'} Fix the printer and press Print receipt again — do not ring this sale again.`)
+      }
+    } finally {
+      printBusyRef.current = false
+      setPrinting(false)
     }
   }
 
@@ -130,8 +249,19 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
       window.alert?.('This sale has no server-issued receipt number. Save is blocked until the sale is refreshed or resolved.')
       return
     }
-    if (saving) return
-    if (settings?.authority_mode === 'bar_local') { window.print(); return }
+    if (saving || printing || printBusyRef.current) return
+    if (settings?.authority_mode === 'bar_local') {
+      setSaving(true)
+      try {
+        const result = await window.api?.barLocal?.receiptOutput?.({ mode: 'pdf', saleId: String(safeOrder?.id || safeOrder?.sale_id || '') })
+        if (!result?.success && !result?.cancelled) throw new Error(result?.error || 'The local receipt PDF was not saved.')
+      } catch (error) {
+        window.alert?.(error?.message || 'The local receipt PDF could not be saved.')
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
     setSaving(true)
     try {
       const result = await window.api?.receipts?.savePDF?.({
@@ -145,6 +275,39 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
       window.alert?.(error?.message || 'The receipt PDF could not be saved.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleEmailReceipt = async () => {
+    if (!safeOrder) {
+      setEmailNotice('This sale is no longer open on this terminal. Open it from Sales to email the receipt.')
+      return
+    }
+    if (emailBusy || saving || printing) return
+    const recipient = emailTo.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      setEmailNotice('Enter a valid customer email address before sending the receipt.')
+      return
+    }
+    if (typeof window.api?.barLocal?.receiptOutput !== 'function') {
+      setEmailNotice('Receipt email is not available in this application build. The sale remains recorded.')
+      return
+    }
+    setEmailBusy(true)
+    setEmailNotice('')
+    try {
+      const result = await window.api.barLocal.receiptOutput({ mode: 'email', saleId: String(safeOrder?.id || safeOrder?.sale_id || ''), to: recipient })
+      if (!result?.success) {
+        // The sale is already committed; nothing here changes its status.
+        setEmailNotice(result?.error || 'The mail server did not accept the receipt. The sale remains recorded — retry the same receipt or print a copy.')
+        return
+      }
+      setEmailNotice(`Receipt ${result.receipt_number || ''} emailed to ${result.to || recipient}. The sale remains recorded; email delivery does not change it.`.trim())
+      setEmailTo('')
+    } catch (error) {
+      setEmailNotice(error?.message || 'The receipt could not be emailed. The sale remains recorded — retry or print a copy.')
+    } finally {
+      setEmailBusy(false)
     }
   }
 
@@ -193,7 +356,7 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
           <div className="flex items-center gap-2">
             <button
               onClick={handleSavePDF}
-              disabled={saving}
+              disabled={saving || printing}
               className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-colors"
               title="Save as PDF"
             >
@@ -201,11 +364,24 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
             </button>
             <button
               onClick={handlePrint}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700"
+              disabled={saving || printing}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60"
               title="Print receipt"
             >
-              <Printer size={20} /> Print receipt
+              <Printer size={20} /> {printing ? 'Printing…' : 'Print receipt'}
             </button>
+            {localAuthority && emailStatus.configured && (
+              <button
+                type="button"
+                onClick={() => { setEmailOpen((open) => !open); setEmailNotice('') }}
+                disabled={saving || printing || emailBusy}
+                className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition-colors"
+                title={`Email receipt from ${emailStatus.from}`}
+                aria-expanded={emailOpen}
+              >
+                <Mail size={20} />
+              </button>
+            )}
             <button
               onClick={onClose}
               className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors ml-2"
@@ -215,12 +391,48 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
           </div>
         </div>
 
+        {localAuthority && emailOpen && (
+          <div className="border-b border-slate-100 bg-slate-50 px-6 py-4 print:hidden">
+            <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700">
+              <span>Email this saved receipt</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  className="min-h-11 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="customer@example.com"
+                  value={emailTo}
+                  onChange={(event) => setEmailTo(event.target.value)}
+                  disabled={emailBusy}
+                  aria-label="Customer email address"
+                />
+                <button
+                  type="button"
+                  onClick={handleEmailReceipt}
+                  disabled={emailBusy}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-slate-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <Mail size={18} /> {emailBusy ? 'Sending…' : 'Send receipt'}
+                </button>
+              </div>
+            </label>
+            <p className="mt-2 text-xs text-slate-500">Sent from {emailStatus.from}. The sale is already recorded; emailing does not change the payment, stock or receipt number.</p>
+            {emailNotice && <p role="status" className="mt-2 text-xs font-semibold text-slate-800">{emailNotice}</p>}
+          </div>
+        )}
+
         {/* Receipt Content */}
         <div className="flex-1 overflow-y-auto p-8 print:p-0 print:overflow-visible">
           <div id="receipt-content" className="max-w-md mx-auto space-y-8">
             {safeOrder?._pending_sync === true && (
               <div className="border-2 border-dashed border-amber-500 bg-amber-50 px-4 py-3 text-center text-xs font-black uppercase tracking-widest text-amber-800 print:hidden">
                 PROVISIONAL — PENDING SERVER CONFIRMATION
+              </div>
+            )}
+            {localAuthority && safeOrder?.receipt_number && !receiptSeriesValid && (
+              <div role="alert" className="border border-amber-300 bg-amber-50 px-4 py-3 text-center text-xs font-semibold text-amber-900 print:hidden">
+                This saved sale has no verified receipt prefix. Refresh Sales before printing or saving it.
               </div>
             )}
             
@@ -232,6 +444,7 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
               <div className="text-xs text-slate-400 font-medium space-y-1">
                 {address && <p>{address}</p>}
                 {(phone || email) && <p>{[phone, email].filter(Boolean).join(' • ')}</p>}
+                {settings?.website && <p>{settings.website}</p>}
                 {vatNumber && <p className="pt-1">VAT No: {vatNumber}</p>}
               </div>
             </div>
@@ -286,7 +499,7 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
                       {line.quantity ?? '—'}
                     </td>
                     <td className="py-3 text-right font-black text-slate-900">
-                      {itemLineTotal(line) === null ? 'Amount unavailable' : `${currency} ${itemLineTotal(line).toFixed(2)}`}
+                      {itemLineTotal(line, localAuthority) === null ? 'Amount unavailable' : `${currency} ${itemLineTotal(line, localAuthority).toFixed(2)}`}
                     </td>
                   </tr>
                   )
@@ -296,22 +509,32 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
 
             {/* Totals */}
             <div className="space-y-3 pt-4 border-t-2 border-slate-900 border-dotted">
-              {Number(safeOrder.gross_total || 0) > 0 && (
+              {displayGrossSubtotal !== null && displayGrossSubtotal > 0 && (
                 <div className="flex justify-between text-sm font-semibold text-slate-500">
-                  <span>Gross</span>
-                  <span>{currency} {Number(safeOrder.gross_total || 0).toFixed(2)}</span>
+                  <span>Items before discount</span>
+                  <span>{currency} {displayGrossSubtotal.toFixed(2)}</span>
                 </div>
               )}
-              {Number(safeOrder.discount_total || 0) > 0 && (
+              {inclusiveTax && displayGrossSubtotal === null && (
+                <div className="flex justify-between text-sm font-semibold text-amber-700">
+                  <span>Items before discount</span><span>Amount unavailable</span>
+                </div>
+              )}
+              {displayDiscount !== null && displayDiscount > 0 && (
                 <div className="flex justify-between text-sm font-semibold text-emerald-700">
                   <span>Discount</span>
-                  <span>-{currency} {Number(safeOrder.discount_total || 0).toFixed(2)}</span>
+                  <span>-{currency} {displayDiscount.toFixed(2)}</span>
                 </div>
               )}
-              {Number(safeOrder.tax_total || 0) > 0 && (
+              {inclusiveTax && displayDiscount === null && (
+                <div className="flex justify-between text-sm font-semibold text-amber-700">
+                  <span>Discount</span><span>Amount unavailable</span>
+                </div>
+              )}
+              {displayTax !== null && displayTax > 0 && (
                 <div className="flex justify-between text-sm font-semibold text-slate-500">
-                  <span>Tax/VAT</span>
-                  <span>{currency} {Number(safeOrder.tax_total || 0).toFixed(2)}</span>
+                  <span>{taxLabel}</span>
+                  <span>{currency} {displayTax.toFixed(2)}</span>
                 </div>
               )}
               {Number(safeOrder.tip_total || 0) > 0 && (
@@ -366,9 +589,18 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
 
             {/* Footer */}
             <div className="text-center pt-8 space-y-3">
-              <div className="inline-block px-4 py-2 bg-slate-50 rounded-full">
-                <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Thank you for your business!</p>
-              </div>
+              {localAuthority && !footerSnapshotValid && <div role="status" className="inline-block border border-amber-200 bg-amber-50 px-4 py-2">
+                <p className="text-xs font-bold text-amber-900">{footerSnapshotUnknown
+                  ? 'This saved receipt has no footer snapshot. Its original footer cannot be reproduced, so reprints omit it.'
+                  : localFooterRead.saleId === localSaleId && localFooterRead.status === 'loading'
+                    ? 'Checking the saved receipt footer…'
+                    : localFooterRead.saleId === localSaleId && localFooterRead.status === 'error'
+                      ? 'The footer preview could not be verified. Print and PDF will recheck the saved receipt and show an error if it cannot be confirmed.'
+                      : 'Checking the saved receipt footer…'}</p>
+              </div>}
+              {(settings?.authority_mode !== 'bar_local' || receiptFooter) && <div className="inline-block px-4 py-2 bg-slate-50 rounded-full">
+                <p className="text-xs font-bold text-slate-500">{localAuthority ? receiptFooter : 'Thank you for your business!'}</p>
+              </div>}
               <p className="text-[10px] text-slate-300 font-medium">Generated by Tsa Bonno HospitalityOS</p>
             </div>
 

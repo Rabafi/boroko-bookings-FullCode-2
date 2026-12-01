@@ -499,7 +499,7 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
                   <ShieldCheck size={14} />
                   System Health
                 </button>
-                {!localAuthority && <button
+                <button
                   type="button"
                   onClick={() => goTo('/settings?tab=license')}
                   style={{
@@ -510,8 +510,8 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
                 >
                   <Settings size={14} />
                   Subscription
-                </button>}
-                {!localAuthority && <button
+                </button>
+                <button
                   type="button"
                   onClick={() => goTo('/data-management')}
                   style={{
@@ -522,7 +522,7 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
                 >
                   <Database size={14} />
                   Data & backup
-                </button>}
+                </button>
                 {localAuthority && settings?.can_switch_business === true && <>
                   <button
                     type="button"
@@ -531,8 +531,8 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
                       setSwitchingBusiness(true)
                       setSwitchBusinessError('')
                       try {
-                        const result = await window.api.barLocal.selectCloudWorkspace()
-                        if (result?.restart_required !== true || result?.workspace !== 'cloud') throw new Error('The other business could not be selected. Your local Bar is preserved.')
+                        const result = await window.api.barLocal.showWorkspaceChooser()
+                        if (result?.switched !== true || result?.workspace !== 'chooser') throw new Error('Business selection could not be opened. Your local Bar is preserved.')
                       } catch (error) {
                         setSwitchBusinessError(error?.message || 'Resolve pending Bar work, then try switching again.')
                         setSwitchingBusiness(false)

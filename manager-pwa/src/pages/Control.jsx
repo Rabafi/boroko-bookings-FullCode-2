@@ -14,7 +14,7 @@ import { useToast } from '../App'
 /** @typedef {Record<string, unknown> & {id: unknown, ticket_id: unknown, lodge_id: unknown, body: string, sender_type: string, sender_name: string, sender_role: string, sender_user_id: string, sender_surface: string, metadata: unknown, created_at: unknown}} SupportMessageExpectedView */
 /** @typedef {Record<string, unknown> & {id: string, title?: string|null, description?: string|null, status?: string|null, requester_name?: string|null, manager_has_unread?: boolean, front_desk_read_message_id?: string|null, messages?: unknown, updated_at?: string|null, created_at?: string|null}} SupportRequestExpectedView */
 /** @typedef {{id: string, type: string, payload?: {body?: string, ticket_id?: string, title?: string, description?: string}, createdAt?: string}} PwaQueueItemExpectedView */
-/** @typedef {{queueLength: unknown, blockedCount: number, deadLetterCount: number, unresolvedItems: {id?: string|null, type: string, label: string, lastError?: string|null}[], deviceOnly: true, checkedAt: string}} PwaQueueHealthExpectedView */
+/** @typedef {{queueLength: unknown, blockedCount: number, deadLetterCount: number, unresolvedItems: {id?: string|null, type: string, label: string, lastError?: string|null, manualReviewRequired?: boolean, lastErrorCode?: string|null}[], deviceOnly: true, checkedAt: string}} PwaQueueHealthExpectedView */
 /** @typedef {{queueLength: unknown, queueBytes: number|null, warn: boolean, warnCount: number, deviceOnly: boolean, checkedAt: string}} PwaStorageHealthExpectedView */
 /** @typedef {{message?: string}|null|undefined} ControlCaughtErrorExpectedView */
 /** @typedef {{id?: string, queued?: boolean}} SupportMutationResultExpectedView */
@@ -387,13 +387,16 @@ export default function Control() {
     }
     try {
       const result = await flushOfflineQueue(manager.lodge_id)
+      await load()
       refreshFresh()
       showToast({
-        title: 'Sync finished',
+        title: Number(result?.remaining || 0) > 0 ? 'Sync needs review' : 'Sync finished',
         message: result?.processed > 0
-          ? `Sent ${result.processed} saved message${result.processed === 1 ? '' : 's'}.`
-          : 'There was nothing waiting to send.',
-        tone: 'success'
+          ? `Sent ${result.processed} saved item${result.processed === 1 ? '' : 's'}.${Number(result?.remaining || 0) > 0 ? ' ' + result.remaining + ' still need review.' : ''}`
+          : Number(result?.remaining || 0) > 0
+            ? `${result.remaining} saved item${Number(result.remaining) === 1 ? '' : 's'} still need review. Keep them in the queue and export a copy before making a replacement.`
+            : 'There was nothing waiting to send.',
+        tone: Number(result?.remaining || 0) === 0 ? 'success' : 'error'
       })
     } catch (error) {
       showToast({
@@ -704,6 +707,23 @@ export default function Control() {
                       Clear blocked ({queueHealth?.blockedCount})
                     </button>
                   )}
+                </div>
+              )}
+              {queueHealth != null && (queueHealth.deadLetterCount || 0) > 0 && (
+                <div className="mt-3 space-y-2 rounded-xl border border-amber-800 bg-amber-950/30 p-3" role="alert">
+                  <p className="text-xs font-semibold text-amber-200">{queueHealth.deadLetterCount} saved item{queueHealth.deadLetterCount === 1 ? '' : 's'} need review on this device.</p>
+                  {queueHealth.unresolvedItems.map((item) => (
+                    <div key={item.id || item.type} className="border-t border-amber-900 pt-2">
+                      <p className="text-xs font-medium text-white">{item.label}</p>
+                      <p className="mt-1 text-[11px] text-amber-100">
+                        {item.manualReviewRequired && item.lastErrorCode === 'DAY_USE_CREATE_DELETED'
+                          ? 'The original Day Use entry was deleted. Check the booking ledger before creating a replacement.'
+                          : item.manualReviewRequired
+                            ? 'This saved item is parked for manual review. Keep it in the queue and export a copy before acting.'
+                            : 'This saved item could not sync. Keep it in the queue and export a copy before clearing it.'}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>

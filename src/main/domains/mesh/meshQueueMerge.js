@@ -17,7 +17,7 @@ const meshStateWithTeamSync = meshState;
 
 /** @typedef {Record<string, unknown> & {payload?: unknown}} MeshQueueDataExpectedView */
 /** A menu item queue payload mirrors the current pos.js writer; fields remain unvalidated after mesh receipt. */
-/** @typedef {Record<string, unknown> & {id?: unknown, name?: unknown, menu_item_id?: unknown}} MeshMenuItemPayloadExpectedView */
+/** @typedef {Record<string, unknown> & {id?: unknown, name?: unknown, lodge_id?: unknown, menu_item_id?: unknown}} MeshMenuItemPayloadExpectedView */
 /** Modifier and promotion arrays mirror the respective pos.js full-list queue writers; this view does not validate elements. */
 /** @typedef {Record<string, unknown> & {groups?: Record<string, unknown>[], promotions?: Record<string, unknown>[]}} MeshModifierPromotionPayloadExpectedView */
 /** Cache rows mirror the local checklist writer; persisted cache values remain unvalidated. */
@@ -1125,11 +1125,13 @@ function stampMeshImported(row, item) {
 function applyImportedTabCacheEffects(items = []) {
   const tabs = readCache('pos-tabs');
   if (!Array.isArray(tabs)) return;
-  let next = tabs;
+  /** The cache read is only checked as an array here; its existing row shape remains an expected view, not validated data. */
+  let next = /** @type {Record<string, unknown>[]} */ (tabs);
   let changed = false;
   for (const item of items) {
     if (item.table === 'upsert_pos_tab') {
-      const row = item.data?.payload;
+      /** The mesh validator checks the envelope/plain-object data; payload fields remain unvalidated. */
+      const row = /** @type {Record<string, unknown>|null|undefined} */ (item.data?.payload);
       if (!row || typeof row !== 'object' || !row.id) continue;
       next = [stampMeshImported({ ...row }, item), ...next.filter((entry) => entry?.id !== row.id)];
       changed = true;
@@ -1238,7 +1240,7 @@ function applyImportedMenuCacheEffects(items = []) {
       if (!id) continue;
       const index = next.findIndex((entry) => String(entry?.id) === id);
       if (index < 0) continue;
-      const patch = { ...(data.payload && typeof data.payload === 'object' ? data.payload : payload) };
+      const patch = /** @type {Record<string, unknown>} */ ({ ...(data.payload && typeof data.payload === 'object' ? data.payload : payload) });
       delete patch.lodge_id;
       delete patch.menu_item_id;
       const updated = [...next];
@@ -1258,10 +1260,12 @@ function applyImportedMenuCacheEffects(items = []) {
 function applyImportedModifierPromotionEffects(items = []) {
   for (const item of items) {
     if (item.table === 'upsert_pos_modifier_groups' && Array.isArray((/** @type {MeshModifierPromotionPayloadExpectedView|null|undefined} */ (item.data?.payload))?.groups)) {
-      const groups = /** @type {Record<string, unknown>[]} */ (item.data?.payload?.groups);
+      /** The queue validator checks the envelope/plain-object data; list rows are not validated here. */
+      const groups = /** @type {Record<string, unknown>[]} */ (/** @type {MeshModifierPromotionPayloadExpectedView|null|undefined} */ (item.data?.payload)?.groups);
       writeCache('pos-modifier-groups', groups.map((row) => stampMeshImported(row, item)).slice(0, 500));
     } else if (item.table === 'upsert_pos_promotions' && Array.isArray((/** @type {MeshModifierPromotionPayloadExpectedView|null|undefined} */ (item.data?.payload))?.promotions)) {
-      const promotions = /** @type {Record<string, unknown>[]} */ (item.data?.payload?.promotions);
+      /** The queue validator checks the envelope/plain-object data; list rows are not validated here. */
+      const promotions = /** @type {Record<string, unknown>[]} */ (/** @type {MeshModifierPromotionPayloadExpectedView|null|undefined} */ (item.data?.payload)?.promotions);
       writeCache('pos-promotions', promotions.map((row) => stampMeshImported(row, item)).slice(0, 500));
     }
   }
@@ -1703,7 +1707,17 @@ function quarantineMeshIdentityConflict(item, peerId, reason) {
 /**
  * Conducts a full P2P sync queue reconciliation with all discovered local peers.
  */
-export async function syncMeshQueues() {
+/** @param {{productId:string, actorId:string, lodgeId:string, authGeneration:number}|null} [expectedScope] */
+export async function syncMeshQueues(expectedScope = null) {
+  const auth = await import('../authSession.js');
+  const scope = expectedScope || auth.captureLegacyMeshAdmissionScope();
+  if (!scope || !(await auth.isLegacyMeshBusinessAdmitted(scope))) {
+    try {
+      const { shutdownMesh } = await import('./meshLifecycle.js');
+      shutdownMesh();
+    } catch {}
+    return;
+  }
   if (!meshState.running || meshState.peers.size === 0) {
     meshState.lastQueueRepair = {
       at: new Date().toISOString(),
@@ -1727,6 +1741,13 @@ export async function syncMeshQueues() {
   const repairPeers = [];
 
   for (const [peerId, peer] of meshState.peers.entries()) {
+    if (!(await auth.isLegacyMeshBusinessAdmitted(scope))) {
+      try {
+        const { shutdownMesh } = await import('./meshLifecycle.js');
+        shutdownMesh();
+      } catch {}
+      return;
+    }
     try {
       const localPendingGroups = readSyncQueue().filter((item) => item.table === 'create_multi_room_booking');
       /** Capabilities are untrusted network data, read only for this existing feature gate. */
@@ -1838,6 +1859,14 @@ export async function syncMeshQueues() {
           { ids: batchIds.join(',') }
         );
 
+        if (!auth.isLegacyMeshAdmissionScopeCurrent(scope)) {
+          try {
+            const { shutdownMesh } = await import('./meshLifecycle.js');
+            shutdownMesh();
+          } catch {}
+          return;
+        }
+
         if (!Array.isArray(remoteItems)) {
           console.warn('[MeshMerge] Peer ' + peerId + ' returned invalid items list for batch request.');
           continue;
@@ -1907,6 +1936,14 @@ export async function syncMeshQueues() {
       }
 
       if (newValidItems.length > 0) {
+        if (!auth.isLegacyMeshAdmissionScopeCurrent(scope)
+          || meshState.lodgeId !== scope.lodgeId || !meshState.running) {
+          try {
+            const { shutdownMesh } = await import('./meshLifecycle.js');
+            shutdownMesh();
+          } catch {}
+          return;
+        }
         const latestLocalQueue = readSyncQueue();
         /** Values from local reads and already-validated peer items have different record views; hashes accept either as unknown. */
         /** @type {Map<string, unknown>} */

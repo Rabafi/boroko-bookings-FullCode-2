@@ -16,6 +16,7 @@ const CACHE_KEY = 'folio-ledger';
 const FOLIO_INTENT_KINDS = new Set(['create', 'charge', 'payment', 'booking_charge', 'transfer', 'split', 'void', 'close', 'reopen', 'lock']);
 
 /** @typedef {Record<string, unknown>} FolioPropertyView */
+/** Successful `hotel_folio_mutation_v1` envelopes persist the SQL `receipt` object. Journal loading validates the intent envelope but does not validate this nested server receipt; this view only reflects the RPC producer shape. @typedef {{receipt?: (Record<string, unknown> & {result?: Record<string, unknown>}) | null}} FolioServerReceiptExpectedView */
 /** @typedef {import('./hotelFolioIntentJournal.js').HotelFolioOperationKind} HotelFolioOperationKind */
 /** Persisted folio and line-item read shape; cache JSON stays unvalidated. @typedef {Record<string, unknown> & {id?: unknown, booking_id?: unknown, balance?: unknown}} FolioCachedRowExpectedView */
 /** @typedef {{folios?: unknown}} FolioListRpcReadView */
@@ -207,7 +208,8 @@ export async function retryIntent(intentId) {
   requireOnline('Hotel folio recovery');
   const entry = getHotelFolioIntent(requireIntentKey(intentId, 'Hotel folio recovery'));
   if (entry.status === 'confirmed') {
-    const result = entry.serverReceipt?.receipt?.result || entry.serverReceipt?.receipt || {};
+    const serverReceipt = /** @type {FolioServerReceiptExpectedView|null|undefined} */ (entry.serverReceipt);
+    const result = serverReceipt?.receipt?.result || serverReceipt?.receipt || {};
     return { ...result, success: true, status: 'confirmed', intentId: entry.intentId, serverReceipt: entry.serverReceipt };
   }
   if (entry.status === 'rejected') {

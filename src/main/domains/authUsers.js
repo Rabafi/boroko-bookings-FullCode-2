@@ -50,14 +50,15 @@ const MANAGER_MANAGED_ROLES = new Set(['cashier', 'supervisor', 'receptionist', 
  * by the local cache paths below. Cache values are not validated; these types
  * record existing consumer expectations only. Raw RPC result fields remain
  * unknown in AuthRpcExpectedResultView.
- * @typedef {{id: string, auth_user_id?: string|null, name?: string|null, email: string, password_hash?: string|null, role?: string|null, status?: string|null, lodge_id?: string|null, pin_hash?: string|null, pwa_enabled?: boolean|null, pwa_password_hash?: string|null, pwa_password_set_at?: string|null, pwa_password_reset_by?: string|null, pwa_disabled_reason?: string|null, allowed_outlet_ids?: unknown, capability_overrides?: unknown, last_sign_in_at?: string|null, last_desktop_sign_in_at?: string|null, last_pwa_sign_in_at?: string|null, last_activity_at?: string|null, invite_sent_at?: string|null, password_updated_at?: string|null, created_at?: string|null, isMasterAdmin?: boolean}} AuthUserExpectedView
+ * @typedef {{id: string, auth_user_id?: string|null, name?: string|null, email: string, password_hash?: string|null, role?: string|null, status?: string|null, lodge_id?: string|null, pin_hash?: string|null, pwa_enabled?: boolean|null, pwa_password_hash?: string|null, pwa_password_set_at?: string|null, pwa_password_reset_by?: unknown, pwa_disabled_reason?: string|null, allowed_outlet_ids?: unknown, capability_overrides?: unknown, last_sign_in_at?: string|null, last_desktop_sign_in_at?: string|null, last_pwa_sign_in_at?: string|null, last_activity_at?: string|null, invite_sent_at?: string|null, password_updated_at?: string|null, created_at?: string|null, isMasterAdmin?: boolean}} AuthUserExpectedView
  */
 
 /** Expected data shape of the existing create/update staff IPC payloads; this is not runtime validation. @typedef {{id?: string, name?: string, email?: string, password?: string, role?: string, status?: string, pin?: unknown, allowed_outlet_ids?: unknown, capability_overrides?: unknown, pwa_enabled?: unknown, pwa_password?: unknown, pwa_password_hash?: unknown, pwa_disabled_reason?: unknown, pwa_reset_by?: unknown, _delete?: unknown, _audit?: unknown}} AuthUserMutationExpectedData */
 /** @typedef {AuthUserMutationExpectedData & {name: string, email: string, password: string}} AuthUserCreateInputExpectedView */
 /** @typedef {{current_pin?: unknown, currentPin?: unknown, new_pin?: unknown, newPin?: unknown}} StaffPinChangeInputExpectedView */
 /** @typedef {{_delete?: unknown, _audit?: unknown, role?: unknown, capability_overrides?: unknown, pwa_enabled?: unknown, pwa_password?: unknown, pwa_disabled_reason?: unknown, allowed_outlet_ids?: unknown, status?: unknown}} StarterGuardDataExpectedView */
-/** @typedef {{requested: false}|{requested: true, enabled: boolean, password_hash: string|null, autoDisableForRole: boolean, disabled_reason: string|null}} PwaAccessResolutionExpectedView */
+/** @typedef {{requested: false, enabled?: undefined}|{requested: true, enabled: boolean, password_hash: string|null, autoDisableForRole: boolean, disabled_reason: string|null}} PwaAccessResolutionExpectedView */
+/** @typedef {Record<string, unknown> & {email?: string}} AuthUserUpdateExpectedView */
 /** @typedef {{data?: StarterGuardDataExpectedView, existingUser?: AuthUserExpectedView|null, hasExistingUsers?: boolean, allowArchive?: boolean}} StarterGuardOptionsExpectedView */
 /** @typedef {{message?: unknown, code?: unknown, details?: unknown, hint?: unknown, stack?: unknown}} AuthErrorExpectedView */
 /** @typedef {{staff_basic?: boolean, staff?: boolean, pwa?: boolean}} EntitlementFeatureExpectedView */
@@ -731,7 +732,7 @@ export async function updateUser(id, data) {
       throw new Error('Managers cannot set custom permission exceptions. Ask an administrator to make this access change.');
     }
   }
-  const update = /** @type {Record<string, unknown>} */ ({});
+  const update = /** @type {AuthUserUpdateExpectedView} */ ({});
   if (Object.prototype.hasOwnProperty.call(data, 'name')) update.name = data.name;
   if (Object.prototype.hasOwnProperty.call(data, 'email') && data.email) update.email = data.email.trim().toLowerCase();
   if (Object.prototype.hasOwnProperty.call(data, 'role')) update.role = normalizeStaffRole(data.role);
@@ -1024,10 +1025,14 @@ export async function getAuthStatus(email = '') {
   const authEntries = /** @type {{lodge_id?: unknown, email?: unknown, password_hash?: unknown, deprecated?: unknown}[]} */ (readAuthCache()).filter((entry) => entry.lodge_id === state.lodgeId);
   const cachedUsers = /** @type {AuthUserExpectedView[]} */ (readCache('users')).
   map(normalizeUserRecord).
-  filter((entry) => entry !== null && (!entry.lodge_id || entry.lodge_id === normalizeLodgeId(state.lodgeId)));
+  filter(
+  /** @param {ReturnType<typeof normalizeUserRecord>} entry @returns {entry is NonNullable<ReturnType<typeof normalizeUserRecord>>} */
+  (entry) => entry !== null && (!entry.lodge_id || entry.lodge_id === normalizeLodgeId(state.lodgeId)));
   const trustedSessions = pruneExpiredTrustedSessions().
   map(normalizeTrustedSessionRecord).
-  filter((session) => session !== null && session !== undefined && (!session.lodge_id || session.lodge_id === normalizeLodgeId(state.lodgeId)));
+  filter(
+  /** @param {ReturnType<typeof normalizeTrustedSessionRecord>} session @returns {session is NonNullable<ReturnType<typeof normalizeTrustedSessionRecord>>} */
+  (session) => session !== null && session !== undefined && (!session.lodge_id || session.lodge_id === normalizeLodgeId(state.lodgeId)));
   const legacySession = normalizeTrustedSessionRecord(readSessionNonce());
   const allTrustedSessions = [
   ...trustedSessions,

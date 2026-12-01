@@ -24,25 +24,29 @@ import { createRoot } from 'react-dom/client'
 import { AccessContext, AuthContext, SettingsContext } from './src/renderer/src/app-context.jsx'
 import HposMyShift from './src/renderer/src/components/hospitality-pos/HposMyShift.jsx'
 
-window.__shiftFixture = { opened: false, calls: [] }
+window.__shiftFixture = { opened: false, mode: 'normal', calls: [] }
 const scope = { business_id: 'business-1', outlet_id: 'outlet-1', actor_staff_id: 'cashier-1', role: 'cashier', device_id: 'device-1' }
 const bridge = {
   async getOpenIntents() { return [] },
   async query(name, filters) {
     window.__shiftFixture.calls.push(['query', name, filters])
     if (name !== 'cashup.mine') throw new Error('Unexpected query ' + name)
+    if (window.__shiftFixture.mode === 'fail') throw new Error('Local read failed')
     return { complete: true, unavailable: [], pagination: { has_more: false, next_cursor: null }, scope,
       snapshot_watermark: window.__shiftFixture.opened ? 2 : 1, as_of: '2026-11-05T10:00:00.000Z', data: {
-        shift: window.__shiftFixture.opened ? { id: 'shift-1', staff_id: 'cashier-1', status: 'open', version: 1,
+        shift: window.__shiftFixture.opened ? { id: 'shift-1', staff_id: 'cashier-1', status: window.__shiftFixture.mode === 'rejected' ? 'closed' : 'open', version: 1,
           opening_float: '25.50', opened_at: '2026-11-05T10:00:00.000Z', business_date: '2026-11-05' } : null,
-        submission: null
+        submission: window.__shiftFixture.mode === 'rejected' ? { status: 'rejected' } : null
       } }
   },
   async command(request) {
     window.__shiftFixture.calls.push(['command', request])
+    if (window.__shiftFixture.mode === 'uncertain') throw new Error('Shift start result unknown')
     window.__shiftFixture.opened = true
-    return { outcome: 'committed_local', result: { status: 'open' } }
+    if (window.__shiftFixture.mode === 'confirmreadfail') window.__shiftFixture.mode = 'fail'
+    return { outcome: 'committed_local', result: { status: 'open', shift_id: 'shift-1' } }
   },
+  async getOperation(id) { window.__shiftFixture.calls.push(['status', id]); return { status: 'committed', result: { shift_id: 'shift-1' } } },
   async retryOperation() { throw new Error('No saved operation in this fixture') }
 }
 const rejectCloud = new Proxy({}, { get(_target, name) { throw new Error('Cloud API accessed: ' + String(name)) } })
@@ -83,5 +87,44 @@ test('rendered original My Shift reads and opens a shift through the local datab
   assert.deepEqual(command.payload, { opening_float: '25.50' })
   assert.match(command.operation_id, /^[0-9a-f-]{36}$/i)
   assert.ok(calls.filter(([kind]) => kind === 'query').every(([, name]) => name === 'cashup.mine'))
+  await page.evaluate(() => { window.__shiftFixture.mode = 'rejected' })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await page.getByText('Your previous cash-up was returned for correction.', { exact: false }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Start my shift' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Open My Cash-up' }).count(), 1)
+  await page.evaluate(() => { window.__shiftFixture.mode = 'fail' })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await page.getByText('Local shift information is unavailable.', { exact: false }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Start my shift' }).isDisabled(), true)
+  assert.equal(await page.getByText('Ready for service').count(), 0)
+  await page.evaluate(() => { window.__shiftFixture.mode = 'normal'; window.__shiftFixture.opened = false })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await page.getByRole('spinbutton', { name: 'Opening cash float' }).fill('7.00')
+  await page.evaluate(() => { window.__shiftFixture.mode = 'uncertain' })
+  await page.getByRole('button', { name: 'Start my shift' }).click()
+  await page.getByText('Shift start result unknown').waitFor()
+  await page.getByRole('spinbutton', { name: 'Opening cash float' }).fill('8.00')
+  await page.getByRole('button', { name: 'Start my shift' }).click()
+  await page.getByText('The saved shift start uses an opening float of 7.00.', { exact: false }).waitFor()
+  await page.evaluate(() => { window.__shiftFixture.mode = 'normal' })
+  await page.getByRole('spinbutton', { name: 'Opening cash float' }).fill('7.00')
+  await page.getByRole('button', { name: 'Start my shift' }).click()
+  await page.getByText('Your shift was opened by the local Bar database.', { exact: false }).waitFor()
+  const attempts = await page.evaluate(() => window.__shiftFixture.calls.filter(([kind]) => kind === 'command').map(([, request]) => request))
+  assert.equal(attempts.length, 3)
+  assert.equal(attempts[1].operation_id, attempts[2].operation_id)
+  assert.deepEqual(attempts[1].payload, attempts[2].payload)
+  await page.evaluate(() => { window.__shiftFixture.mode = 'normal'; window.__shiftFixture.opened = false })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await page.getByRole('spinbutton', { name: 'Opening cash float' }).fill('3.00')
+  await page.evaluate(() => { window.__shiftFixture.mode = 'confirmreadfail' })
+  await page.getByRole('button', { name: 'Start my shift' }).click()
+  await page.getByText('The shift-start operation was confirmed, but the current shift could not be verified.', { exact: false }).waitFor()
+  const key = 'hpos:pending-local-shift:cashier-1:outlet-1'
+  assert.ok(await page.evaluate((storageKey) => localStorage.getItem(storageKey), key))
+  await page.evaluate(() => { window.__shiftFixture.mode = 'normal' })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await page.getByText('Ready for service').waitFor()
+  assert.equal(await page.evaluate((storageKey) => localStorage.getItem(storageKey), key), null)
   assert.deepEqual(errors, [])
 })

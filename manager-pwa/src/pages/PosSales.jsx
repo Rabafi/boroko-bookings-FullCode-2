@@ -274,8 +274,8 @@ export default function PosSales() {
           ))}
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
-          <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
+          <input aria-label="From date" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
+          <input aria-label="Through date" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
         </div>
         <select value={outletId} onChange={(event) => setOutletId(event.target.value)} className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2.5 text-sm text-white">
           <option value="">All outlets</option>

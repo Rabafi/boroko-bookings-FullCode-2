@@ -35,12 +35,28 @@ test('My Shift refuses incomplete or foreign local scope instead of reading clou
   await assert.rejects(api.readMine(), /complete shift for your staff and outlet/)
 })
 
+test('My Shift treats the latest closed shift as history and directs a rejected count to recovery', async () => {
+  let response = mine({ ...openShift, status: 'closed' }, { status: 'submitted' })
+  const api = createLocalHposMyShiftApi({
+    query: async () => response,
+    command: async () => assert.fail('reading shift history must not write'),
+    getOpenIntents: async () => [], retryOperation: async () => assert.fail('reading history must not retry')
+  }, scope)
+  assert.deepEqual(await api.readMine(), { shift: null, submission: { status: 'submitted' } })
+  response = mine({ ...openShift, status: 'closed' }, { status: 'rejected' })
+  assert.deepEqual(await api.readMine(), { shift: null, submission: { status: 'rejected' } })
+  response = mine({ ...openShift, status: 'closed', staff_id: 'other-staff' })
+  await assert.rejects(api.readMine(), /incomplete shift/)
+  response = { ...mine(openShift), pagination: { has_more: true } }
+  await assert.rejects(api.readMine(), /complete shift for your staff and outlet/)
+})
+
 test('shift opening preserves a saved operation ID and blocks other unresolved local work', async () => {
   const calls = []
   const api = createLocalHposMyShiftApi({
     query: async () => mine(openShift),
     getOpenIntents: async () => [{ command: 'shift.open', operation_id: 'op-1' }],
-    retryOperation: async (id) => { calls.push(['retry', id]); return { outcome: 'committed_local' } },
+    retryOperation: async (id) => { calls.push(['retry', id]); return { outcome: 'committed_local', result: { shift_id: 'shift-1' } } },
     command: async () => assert.fail('uncertain shift must reuse its original intent')
   }, scope)
   assert.equal((await api.openShift({ openingFloat: '0.00', operationId: 'op-1' })).id, 'shift-1')
@@ -57,7 +73,7 @@ test('shift opening uses one local atomic command and refuses invalid amounts an
   const calls = []
   const api = createLocalHposMyShiftApi({
     query: async () => mine(openShift), getOpenIntents: async () => [], retryOperation: async () => assert.fail('no pending operation'),
-    command: async (request) => { calls.push(request); return { outcome: 'committed_local' } }
+    command: async (request) => { calls.push(request); return { outcome: 'committed_local', result: { shift_id: 'shift-1' } } }
   }, scope)
   await api.openShift({ openingFloat: '12.30', operationId: 'op-3' })
   assert.deepEqual(calls, [{ command: 'shift.open', operation_id: 'op-3', payload: { opening_float: '12.30' } }])
@@ -68,4 +84,36 @@ test('shift opening uses one local atomic command and refuses invalid amounts an
     command: async () => ({ outcome: 'outcome_unknown' })
   }, scope)
   await assert.rejects(unknown.openShift({ openingFloat: '1', operationId: 'op-5' }), (error) => error.outcome === 'outcome_unknown')
+})
+
+test('a confirmed shift-start receipt does not claim an open shift when the read is missing', async () => {
+  const api = createLocalHposMyShiftApi({
+    query: async () => mine({ ...openShift, status: 'closed' }), getOpenIntents: async () => [],
+    retryOperation: async () => assert.fail('no pending intent'),
+    command: async () => ({ outcome: 'committed_local', result: { shift_id: 'shift-1' } })
+  }, scope)
+  await assert.rejects(api.openShift({ openingFloat: '0.00', operationId: 'op-6' }),
+    (error) => error.outcome === 'committed_unverified' && /Refresh My Shift/.test(error.message))
+})
+
+test('legacy shift-start IDs retry an existing journal entry only', async () => {
+  let pending = []
+  const calls = []
+  const api = createLocalHposMyShiftApi({
+    query: async () => mine(openShift), getOpenIntents: async () => pending,
+    retryOperation: async (id) => { calls.push(id); return { outcome: 'committed_local', result: { shift_id: 'shift-1' } } },
+    command: async () => assert.fail('an ID without its original amount must never be dispatched')
+  }, scope)
+  await assert.rejects(api.openShift({ openingFloat: '9', operationId: 'op-old', legacyAttempt: true }), /no recoverable amount/)
+  pending = [{ command: 'shift.open', operation_id: 'op-old' }]
+  assert.equal((await api.openShift({ openingFloat: '9', operationId: 'op-old', legacyAttempt: true })).id, 'shift-1')
+  assert.deepEqual(calls, ['op-old'])
+})
+
+test('a receipt for a different shift cannot confirm the currently displayed shift', async () => {
+  const api = createLocalHposMyShiftApi({
+    query: async () => mine(openShift), getOpenIntents: async () => [], retryOperation: async () => assert.fail('no pending intent'),
+    command: async () => ({ outcome: 'committed_local', result: { shift_id: 'another-shift' } })
+  }, scope)
+  await assert.rejects(api.openShift({ openingFloat: '0', operationId: 'op-other' }), (error) => error.outcome === 'committed_unverified')
 })

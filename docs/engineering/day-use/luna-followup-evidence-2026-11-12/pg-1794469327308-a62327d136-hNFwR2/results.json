@@ -1,0 +1,9 @@
+{
+  "nonce": "1794469327308-a62327d136",
+  "results": [
+    {
+      "status": "FAIL",
+      "error": "Error: initdb failed (null): initdb: error: could not create restricted token: error code 87\r\ninitdb: error: could not re-execute with restricted token: error code 3\r\n\n    at run (file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/day-use-disposable-sql-20261112.mjs:34:34)\n    at file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/day-use-disposable-sql-20261112.mjs:51:3\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    }
+  ]
+}

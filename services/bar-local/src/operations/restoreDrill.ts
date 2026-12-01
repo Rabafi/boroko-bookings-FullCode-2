@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import pg from 'pg'
@@ -140,45 +140,67 @@ async function waitForCluster(options: { host: string; port: number; user: strin
 }
 
 /**
- * Run a PostgreSQL control tool (initdb, pg_ctl) with output discarded.
+ * Run a PostgreSQL control tool without pipe-backed output.
  *
  * pg_ctl start launches a long-lived postgres server that inherits the parent
  * process handles on Windows. Capturing the tool's stdout/stderr would keep the
  * pipe open for the lifetime of the server and the command would appear to hang
- * forever even after a timeout. These tools report through their log file and
- * exit code, so their output is intentionally ignored here.
+ * forever even after a timeout. Output is discarded or sent to a regular file
+ * so Windows startup errors can be inspected without keeping a pipe open.
  *
  * The timeout settles the wait immediately instead of waiting for a close event
  * that a grandchild process may never release.
  */
-function runTool(name: string, command: string, args: string[], timeoutMs: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      env: { ...process.env },
-      stdio: ['ignore', 'ignore', 'ignore'],
-      windowsHide: true
+async function runTool(name: string, command: string, args: string[], timeoutMs: number, outputFile?: string): Promise<void> {
+  const output = outputFile ? await open(outputFile, 'a') : null
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(command, args, {
+        env: { ...process.env },
+        stdio: ['ignore', output?.fd ?? 'ignore', output?.fd ?? 'ignore'],
+        windowsHide: true
+      })
+      let settled = false
+      const settle = (error: Error | null): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (error) reject(error)
+        else resolve()
+      }
+      const timer = setTimeout(() => {
+        child.kill()
+        settle(new BackupToolError('RESTORE_DRILL_TOOL_FAILED', `${name} exceeded its ${Math.round(timeoutMs / 1000)} second timeout. Stop any leftover drill cluster before retrying.`))
+      }, timeoutMs)
+      timer.unref?.()
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        settle(new BackupToolError('RESTORE_DRILL_TOOL_FAILED', `${name} could not be started (${error.code ?? 'UNKNOWN'}): ${command}`))
+      })
+      child.once('close', (code) => {
+        if (code === 0) settle(null)
+        else settle(new BackupToolError('RESTORE_DRILL_TOOL_FAILED', `${name} failed with exit code ${code ?? 'unknown'}.`))
+      })
     })
-    let settled = false
-    const settle = (error: Error | null): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (error) reject(error)
-      else resolve()
+  } finally {
+    await output?.close()
+  }
+}
+
+async function assertDrillClusterIdentity(dataDir: string, port: number): Promise<void> {
+  const client = await connectClient({ host: '127.0.0.1', port, database: 'postgres', user: MIGRATION_OWNER })
+  try {
+    const result = await client.query("SELECT current_setting('data_directory') AS data_dir, current_setting('port') AS port, inet_server_addr()::text AS address")
+    const row = result.rows[0]
+    const actualPath = await realpath(String(row?.data_dir || ''))
+    const expectedPath = await realpath(dataDir)
+    const normalize = (value: string): string => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+    const address = String(row?.address || '').split('/')[0]
+    if (normalize(actualPath) !== normalize(expectedPath) || Number(row?.port) !== port || address !== '127.0.0.1') {
+      throw new BackupToolError('RESTORE_DRILL_IDENTITY_MISMATCH', 'The reachable PostgreSQL cluster is not the isolated restore drill target.')
     }
-    const timer = setTimeout(() => {
-      child.kill()
-      settle(new BackupToolError('RESTORE_DRILL_TOOL_FAILED', `${name} exceeded its ${Math.round(timeoutMs / 1000)} second timeout. Stop any leftover drill cluster before retrying.`))
-    }, timeoutMs)
-    timer.unref?.()
-    child.once('error', (error: NodeJS.ErrnoException) => {
-      settle(new BackupToolError('RESTORE_DRILL_TOOL_FAILED', `${name} could not be started (${error.code ?? 'UNKNOWN'}): ${command}`))
-    })
-    child.once('close', (code) => {
-      if (code === 0) settle(null)
-      else settle(new BackupToolError('RESTORE_DRILL_TOOL_FAILED', `${name} failed with exit code ${code ?? 'unknown'}.`))
-    })
-  })
+  } finally {
+    await client.end().catch(() => {})
+  }
 }
 
 async function writeReport(root: string, report: Record<string, unknown>): Promise<string> {
@@ -220,6 +242,43 @@ function summarizeVerification(report: RestoreVerificationReport): { total: numb
   return { total: checks.length, passed, failed: checks.length - passed }
 }
 
+/** Retire only the nonce-named drill directory after the cluster is known stopped. */
+export async function retireRestoreDrillDirectory(options: {
+  drillRoot: string
+  dataDir: string
+  startAttempted: boolean
+  clusterStopped: boolean
+}): Promise<void> {
+  if (options.startAttempted && !options.clusterStopped) {
+    throw new BackupToolError('RESTORE_DRILL_CLEANUP_UNCERTAIN', 'The drill cluster did not confirm shutdown. Keep its directory and lock for administrator recovery.')
+  }
+  const expectedRoot = path.dirname(path.resolve(options.dataDir))
+  const canonicalParent = await realpath(options.drillRoot)
+  const canonicalRoot = await realpath(expectedRoot)
+  const comparable = (value: string): string => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+  if (!path.basename(canonicalRoot).startsWith('drill-')
+    || comparable(path.dirname(canonicalRoot)) !== comparable(canonicalParent)
+    || path.basename(options.dataDir) !== 'cluster') {
+    throw new BackupToolError('RESTORE_DRILL_CLEANUP_UNCERTAIN', 'The drill directory no longer matches its isolated parent. Keep it for administrator recovery.')
+  }
+  const clusterExists = await stat(options.dataDir).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return false
+    throw error
+  })
+  if (clusterExists) {
+    const canonicalData = await realpath(options.dataDir)
+    if (comparable(canonicalData) !== comparable(path.join(canonicalRoot, 'cluster'))) {
+      throw new BackupToolError('RESTORE_DRILL_CLEANUP_UNCERTAIN', 'The drill data directory changed location. Keep it for administrator recovery.')
+    }
+    const pidExists = await stat(path.join(canonicalData, 'postmaster.pid')).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false
+      throw error
+    })
+    if (pidExists) throw new BackupToolError('RESTORE_DRILL_CLEANUP_UNCERTAIN', 'The drill still has a PostgreSQL process marker. Keep its directory and lock for administrator recovery.')
+  }
+  await rm(canonicalRoot, { recursive: true })
+}
+
 export async function runRestoreDrill(options: RestoreDrillOptions): Promise<RestoreDrillReport> {
   const { config } = options
   const now = options.now ?? (() => new Date())
@@ -235,6 +294,7 @@ export async function runRestoreDrill(options: RestoreDrillOptions): Promise<Res
   let dataDir: string | null = null
   let logPath: string | null = null
   let port = 0
+  let startAttempted = false
   let clusterStarted = false
   let clusterStopped = false
   let dataRemoved = false
@@ -284,9 +344,22 @@ export async function runRestoreDrill(options: RestoreDrillOptions): Promise<Res
       "log_min_messages='warning'",
       ''
     ].join('\n'), { flag: 'a' })
-    await runTool('pg_ctl start', config.backup.pgCtl, ['-D', dataDir, '-l', logPath, '-w', '-t', '60', 'start'], 90_000)
-    clusterStarted = true
+    startAttempted = true
+    const startLog = path.join(root, 'pg-ctl-start.log')
+    try {
+      await runTool('pg_ctl start', config.backup.pgCtl, ['-D', dataDir, '-l', logPath, '-w', '-t', '60', 'start'], 90_000, startLog)
+      clusterStarted = true
+    } catch (error) {
+      const output = await readFile(startLog, 'utf8').catch(() => '')
+      if (process.platform !== 'win32' || !/could not create restricted token: error code 87/i.test(output)) throw error
+      const postgres = path.join(config.backup.pgBin, 'postgres.exe')
+      if (!(await stat(postgres).catch(() => null))?.isFile()) throw error
+      const child = spawn(postgres, ['-D', dataDir], { env: { ...process.env }, stdio: 'ignore', windowsHide: true })
+      child.once('error', () => {})
+      clusterStarted = true
+    }
     await waitForCluster({ host: '127.0.0.1', port, user: MIGRATION_OWNER }, Math.min(deadline, Date.now() + 45_000))
+    await assertDrillClusterIdentity(dataDir, port)
 
     const admin = await connectClient({ host: '127.0.0.1', port, database: 'postgres', user: MIGRATION_OWNER })
     try {
@@ -390,8 +463,12 @@ export async function runRestoreDrill(options: RestoreDrillOptions): Promise<Res
         .catch(() => false)
     }
     if (dataDir) {
-      const root = path.dirname(dataDir)
-      dataRemoved = await rm(root, { recursive: true, force: true }).then(() => true).catch(() => false)
+      try {
+        await retireRestoreDrillDirectory({ drillRoot: config.backup.drillRoot, dataDir, startAttempted, clusterStopped })
+        dataRemoved = true
+      } catch (error) {
+        throw new BackupToolError('RESTORE_DRILL_CLEANUP_UNCERTAIN', `The drill was not automatically removed. Preserve its lock and directory and ask an administrator to inspect them: ${error instanceof Error ? error.message : 'unknown cleanup failure'}`)
+      }
     }
     await lock.release()
   }

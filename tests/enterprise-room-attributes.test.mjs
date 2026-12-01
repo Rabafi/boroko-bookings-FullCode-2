@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { importDomain, importState, makeTempCacheDir } from './helpers/domain-test-setup.mjs'
 
 test('room attributes sql migration file exists', async () => {
   const fs = await import('fs')
@@ -133,4 +134,54 @@ test('DEV_ENTERPRISE_PREVIEW_CAPABILITIES includes room_attributes caps', async 
   assert.ok(content.includes("'room_attributes.view'"))
   assert.ok(content.includes("'room_attributes.manage'"))
   assert.ok(content.includes('DEV_ENTERPRISE_PREVIEW_CAPABILITIES'))
+})
+
+test('room attribute refresh accepts the RPC thenable returned by its .then chain', async (t) => {
+  const fs = await import('node:fs')
+  const stateModule = await importState()
+  const roomAttributes = await importDomain('roomAttributes.js')
+  const cacheStore = await importDomain('cacheStore.js')
+  const { state } = stateModule
+  const cacheDir = makeTempCacheDir('room-attributes-thenable')
+  const previous = {
+    cacheDir: state.cacheDir,
+    isOnline: state.isOnline,
+    lodgeId: state.lodgeId,
+    supabase: state.supabase
+  }
+  const serverRows = [{ id: 'attribute-1', attribute_key: 'view', label: 'View' }]
+  state.cacheDir = cacheDir
+  state.isOnline = true
+  state.lodgeId = '11111111-1111-4111-8111-111111111111'
+  state.supabase = {
+    rpc(name) {
+      if (name === 'create_room_attribute') {
+        return Promise.resolve({ data: { success: true }, error: null })
+      }
+      assert.equal(name, 'get_room_attributes')
+      return {
+        then(onFulfilled) {
+          queueMicrotask(() => onFulfilled({ data: serverRows, error: null }))
+          // Supabase types this `.then` result as PromiseLike<void>. Keep the
+          // fake return without `.catch` to exercise the actual assimilation.
+          return {
+            then(resolve) {
+              queueMicrotask(() => resolve(undefined))
+            }
+          }
+        }
+      }
+    }
+  }
+  t.after(() => {
+    Object.assign(state, previous)
+    fs.rmSync(cacheDir, { recursive: true, force: true })
+  })
+
+  await roomAttributes.createRoomAttribute({
+    attribute_key: 'view',
+    label: 'View'
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(cacheStore.readCache('room-attributes'), serverRows)
 })

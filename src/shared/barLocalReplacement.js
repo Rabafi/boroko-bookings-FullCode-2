@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 // Checked JS keeps the same proof contract usable by Electron 22 / Node 16.
 /** @param {unknown} value @returns {Record<string, any>} */
 function object(value) { return value && typeof value === 'object' && !Array.isArray(value) ? value : {} }
+/** @param {string} message */
 function refuse(message) { throw Object.assign(new Error(message), { code: 'REPLACEMENT_NOT_VERIFIED' }) }
 
 /**

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { readCacheEntry } from '../lib/runtime'
 import { BedDouble, CalendarDays, CheckCircle2, ClipboardList, RefreshCw, Wrench } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { createMaintenance, listBookings, listMaintenanceTickets, listRooms } from '../lib/api'
@@ -52,6 +53,8 @@ export default function PropertyOperations({ mode }) {
   const [error, setError] = useState('')
   const [updatedAt, setUpdatedAt] = useState(/** @type {string | null} */ (null))
   const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [priority, setPriority] = useState('medium')
   const [roomId, setRoomId] = useState('')
 
   const load = useCallback(async () => {
@@ -68,7 +71,10 @@ export default function PropertyOperations({ mode }) {
       setRooms(/** @type {PropertyRoomExpectedView[]} */ (roomData || []))
       setBookings(/** @type {PropertyBookingExpectedView[]} */ (bookingData || []))
       setTickets(/** @type {PropertyMaintenanceExpectedView[]} */ (ticketData || []))
-      setUpdatedAt(new Date().toISOString())
+      const stamps = ['rooms', 'bookings', 'maintenance'].map((key) =>
+        (/** @type {{updatedAt?: string}|null} */ (readCacheEntry(user.lodge_id, key, null)))?.updatedAt || ''
+      ).sort()
+      setUpdatedAt(stamps[0] || null)
     } catch (loadError) {
       setError((/** @type {{message?: string} | null | undefined} */ (loadError))?.message || `${config.title} could not load.`)
     } finally {
@@ -93,11 +99,13 @@ export default function PropertyOperations({ mode }) {
       await createMaintenance(user.lodge_id, {
         room_id: roomId || null,
         title: title.trim(),
-        description: title.trim(),
-        priority: 'medium',
+        description: description.trim() || title.trim(),
+        priority,
         status: 'open'
       })
       setTitle('')
+      setDescription('')
+      setPriority('medium')
       setRoomId('')
       await load()
     } catch (submitError) {
@@ -138,7 +146,7 @@ export default function PropertyOperations({ mode }) {
 
         {mode === 'maintenance' && (
           <>
-            <form onSubmit={submitTicket} className="rounded-2xl bg-gray-800 p-4"><p className="text-sm font-semibold text-white">Raise a maintenance ticket</p><input value={title} onChange={(event) => setTitle(event.target.value)} className="mt-3 w-full rounded-xl border border-gray-700 bg-gray-900 px-3 py-2.5 text-sm text-white" placeholder="Describe the issue" /><select value={roomId} onChange={(event) => setRoomId(event.target.value)} className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-900 px-3 py-2.5 text-sm text-white"><option value="">General property issue</option>{rooms.map((room) => <option key={room.id} value={room.id}>Room {room.room_number}</option>)}</select><button disabled={saving || !title.trim()} className="mt-3 w-full rounded-xl bg-orange-700 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{saving ? 'Saving…' : 'Raise ticket'}</button></form>
+            <form onSubmit={submitTicket} className="rounded-2xl bg-gray-800 p-4"><p className="text-sm font-semibold text-white">Raise a maintenance ticket</p><input value={title} onChange={(event) => setTitle(event.target.value)} className="mt-3 w-full rounded-xl border border-gray-700 bg-gray-900 px-3 py-2.5 text-sm text-white" placeholder="Describe the issue" /><label className="mt-2 block text-xs">Description<textarea value={description} onChange={(event) => setDescription(event.target.value)} className="block w-full rounded-lg bg-gray-900 p-2" /></label><label className="mt-2 block text-xs">Priority<select value={priority} onChange={(event) => setPriority(event.target.value)} className="ml-2 rounded-lg bg-gray-900 p-2"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><select value={roomId} onChange={(event) => setRoomId(event.target.value)} className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-900 px-3 py-2.5 text-sm text-white"><option value="">General property issue</option>{rooms.map((room) => <option key={room.id} value={room.id}>Room {room.room_number}</option>)}</select><button disabled={saving || !title.trim()} className="mt-3 w-full rounded-xl bg-orange-700 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{saving ? 'Saving…' : 'Raise ticket'}</button></form>
             <section className="space-y-2">{openTickets.length === 0 ? <EmptyState icon={Wrench} title="No open maintenance tickets" message="New tickets will appear here immediately, including queued offline work." /> : openTickets.map((ticket) => <div key={ticket.id} className="rounded-2xl bg-gray-800 px-4 py-3"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-white">{ticket.title || ticket.issue || 'Maintenance ticket'}</p><p className="mt-1 text-xs text-gray-500">{ticket.priority || 'medium'} priority · {ticket.reported_date || String(ticket.created_at || '').slice(0, 10)}</p></div><ClipboardList size={17} className="text-orange-300" /></div></div>)}</section>
           </>
         )}

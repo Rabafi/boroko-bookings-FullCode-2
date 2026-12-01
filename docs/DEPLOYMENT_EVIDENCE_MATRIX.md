@@ -1,14 +1,42 @@
 # Deployment Evidence Matrix
 
+## 2026-12-01 — Manager email confirmation and Auth templates
+
+Vercel promoted the verified Manager preview to production deployment
+`dpl_Dp4gFwEXcRHQPQwq2m3M5VWabf2j`. The public confirmation asset, Manager and
+reset app shells, and linked public Supabase configuration were verified at
+`manager.tsabonno.com`. Commit `1893719e15c8026a72115adc97fd7fa6803e61a3`
+contains the scoped release on `codex/manager-email-confirmation`. The previous
+Manager production deployment was `dpl_Bt26LZ443c7atcVuU1mktbhSwgrC`.
+Source integration into `main` is pending in GitHub PR #13. Automatic review
+rejected a direct update to `main`, and production was released through Vercel's
+preview promotion flow.
+
+After verification, Supabase Auth's signup template was updated to point to
+`/confirm-email` and read back with the branded reset template. The Bar cloud
+recovery verification code and existing email confirmation requirement were
+verified. Browser regression tests used mocked Auth and covered valid, expired,
+and missing tokens. A fresh signup arrived in the designated Gmail test mailbox
+and landed on **Email verified**. Supabase Auth rejected sign-in before
+confirmation and accepted the same credentials afterward. A fresh reset email
+for the same account opened `/reset-password` and displayed **Password updated**
+after submission. Supabase Auth then rejected the original test password with
+`invalid_credentials`. The test used a separate Auth account without staff or
+Manager access.
+
 ## 2026-11-06 — Lodge event invoice continuation (source only; release blocked)
 
 Desktop source and Manager PWA now contain the event invoice identity,
 projection, ledger-read and durable collection-intent changes. Focused event,
 public-booking and offline-queue checks pass; desktop and Manager PWA builds and
-their main/renderer/Manager typechecks pass. The preload typecheck still has
-six existing bridge typing diagnostics. Release architecture checks pass, but
-the required release-behavior check fails on a changed Bar POS source assertion
-in this mixed worktree.
+their main/renderer/Manager typechecks pass. The Manager API invoice regression
+passes 8/8. The preload typecheck still has six existing bridge typing
+diagnostics. Release architecture checks pass, but release behavior fails on a
+changed Bar POS source assertion. The repository guardrail command also fails
+on an existing facade-location assertion; financial-integrity passes;
+financial-truth fails 189/190 at a disposable-target guard assertion; and the
+Enterprise suite fails a Bar preload/main handler correspondence assertion.
+These additional failures are in the mixed worktree and block the release.
 
 Migration `20261106010000_lodge_event_group_invoices_and_names.sql` is draft
 only. The approved disposable pooler accepted the verified Supabase CA but
@@ -17,7 +45,10 @@ marker validation. No SQL test, migration deployment, production data repair,
 installer packaging, signing, publication or operator acceptance is claimed.
 The duplicate-receipt correction still needs a tested cash-neutral audited
 contract; agreed charges and the final event balance remain unverified. A new
-LodgingOS release is not cleared by this evidence.
+LodgingOS release is not cleared by this evidence. The scoped commit is local
+on `codex/lodge-event-invoices-20261106`; push was rejected by automatic review
+because the configured GitHub remote is not verified as a trusted repository.
+No push workaround was attempted.
 
 ## 2026-10-22 - Bar add-on pricing and Accounting dependency (database deployed; no client release)
 

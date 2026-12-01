@@ -1,3 +1,4 @@
+import {postManualFixture} from './manualJournalFixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -23,7 +24,7 @@ test('accounting journals, trial balance, outbox and period locking stay authori
     source_type: 'manual.test',
     source_id: null
   })
-  const journal = await h.call('cmd_journal_post', journalEnvelope)
+  const journal = await postManualFixture(h, journalEnvelope)
   assert.equal(journal.ok, true, JSON.stringify(journal.error))
   assert.equal(Number(journal.result.debits), 100)
   assert.equal(Number(journal.result.credits), 100)
@@ -59,7 +60,7 @@ test('accounting journals, trial balance, outbox and period locking stay authori
     ($1,'1000',999,0),($1,'4000',0,999)`,[foreignEntryId])
   assert.equal((await h.query('accounting.journal_entries', { from: businessDate, to: businessDate })).data.length, 1)
 
-  const unbalanced = await h.call('cmd_journal_post', h.envelope('accounting.journal.post', {
+  const unbalanced = await postManualFixture(h, h.envelope('accounting.journal.post', {
     entry_date: businessDate,
     memo: 'Broken journal',
     lines: [
@@ -113,7 +114,7 @@ test('accounting journals, trial balance, outbox and period locking stay authori
     ],
     source_type: 'manual.test'
   })
-  const locked = await h.call('cmd_journal_post', lockedEnvelope)
+  const locked = await postManualFixture(h, lockedEnvelope)
   assert.equal(locked.ok, false)
   assert.equal(locked.error.code, 'PERIOD_LOCKED')
 })

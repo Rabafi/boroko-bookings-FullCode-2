@@ -9,22 +9,23 @@ function dispatchFixture(getVersion = () => '1.2.3') {
   return { handlers, updater }
 }
 
-test('actual local update IPC handlers report unsupported without invoking updater or implying latest', async () => {
+test('update IPC fallback fails closed when the authenticated Bar update runtime is unavailable', async () => {
   const { handlers, updater } = dispatchFixture()
   const check = await handlers.get('update:check')()
   const download = await handlers.get('update:download')()
   const install = await handlers.get('update:install')()
   const state = handlers.get('update:getState')()
   assert.equal(check.success, false)
-  assert.equal(check.unsupported, true)
-  assert.equal(check.state.availability, 'unsupported')
+  assert.equal(check.code, 'UPDATE_RUNTIME_UNAVAILABLE')
+  assert.equal(check.state.availability, 'failed')
   assert.equal(check.state.currentVersion, '1.2.3')
   assert.equal(check.state.version, null)
-  assert.match(check.error, /Ask your administrator for approved release instructions/)
-  assert.equal(download.unsupported, true)
-  assert.equal(install.unsupported, true)
-  assert.equal(state.phase, 'idle')
-  assert.equal(state.error, '')
+  assert.match(check.error, /Sign in to the saved local Bar/)
+  assert.equal(download.code, 'UPDATE_RUNTIME_UNAVAILABLE')
+  assert.equal(install.code, 'UPDATE_RUNTIME_UNAVAILABLE')
+  assert.equal(state.phase, 'error')
+  assert.equal(state.availability, 'failed')
+  assert.match(state.error, /Sign in to the saved local Bar/)
   assert.equal(updater.checks + updater.downloads + updater.installs, 0)
 })
 

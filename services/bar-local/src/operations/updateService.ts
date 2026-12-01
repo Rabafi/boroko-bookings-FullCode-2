@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import type { ServiceConfig } from '../config.js'
+import { hashFile, verifyBackupPackage } from './backup.js'
 import {
   applyStagedUpdate as applyStagedUpdateLibrary,
   createEd25519UpdateTrust,
@@ -30,6 +31,8 @@ const LAST_FAILURE = 'last-update-failure.json'
 const LOCK_FILE = 'update.lock'
 const STAGED_DIR = 'staged'
 const MAX_INBOX_ENTRIES = 100
+const SHA256_RE = /^[a-f0-9]{64}$/i
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface UpdateCheckpointContext {
   readonly version: string
@@ -40,7 +43,32 @@ export interface UpdateCheckpointContext {
 
 export interface UpdateCheckpoint {
   readonly path: string
-  readonly sha256?: string
+  readonly sha256: string
+  readonly manifestPath: string
+  readonly manifestSha256: string
+  readonly restoreProof: UpdateCheckpointRestoreProof
+}
+
+export interface UpdateCheckpointRestoreProof {
+  readonly status: 'verified'
+  readonly file_name: string
+  readonly manifest_name: string
+  readonly checkpoint_sha256: string
+  readonly checkpoint_manifest_sha256: string
+  readonly source_database: string
+  readonly package_created_at: string
+  readonly started_at: string
+  readonly completed_at: string
+  readonly evidence_path: string
+  readonly target_host: string
+  readonly target_port: number
+  readonly target_database: string
+  readonly cluster_stopped: boolean
+  readonly data_removed: boolean
+  readonly authority_id: string
+  readonly authority_epoch: string
+  readonly business_id: string
+  readonly checks: { readonly total: number; readonly passed: number; readonly failed: number }
 }
 
 export interface UpdateServiceDependencies {
@@ -50,8 +78,11 @@ export interface UpdateServiceDependencies {
   readonly trust?: UpdateTrustVerifier | null
   /** Fail closed when local financial operations have not reached a final state. */
   readonly assertNoUnresolvedWork?: () => Promise<void>
-  /** A verified encrypted backup that must exist before any file is promoted. */
-  readonly createCheckpoint?: (context: UpdateCheckpointContext) => Promise<UpdateCheckpoint>
+  /** A fresh encrypted checkpoint and successful isolated restore of that exact package. */
+  readonly createCheckpoint?: (
+    context: UpdateCheckpointContext,
+    onCheckpointCreated: (checkpoint: { readonly path: string; readonly sha256: string }) => void
+  ) => Promise<UpdateCheckpoint>
 }
 
 export interface StageUpdateRequest {
@@ -379,7 +410,7 @@ export async function readStagedUpdate(config: ServiceConfig): Promise<StagedUpd
       package_dir: marker.package_dir,
       checks: marker.checks
     },
-    message: `Verified update ${marker.package.version} is staged. Applying it requires an authorised operator, no unresolved work and a verified backup checkpoint.`,
+    message: `Verified update ${marker.package.version} is staged. Applying it requires an authorised operator, no unresolved work, and a fresh encrypted checkpoint that passes an isolated restore of that exact package.`,
     error_code: null,
     lock_present: lockPresent
   }
@@ -616,6 +647,127 @@ export interface ApplyUpdateResult extends UpdateApplyReport {
   readonly authorized_by: string
   readonly reason: string
   readonly staged_package_removed: boolean
+  readonly checkpoint_restore: UpdateCheckpointRestoreProof
+}
+
+function normalizedPath(value: string): string {
+  const resolved = path.resolve(value)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** Re-read the exact checkpoint and fail closed unless its isolated restore proof is fresh and hash-bound. */
+async function verifyUpdateCheckpoint(config: ServiceConfig, checkpoint: UpdateCheckpoint, deps: UpdateServiceDependencies): Promise<UpdateCheckpointRestoreProof> {
+  const reject = (message: string): never => {
+    throw new UpdateValidationError('UPDATE_CHECKPOINT_RESTORE_REQUIRED', message)
+  }
+  if (!checkpoint || typeof checkpoint.path !== 'string' || !path.isAbsolute(checkpoint.path)
+      || typeof checkpoint.manifestPath !== 'string' || !path.isAbsolute(checkpoint.manifestPath)
+      || typeof checkpoint.sha256 !== 'string' || !SHA256_RE.test(checkpoint.sha256)
+      || typeof checkpoint.manifestSha256 !== 'string' || !SHA256_RE.test(checkpoint.manifestSha256)) {
+    return reject('A fresh encrypted checkpoint and its manifest are required before an update can be applied.')
+  }
+  const backupRoot = path.resolve(config.backup.dir)
+  const checkpointPath = path.resolve(checkpoint.path)
+  const manifestPath = path.resolve(checkpoint.manifestPath)
+  if (normalizedPath(path.dirname(checkpointPath)) !== normalizedPath(backupRoot)
+      || normalizedPath(path.dirname(manifestPath)) !== normalizedPath(backupRoot)) {
+    return reject('The update checkpoint and manifest must be in the configured backup destination.')
+  }
+  const checkpointInfo = await lstat(checkpointPath).catch(() => null)
+  const manifestInfo = await lstat(manifestPath).catch(() => null)
+  if (!checkpointInfo?.isFile() || checkpointInfo.isSymbolicLink() || checkpointInfo.size <= 0
+      || !manifestInfo?.isFile() || manifestInfo.isSymbolicLink()) {
+    return reject('The encrypted update checkpoint or manifest is missing or unsafe.')
+  }
+  const verified = await verifyBackupPackage(manifestPath)
+  const manifestSha256 = await hashFile(manifestPath)
+  if (normalizedPath(verified.backupPath) !== normalizedPath(checkpointPath)
+      || verified.sha256.toLowerCase() !== checkpoint.sha256.toLowerCase()
+      || manifestSha256.toLowerCase() !== checkpoint.manifestSha256.toLowerCase()
+      || verified.manifest.kind !== 'postgres_custom_dump'
+      || verified.manifest.source.database !== config.db.database) {
+    return reject('The encrypted checkpoint changed or does not describe this Bar database. No update files were changed.')
+  }
+
+  const proof = checkpoint.restoreProof
+  if (!proof || typeof proof !== 'object' || proof.status !== 'verified'
+      || typeof proof.file_name !== 'string' || typeof proof.manifest_name !== 'string'
+      || typeof proof.checkpoint_sha256 !== 'string' || typeof proof.checkpoint_manifest_sha256 !== 'string'
+      || typeof proof.source_database !== 'string' || typeof proof.package_created_at !== 'string'
+      || typeof proof.started_at !== 'string' || typeof proof.completed_at !== 'string'
+      || typeof proof.evidence_path !== 'string' || typeof proof.target_host !== 'string'
+      || typeof proof.target_database !== 'string' || typeof proof.authority_id !== 'string'
+      || typeof proof.authority_epoch !== 'string' || typeof proof.business_id !== 'string'
+      || proof.file_name !== verified.manifest.file.name
+      || proof.manifest_name !== path.basename(manifestPath)
+      || proof.checkpoint_sha256.toLowerCase() !== verified.sha256.toLowerCase()
+      || proof.checkpoint_manifest_sha256.toLowerCase() !== manifestSha256.toLowerCase()
+      || proof.source_database !== verified.manifest.source.database
+      || proof.package_created_at !== verified.manifest.created_at
+      || !path.isAbsolute(proof.evidence_path)
+      || normalizedPath(path.dirname(proof.evidence_path)) !== normalizedPath(path.join(config.backup.drillRoot, 'reports'))
+      || proof.target_host !== '127.0.0.1' || !Number.isSafeInteger(proof.target_port)
+      || proof.target_port < 1024 || proof.target_port > 65535 || proof.target_port === config.db.port || proof.target_port === 5432
+      || proof.target_database !== 'bar_local_test_restore_drill'
+      || proof.cluster_stopped !== true || proof.data_removed !== true
+      || !UUID_RE.test(proof.authority_id) || !UUID_RE.test(proof.business_id)
+      || !/^[1-9][0-9]*$/.test(proof.authority_epoch)
+      || !Number.isFinite(Date.parse(proof.started_at)) || !Number.isFinite(Date.parse(proof.completed_at))
+      || Date.parse(proof.started_at) < Date.parse(verified.manifest.created_at)
+      || Date.parse(proof.completed_at) < Date.parse(proof.started_at)
+      || !proof.checks || !Number.isSafeInteger(proof.checks.total) || proof.checks.total < 1
+      || proof.checks.passed !== proof.checks.total || proof.checks.failed !== 0) {
+    return reject('The isolated restore evidence is missing or does not match the exact checkpoint manifest, hash and authority identity.')
+  }
+  const evidenceInfo = await lstat(proof.evidence_path).catch(() => null)
+  if (!evidenceInfo?.isFile() || evidenceInfo.isSymbolicLink()) {
+    return reject('The isolated restore evidence report is missing or unsafe.')
+  }
+  let evidence: unknown
+  try {
+    evidence = JSON.parse(await readFile(proof.evidence_path, 'utf8')) as unknown
+  } catch {
+    return reject('The isolated restore evidence report cannot be read as valid JSON.')
+  }
+  const report = isRecord(evidence) ? evidence : null
+  const target = report && isRecord(report.target) ? report.target : null
+  const reportPackage = report && isRecord(report.package) ? report.package : null
+  const verification = report && isRecord(report.verification) ? report.verification : null
+  const authority = verification && isRecord(verification.authority) ? verification.authority : null
+  const reportChecks = report && isRecord(report.checks) ? report.checks : null
+  const verificationChecks = verification && Array.isArray(verification.checks) ? verification.checks : []
+  const verificationFailures = verification && Array.isArray(verification.failures) ? verification.failures : null
+  const reportChecksMatch = reportChecks?.total === proof.checks.total
+    && reportChecks.passed === proof.checks.passed
+    && reportChecks.failed === proof.checks.failed
+    && verificationChecks.length === proof.checks.total
+  if (!report || report.command !== 'backup-restore-drill' || report.status !== 'verified'
+      || report.file_name !== proof.file_name || report.manifest_name !== proof.manifest_name
+      || report.started_at !== proof.started_at || report.completed_at !== proof.completed_at
+      || !target || target.host !== proof.target_host || target.port !== proof.target_port
+      || target.database !== proof.target_database
+      || !reportPackage || reportPackage.created_at !== proof.package_created_at
+      || reportPackage.bytes !== verified.manifest.file.bytes
+      || reportPackage.sha256 !== verified.manifest.file.sha256
+      || reportPackage.plaintext_sha256 !== verified.manifest.file.plaintext_sha256
+      || reportPackage.source_database !== proof.source_database
+      || !verification || verification.ok !== true || verification.status !== 'verified'
+      || verification.database !== proof.target_database || !authority
+      || String(authority.authority_id).toLowerCase() !== proof.authority_id.toLowerCase()
+      || String(authority.authority_epoch) !== proof.authority_epoch
+      || String(authority.business_id).toLowerCase() !== proof.business_id.toLowerCase()
+      || !verificationFailures || verificationFailures.length !== 0
+      || verificationChecks.length < 1
+      || verificationChecks.some((check) => !isRecord(check) || check.status !== 'pass')
+      || !reportChecksMatch) {
+    return reject('The persisted isolated restore report does not prove a passing restore of this exact checkpoint and authority.')
+  }
+  const now = deps.now ? deps.now().getTime() : Date.now()
+  const completedAt = Date.parse(proof.completed_at)
+  if (completedAt > now || now - completedAt > 30 * 60 * 1000) {
+    return reject('The isolated restore proof is stale. Create and restore a fresh update checkpoint before applying the update.')
+  }
+  return proof
 }
 
 export async function applyUpdatePackage(
@@ -645,12 +797,13 @@ export async function applyUpdatePackage(
   if (!deps.createCheckpoint) {
     throw new UpdateValidationError(
       'UPDATE_CHECKPOINT_REQUIRED',
-      'Applying an update requires a verified encrypted backup checkpoint.'
+      'Applying an update requires a fresh encrypted checkpoint and isolated restore proof for that exact package.'
     )
   }
   const stagingDir = config.updates.stagingDir
   const release = await acquireUpdateLock(stagingDir, 'apply')
   let checkpointPath: string | null = null
+  let checkpointRestoreProof: UpdateCheckpointRestoreProof | null = null
   try {
     const state = await readStagedUpdate(config)
     if (state.state !== 'staged' || !state.staged) {
@@ -684,17 +837,27 @@ export async function applyUpdatePackage(
             manifestPath: context.manifestPath,
             manifestSha256: context.manifestSha256,
             incomingFiles: context.incomingFiles
+          }, (checkpoint) => {
+            if (typeof checkpoint.path === 'string' && checkpoint.path.length > 0) checkpointPath = checkpoint.path
           })
           checkpointPath = verified.path
+          checkpointRestoreProof = await verifyUpdateCheckpoint(config, verified, deps)
           return { path: verified.path, sha256: verified.sha256 }
         }
       })
+      if (!checkpointRestoreProof) {
+        throw new UpdateValidationError(
+          'UPDATE_CHECKPOINT_REQUIRED',
+          'The update process completed without an isolated restore proof for its checkpoint. Keep the package staged and retry after recovery is verified.'
+        )
+      }
     } catch (error) {
       await writeJsonAtomic(path.join(stagingDir, LAST_FAILURE), {
         failed_at: nowIso(deps),
         code: errorCode(error),
         message: errorMessage(error).slice(0, 1000),
         checkpoint_path: checkpointPath,
+        checkpoint_restore: checkpointRestoreProof,
         staged: state.staged,
         authorized_by: request.authorizedBy,
         reason: request.reason,
@@ -706,6 +869,7 @@ export async function applyUpdatePackage(
     await writeJsonAtomic(path.join(stagingDir, LAST_APPLY), {
       applied_at: nowIso(deps),
       ...report,
+      checkpoint_restore: checkpointRestoreProof,
       authorized_by: request.authorizedBy,
       reason: request.reason
     }).catch(() => {})
@@ -723,7 +887,8 @@ export async function applyUpdatePackage(
       command: 'update-apply',
       authorized_by: request.authorizedBy,
       reason: request.reason,
-      staged_package_removed: removed
+      staged_package_removed: removed,
+      checkpoint_restore: checkpointRestoreProof
     }
   } finally {
     await release()

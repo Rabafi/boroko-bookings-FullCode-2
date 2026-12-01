@@ -1,12 +1,16 @@
 import { useState } from 'react'
 import { ChevronDown, HelpCircle } from 'lucide-react'
 
+/** @typedef {{question: string, answer: string}} BookingFaqView */
+/** @typedef {{booking_check_in_from?: string|null, booking_check_out_until?: string|null, booking_payment_terms?: string|null, booking_cancellation_policy?: string|null, booking_faq?: unknown}} FaqLodgeExpectedView */
+
+/** @param {FaqLodgeExpectedView|null} [lodge] @returns {BookingFaqView[]} */
 function buildDefaultFaqs(lodge = {}) {
-  const checkIn = lodge.booking_check_in_from || '14:00'
-  const checkOut = lodge.booking_check_out_until || '10:00'
-  const paymentTerms = lodge.booking_payment_terms
+  const checkIn = lodge?.booking_check_in_from || '14:00'
+  const checkOut = lodge?.booking_check_out_until || '10:00'
+  const paymentTerms = lodge?.booking_payment_terms
     || 'Payment methods and deposit requirements are confirmed by the property when they accept your booking request.'
-  const cancellation = lodge.booking_cancellation_policy
+  const cancellation = lodge?.booking_cancellation_policy
     || 'Cancellation terms are confirmed by the property with your booking confirmation.'
 
   return [
@@ -41,18 +45,21 @@ function buildDefaultFaqs(lodge = {}) {
   ]
 }
 
+/** @param {FaqLodgeExpectedView|null} lodge @returns {BookingFaqView[]|null} */
 function parseLodgeFaqs(lodge) {
   if (!lodge?.booking_faq) return null
-  if (Array.isArray(lodge.booking_faq) && lodge.booking_faq.length > 0) return lodge.booking_faq
+  if (Array.isArray(lodge.booking_faq) && lodge.booking_faq.length > 0) return /** @type {BookingFaqView[]} */ (lodge.booking_faq)
   try {
-    const parsed = JSON.parse(lodge.booking_faq)
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    // FAQ JSON is authored by the property; this expected row shape is not runtime-validated.
+    const parsed = JSON.parse(/** @type {string} */ (lodge.booking_faq))
+    if (Array.isArray(parsed) && parsed.length > 0) return /** @type {BookingFaqView[]} */ (parsed)
   } catch {
     // ignore
   }
   return null
 }
 
+/** @param {BookingFaqView} props */
 function FaqItem({ question, answer }) {
   const [open, setOpen] = useState(false)
 
@@ -79,6 +86,7 @@ function FaqItem({ question, answer }) {
   )
 }
 
+/** @param {{lodge: FaqLodgeExpectedView|null}} props */
 export default function FaqSection({ lodge }) {
   const lodgeFaqs = parseLodgeFaqs(lodge)
   const faqs = lodgeFaqs || buildDefaultFaqs(lodge)

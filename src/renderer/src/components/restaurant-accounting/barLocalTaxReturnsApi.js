@@ -83,7 +83,7 @@ export function createBarLocalTaxReturnsApi(bridge, expectedScope) {
       if (typeof bridge.getOpenIntents !== 'function' || typeof bridge.retryOperation !== 'function') throw new Error('Local tax operation recovery is unavailable. No change was submitted.')
       const storage = globalThis.localStorage
       if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') throw new Error('Durable local retry storage is unavailable. No tax change was submitted.')
-      const key = `bar-local:tax:${scope.business_id}:${scope.actor_staff_id}:${operationKey}`
+      const key = `bar-local:tax:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:${operationKey}`
       let saved = null
       try { saved = JSON.parse(storage.getItem(key) || 'null') } catch { throw new Error('Saved tax recovery data could not be read. Stop before retrying this operation.') }
       if (saved && (saved.command !== command || JSON.stringify(saved.payload) !== JSON.stringify(payload)

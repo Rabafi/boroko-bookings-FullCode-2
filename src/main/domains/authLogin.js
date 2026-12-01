@@ -10,7 +10,7 @@ import {
 import { readCache } from './cacheStore.js';
 import { refreshAllCaches } from './cacheRefresh.js';
 import { checkOnline } from './connectivity.js';
-import { restoreSavedTrustedSession } from './authSession.js';
+import { restoreSavedTrustedSession, verifyCloudBarBusinessAdmission } from './authSession.js';
 import { touchUserPresence } from './users.js';
 import { ensureReadyProfileForLodge } from './profiles.js';
 import {
@@ -26,9 +26,10 @@ import {
   getRuntimeProductId,
   isProductCompatiblePropertyType
 } from '../../shared/productIdentity.js';
+import { isBarOnlyBusiness } from '../../shared/propertyTypes.js';
 
-/** RPC rows remain untrusted; the view documents existing field reads only. */
-/** @typedef {{email?: unknown, lodge_id?: unknown}} AuthCacheEntryExpectedDataView */
+/** Persisted auth-cache rows remain unvalidated; this view documents existing field reads only. */
+/** @typedef {{email?: unknown, lodge_id?: unknown, password_hash?: unknown, deprecated?: unknown}} AuthCacheEntryExpectedDataView */
 /** @typedef {{found?: unknown, authenticated?: unknown, id?: unknown, email?: unknown, role?: unknown, status?: unknown, lodge_id?: unknown, name?: unknown, password_hash?: unknown, last_sign_in_at?: unknown, last_desktop_sign_in_at?: unknown, last_pwa_sign_in_at?: unknown, last_activity_at?: unknown, invite_sent_at?: unknown, password_updated_at?: unknown, capability_overrides?: unknown, session_token?: unknown, session_expires_at?: unknown}} AuthContractRowExpectedDataView */
 /** Normalized only by the existing contract normalizer; unknown leaves are not validated. */
 /** @typedef {{found: boolean, authenticated: boolean, id: unknown, email: string, role: unknown, status: string, lodge_id: string | null, name: unknown, password_hash: unknown, last_sign_in_at: unknown, last_desktop_sign_in_at: unknown, last_pwa_sign_in_at: unknown, last_activity_at: unknown, invite_sent_at: unknown, password_updated_at: unknown, capability_overrides: unknown, session_token: unknown, session_expires_at: unknown}} NormalizedAuthContractRowExpectedDataView */
@@ -44,7 +45,7 @@ import {
 /** `list_desktop_product_memberships` returns lodge_id as a non-null SQL uuid, serialized as text; RPC JSON remains unvalidated. */
 /** @typedef {{lodge_id: string}} AuthMembershipExpectedDataView */
 /** Cached settings are read through the existing cache fallback and are not validated here. */
-/** @typedef {{property_type?: unknown, business_type?: unknown}} AuthSettingsExpectedDataView */
+/** @typedef {{property_type?: unknown, business_type?: unknown, operating_profile?: unknown, commercial_package_key?: unknown, package_key?: unknown, product_family?: unknown}} AuthSettingsExpectedDataView */
 
 // Bundler configuration is passed through unchanged; the Supabase client owns
 // its existing missing-key failure behavior.
@@ -128,14 +129,14 @@ export function normalizeAuthContractRow(row) {
 /** @param {string} email */
 export function removeAuthEntry(email) {
   const emailLower = normalizeEmail(email);
-  const filtered = readAuthCache().filter((/** @type {AuthCacheEntryExpectedDataView} */ e) => !(e.email === emailLower && e.lodge_id === state.lodgeId));
+  const filtered = /** @type {AuthCacheEntryExpectedDataView[]} */ (readAuthCache()).filter((e) => !(e.email === emailLower && e.lodge_id === state.lodgeId));
   writeAuthCache(filtered);
 }
 
 /** @param {string} email @param {string} passwordHash */
 export function upsertAuthEntry(email, passwordHash) {
   const emailLower = normalizeEmail(email);
-  const entries = readAuthCache().filter((/** @type {AuthCacheEntryExpectedDataView} */ e) => !(e.email === emailLower && e.lodge_id === state.lodgeId));
+  const entries = /** @type {AuthCacheEntryExpectedDataView[]} */ (readAuthCache()).filter((e) => !(e.email === emailLower && e.lodge_id === state.lodgeId));
   entries.push({ email: emailLower, lodge_id: state.lodgeId, password_hash: passwordHash, deprecated: true });
   writeAuthCache(entries);
 }
@@ -148,7 +149,7 @@ async function cacheSuccessfulLogin(user, emailLower, password = null) {
     upsertAuthEntry(emailLower, localHash);
   }
   upsertCachedUser(user);
-  const authEntries = readAuthCache().filter((/** @type {AuthCacheEntryExpectedDataView} */ entry) => entry.email === emailLower && entry.lodge_id === state.lodgeId);
+  const authEntries = /** @type {AuthCacheEntryExpectedDataView[]} */ (readAuthCache()).filter((entry) => entry.email === emailLower && entry.lodge_id === state.lodgeId);
   const cachedUser = getCachedUser(emailLower);
   console.log('[AUTH] cache write result:', {
     email: emailLower,
@@ -278,13 +279,30 @@ export async function getLodgeAuthContext(targetLodgeId = state.lodgeId) {
 async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId) {
   const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
   from('settings').
-  select('property_type, business_type').
+  select('lodge_id, property_type, business_type, operating_profile').
   eq('lodge_id', lodgeId).
   maybeSingle();
 
   if (error) throw error;
-  const propertyType = data?.property_type || data?.business_type || 'lodge';
+  if (!data || normalizeLodgeId(data.lodge_id) !== normalizeLodgeId(lodgeId)
+    || typeof (data.property_type || data.business_type) !== 'string'
+    || !String(data.property_type || data.business_type).trim()) {
+    const blocked = new Error('The authenticated business type could not be verified. Cloud POS sign-in was stopped; no queued work was changed.')
+    /** @type {Error & {code?: string}} */ (blocked).code = 'BUSINESS_CLASSIFICATION_UNAVAILABLE'
+    throw blocked
+  }
   const productId = getRuntimeProductId();
+  if (productId === 'hospitality-pos') {
+    const admission = await verifyCloudBarBusinessAdmission(lodgeId, /** @type {Record<string, unknown>} */ (data));
+    if (admission !== 'allowed') {
+      const blocked = new Error(admission === 'bar_only'
+        ? 'This business is classified for Bar-only operation. Cloud Bar sign-in is disabled; its business identity and queued work are preserved for an approved local transition and reconciliation.'
+        : 'The authenticated business and its POS package could not be verified. Cloud POS sign-in was stopped; its identity and queued work were preserved.')
+      /** @type {Error & {code?: string}} */ (blocked).code = admission === 'bar_only' ? 'BAR_LOCAL_AUTHORITY_REQUIRED' : 'BUSINESS_CLASSIFICATION_UNAVAILABLE'
+      throw blocked
+    }
+  }
+  const propertyType = data?.property_type || data?.business_type || 'lodge';
   if (isProductCompatiblePropertyType(productId, propertyType)) return;
   throw createProductMismatchError(productId, propertyType);
 }
@@ -297,9 +315,45 @@ async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId) {
 function assertOfflineSessionMatchesCurrentProduct(user) {
   if (!user || user.isMasterAdmin) return;
   const settings = (/** @type {AuthSettingsExpectedDataView[] | null | undefined} */ (readCache('settings')))?.[0] || null;
-  if (!settings) return;
+  if (!settings) {
+    if (getRuntimeProductId() === 'hospitality-pos') {
+      const blocked = new Error('The saved business type cannot be verified offline. Connect before restoring this cloud POS session; its queued work is preserved.')
+      /** @type {Error & {code?: string}} */ (blocked).code = 'BUSINESS_CLASSIFICATION_UNAVAILABLE'
+      throw blocked
+    }
+    return;
+  }
+  // A product-aware entitlement can carry the Bar commercial package alias
+  // even when the older settings row still says Restaurant. Use it only when
+  // the cached entitlement is explicitly scoped to this saved user's lodge;
+  // a stale snapshot from another profile must never classify this session.
+  const sessionLodgeId = normalizeLodgeId(user.lodge_id)
+  const cachedEntitlement = /** @type {(Record<string, unknown> & {lodge_id?: unknown}) | null} */ (readCache('trial_status'))
+  if (getRuntimeProductId() === 'hospitality-pos'
+    && sessionLodgeId
+    && cachedEntitlement
+    && typeof cachedEntitlement === 'object'
+    && !Array.isArray(cachedEntitlement)
+    && normalizeLodgeId(cachedEntitlement.lodge_id) === sessionLodgeId
+    && isBarOnlyBusiness(cachedEntitlement)) {
+    const blocked = new Error('This saved business entitlement is classified for Bar-only operation. Cloud Bar session restore is disabled; connect to review the business and its preserved queued work before an approved local transition.')
+    /** @type {Error & {code?: string}} */ (blocked).code = 'BAR_LOCAL_AUTHORITY_REQUIRED'
+    throw blocked
+  }
+  if (getRuntimeProductId() === 'hospitality-pos' && isBarOnlyBusiness(settings)) {
+    const blocked = new Error('This saved business is classified for Bar-only operation. Cloud Bar session restore is disabled; connect to review the business and its preserved queued work before an approved local transition.')
+    /** @type {Error & {code?: string}} */ (blocked).code = 'BAR_LOCAL_AUTHORITY_REQUIRED'
+    throw blocked
+  }
   const propertyType = settings.property_type || settings.business_type;
-  if (!propertyType) return;
+  if (!propertyType) {
+    if (getRuntimeProductId() === 'hospitality-pos') {
+      const blocked = new Error('The saved business type is missing. Connect before restoring this cloud POS session; its queued work is preserved.')
+      /** @type {Error & {code?: string}} */ (blocked).code = 'BUSINESS_CLASSIFICATION_UNAVAILABLE'
+      throw blocked
+    }
+    return;
+  }
   const productId = getRuntimeProductId();
   if (isProductCompatiblePropertyType(productId, propertyType)) return;
   throw createProductMismatchError(productId, propertyType);
@@ -997,7 +1051,12 @@ export async function loginUser(email, password, selectedLodgeId = null) {
       'account_inactive',
       'company_disabled',
       'ambiguous_lodge',
-      'product_profile_mismatch'
+      'product_profile_mismatch',
+      // A fresh authoritative denial is not an outage. Never let a stale
+      // trusted-session cache reopen cloud POS after the current business or
+      // product classification has been denied or could not be verified.
+      'BAR_LOCAL_AUTHORITY_REQUIRED',
+      'BUSINESS_CLASSIFICATION_UNAVAILABLE'
     ]);
     if (definitiveOnlineCodes.has(online.code)) {
       logAuthFailure(online.code, { email: emailLower });

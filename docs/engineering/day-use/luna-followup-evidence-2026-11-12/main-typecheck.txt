@@ -1,0 +1,4 @@
+
+> tsa-bonno-hospitalityos@1.5.7 typecheck:main
+> tsc --project tsconfig.typecheck-main.json --pretty false
+

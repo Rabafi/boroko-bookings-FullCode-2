@@ -9,6 +9,10 @@ import {
 
 /** @typedef {Record<string, unknown>} RoomAttributePropertyView */
 
+// Online operations already dereference the shared client directly. The
+// assertions below record that existing call-site expectation only; they do
+// not add an availability guard or change the absent-client failure behavior.
+
 /** @param {unknown} error @returns {boolean} */
 function isMissingSchema(error) {
   const errorView = /** @type {RoomAttributePropertyView | null | undefined} */ (error)
@@ -21,7 +25,7 @@ async function _getAll(..._args) {
   if (!state.isOnline) return readCache('room-attributes');
   try {
     // Supabase's unparameterized RPC response exposes data as any; preserve it as unknown.
-    const { data, error } = await state.supabase.rpc('get_room_attributes', { p_lodge_id: state.lodgeId });
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_room_attributes', { p_lodge_id: state.lodgeId });
     if (error) throw error;
     const cached = readCache('room-attributes');
     const responseRows = /** @type {RoomAttributePropertyView} */ (data || [])
@@ -50,7 +54,7 @@ async function _create(...args) {
     throw new Error('Room attributes need an internet connection. Reconnect and save again.');
   }
   // RPC payload/result remain unknown until a consumer applies its own contract.
-  const { data, error } = await state.supabase.rpc('create_room_attribute', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('create_room_attribute', {
     p_lodge_id: state.lodgeId,
     p_room_type_id: payload.room_type_id || null,
     p_attribute_key: payload.attribute_key,
@@ -72,7 +76,7 @@ async function _update(...args) {
   if (!state.isOnline) {
     throw new Error('Room attributes need an internet connection. Reconnect and save again.');
   }
-  const { data, error } = await state.supabase.rpc('update_room_attribute', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('update_room_attribute', {
     p_id: id,
     p_lodge_id: state.lodgeId,
     p_room_type_id: payload.room_type_id ?? undefined,
@@ -95,7 +99,7 @@ async function _remove(...args) {
   if (!state.isOnline) {
     throw new Error('Room attributes need an internet connection. Reconnect and delete again.');
   }
-  const { data, error } = await state.supabase.rpc('delete_room_attribute', { p_id: id, p_lodge_id: state.lodgeId });
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('delete_room_attribute', { p_id: id, p_lodge_id: state.lodgeId });
   if (error) throw error;
   await logActivity('room-attribute-deleted', { id });
   refreshCache('room-attributes');
@@ -106,10 +110,10 @@ async function _remove(...args) {
 function refreshCache(key) {
   const supabase = state.supabase;
   if (!supabase || !state.lodgeId) return;
-  supabase.rpc('get_room_attributes', { p_lodge_id: state.lodgeId }).then(({ data }) => {
+  void Promise.resolve(supabase.rpc('get_room_attributes', { p_lodge_id: state.lodgeId }).then(({ data }) => {
     /** @type {unknown} */ const response = data
     if (response) writeCache(key, response);
-  }).catch(() => {});
+  })).catch(() => {});
 }
 
 /** @type {(...args: unknown[]) => Promise<unknown>} */

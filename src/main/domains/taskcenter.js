@@ -247,6 +247,7 @@ function isRecent(value, days = 7) {
 
 /** @param {TaskCenterRecordExpectedView[]} rows @param {string} field @param {string} [fallback] */
 function countBy(rows, field, fallback = 'unknown') {
+  /** @type {Record<string, number>} */
   const counts = {}
   for (const row of rows || []) {
     const key = String(row?.[field] || fallback).trim() || fallback
@@ -267,7 +268,7 @@ function deviceIssueCount(rows = []) {
   }, 0)
 }
 
-/** @param {{id: string, label: string, description: string, primaryMetric?: {value?: unknown} | null, secondaryMetric?: unknown, rows?: TaskCenterRecordExpectedView[], issues?: unknown, lastSeen?: string | null, status?: string, details?: Record<string, unknown>}} surface */
+/** @param {{id: string, label: string, description: string, primaryMetric?: {label: string, value?: unknown} | null, secondaryMetric?: unknown, rows?: TaskCenterRecordExpectedView[], issues?: unknown, lastSeen?: string | null, status?: string, details?: Record<string, unknown>}} surface */
 function buildSurface({ id, label, description, primaryMetric, secondaryMetric, rows = [], issues = 0, lastSeen = null, status = 'unknown', details = {} }) {
   const issueCount = Number(issues || 0)
   const inferredStatus = status !== 'unknown'

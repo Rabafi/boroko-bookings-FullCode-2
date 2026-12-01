@@ -1,9 +1,10 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import type { Pool, PoolClient } from 'pg'
+import type { Pool, PoolClient } from '../pg.js'
 import { canonicalJson } from '@tsa-bonno/bar-contracts'
 import type { ServiceConfig } from '../config.js'
 import { callFunction } from '../db.js'
 import type { JsonRecord } from '../db.js'
+import type { AuthorityGate } from './failover.js'
 
 /**
  * Durable, server-only cloud synchronisation worker.
@@ -135,6 +136,7 @@ interface UploadOutcome {
 export interface CloudSyncControllerOptions {
   config: ServiceConfig
   pool: Pool
+  writeGate?: AuthorityGate | null
   logger?: CloudSyncLogger | null
 }
 
@@ -305,6 +307,7 @@ function parseTimestamp(value: unknown): string | null {
 
 export function createCloudSyncController(options: CloudSyncControllerOptions): CloudSyncController {
   const { config, pool, logger = null } = options
+  const writeGate = options.writeGate ?? null
   const transport = config.cloudSync.transport
   const timers = new Set<NodeJS.Timeout>()
   let timer: NodeJS.Timeout | null = null
@@ -314,6 +317,12 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
   let stopped = false
   let started = false
   const requestControllers = new Set<AbortController>()
+
+  function assertSyncWriteAllowed(): void {
+    if (writeGate && !writeGate.assertWriteAllowed()) {
+      throw codedError('AUTHORITY_FENCED', 'The Bar authority closed its write gate; keep the batch pending for retry.')
+    }
+  }
 
   function unrefTimer(value: NodeJS.Timeout): NodeJS.Timeout {
     if (typeof value.unref === 'function') value.unref()
@@ -350,6 +359,7 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
     nextDue: string | null
   ): Promise<CloudSyncStatus | null> {
     try {
+      assertSyncWriteAllowed()
       return await callFunction<CloudSyncStatus>(pool, 'bar_local.cloud_sync_record_run', [
         { value: success, cast: 'boolean' },
         { value: final, cast: 'boolean' },
@@ -411,6 +421,7 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
     const fail = async (code: string, message: string): Promise<UploadOutcome> => {
       if (uploadedMarked && batchId !== '') {
         try {
+          assertSyncWriteAllowed()
           await callFunction(pool, 'bar_local.cloud_sync_mark_failure', [
             { value: batchId, cast: 'uuid' },
             { value: code, cast: 'text' },
@@ -483,12 +494,14 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
       }
 
       const signature = signManifestHash(secret, keyId, batchId, manifestHash)
+      assertSyncWriteAllowed()
       await callFunction(pool, 'bar_local.cloud_sync_mark_signed', [
         { value: batchId, cast: 'uuid' },
         { value: signature, cast: 'text' },
         { value: keyId, cast: 'text' },
         { value: HMAC_ALGORITHM, cast: 'text' }
       ])
+      assertSyncWriteAllowed()
       const uploading = await callFunction<{ status?: string }>(pool, 'bar_local.cloud_sync_mark_uploading', [
         { value: batchId, cast: 'uuid' }
       ])
@@ -585,6 +598,7 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
       }
       const state = payload.state as ReceiverState
       const receivedAt = parseTimestamp(payload.received_at) ?? new Date().toISOString()
+      assertSyncWriteAllowed()
       await callFunction(pool, 'bar_local.cloud_sync_acknowledge', [
         { value: batchId, cast: 'uuid' },
         { value: manifestHash, cast: 'text' },
@@ -616,6 +630,7 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
       if (next && next.status === 'batch_pending') {
         batch = next
       } else {
+        assertSyncWriteAllowed()
         const taken = await callFunction<CloudSyncBatch & { status?: string }>(pool, 'bar_local.cloud_sync_take_batch', [
           { value: limit, cast: 'integer' }
         ])
@@ -808,7 +823,23 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
       if (options.final === true) finalPending = true
       return active
     }
+    const releaseAdmission = writeGate?.beginWrite() ?? null
+    if (writeGate && !releaseAdmission) {
+      return {
+        status: 'not_primary',
+        transport,
+        checked_at: new Date().toISOString(),
+        uploaded_batches: 0,
+        pending_events: null,
+        last_error_code: 'AUTHORITY_FENCED',
+        last_error_message: 'The Bar authority is not currently allowed to sync. The batch remains available for retry.',
+        final: options.final === true,
+        final_state: 'not_primary',
+        status_detail: null
+      }
+    }
     active = run(options).finally(() => {
+      releaseAdmission?.()
       active = null
       if (finalPending && !stopped) {
         finalPending = false

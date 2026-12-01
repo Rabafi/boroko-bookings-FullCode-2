@@ -1398,6 +1398,7 @@ async function readPosMenuFingerprint(rows, scope) {
 }
 
 // outletFilter: null = all outlets, [] = no access, [uuid1,...] = restrict to these outlet IDs
+/** @param {string[] | null} [outletFilter] */
 async function _getPosMenuItems(outletFilter = null) {
   const scope = captureReadScope();
   if (state.isOnline) {
@@ -1465,6 +1466,7 @@ async function _getPosMenuItems(outletFilter = null) {
   return applyPosMenuOutletFilter(readCache('pos-menu-items'), outletFilter);
 }
 
+/** @param {string[] | null} [outletFilter] */
 export function getPosMenuItems(outletFilter = null) {
   return dedupePromise(scopedReadKey(`getPosMenuItems:${JSON.stringify(outletFilter)}`), () => _getPosMenuItems(outletFilter));
 }
@@ -2016,7 +2018,9 @@ export async function retryProductRequest(operationKey) {
   try {
     const entry = /** @type {ProductSaveRequestCacheRow[]} */ (productSaveFlow.list()).find((row) => row?.operation_key === String(operationKey || ""));
     if (entry?.state === "committed" && entry?.publication && entry.publication !== "published") {
-      const outletIds = [...new Set([/** @type {ProductSaveRequestPayloadReadView|null|undefined} */ (entry.payload)?.stock?.outlet_id].filter(Boolean))];
+      // The persisted product-save contract carries string outlet ids; this
+      // expected-data view preserves the existing unvalidated cache values.
+      const outletIds = /** @type {string[]} */ ([...new Set([/** @type {ProductSaveRequestPayloadReadView|null|undefined} */ (entry.payload)?.stock?.outlet_id].filter(Boolean))]);
       if (outletIds.length && state.isOnline) {
         const sweep = await processPendingPublicationJobs(outletIds);
         const summary = summarizePublication(outletIds, sweep.outlets);
@@ -2112,14 +2116,16 @@ export function purgeProvisionalProductRows(operationKey) {
 /** Crash/startup recovery: re-dispatch actionable stored requests, then sweep their outlets. */
 export async function recoverPendingProductRequests() {
   const acted = await productSaveFlow.recover();
-  const outletIds = [
+  // Product-save payloads persist string outlet ids. The assertion retains
+  // the existing filter/deduplication behavior; cached JSON is not validated.
+  const outletIds = /** @type {string[]} */ ([
     ...new Set(
       /** @type {ProductSaveRequestCacheRow[]} */ (productSaveFlow.list())
         .filter((entry) => entry?.state === "committed" && entry?.publication && entry.publication !== "published")
         .map((entry) => (/** @type {ProductSaveRequestPayloadReadView|null|undefined} */ (entry.payload))?.stock?.outlet_id)
         .filter(Boolean),
     ),
-  ];
+  ]);
   /** @type {{outlets: Array<{outlet_id?: unknown, status: string, job_id?: unknown, attempts?: number, error?: unknown, note?: string}>}} */
   let sweep = { outlets: [] };
   if (outletIds.length && state.isOnline) {
@@ -2301,7 +2307,10 @@ export function getUnconfirmedPosUsage() {
     const addUsage = (menuItemId, units) => {
       const id = String(menuItemId || '').trim();
       if (!id || !Number.isFinite(units) || units === 0) return false;
-      usage[id] = (usage[id] || 0) + units;
+      // The map is local and normally accumulates numeric units; retain the
+      // original object-key lookup and JavaScript `+` behavior for inherited
+      // keys without claiming the cached/lookup value was validated.
+      usage[id] = (/** @type {number} */ (usage[id] || 0)) + units;
       return true;
     };
     let counted = false;
@@ -4401,8 +4410,8 @@ function findActiveTableTab(rows = [], tableName, outletId = null, excludeId = n
   ) || null;
 }
 
-/** @param {PosTabExpectedData|Record<string, undefined>} [row] @returns {PosTabExpectedData} */
-function upsertLocalPosTab(row = {}) {
+/** @param {PosTabExpectedData} [row] @returns {PosTabExpectedData} */
+function upsertLocalPosTab(row = /** @type {PosTabExpectedData} */ ({})) {
   const next = [
     row,
     ...readPosTabs().filter((entry) => entry.id !== row.id)
@@ -5639,7 +5648,20 @@ export async function getPosTablesWithStatus(outletId = null) {
           ...tabs,
           ...readPosTabs().filter((row) => !isActiveTableTab(row) && !activeIds.has(row.id))
         ], { invalidate: false });
-        writePosTables(tables, { invalidate: false });
+        // Merge the confirmed outlet scope into the shared table cache instead of
+        // replacing it: keep tables from other outlets and pending local rows,
+        // and only replace rows belonging to the requested scope.
+        const existingTables = readPosTables();
+        const scopedOutlet = outletId ? String(outletId) : null;
+        const mergedTables = [
+          ...tables,
+          ...existingTables.filter((row) => {
+            if (tables.some((next) => next.id === row.id)) return false;
+            if (scopedOutlet && String(row.outlet_id || '') === scopedOutlet) return false;
+            return true;
+          })
+        ];
+        writePosTables(mergedTables, { invalidate: false });
         return getPosTableStatuses(outletId, occupancy);
       }
     } catch (error) {
@@ -5954,9 +5976,10 @@ export async function getPosTickets(filters = {}) {
   const status = String(filters.status || '').trim().toLowerCase();
   const createdFrom = filters.createdFrom || filters.created_from || null;
   const createdTo = filters.createdTo || filters.created_to || null;
+  const outletId = filters.outlet || filters.outletId || filters.outlet_id || null;
   if (state.isOnline && state.supabase && state.lodgeId) {
     try {
-      const key = `tickets:${state.lodgeId}:${station}:${status || 'all'}:${createdFrom || ''}:${createdTo || ''}`;
+      const key = `tickets:${state.lodgeId}:${outletId || 'all'}:${station}:${status || 'all'}:${createdFrom || ''}:${createdTo || ''}`;
       const data = await readPosRemoteCached(key, async () => {
         let query = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
           .from('pos_prep_tickets')
@@ -5964,6 +5987,7 @@ export async function getPosTickets(filters = {}) {
           .eq('lodge_id', state.lodgeId)
           .order('created_at', { ascending: false })
           .limit(1000);
+        if (outletId) query = query.eq('outlet_id', outletId);
         if (station !== 'all') query = query.eq('station', station);
         if (status === 'active') query = query.in('status', ACTIVE_PREP_TICKET_STATUSES);
         else if (status) query = query.eq('status', status);
@@ -5984,6 +6008,7 @@ export async function getPosTickets(filters = {}) {
   }
   return readPosTickets()
     .filter((ticket) => {
+      if (outletId && String(ticket.outlet_id || '') !== String(outletId)) return false;
       if (station !== 'all' && ticket.station !== station) return false;
       if (status === 'active' && !ACTIVE_PREP_TICKET_STATUSES.includes(String(ticket.status || '').toLowerCase())) return false;
       if (status && status !== 'active' && String(ticket.status || '').toLowerCase() !== status) return false;

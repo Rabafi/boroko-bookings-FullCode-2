@@ -1,3 +1,4 @@
+// @ts-check
 export const MARKETING_SITE_ORIGIN = 'https://tsabonno.com'
 export const MARKETING_SITE_WWW_ORIGIN = 'https://www.tsabonno.com'
 export const PUBLIC_BOOKING_ORIGIN = 'https://book.tsabonno.com'

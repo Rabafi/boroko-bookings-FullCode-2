@@ -90,7 +90,7 @@ export default function Expenses() {
   const fnbScope = searchParams.get('scope') === 'food-beverage'
   const fnbOutlet = searchParams.get('outlet') || ''
   const fnbReturn = searchParams.get('from') === 'food-beverage'
-  const fnbBackTo = fnbOutlet ? `/food-beverage/close?outlet=${encodeURIComponent(fnbOutlet)}` : '/food-beverage/close'
+  const fnbBackTo = fnbOutlet ? `/food-beverage/today?outlet=${encodeURIComponent(fnbOutlet)}` : '/food-beverage/today'
 
   const [expenses, setExpenses] = useState(/** @type {ExpenseExpectedView[]} */ ([]))
   const [inventorySpend, setInventorySpend] = useState(/** @type {ExpenseSpendExpectedView} */ ({ total: 0, purchases: [] }))

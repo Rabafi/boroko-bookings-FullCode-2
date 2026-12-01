@@ -5,16 +5,34 @@ import { canAccessCapability } from '../../../../shared/accessControl'
 import { createBarLocalBudgetsApi } from './barLocalBudgetsApi.js'
 import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, unwrap } from './RestaurantAccountingUi'
 import { normalizeBudgetResponse } from './budgetResponse'
+import { downloadLocalAccountingCsv } from './localAccountingCsv.js'
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** @typedef {'revenue'|'expense'} BudgetAccountTypeReadView */
+/** @typedef {{account_id: string, code: string, name: string, account_type: BudgetAccountTypeReadView, months: Record<string, number>}} BudgetMatrixRowReadView */
+/** Template identity and label are checked by normalizeBudgetResponse; nested line values are not inspected here. */
+/** @typedef {{id: string, name: string, lines: unknown[]}} BudgetTemplateReadView */
+/** @typedef {{matrix: BudgetMatrixRowReadView[], templates: BudgetTemplateReadView[], version_id?: unknown, version_status?: unknown, complete: boolean}} NormalizedBudgetDataReadView */
+/** The normalizer validates matrix rows/months and template identities before returning valid data. */
+/** @typedef {{valid: boolean, data: NormalizedBudgetDataReadView, error: string}} NormalizedBudgetResponseReadView */
+/** @typedef {{code: string, name: string, type: 'asset'|'liability'|'equity'|'revenue'|'expense', active: boolean, version: number}} LocalBudgetAccountReadView */
+/** @typedef {{id: string, name: string, period_start: unknown, period_end: unknown, active: boolean, version: number}} LocalBudgetSummaryReadView */
+/** @typedef {{account_code: string, amount: string, description: string, account_name: string, account_type: 'asset'|'liability'|'equity'|'revenue'|'expense', actual_amount: string, variance: string}} LocalBudgetActualLineReadView */
+/** Local adapter validates budget identity/period/version, lines, accounts, journal rows and snapshot watermark before returning detail. */
+/** @typedef {LocalBudgetSummaryReadView & {lines: LocalBudgetActualLineReadView[], snapshot_watermark: number}} LocalBudgetDetailReadView */
+/** `load()` returns these two validated collections plus its verified snapshot watermark. */
+/** @typedef {{budgets: LocalBudgetSummaryReadView[], accounts: LocalBudgetAccountReadView[], snapshot_watermark: number}} LocalBudgetListReadView */
+/** Initial renderer state predates the first local snapshot and therefore omits its watermark. */
+/** @typedef {Omit<LocalBudgetListReadView, 'snapshot_watermark'> & {snapshot_watermark?: number}} LocalBudgetListStateView */
 const emptyData = { matrix: [], templates: [], version_id: null, version_status: null, complete: false }
 
 function CloudRestaurantBudgets() {
   const access = useAccess()
   const canManage = canAccessCapability(access, 'accounting.manage')
   const [year, setYear] = useState(new Date().getFullYear())
-  const [data, setData] = useState(emptyData)
-  const [draft, setDraft] = useState({})
+  const [data, setData] = useState(/** @type {NormalizedBudgetDataReadView} */ (emptyData))
+  const [draft, setDraft] = useState(/** @type {Record<string, string>} */ ({}))
   const [template, setTemplate] = useState({ name: '', description: '', accountId: '', defaultAmount: '' })
   const [apply, setApply] = useState({ templateId: '', month: new Date().getMonth() + 1 })
   const [loading, setLoading] = useState(true)
@@ -29,11 +47,12 @@ function CloudRestaurantBudgets() {
     setBudgetDataValid(false)
     try {
       const response = unwrap(await accountingInvoke('getBudgets', Number(year)))
-      const normalized = normalizeBudgetResponse(response)
+      // normalizeBudgetResponse performs the checks documented by NormalizedBudgetResponseReadView; raw RPC data remains unknown until it reaches this boundary.
+      const normalized = /** @type {NormalizedBudgetResponseReadView} */ (normalizeBudgetResponse(response))
       setData(normalized.data)
       setBudgetDataValid(normalized.valid)
       setError(normalized.error)
-      const nextDraft = {}
+      const nextDraft = /** @type {Record<string, string>} */ ({})
       normalized.data.matrix.forEach((row) => {
         for (let month = 1; month <= 12; month += 1) nextDraft[`${row.account_id}:${month}`] = String(row.months[month] ?? 0)
       })
@@ -60,7 +79,7 @@ function CloudRestaurantBudgets() {
     setBusy('save')
     setError('')
     try {
-      await runIdempotent(`budget-matrix:${year}`, (key) => accountingInvoke('saveBudgets', Number(year), entries, key))
+      await runIdempotent(`budget-matrix:${year}`, (/** @type {string} */ key) => accountingInvoke('saveBudgets', Number(year), entries, key))
       setNotice(`The complete ${year} budget matrix was saved atomically.`)
       await load()
     } catch (saveError) {
@@ -85,13 +104,13 @@ function CloudRestaurantBudgets() {
     }
   }
 
-  const createTemplate = async (event) => {
+  const createTemplate = async (/** @type {import('react').FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     if (!budgetDataValid) return
     setBusy('template')
     setError('')
     try {
-      await runIdempotent(`budget-template:${template.name}`, (operationKey) => accountingInvoke('createBudgetTemplate', {
+      await runIdempotent(`budget-template:${template.name}`, (/** @type {string} */ operationKey) => accountingInvoke('createBudgetTemplate', {
         name: template.name,
         description: template.description,
         operationKey,
@@ -107,13 +126,13 @@ function CloudRestaurantBudgets() {
     }
   }
 
-  const applyTemplate = async (event) => {
+  const applyTemplate = async (/** @type {import('react').FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     if (!budgetDataValid || year < 2000 || year > 2100) return
     setBusy('apply')
     setError('')
     try {
-      await runIdempotent(`budget-template-apply:${apply.templateId}:${year}:${apply.month}`, (operationKey) => accountingInvoke('applyBudgetTemplate', {
+      await runIdempotent(`budget-template-apply:${apply.templateId}:${year}:${apply.month}`, (/** @type {string} */ operationKey) => accountingInvoke('applyBudgetTemplate', {
         templateId: apply.templateId,
         year: Number(year),
         month: Number(apply.month),
@@ -176,19 +195,21 @@ function CloudRestaurantBudgets() {
 function LocalBarBudgets(){
  const {user}=useAuth(),{settings}=useSettings(),access=useAccess()
  const canManage=canAccessCapability(access,'accounting.manage')
+ const canExport=canAccessCapability(access,'export.manage')
  const api=useMemo(()=>{try{return createBarLocalBudgetsApi(window.api?.barLocal,{businessId:settings?.lodge_id||user?.lodge_id,outletId:settings?.outlet_id,staffId:user?.id})}catch{return null}},[settings?.lodge_id,settings?.outlet_id,user?.id,user?.lodge_id])
  const year=String(new Date().getFullYear())
- const [data,setData]=useState({budgets:[],accounts:[]}),[selectedId,setSelectedId]=useState(''),[detail,setDetail]=useState(null)
- const [form,setForm]=useState({name:`Operating budget ${year}`,period_start:`${year}-01-01`,period_end:`${year}-12-31`}),[amounts,setAmounts]=useState({})
+ const [data,setData]=useState(/** @type {LocalBudgetListStateView} */ ({budgets:[],accounts:[]})),[selectedId,setSelectedId]=useState(''),[detail,setDetail]=useState(/** @type {LocalBudgetDetailReadView|null} */ (null))
+ const [form,setForm]=useState({name:`Operating budget ${year}`,period_start:`${year}-01-01`,period_end:`${year}-12-31`}),[amounts,setAmounts]=useState(/** @type {Record<string,string>} */ ({}))
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
- const load=useCallback(async()=>{setLoading(true);setError('');try{if(!api)throw new Error('Local accounting scope is unavailable. Sign in again before continuing.');setData(await api.load())}catch(err){setError(err.message)}finally{setLoading(false)}},[api])
+ const load=useCallback(async()=>{setLoading(true);setError('');try{if(!api)throw new Error('Local accounting scope is unavailable. Sign in again before continuing.');setData(/** @type {LocalBudgetListReadView} */ (await api.load()))}catch(err){setError(err.message)}finally{setLoading(false)}},[api])
  useEffect(()=>{void load()},[load])
  const clear=()=>{setSelectedId('');setDetail(null);setForm({name:`Operating budget ${year}`,period_start:`${year}-01-01`,period_end:`${year}-12-31`});setAmounts({});setNotice('')}
- const select=async(id)=>{setSelectedId(id);setDetail(null);setError('');setNotice('');if(!id){clear();return}setLoading(true);try{const row=await api.loadBudget(id);setDetail(row);setForm({name:row.name,period_start:row.period_start,period_end:row.period_end});setAmounts(Object.fromEntries(row.lines.map(line=>[line.account_code,line.amount])))}catch(err){setError(err.message)}finally{setLoading(false)}}
- const save=async(e)=>{e.preventDefault();if(!api)return;setBusy(true);setError('');setNotice('');try{const lines=data.accounts.filter(account=>account.active&&['revenue','expense'].includes(account.type)&&String(amounts[account.code]??'').trim()!=='').map(account=>{const raw=String(amounts[account.code]).trim();if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(raw))throw new Error(`Enter a non-negative amount with at most two decimals for ${account.code}.`);const [whole,fraction='']=raw.split('.');return{account_code:account.code,amount:`${whole}.${fraction.padEnd(2,'0')}`,description:account.name}});const payload={...(detail?{budget_id:detail.id,expected_version:detail.version}:{}),name:form.name.trim(),period_start:form.period_start,period_end:form.period_end,active:true,lines};const operationKey=`${detail?.id||form.name.trim().toLowerCase()}:${form.period_start}:v${detail?.version||0}`;const result=await api.submit(payload,operationKey);if(result.outcome==='refused')throw new Error(result.error?.message||'The local authority refused this budget.');const id=result.result?.budget_id||result.receipt?.budget_id;setNotice('Budget version saved locally. Actuals are calculated from the complete outlet-scoped posted journal snapshot.');await load();if(id)await select(id)}catch(err){setError(err.message)}finally{setBusy(false)}}
+ const select=async(/** @type {string} */ id)=>{setSelectedId(id);setDetail(null);setError('');setNotice('');if(!id){clear();return}setLoading(true);try{const row=/** @type {LocalBudgetDetailReadView} */ (await api.loadBudget(id));setDetail(row);setForm({name:row.name,period_start:row.period_start,period_end:row.period_end});setAmounts(Object.fromEntries(row.lines.map(line=>[line.account_code,line.amount])))}catch(err){setError(err.message)}finally{setLoading(false)}}
+ const save=async(/** @type {import('react').FormEvent<HTMLFormElement>} */ e)=>{e.preventDefault();if(!api)return;setBusy(true);setError('');setNotice('');try{const lines=data.accounts.filter(account=>account.active&&['revenue','expense'].includes(account.type)&&String(amounts[account.code]??'').trim()!=='').map(account=>{const raw=String(amounts[account.code]).trim();if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(raw))throw new Error(`Enter a non-negative amount with at most two decimals for ${account.code}.`);const [whole,fraction='']=raw.split('.');return{account_code:account.code,amount:`${whole}.${fraction.padEnd(2,'0')}`,description:account.name}});const payload={...(detail?{budget_id:detail.id,expected_version:detail.version}:{}),name:form.name.trim(),period_start:form.period_start,period_end:form.period_end,active:true,lines};const operationKey=`${detail?.id||form.name.trim().toLowerCase()}:${form.period_start}:v${detail?.version||0}`;const result=await api.submit(payload,operationKey);if(result.outcome==='refused')throw new Error(result.error?.message||'The local authority refused this budget.');const id=result.result?.budget_id||result.receipt?.budget_id;setNotice('Budget version saved locally. Actuals are calculated from the complete outlet-scoped posted journal snapshot.');await load();if(id)await select(id)}catch(err){setError(err.message)}finally{setBusy(false)}}
  const eligibleAccounts=data.accounts.filter(account=>account.active&&['revenue','expense'].includes(account.type))
- return <AccountingPage title="Budgets" description="Create versioned outlet budgets and compare them with posted local journal actuals." actions={<AccountingButton tone="secondary" onClick={()=>void load()}><RefreshCw size={15}/>Refresh</AccountingButton>}>
-  <AccountingNotice type="warning">Local budgets are versioned plans. This screen does not support separate approval, monthly matrix templates or exports. Actuals include only complete local posted-journal data for this business and outlet; hosted budget data is never used.</AccountingNotice>
+ const exportLocal=()=>{try{if(!canExport||loading||error||!detail)throw new Error('Select a complete local budget before export.');downloadLocalAccountingCsv({fileName:'bar-budget-actuals',headers:['Budget ID','Budget name','Version','Period start','Period end','Snapshot watermark','Account code','Account name','Account type','Budget amount','Actual amount','Variance'],rows:detail.lines.map(line=>[detail.id,detail.name,detail.version,detail.period_start,detail.period_end,detail.snapshot_watermark,line.account_code,line.account_name,line.account_type,line.amount,line.actual_amount,line.variance])});setNotice(`Downloaded ${detail.lines.length} local budget lines from snapshot ${detail.snapshot_watermark}.`)}catch(err){setError(err.message)}}
+ return <AccountingPage title="Budgets" description="Create versioned outlet budgets and compare them with posted local journal actuals." actions={<>{canExport&&<AccountingButton tone="secondary" onClick={exportLocal} disabled={loading||Boolean(error)||!detail}>Download selected CSV</AccountingButton>}<AccountingButton tone="secondary" onClick={()=>void load()}><RefreshCw size={15}/>Refresh</AccountingButton></>}>
+  <AccountingNotice type="warning">Local budgets are versioned plans. This screen does not support separate approval or monthly matrix templates. Actuals include only complete local posted-journal data for this business and outlet; hosted budget data is never used.</AccountingNotice>
   {error&&<AccountingNotice type="error">{error}</AccountingNotice>}{notice&&<AccountingNotice type="success">{notice}</AccountingNotice>}
   {loading?<AccountingLoading/>:<div className="space-y-4">
    <AccountingPanel title="Saved local budgets"><div className="flex flex-wrap items-end gap-3"><label className={`${labelClass} min-w-72`}>Budget<select className={inputClass} value={selectedId} onChange={e=>void select(e.target.value)}><option value="">Create a new budget</option>{data.budgets.map(row=><option key={row.id} value={row.id}>{row.name} · {row.period_start}–{row.period_end} · v{row.version}</option>)}</select></label><span className="text-xs text-slate-500">{data.budgets.length} local budget{data.budgets.length===1?'':'s'}</span></div></AccountingPanel>
@@ -202,6 +223,6 @@ function LocalBarBudgets(){
 }
 
 export default function RestaurantBudgets(){
- const {user}=useAuth()
- return user?.localAuthority===true?<LocalBarBudgets/>:<CloudRestaurantBudgets/>
+ const {user}=useAuth(),{settings}=useSettings()
+ return user?.localAuthority===true||settings?.authority_mode==='bar_local'?<LocalBarBudgets/>:<CloudRestaurantBudgets/>
 }

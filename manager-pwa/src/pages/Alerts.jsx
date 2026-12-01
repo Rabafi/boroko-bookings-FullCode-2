@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { businessDate } from '../lib/format'
 import { Link, useSearchParams } from 'react-router'
 import { useAuth } from '../contexts/AuthContext'
 import { useFeatures } from '../contexts/FeaturesContext'
@@ -102,7 +103,7 @@ export default function Alerts({ onCountChange }) {
   const [storedNotificationSettings, setNotificationSettings] = useState(() => getNotificationSettings())
   // Browser-persisted/event settings remain unvalidated; this view only types the fields read by this page.
   const notificationSettings = /** @type {{urgentAlerts?: boolean, balances?: boolean, maintenance?: boolean}} */ (storedNotificationSettings)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = businessDate()
   const previousCountRef = useRef(0)
   const activeFilter = normalizeFilter(searchParams.get('filter'))
 
@@ -113,9 +114,9 @@ export default function Alerts({ onCountChange }) {
 
     try {
       const [bookingResult, maintenanceResult, stockResult, blockedRes] = await Promise.all([
-        listBookings(lid).catch(() => []),
-        listMaintenanceTickets(lid).catch(() => []),
-        isEnabled('inventory') ? listInventory(lid).catch(() => []) : Promise.resolve([]),
+        listBookings(lid),
+        listMaintenanceTickets(lid),
+        isEnabled('inventory') ? listInventory(lid) : Promise.resolve([]),
         // The SDK types this as PromiseLike, but the pre-existing chain calls .catch
         // on the actual Promise returned by .then; this assertion preserves that chain verbatim.
         (/** @type {Promise<{data: BlockedBookingExpectedView[]|null}>} */ (
@@ -126,8 +127,8 @@ export default function Alerts({ onCountChange }) {
             .eq('rejection_reason', 'maintenance')
             .gte('attempted_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
             .order('attempted_at', { ascending: false })
-            .then((res) => res)
-        )).catch(() => ({ data: [] }))
+            .then((res) => { if (res.error) throw res.error; return res })
+        ))
       ])
 
       // Producer calls return expected row sets, but cached/RPC values are not validated here.
@@ -158,7 +159,7 @@ export default function Alerts({ onCountChange }) {
         /** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry(lid, 'maintenance', null))?.updatedAt,
         /** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry(lid, 'inventory', null))?.updatedAt
       ].filter(Boolean).sort()
-      setLastUpdated(cacheTimes.at(-1) || new Date().toISOString())
+      setLastUpdated(cacheTimes[0] || null)
     } catch (error) {
       setLoadError(/** @type {AlertCaughtErrorExpectedView} */ (error)?.message || 'Alerts could not load.')
     } finally {

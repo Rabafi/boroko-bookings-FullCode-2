@@ -1,0 +1,46 @@
+[Cache] Write failed for 'day-use-charge-markers': Error: ENOENT: no such file or directory, open 'C:\Users\BOTSWA~1\AppData\Local\Temp\day-use-independent-80lz6Q\missing-directory\day-use-charge-markers.json.tmp'
+    at Object.writeFileSync (node:fs:2413:20)
+    at writeCache (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:613:9)
+    at writeDayUseChargeMarkers (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:2849:3)
+    at upsertDayUseChargeMarker (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:2881:3)
+    at Object.markDayUseBookingCharge [as markOutcome] (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:7687:3)
+    at postDayUseCharge (file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/src/shared/dayUseCharge.js:191:18)
+    at file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/verify-day-use-remediation-20261111.mjs:59:29
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Users\\BOTSWA~1\\AppData\\Local\\Temp\\day-use-independent-80lz6Q\\missing-directory\\day-use-charge-markers.json.tmp'
+}
+[Cache] Write failed for 'day-use-charge-markers': Error: ENOENT: no such file or directory, open 'C:\Users\BOTSWA~1\AppData\Local\Temp\day-use-independent-80lz6Q\missing-directory\day-use-charge-markers.json.tmp'
+    at Object.writeFileSync (node:fs:2413:20)
+    at writeCache (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:613:9)
+    at writeDayUseChargeMarkers (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:2849:3)
+    at upsertDayUseChargeMarker (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:2881:3)
+    at Object.markDayUseBookingCharge [as markOutcome] (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:7687:3)
+    at postDayUseCharge (file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/src/shared/dayUseCharge.js:245:18)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/verify-day-use-remediation-20261111.mjs:59:23 {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Users\\BOTSWA~1\\AppData\\Local\\Temp\\day-use-independent-80lz6Q\\missing-directory\\day-use-charge-markers.json.tmp'
+}
+[Cache] Write failed for 'day-use-charge-markers': Error: ENOENT: no such file or directory, open 'C:\Users\BOTSWA~1\AppData\Local\Temp\day-use-independent-80lz6Q\missing-directory\day-use-charge-markers.json.tmp'
+    at Object.writeFileSync (node:fs:2413:20)
+    at writeCache (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:613:9)
+    at writeDayUseChargeMarkers (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:2849:3)
+    at upsertDayUseChargeMarker (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:2881:3)
+    at Object.markDayUseBookingCharge [as markOutcome] (file:///C:/Users/BOTSWA%7E1/AppData/Local/Temp/day-use-independent-80lz6Q/probe.mjs:7687:3)
+    at postDayUseCharge (file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/src/shared/dayUseCharge.js:277:16)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/verify-day-use-remediation-20261111.mjs:59:23 {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Users\\BOTSWA~1\\AppData\\Local\\Temp\\day-use-independent-80lz6Q\\missing-directory\\day-use-charge-markers.json.tmp'
+}
+[SYNC QUEUE] Duplicate _queue_id detected — skipping push {
+  _queue_id: 'dayuse-3f6b1c2a-9d84-4f0e-8a2b-5c7d9e1f2a3b',
+  operation: 'add_pool_day_use'
+}

@@ -322,8 +322,8 @@ function errorText(error: unknown): string {
 
 export async function probeService(options: {
   serviceUrl: string
-  timeoutMs?: number
-  caFile?: string | null
+  timeoutMs?: number | undefined
+  caFile?: string | null | undefined
 }): Promise<ServiceProbeReport> {
   const url = serviceUrlFrom(options.serviceUrl)
   const timeoutMs = Math.max(250, Math.min(options.timeoutMs ?? 2500, 30_000))

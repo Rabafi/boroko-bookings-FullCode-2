@@ -67,9 +67,8 @@ export function assertL01SourceChecked(sourceFile, options, ts, label) {
 }
 
 export function assertNoNodeAmbientProvenance(programSourceFiles, repoRoot, label) {
-  const nodeRoot = normalizeFile(path.join(repoRoot, 'node_modules', '@types', 'node')) + '/'
   const leaks = [...programSourceFiles]
     .map(normalizeFile)
-    .filter((file) => file.toLowerCase().startsWith(nodeRoot.toLowerCase()))
+    .filter((file) => /\/node_modules\/@types\/node(?:\/|$)/i.test(file))
   if (leaks.length) throw new Error(`${label}: Node declarations entered the browser program: ${leaks.join(', ')}`)
 }

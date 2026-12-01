@@ -19,6 +19,7 @@ import { ErrorNotice } from './shared/ErrorNotice'
  * @typedef {import('../../../shared/desktopIpcContracts.js').SyncOfflineModeSnapshot} SyncOfflineModeSnapshot
  * @typedef {import('../../../shared/desktopIpcContracts.js').SyncOperationJournalSummary} SyncOperationJournalSummary
  * @typedef {import('../../../shared/desktopIpcContracts.js').SyncOfflineModeWriteResult} SyncOfflineModeWriteResult
+ * @typedef {'bookings'|'customers'|'rooms'|'users'|'quotations'|'posOrders'|'conferenceBookings'|'poolDayUse'|'inventoryItems'} SystemHealthUnresolvedCategory
  * IPC result views below follow their concrete Main producers; values crossing IPC remain unvalidated here.
  * @typedef {{success: boolean | undefined; error: unknown}} SystemHealthSyncRunResultExpectedView
  * @typedef {{success: boolean | undefined; error: unknown; run: SystemHealthValidationRunExpectedView | null | undefined}} SystemHealthValidationActionExpectedView
@@ -33,7 +34,7 @@ import { ErrorNotice } from './shared/ErrorNotice'
  * existing sync queue view declares operation `type` and `table` strings; that
  * is an expected lookup view, not validation of persisted rows.
  * @typedef {{p_booking_id?: unknown, p_id?: unknown, payload?: {id?: unknown, booking_id?: unknown} | null}} FailedSyncItemDataExpectedView
- * @typedef {{_queue_id?: unknown, type?: unknown, table?: unknown, scope?: unknown, context?: unknown, data?: unknown, createdAt?: unknown, dependencyState?: unknown, _depends_on?: unknown, isFinancial?: boolean, isAutoRetryable?: boolean, autoRetryEligible?: boolean, nextAutoRetryAt?: unknown, lastAttemptedAt?: unknown, displayError?: unknown, lastError?: unknown, dependencyLabel?: string, dependencyCategory?: string}} FailedSyncItemExpectedView
+ * @typedef {{_queue_id?: unknown, type?: unknown, table?: unknown, scope?: unknown, context?: unknown, data?: unknown, createdAt?: unknown, dependencyState?: unknown, _depends_on?: unknown, _last_failure_code?: unknown, isFinancial?: boolean, isAutoRetryable?: boolean, autoRetryEligible?: boolean, nextAutoRetryAt?: unknown, lastAttemptedAt?: unknown, displayError?: unknown, lastError?: unknown, dependencyLabel?: string, dependencyCategory?: string}} FailedSyncItemExpectedView
  * Health-fault records are constructed and sanitized by syncStore.appendHealthFault,
  * then read from JSON without row validation. This is the expected UI view only;
  * context identifiers remain unknown and persisted records are not validated.
@@ -112,7 +113,8 @@ import { ErrorNotice } from './shared/ErrorNotice'
  * @typedef {{id: string, trigger_source?: string|null, created_at?: unknown, summary?: SystemHealthValidationRunSummaryExpectedView|null, triggered_by_name?: string|null, persistence_state?: string|null, server_confirmed?: boolean, local_only?: boolean, calculation_state?: string|null, error?: string|null}} SystemHealthValidationRunExpectedView
  * @typedef {import('../app-context.jsx').SettingsRowView} SystemHealthSettingsExpectedView
  * @typedef {{name?: unknown, email?: unknown}} SystemHealthSessionUserExpectedView
- * @typedef {{payments_rpc?: {ok?: unknown, message?: unknown}, contract?: {ok?: unknown, allOk?: unknown, probes?: Record<string, unknown>, message?: unknown}}} SystemHealthFinanceExpectedView
+ * Main defaults and normal branches emit string messages; caught rejection messages are expected strings but are not runtime-validated.
+ * @typedef {{payments_rpc?: {ok?: unknown, message?: string}, contract?: {ok?: unknown, allOk?: unknown, probes?: Record<string, unknown>, message?: string}}} SystemHealthFinanceExpectedView
  * The producer does not emit lodge_name; it remains optional here because the
  * current support-ticket consumer still reads it from this snapshot.
  * @typedef {{checked_at: string, lodge_id: unknown, lodge_name?: unknown, online: boolean, replayAuthReady: unknown, sync: SystemHealthSyncStatusWithMeshExpectedView, backups: {backups: Array<{name: string, created: string}>, policy?: unknown, bar_trading?: unknown}, backup_health: {ok?: unknown, warnings?: unknown[]}, diagnostics: {error?: unknown, message?: unknown}, finance: SystemHealthFinanceExpectedView, faults: unknown[]}} SystemHealthSnapshotSuccessExpectedView
@@ -166,6 +168,17 @@ function formatAge(ms) {
   return `${d}d ago`
 }
 
+/**
+ * Expected timestamp producer view only; no runtime validation is added.
+ * @overload
+ * @param {string | null | undefined} ts
+ * @returns {string | null}
+ */
+/**
+ * @overload
+ * @param {unknown} ts
+ * @returns {{} | null}
+ */
 /** @param {unknown} ts */
 function formatTs(ts) {
   if (!ts) return null
@@ -187,10 +200,10 @@ function withTimeout(promise, ms, fallback) {
 /** @typedef {Record<string, unknown> & {payload?: Record<string, unknown>|null}} HumanContextNestedRecordExpectedView */
 /** @typedef {Record<string, unknown> & {data?: HumanContextNestedRecordExpectedView|null, payload?: Record<string, unknown>|null}} HumanContextDetailRecordExpectedView */
 /**
- * Queue payloads remain unvalidated external data. The caller supplies the
- * existing room/customer collections; this expected UI shape only describes
- * fields consumed below.
- * @param {{details: unknown, rooms: Array<{id: string | number, name?: unknown, table_number?: unknown, room_number?: unknown}>, customers: Array<{id: string | number, name?: unknown}>, restaurantMode?: boolean}} props
+ * Queue payloads remain unvalidated external data. The caller supplies expected
+ * room/customer views; IPC/cache row elements remain unvalidated, and this UI
+ * shape describes fields consumed below.
+ * @param {{details: unknown, rooms: SystemHealthRoomExpectedView[], customers: SystemHealthCustomerExpectedView[], restaurantMode?: boolean}} props
  */
 function HumanContext({ details, rooms, customers, restaurantMode = false }) {
   if (!details || typeof details !== 'object') return null
@@ -990,6 +1003,7 @@ export default function SystemHealthPanel() {
     return null
   }
 
+  /** @param {SystemHealthFaultExpectedView} fault */
   const getFaultBookingId = (fault) => {
     if (fault?.context?.booking_id) return fault.context.booking_id
     if (typeof fault?.scope === 'string' && fault.scope.startsWith('booking:')) {
@@ -999,7 +1013,7 @@ export default function SystemHealthPanel() {
   }
 
   /** Keys and labels correspond to the fixed producer snapshot contract. */
-  const unresolvedCategories = /** @type {Array<{key: keyof NonNullable<SyncDetailsSnapshot['unresolvedLocal']>, label: string}>} */ ([
+  const unresolvedCategories = /** @type {Array<{key: SystemHealthUnresolvedCategory, label: string}>} */ ([
     { key: 'bookings', label: restaurantMode ? 'Orders / reservations' : 'Bookings' },
     { key: 'customers', label: 'Customers' },
     { key: 'rooms', label: restaurantMode ? 'Tables / stations' : 'Rooms' },
@@ -1673,7 +1687,10 @@ export default function SystemHealthPanel() {
                 syncDetails.failed.slice(0, 8).map((item) => {
                   const isFinancial = item.isFinancial
                   const isAutoRetryable = item.isAutoRetryable !== false
-                  const retryLabel = isAutoRetryable
+                  const requiresDayUseDeleteReview = item._last_failure_code === 'DAY_USE_CREATE_DELETED'
+                  const retryLabel = requiresDayUseDeleteReview
+                    ? 'Manual review required — keep this create parked'
+                    : isAutoRetryable
                     ? item.autoRetryEligible
                       ? 'Ready to try again'
                       : item.nextAutoRetryAt
@@ -1706,6 +1723,11 @@ export default function SystemHealthPanel() {
                       <p className={`mt-1 text-xs font-medium ${isAutoRetryable ? 'text-blue-600' : 'text-amber-700'}`}>
                         {retryLabel}
                       </p>
+                      {requiresDayUseDeleteReview && (
+                        <p className="mt-1 text-xs font-medium text-amber-800" role="note">
+                          The original Day Use entry was deleted. Check the booking ledger before creating a replacement.
+                        </p>
+                      )}
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs text-gray-500">Reference: {item._queue_id || '—'}</p>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1720,12 +1742,14 @@ export default function SystemHealthPanel() {
                             </button>
                           )}
                           {/* Queue writers use string operation IDs; the expected view does not validate this persisted value. */}
-                          <button type="button" onClick={() => retryFailedItem(/** @type {string | null | undefined} */ (item._queue_id))}
-                            disabled={actionBusy === `retry:${item._queue_id}`}
-                            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-green-500 hover:text-green-700 disabled:opacity-60">
-                            <RotateCcw size={12} />
-                            {actionBusy === `retry:${item._queue_id}` ? 'Retrying…' : 'Try Again'}
-                          </button>
+                          {!requiresDayUseDeleteReview && (
+                            <button type="button" onClick={() => retryFailedItem(/** @type {string | null | undefined} */ (item._queue_id))}
+                              disabled={actionBusy === `retry:${item._queue_id}`}
+                              className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-green-500 hover:text-green-700 disabled:opacity-60">
+                              <RotateCcw size={12} />
+                              {actionBusy === `retry:${item._queue_id}` ? 'Retrying…' : 'Try Again'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

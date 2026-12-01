@@ -131,15 +131,18 @@ export function createBarLocalBankReconciliationApi(bridge, expectedScope) {
 
   return {
     async load() {
-      const [accounts, bankAccounts, lines, reconciliations, payments, journals] = await Promise.all([
+      const [accounts, bankAccounts, lines, reconciliations, payments, journals, imports, packets, exceptions, proposals] = await Promise.all([
         list('accounting.accounts.list', { include_inactive: true }),
         records('bank_accounts'), records('bank_statement_lines'), records('bank_reconciliations'),
-        records('ap_payments'), list('accounting.journal_entries', { from: '1970-01-01', to: '9999-12-31' })
+        records('ap_payments'), list('accounting.journal_entries', { from: '1970-01-01', to: '9999-12-31' }),
+        records('bank_statement_imports'), records('bank_reconciliation_packets'),
+        records('bank_exceptions'), records('bank_allocation_proposals')
       ])
-      const lists = [accounts, bankAccounts, lines, reconciliations, payments, journals]
+      const lists = [accounts, bankAccounts, lines, reconciliations, payments, journals, imports, packets, exceptions, proposals]
       if (lists.some((result) => result.watermark !== lists[0].watermark)) throw new Error('Local accounting changed while the bank workspace was loading. Refresh before reconciling.')
       const snapshot = { accounts: bankAccounts.rows, lines: lines.rows, reconciliations: reconciliations.rows,
-        payments: payments.rows, journals: journals.rows, snapshot_watermark: lists[0].watermark }
+        payments: payments.rows, journals: journals.rows, snapshot_watermark: lists[0].watermark,
+        imports: imports.rows, packets: packets.rows, exceptions: exceptions.rows, proposals: proposals.rows }
       validateBankData(snapshot)
       const ledgerAccounts = accounts.rows.map((row) => {
         if (!isRecord(row) || typeof row.account_code !== 'string' || typeof row.name !== 'string'
@@ -177,14 +180,16 @@ export function createBarLocalBankReconciliationApi(bridge, expectedScope) {
       return candidates.sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)) || a.id.localeCompare(b.id))
     },
     async submit(command, payload, operationKey) {
-      if (!['accounting.bank_account.upsert', 'accounting.bank_statement.import', 'accounting.bank.reconcile'].includes(command)
+      if (!['accounting.bank_account.upsert', 'accounting.bank_statement.import', 'accounting.bank.reconcile',
+        'accounting.bank.reconciliation.create', 'accounting.bank.transaction.except',
+        'accounting.bank.allocation.propose'].includes(command)
         || !/^[a-z0-9][a-z0-9:_-]{0,180}$/i.test(String(operationKey || '')) || !isRecord(payload)) {
         throw new Error('The local bank operation is invalid and was not submitted.')
       }
       if (typeof bridge.getOpenIntents !== 'function' || typeof bridge.retryOperation !== 'function') throw new Error('Local operation recovery is unavailable. No bank change was submitted.')
       const storage = globalThis.localStorage
       if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') throw new Error('Durable local retry storage is unavailable. No bank change was submitted.')
-      const key = `bar-local:bank:${scope.business_id}:${scope.actor_staff_id}:${operationKey}`
+      const key = `bar-local:bank:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:${operationKey}`
       let saved = null
       try { saved = JSON.parse(storage.getItem(key) || 'null') } catch { throw new Error('Saved bank recovery data could not be read. Stop before retrying this operation.') }
       if (saved && (saved.command !== command || JSON.stringify(saved.payload) !== JSON.stringify(payload)
@@ -204,6 +209,49 @@ export function createBarLocalBankReconciliationApi(bridge, expectedScope) {
         : await bridge.command({ command, payload, operation_id: saved.operation_id })
       if (result?.outcome === 'committed_local' || result?.outcome === 'refused') storage.removeItem(key)
       if (!['committed_local', 'refused'].includes(result?.outcome)) throw new Error('The local bank result is unresolved. Retry the same saved action before continuing.')
+      return result
+    },
+    async submitApproved(command, payload, operationKey, pin) {
+      if (!['accounting.bank.reconciliation.complete', 'accounting.bank.allocation.review'].includes(command)
+        || !/^[a-z0-9][a-z0-9:_-]{0,180}$/i.test(String(operationKey || '')) || !isRecord(payload)) {
+        throw new Error('The local bank approval operation is invalid and was not submitted.')
+      }
+      if (!bridge.requestApprovalForCommand || typeof bridge.getOpenIntents !== 'function' || typeof bridge.retryOperation !== 'function') {
+        throw new Error('Local approval and recovery are unavailable. No bank change was submitted.')
+      }
+      const storage = globalThis.localStorage
+      if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') {
+        throw new Error('Durable local retry storage is unavailable. No bank change was submitted.')
+      }
+      const key = `bar-local:bank-approval:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:${operationKey}`
+      let saved = null
+      try { saved = JSON.parse(storage.getItem(key) || 'null') } catch {
+        throw new Error('Saved bank approval recovery data could not be read. Stop before retrying this operation.')
+      }
+      if (saved && (saved.command !== command || JSON.stringify(saved.payload) !== JSON.stringify(payload)
+        || !UUID.test(String(saved.operation_id || '')) || !UUID.test(String(saved.approval_id || '')))) {
+        throw new Error('A saved bank approval has different details. Retry the original details before starting another change.')
+      }
+      const open = await bridge.getOpenIntents()
+      if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No bank change was submitted.')
+      const pending = saved && open.find((item) => item.operation_id === saved.operation_id)
+      if (pending && pending.command !== command) throw new Error('The saved bank approval does not match this action. Contact support before retrying.')
+      if (!pending && open.length) throw new Error('Resolve the existing local operation before starting another bank approval.')
+      if (!saved) {
+        if (!/^\d{4,12}$/.test(String(pin || ''))) throw new Error('Enter a different authorised manager PIN for this approval.')
+        const operation_id = globalThis.crypto?.randomUUID?.()
+        if (!UUID.test(String(operation_id || ''))) throw new Error('A stable local operation ID could not be created. No bank change was submitted.')
+        const approval = await bridge.requestApprovalForCommand({ command, payload, pin: String(pin), operation_id })
+        if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('Manager approval was not confirmed. Nothing was submitted.')
+        saved = { command, payload, operation_id, approval_id: approval.approval_id }
+        try { storage.setItem(key, JSON.stringify(saved)) } catch {
+          throw new Error('The bank approval could not be saved for safe recovery. No change was submitted.')
+        }
+      }
+      const result = pending ? await bridge.retryOperation(saved.operation_id)
+        : await bridge.command({ command, payload: { ...payload, approval_id: saved.approval_id }, operation_id: saved.operation_id })
+      if (result?.outcome === 'committed_local' || result?.outcome === 'refused') storage.removeItem(key)
+      if (!['committed_local', 'refused'].includes(result?.outcome)) throw new Error('The local bank approval result is unresolved. Retry the same saved action before continuing.')
       return result
     }
   }

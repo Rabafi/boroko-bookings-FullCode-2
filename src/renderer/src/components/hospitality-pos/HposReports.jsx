@@ -44,7 +44,7 @@ function readUnknownProperty(value, key) {
 /** @typedef {{label: string, unit: string, onHand: number, idleLabel: string, idleRank: number}} HposSlowMoverExpectedView */
 /** @typedef {{success?: boolean, filePath?: string, error?: string}} HposExportResultExpectedView */
 /** @typedef {{message?: string}} HposCaughtErrorExpectedView */
-/** @typedef {{net_recorded_sales?: number, discounts?: number, average_completed_sale?: number, tender_totals?: Record<string, number>}} HposServerControlsExpectedView */
+/** @typedef {{net_recorded_sales?: number, discounts?: number, average_completed_sale?: number|null, completed_sale_count?: number, tax?: number, tips?: number, returns?: number, voids?: number, gross_sales?: number, tender_totals?: Record<string, number>}} HposServerControlsExpectedView */
 /** @typedef {{rows: unknown[], source: string, complete: boolean}} HposWasteExpectedView */
 /** @typedef {{items: HposInventoryItemExpectedView[], aging: HposStockAgingExpectedView[], itemsComplete: boolean, agingOk: boolean}} HposSlowStockExpectedView */
 /** @typedef {{orders: HposOrderExpectedView[], source?: string, refreshed?: boolean, complete?: boolean, tender_complete?: boolean, item_detail_complete?: boolean}} SharedTillHistoryExpectedView */
@@ -140,16 +140,22 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
     setLoading(true);
     setError('');
     if (localAuthority) {
+      let localHistoryLoaded = false;
       try {
         setServerControls(null);
         if (correctionMode || sharedTillHistoryMode) {
           throw new Error('This local report does not yet have the staff-scoped correction history contract. No outlet-wide sales were shown.')
         }
         const result = await window.api?.barLocal?.query('sales.list', { from: start, to: end, limit: 500 });
-        if (result?.complete !== true || result?.pagination?.has_more === true || !Array.isArray(result?.data)) {
+        if (result?.complete !== true || result?.pagination?.has_more !== false || !Array.isArray(result?.data)
+          || !isRecord(result.scope) || typeof result.scope.business_id !== 'string'
+          || typeof result.scope.outlet_id !== 'string' || typeof result.scope.actor_staff_id !== 'string'
+          || typeof result.scope.device_id !== 'string' || typeof result.scope.role !== 'string'
+          || !Number.isSafeInteger(result.snapshot_watermark) || result.snapshot_watermark < 0) {
           throw new Error('The local Bar service did not return a complete sales history. Narrow the date range and refresh.')
         }
-        const outletId = typeof result.scope?.outlet_id === 'string' ? result.scope.outlet_id : null;
+        const localScope = result.scope;
+        const localWatermark = result.snapshot_watermark;
         const localOrders = result.data.map((sale) => ({
           id: sale.sale_id,
           order_number: sale.receipt_number,
@@ -159,20 +165,82 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
           status: sale.status,
           total: sale.total,
           subtotal: sale.subtotal,
+          discount_total: sale.discount,
+          tax_total: sale.tax,
+          tip_total: sale.tip,
           payment_breakdown: sale.tenders,
-          outlet_id: outletId,
+          outlet_id: localScope.outlet_id,
           cashier_id: sale.actor_staff_id,
           transaction_type: sale.original_sale_id ? 'return' : 'sale',
           pos_order_items: []
         }));
         setOrders(/** @type {HposOrderExpectedView[]} */ (localOrders));
+        localHistoryLoaded = true;
+        setReadCompleteness({ source: 'local_authority', complete: true, tenderComplete: false, itemDetailComplete: false });
+        setVoidHistory([]);
+
+        // The aggregate and visible receipt rows must describe the same scoped
+        // committed snapshot. Never certify renderer totals from the raw list.
+        const summary = await window.api?.barLocal?.query('reports.sales_summary', {
+          outlet_id: localScope.outlet_id, from: start, to: end,
+        });
+        const summaryData = isRecord(summary?.data) ? summary.data : null;
+        const summaryScope = isRecord(summary?.scope) ? summary.scope : null;
+        const totals = isRecord(summaryData?.totals) ? summaryData.totals : null;
+        const byTender = summaryData?.by_tender;
+        const summaryPeriod = isRecord(summaryData?.period) ? summaryData.period : null;
+        const numericTotalFields = ['gross_sales', 'returns', 'voids', 'net_sales', 'discounts', 'tax', 'tips', 'sale_count'];
+        const validTotals = totals && numericTotalFields.every((field) => hasRecordedMoney(totals[field]) && Number.isFinite(Number(totals[field])))
+          && Number(totals.sale_count) >= 0 && Number.isSafeInteger(Number(totals.sale_count));
+        const byTenderRows = Array.isArray(byTender) ? byTender : [];
+        const tenderMethods = new Set();
+        const validTenderRows = Array.isArray(byTender) && byTenderRows.every((row) => {
+          if (!isRecord(row) || typeof row.method !== 'string' || !row.method.trim()
+            || !hasRecordedMoney(row.amount) || !Number.isFinite(Number(row.amount))
+            || !Number.isSafeInteger(Number(row.entry_count)) || Number(row.entry_count) < 0) return false;
+          const method = row.method.toLowerCase();
+          if (tenderMethods.has(method)) return false;
+          tenderMethods.add(method);
+          return true;
+        });
+        const summaryScopeMatches = summaryScope
+          && summaryScope.business_id === localScope.business_id
+          && summaryScope.outlet_id === localScope.outlet_id
+          && summaryScope.actor_staff_id === localScope.actor_staff_id
+          && summaryScope.device_id === localScope.device_id
+          && summaryScope.role === localScope.role;
+        if (summary?.complete !== true || summary?.pagination?.has_more !== false
+          || !Number.isSafeInteger(summary?.snapshot_watermark) || summary.snapshot_watermark !== localWatermark
+          || !summaryScopeMatches || !summaryData || !validTotals || !validTenderRows
+          || summaryPeriod?.from !== start || summaryPeriod?.to !== end) {
+          throw new Error('The local sales summary did not match the verified receipt snapshot. The sales list is available, but totals and tender mix remain unverified. Refresh the report before relying on them.')
+        }
+        const tenderTotals = Object.fromEntries(byTenderRows.map((row) => [row.method.toLowerCase(), Number(row.amount)]));
+        setServerControls({
+          gross_sales: Number(totals.gross_sales),
+          returns: Number(totals.returns),
+          voids: Number(totals.voids),
+          net_recorded_sales: Number(totals.net_sales),
+          discounts: Number(totals.discounts),
+          tax: Number(totals.tax),
+          tips: Number(totals.tips),
+          completed_sale_count: Number(totals.sale_count),
+          // The current SQL average includes signed returns in its numerator;
+          // leave it unavailable instead of presenting a misleading average.
+          average_completed_sale: null,
+          tender_totals: tenderTotals,
+        });
         setReadCompleteness({ source: 'local_authority', complete: true, tenderComplete: true, itemDetailComplete: false });
-        setVoidHistory([]);
-        setHistorySource('Complete sales records loaded from this Bar’s local database. Void history is not part of this local report yet.');
+        setHistorySource('Sales, saved tax allocations and tender totals are certified from the same local database snapshot.');
       } catch (loadError) {
-        setOrders([]);
-        setVoidHistory([]);
-        setReadCompleteness({ source: 'local_authority', complete: false });
+        setServerControls(null);
+        if (!localHistoryLoaded) {
+          setOrders([]);
+          setVoidHistory([]);
+          setReadCompleteness({ source: 'local_authority', complete: false });
+        } else {
+          setReadCompleteness({ source: 'local_authority', complete: true, tenderComplete: false, itemDetailComplete: false });
+        }
         setError((/** @type {HposCaughtErrorExpectedView|null|undefined} */ (loadError))?.message || 'Local sales detail could not be loaded for this period.');
       } finally {
         setLoading(false);
@@ -349,6 +417,9 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
       : truth.controls;
     const sales = controls.net_recorded_sales;
     const discounts = controls.discounts;
+    const completedCount = Number.isSafeInteger(controls.completed_sale_count)
+      ? controls.completed_sale_count
+      : completed.length;
     const attention = rows.filter(
       (o) =>
         o._sync_state === 'failed' ||
@@ -366,6 +437,7 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
       sales,
       discounts,
       attention,
+      completedCount,
       payment,
       service,
       average: controls.average_completed_sale,
@@ -561,7 +633,9 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
               : correctionMode
               ? 'Only your own Till sales appear here. A supervisor, manager or admin must confirm the final action with their PIN.'
               : (barOnly
-              ? (financialReady ? 'Server-confirmed sales, tender, counter-versus-tab, discount, and exception detail for your selected period.' : 'Review sales and exceptions for your selected period. Financial totals remain provisional until the server confirms the complete source.')
+              ? (localAuthority
+                ? (financialReady ? 'Database-confirmed sales, saved tax allocations, tender, discount, and exception detail for this outlet and period.' : 'Review the local sales list. Financial totals remain unavailable until the local authority confirms a matching complete report snapshot.')
+                : (financialReady ? 'Server-confirmed sales, tender, counter-versus-tab, discount, and exception detail for your selected period.' : 'Review sales and exceptions for your selected period. Financial totals remain provisional until the server confirms the complete source.'))
               : 'Decision-ready sales, tender, service-mode, and exception detail for your selected period.')}
           </p>
         </div>
@@ -610,25 +684,28 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
           {notice}
         </div>
       )}
+      {localAuthority && !correctionMode && !sharedTillHistoryMode && financialReady && <div className="hpos-inline-notice" role="status">
+        {historySource} Tax is taken from the saved sale allocations, not recalculated from current settings. Card and mobile-money amounts are local records only; this report does not confirm provider settlement.
+      </div>}
       {sharedTillHistoryMode && <div className="hpos-inline-notice" role="status">{historySource || 'Loading your PIN-verified Till history…'}</div>}
       {!correctionMode && !sharedTillHistoryMode && !readCompleteness.complete && <div className="hpos-inline-notice" role="status">This transaction view is provisional ({readCompleteness.source || 'source unavailable'}). Refresh online before treating totals or exports as complete.</div>}
       {!correctionMode && !sharedTillHistoryMode && <div className="hpos-money-kpis">
         {[
           [
-            'Net recorded sales',
+            localAuthority ? 'Recorded total (incl. tax & tips)' : 'Net recorded sales',
             money(metrics.sales, currency),
             TrendingUp,
             '#c95635',
           ],
           [
             'Completed orders',
-            metrics.completed.length,
+            metrics.completedCount,
             ReceiptText,
             '#7256a8',
           ],
           [
             'Average bill',
-            money(metrics.average, currency),
+            hasRecordedMoney(metrics.average) ? money(metrics.average, currency) : 'Unavailable',
             BarChart3,
             '#d49a3a',
           ],
@@ -662,27 +739,35 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
                 <span>{label}</span>
                 <strong>{money(value, currency)}</strong>
               </div>
-            )) : <p>Unavailable until the server confirms a complete POS source.</p>}
+            )) : <p>{localAuthority ? 'Unavailable until the local authority confirms complete recorded payment envelopes.' : 'Unavailable until the server confirms a complete POS source.'}</p>}
           {tenderReady && !loading && !Object.keys(metrics.payment).length && (
             <p>No posted payments in this period.</p>
           )}
-          {!tenderReady && <p>Tender allocation is unavailable until the server confirms complete recorded payment envelopes.</p>}
+          {!tenderReady && <p>{localAuthority ? 'Tender allocation is unavailable until the local authority confirms complete recorded payment envelopes.' : 'Tender allocation is unavailable until the server confirms complete recorded payment envelopes.'}</p>}
         </section>
         <section className="hpos-insight-card">
-          <h2>{barOnly ? 'Counter & tab mix' : 'Service mix'}</h2>
-          {financialReady && Object.entries(metrics.service)
-            .sort((a, b) => b[1] - a[1])
-            .map(([label, value]) => (
-              <div className="hpos-insight-row" key={label}>
-                <span>{label.replaceAll('_', ' ')}</span>
-                <strong>{value} orders</strong>
-              </div>
-            ))}
-          {financialReady && <div className="hpos-insight-row">
-            <span>Recorded discounts</span>
-            <strong>{financialReady ? money(metrics.discounts, currency) : 'Unavailable'}</strong>
-          </div>}
-          {!financialReady && <p>Service mix and discounts are unavailable until the server confirms a complete POS source.</p>}
+          <h2>{localAuthority ? 'Recorded tax & adjustments' : (barOnly ? 'Counter & tab mix' : 'Service mix')}</h2>
+          {localAuthority ? (financialReady ? <>
+            <div className="hpos-insight-row"><span>Recorded tax</span><strong>{hasRecordedMoney(serverControls?.tax) ? money(serverControls.tax, currency) : 'Unavailable'}</strong></div>
+            <div className="hpos-insight-row"><span>Recorded tips</span><strong>{hasRecordedMoney(serverControls?.tips) ? money(serverControls.tips, currency) : 'Unavailable'}</strong></div>
+            <div className="hpos-insight-row"><span>Returns</span><strong>{hasRecordedMoney(serverControls?.returns) ? money(serverControls.returns, currency) : 'Unavailable'}</strong></div>
+            <div className="hpos-insight-row"><span>Voids</span><strong>{hasRecordedMoney(serverControls?.voids) ? money(serverControls.voids, currency) : 'Unavailable'}</strong></div>
+            <div className="hpos-insight-row"><span>Recorded discounts</span><strong>{hasRecordedMoney(metrics.discounts) ? money(metrics.discounts, currency) : 'Unavailable'}</strong></div>
+          </> : <p>Tax and adjustment totals are unavailable until the local authority confirms a complete matching report snapshot.</p>) : <>
+            {financialReady && Object.entries(metrics.service)
+              .sort((a, b) => b[1] - a[1])
+              .map(([label, value]) => (
+                <div className="hpos-insight-row" key={label}>
+                  <span>{label.replaceAll('_', ' ')}</span>
+                  <strong>{value} orders</strong>
+                </div>
+              ))}
+            {financialReady && <div className="hpos-insight-row">
+              <span>Recorded discounts</span>
+              <strong>{financialReady ? money(metrics.discounts, currency) : 'Unavailable'}</strong>
+            </div>}
+            {!financialReady && <p>Service mix and discounts are unavailable until the server confirms a complete POS source.</p>}
+          </>}
         </section>
       </div>}
       {barOnly && !correctionMode && !sharedTillHistoryMode && <div className="hpos-report-grid hpos-bar-basic-report-grid">

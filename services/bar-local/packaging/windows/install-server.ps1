@@ -46,6 +46,7 @@ param(
     [string]$AllowedOrigins = '',
     [switch]$InitDb,
     [switch]$Upgrade,
+    [switch]$PreservePostgresConfiguration,
     [switch]$ResumeExisting,
     [switch]$SkipFirewall,
     [switch]$LoopbackDatabase,
@@ -298,6 +299,22 @@ function Set-PgDataDirectoryAcl {
     }
 }
 
+function Set-RecoveryImportDirectoryAcl {
+    param([string]$DataDir, [string]$ServiceAccount)
+    # Only authenticated ciphertext recovery packages are staged here. The
+    # desktop user who approved this installation and the Bar service may
+    # access the folder; unrelated Windows users cannot read or replace it.
+    $path = Join-Path $DataDir 'recovery-import'
+    [void][System.IO.Directory]::CreateDirectory($path)
+    $interactiveAccount = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $rights = @{}
+    $rights[$ServiceAccount] = 'Modify'
+    $rights[$interactiveAccount] = 'Modify'
+    $rights['BUILTIN\Administrators'] = 'FullControl'
+    $rights['NT AUTHORITY\SYSTEM'] = 'FullControl'
+    Set-PathAcl -Path $path -RightsByAccount $rights -Container -NoInherit
+}
+
 function Set-TlsDirectoryAcl {
     param([string]$Path, [string]$ServiceAccount, [string]$PgAccount)
     [void][System.IO.Directory]::CreateDirectory($Path)
@@ -359,6 +376,7 @@ function New-ServiceEnvContent {
         'BAR_LOCAL_DB_HOST',
         'BAR_LOCAL_DB_PORT',
         'BAR_LOCAL_DB_NAME',
+        'BAR_LOCAL_ADMIN_DATABASE_URL',
         'BAR_LOCAL_RUNTIME_USER',
         'BAR_LOCAL_RUNTIME_PASSWORD',
         'BAR_LOCAL_MIGRATOR_USER',
@@ -374,10 +392,18 @@ function New-ServiceEnvContent {
         'BAR_LOCAL_BACKUP_RETENTION_HOURLY',
         'BAR_LOCAL_BACKUP_RETENTION_DAILY',
         'BAR_LOCAL_BACKUP_RETENTION_WEEKLY',
+        'BAR_LOCAL_PHYSICAL_RECOVERY_ENABLED',
+        'BAR_LOCAL_WAL_ARCHIVE_DIR',
+        'BAR_LOCAL_WAL_KEY_FILE',
+        'BAR_LOCAL_RECOVERY_REPLICATION_USER',
+        'BAR_LOCAL_RECOVERY_REPLICATION_PASSWORD_FILE',
+        'BAR_LOCAL_BACKUP_TASK_STATE_FILE',
+        'BAR_LOCAL_RESTORE_DRILL_DIR',
         'BAR_LOCAL_PG_BIN',
         'BAR_LOCAL_PG_DATA_DIR',
         'BAR_LOCAL_NODE_PATH',
         'BAR_LOCAL_DATA_DIR',
+        'BAR_LOCAL_RECOVERY_IMPORT_DIR',
         'BAR_LOCAL_LOG_DIR',
         'BAR_LOCAL_NETWORK_ROLE',
         'BAR_LOCAL_REPLICATION_COORDINATOR'
@@ -446,6 +472,7 @@ Assert-DedicatedDirectory -Path $DataDir -Name 'DataDir'
 Assert-DedicatedDirectory -Path $PgDataDir -Name 'PgDataDir'
 Assert-DedicatedDirectory -Path $BackupDir -Name 'BackupDir'
 Assert-DedicatedDirectory -Path $logDir -Name 'LogDir'
+Set-RecoveryImportDirectoryAcl -DataDir $DataDir -ServiceAccount $ServiceAccount
 if ([string]::IsNullOrWhiteSpace($BootstrapPasswordFile)) { $BootstrapPasswordFile = Join-Path $DataDir 'secrets\postgres-bootstrap.txt' }
 if ([string]::IsNullOrWhiteSpace($SetupSecretFile)) { $SetupSecretFile = Join-Path $DataDir 'setup-secret.txt' }
 if ([string]::IsNullOrWhiteSpace($BackupKeyFile)) { $BackupKeyFile = Join-Path $DataDir 'secrets\backup.key' }
@@ -634,6 +661,9 @@ if (-not $pgInitialized) {
 if ($Upgrade -and -not $pgInitialized) {
     throw "-Upgrade was supplied but no PostgreSQL cluster exists at $PgDataDir."
 }
+if ($PreservePostgresConfiguration -and -not $Upgrade) {
+    throw '-PreservePostgresConfiguration is available only for an explicit -Upgrade of an existing Bar installation.'
+}
 
 if ([string]::IsNullOrWhiteSpace($AllowedOrigins)) {
     $AllowedOrigins = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_ALLOWED_ORIGINS' -Default '')
@@ -808,25 +838,30 @@ try {
     Register-PostgresService -Bin $PgBin -DataDirectory $PgDataDir -Name $PgServiceName -Account $PgServiceAccount -Password $PgServiceAccountPassword
     if (-not $pgServiceExisted) { $pgServiceCreated = $true }
 
-    Write-Step 'Writing strict PostgreSQL configuration'
-    $configureArguments = @{
-        PgBin = $PgBin
-        PgDataDir = $PgDataDir
-        DbPort = $DbPort
-        ListenAddresses = $DbListenAddresses
-        AllowedCidrs = $AllowedCidrs
-        PgServiceName = $PgServiceName
-        ReplicationUser = $replicationRole
-        WalArchiveDir = $walArchiveDir
-        WalKeyFile = $walKeyFile
-        WalNodePath = $NodePath
-        WalScriptPath = (Join-Path $InstallDir 'scripts\wal-archive.mjs')
+    if ($PreservePostgresConfiguration) {
+        Write-Note 'Preserving the existing PostgreSQL configuration for this Bar service update.'
     }
-    if ($pgTlsRequested) {
-        $configureArguments['TlsCertFile'] = $pgCert
-        $configureArguments['TlsKeyFile'] = $pgKey
+    else {
+        Write-Step 'Writing strict PostgreSQL configuration'
+        $configureArguments = @{
+            PgBin = $PgBin
+            PgDataDir = $PgDataDir
+            DbPort = $DbPort
+            ListenAddresses = $DbListenAddresses
+            AllowedCidrs = $AllowedCidrs
+            PgServiceName = $PgServiceName
+            ReplicationUser = $replicationRole
+            WalArchiveDir = $walArchiveDir
+            WalKeyFile = $walKeyFile
+            WalNodePath = $NodePath
+            WalScriptPath = (Join-Path $InstallDir 'scripts\wal-archive.mjs')
+        }
+        if ($pgTlsRequested) {
+            $configureArguments['TlsCertFile'] = $pgCert
+            $configureArguments['TlsKeyFile'] = $pgKey
+        }
+        & (Join-Path $PSScriptRoot 'configure-postgres.ps1') @configureArguments
     }
-    & (Join-Path $PSScriptRoot 'configure-postgres.ps1') @configureArguments
 
     $pgService = Get-Service -Name $PgServiceName -ErrorAction SilentlyContinue
     if ($null -ne $pgService -and $pgService.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) {
@@ -864,7 +899,7 @@ try {
         # authenticated backups, isolated restore drills and update checkpoint
         # creation. service.env is ACL-protected to administrators and the Bar
         # service account; this URL is never written to the installer log.
-        BAR_LOCAL_ADMIN_DATABASE_URL = ('postgresql://' + [uri]::EscapeDataString($BootstrapUser) + ':' + [uri]::EscapeDataString($bootstrapPlain) + '@127.0.0.1:' + [string]$DbPort + '/' + [uri]::EscapeDataString($DbName))
+        BAR_LOCAL_ADMIN_DATABASE_URL = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_ADMIN_DATABASE_URL' -Default ('postgresql://' + [uri]::EscapeDataString($BootstrapUser) + ':' + [uri]::EscapeDataString($bootstrapPlain) + '@127.0.0.1:' + [string]$DbPort + '/' + [uri]::EscapeDataString($DbName)))
         BAR_LOCAL_RUNTIME_USER = $runtimeRole
         BAR_LOCAL_RUNTIME_PASSWORD = $runtimePassword
         BAR_LOCAL_MIGRATOR_USER = $migratorRole
@@ -877,23 +912,24 @@ try {
         BAR_LOCAL_SETUP_SECRET_FILE = $SetupSecretFile
         BAR_LOCAL_BACKUP_DIR = $BackupDir
         BAR_LOCAL_BACKUP_KEY_FILE = $BackupKeyFile
-        BAR_LOCAL_PHYSICAL_RECOVERY_ENABLED = '1'
-        BAR_LOCAL_WAL_ARCHIVE_DIR = $walArchiveDir
-        BAR_LOCAL_WAL_KEY_FILE = $walKeyFile
-        BAR_LOCAL_RECOVERY_REPLICATION_USER = $replicationRole
-        BAR_LOCAL_RECOVERY_REPLICATION_PASSWORD_FILE = $ReplicationPasswordFile
-        BAR_LOCAL_BACKUP_TASK_STATE_FILE = $backupTaskStateFile
-        BAR_LOCAL_RESTORE_DRILL_DIR = (Join-Path $DataDir 'restore-drills')
-        BAR_LOCAL_BACKUP_RETENTION_HOURLY = '24'
-        BAR_LOCAL_BACKUP_RETENTION_DAILY = '7'
-        BAR_LOCAL_BACKUP_RETENTION_WEEKLY = '4'
+        BAR_LOCAL_PHYSICAL_RECOVERY_ENABLED = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_PHYSICAL_RECOVERY_ENABLED' -Default $(if ($Upgrade) { '0' } else { '1' }))
+        BAR_LOCAL_WAL_ARCHIVE_DIR = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_WAL_ARCHIVE_DIR' -Default $walArchiveDir)
+        BAR_LOCAL_WAL_KEY_FILE = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_WAL_KEY_FILE' -Default $walKeyFile)
+        BAR_LOCAL_RECOVERY_REPLICATION_USER = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_RECOVERY_REPLICATION_USER' -Default $replicationRole)
+        BAR_LOCAL_RECOVERY_REPLICATION_PASSWORD_FILE = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_RECOVERY_REPLICATION_PASSWORD_FILE' -Default $ReplicationPasswordFile)
+        BAR_LOCAL_BACKUP_TASK_STATE_FILE = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_BACKUP_TASK_STATE_FILE' -Default $backupTaskStateFile)
+        BAR_LOCAL_RESTORE_DRILL_DIR = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_RESTORE_DRILL_DIR' -Default (Join-Path $DataDir 'restore-drills'))
+        BAR_LOCAL_BACKUP_RETENTION_HOURLY = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_BACKUP_RETENTION_HOURLY' -Default '24')
+        BAR_LOCAL_BACKUP_RETENTION_DAILY = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_BACKUP_RETENTION_DAILY' -Default '7')
+        BAR_LOCAL_BACKUP_RETENTION_WEEKLY = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_BACKUP_RETENTION_WEEKLY' -Default '4')
         BAR_LOCAL_PG_BIN = $PgBin
         BAR_LOCAL_PG_DATA_DIR = $PgDataDir
         BAR_LOCAL_NODE_PATH = $NodePath
         BAR_LOCAL_DATA_DIR = $DataDir
+        BAR_LOCAL_RECOVERY_IMPORT_DIR = (Join-Path $DataDir 'recovery-import')
         BAR_LOCAL_LOG_DIR = $logDir
-        BAR_LOCAL_NETWORK_ROLE = 'single_host'
-        BAR_LOCAL_REPLICATION_COORDINATOR = 'manual'
+        BAR_LOCAL_NETWORK_ROLE = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_NETWORK_ROLE' -Default 'single_host')
+        BAR_LOCAL_REPLICATION_COORDINATOR = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_REPLICATION_COORDINATOR' -Default 'manual')
     }
     if (-not [string]::IsNullOrWhiteSpace($backupCopyToDir)) { $envValues['BAR_LOCAL_BACKUP_COPY_TO'] = $backupCopyToDir }
     Assert-FreeSpace -Path $BackupDir -MinimumGB 1 -Name 'BackupDir initial snapshot reserve'

@@ -1,5 +1,7 @@
 // @ts-check
 
+/** @typedef {{status?: unknown, lodge_id?: unknown}} BarChooserProfileExpectedView */
+
 /**
  * Keep an explicitly linked company-setup draft from appearing beside the
  * local Bar card that continued it. Unknown/unlinked drafts are preserved.
@@ -11,10 +13,14 @@ export function projectBarChooserProfiles(profiles, entry) {
     ? entry.origin_profile_id
     : null
   const hiddenDraft = linkedDraftId && profiles.some((profile) => {
-    return profile && typeof profile === 'object' && profile.status === 'draft' && profile.lodge_id === linkedDraftId
+    // This expected-data view preserves the existing property reads; profile
+    // cache data is not validated here.
+    return profile && typeof profile === 'object'
+      && /** @type {BarChooserProfileExpectedView} */ (profile).status === 'draft'
+      && /** @type {BarChooserProfileExpectedView} */ (profile).lodge_id === linkedDraftId
   }) ? linkedDraftId : null
   return {
-    profiles: hiddenDraft ? profiles.filter((profile) => profile?.lodge_id !== hiddenDraft) : profiles,
+    profiles: hiddenDraft ? profiles.filter((profile) => /** @type {BarChooserProfileExpectedView|null|undefined} */ (profile)?.lodge_id !== hiddenDraft) : profiles,
     hiddenDraftId: hiddenDraft
   }
 }

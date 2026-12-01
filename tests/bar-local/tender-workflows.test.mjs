@@ -124,16 +124,17 @@ test('the original Till adapter uses the shared evaluator and never authors paym
 test('the original Till routes local open tabs to their established workspace', () => {
   const source = readFileSync(nativeTill, 'utf8')
   assert.match(source, /Use Open tabs to settle a local tab/)
-  assert.match(source, /Open and change local tabs from Open tabs/)
+  assert.match(source, /Open, add to and settle local checks from Open tabs/)
 })
 
 test('approval-bearing commands remain allowlisted and mapped to a capability', () => {
   const source = readFileSync(client, 'utf8')
-  for (const command of ['stock.adjust', 'stock.waste', 'purchase_order.create', 'purchase_order.cancel', 'voucher.issue', 'expense.void', 'staff.status', 'accounting.period.close', 'tab.transfer', 'tab.split', 'tab.merge']) {
+  for (const command of ['stock.adjust', 'stock.waste', 'purchase_order.create', 'purchase_order.cancel', 'voucher.issue', 'expense.void', 'staff.status', 'accounting.period_close.close', 'accounting.period_close.reopen', 'tab.transfer', 'tab.split', 'tab.merge']) {
     assert.match(source, new RegExp(`'${command.replace('.', '\\.')}'`))
   }
   assert.match(source, /'stock\.adjust': 'inventory\.approve'/)
   assert.match(source, /'purchase_order\.create': 'inventory\.approve'/)
   assert.match(source, /'expense\.void': 'accounting\.approve'/)
-  assert.match(source, /'accounting\.period\.close': 'accounting\.approve'/)
+  assert.match(source, /'accounting\.period_close\.close': 'accounting\.approve'/)
+  assert.match(source, /'accounting\.period_close\.reopen': 'accounting\.approve'/)
 })

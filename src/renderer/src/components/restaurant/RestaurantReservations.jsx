@@ -1,6 +1,8 @@
 // @ts-check
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Plus, X, Clock, Users, Phone, CalendarDays, MessageCircle, Check, Armchair, CircleOff, Edit3, Trash2 } from 'lucide-react'
+import { useAuth } from '../../app-context'
+import { createLocalHposReservationsApi } from '../hospitality-pos/bar-local/hposReservationsApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 function localDateKey(date = new Date()) {
@@ -10,7 +12,8 @@ function localDateKey(date = new Date()) {
   return `${year}-${month}-${day}`
 }
 
-const STATUSES = ['booked', 'confirmed', 'waiting', 'seated', 'completed', 'cancelled', 'no_show']
+const STATUSES = /** @type {const} */ (['booked', 'confirmed', 'waiting', 'seated', 'completed', 'cancelled', 'no_show'])
+/** @type {Record<string, string>} */
 const STATUS_COLORS = {
   booked: 'bg-blue-100 text-blue-700',
   confirmed: 'bg-emerald-100 text-emerald-700',
@@ -21,6 +24,17 @@ const STATUS_COLORS = {
   no_show: 'bg-orange-100 text-orange-600'
 }
 
+/**
+ * @typedef {{id: string, table_number?: string|number|null, name?: string|null, seats?: number|string|null, status?: string|null}} ReservationTableExpectedView
+ * @typedef {{id: string, reservation_date: string, reservation_time?: string|null, duration_minutes?: number|string|null, customer_name: string, customer_phone?: string|null, party_size: number|string, notes?: string|null, status: string}} ReservationExpectedView
+ * @typedef {{id: string, customer_name: string, customer_phone?: string|null, party_size: number|string, quoted_wait_minutes?: number|string|null, notes?: string|null, reservation_date?: string|null, reservation_time?: string|null}} WaitlistExpectedView
+ * @typedef {{success?: boolean, error?: string|null}} ReservationMutationResultExpectedView
+ * @typedef {{message?: string}|null|undefined} ReservationCaughtMessageExpectedView
+ * @typedef {{customerName: string, customerPhone: string, partySize: string, date: string, time: string, duration: string, source: string, notes: string}} ReservationFormState
+ * @typedef {{customerName: string, customerPhone: string, partySize: string, quotedWaitMinutes: string, notes: string}} WaitlistFormState
+ * @typedef {{reservationId: string, tables: ReservationTableExpectedView[], selectedIds: string|string[]|undefined, onChange: (ids: string[])=>void}} ReservationTablePickerProps
+ */
+/** @param {ReservationTablePickerProps} props */
 function ReservationTablePicker({ reservationId, tables, selectedIds, onChange }) {
   const selected = Array.isArray(selectedIds) ? selectedIds : []
   const selectedSeats = tables
@@ -39,39 +53,59 @@ function ReservationTablePicker({ reservationId, tables, selectedIds, onChange }
 }
 
 export default function RestaurantReservations() {
-  const [reservations, setReservations] = useState([])
-  const [waitlist, setWaitlist] = useState([])
-  const [tables, setTables] = useState([])
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localReservationsApi = useMemo(() => localAuthority ? createLocalHposReservationsApi(window.api.barLocal) : null, [localAuthority])
+  const [reservations, setReservations] = useState(/** @type {ReservationExpectedView[]} */ ([]))
+  const [waitlist, setWaitlist] = useState(/** @type {WaitlistExpectedView[]} */ ([]))
+  const [tables, setTables] = useState(/** @type {ReservationTableExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
+  const [readVerified, setReadVerified] = useState(false)
   const [selectedDate, setSelectedDate] = useState(localDateKey())
   const [showForm, setShowForm] = useState(false)
   const [showWaitlistForm, setShowWaitlistForm] = useState(false)
-  const [editingWaitlist, setEditingWaitlist] = useState(null)
+  const [editingWaitlist, setEditingWaitlist] = useState(/** @type {WaitlistExpectedView|null} */ (null))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [busyId, setBusyId] = useState(null)
-  const [tableChoice, setTableChoice] = useState({})
-  const [form, setForm] = useState({ customerName: '', customerPhone: '', partySize: '2', date: localDateKey(), time: '19:00', duration: '90', source: 'walk_in', notes: '' })
-  const [waitlistForm, setWaitlistForm] = useState({ customerName: '', customerPhone: '', partySize: '2', quotedWaitMinutes: '20', notes: '' })
+  const [busyId, setBusyId] = useState(/** @type {string|null} */ (null))
+  const [tableChoice, setTableChoice] = useState(/** @type {Record<string, string|string[]>} */ ({}))
+  const [form, setForm] = useState(/** @type {ReservationFormState} */ ({ customerName: '', customerPhone: '', partySize: '2', date: localDateKey(), time: '19:00', duration: '90', source: 'walk_in', notes: '' }))
+  const [waitlistForm, setWaitlistForm] = useState(/** @type {WaitlistFormState} */ ({ customerName: '', customerPhone: '', partySize: '2', quotedWaitMinutes: '20', notes: '' }))
 
   useEffect(() => { loadData(selectedDate) }, [selectedDate])
 
+  /** @param {string} [date] */
   async function loadData(date = selectedDate) {
     try {
       setLoading(true)
       setError('')
-      const [res, wl, tableRows] = await Promise.allSettled([
-        window.api.pos.getRestaurantReservations(date, date),
-        window.api.pos.getRestaurantWaitlist(),
-        window.api.pos.getTablesWithStatus()
-      ])
-      setReservations(Array.isArray(res.value) ? res.value : [])
-      setWaitlist(Array.isArray(wl.value) ? wl.value : [])
-      setTables(Array.isArray(tableRows.value) ? tableRows.value : [])
-      if ([res, wl, tableRows].some(result => result.status === 'rejected')) setError('Some floor information could not be refreshed. Try again before seating a party.')
+      setReadVerified(false)
+      const [res, wl, tableRows] = localAuthority
+        ? (await Promise.allSettled([
+            localReservationsApi.listReservations({ from: date, to: date }),
+            localReservationsApi.listWaitlist(),
+            localReservationsApi.listTables()
+          ]))
+        : (await Promise.allSettled([
+            window.api.pos.getRestaurantReservations(date, date),
+            window.api.pos.getRestaurantWaitlist(),
+            window.api.pos.getTablesWithStatus()
+          ]))
+      const verified = res.status === 'fulfilled' && Array.isArray(res.value)
+        && wl.status === 'fulfilled' && Array.isArray(wl.value)
+        && tableRows.status === 'fulfilled' && Array.isArray(tableRows.value)
+      if (!verified) {
+        setError('Some reservation, waitlist, or table information could not be refreshed. Try again before seating a party.')
+        return
+      }
+      setReservations(/** @type {ReservationExpectedView[]} */ (res.value))
+      setWaitlist(/** @type {WaitlistExpectedView[]} */ (wl.value))
+      setTables(/** @type {ReservationTableExpectedView[]} */ (tableRows.value))
+      setReadVerified(true)
     } catch (err) {
       console.error('Failed to load reservations:', err)
-      setError(err.message || 'Could not load reservations and waitlist.')
+      setReadVerified(false)
+      setError((/** @type {ReservationCaughtMessageExpectedView} */ (err))?.message || 'Could not load reservations and waitlist.')
     } finally {
       setLoading(false)
     }
@@ -83,7 +117,7 @@ export default function RestaurantReservations() {
       setError('')
       setNotice('')
       setBusyId('reservation-create')
-      const result = await window.api.pos.createRestaurantReservation({
+      const payload = {
         customer_name: form.customerName.trim(),
         customer_phone: form.customerPhone.trim() || null,
         party_size: Number(form.partySize) || 2,
@@ -92,7 +126,10 @@ export default function RestaurantReservations() {
         duration_minutes: Number(form.duration) || 90,
         source: form.source,
         notes: form.notes.trim() || null
-      })
+      }
+      const result = /** @type {ReservationMutationResultExpectedView} */ (localAuthority
+        ? await localReservationsApi.createReservation(payload)
+        : await window.api.pos.createRestaurantReservation(payload))
       if (result?.success === false) throw new Error(result.error || 'Could not create reservation.')
       setShowForm(false)
       setSelectedDate(form.date)
@@ -101,35 +138,41 @@ export default function RestaurantReservations() {
       await loadData(form.date)
     } catch (err) {
       console.error('Failed to create reservation:', err)
-      setError(err.message || 'Could not create reservation. Please try again.')
+      setError((/** @type {ReservationCaughtMessageExpectedView} */ (err))?.message || 'Could not create reservation. Please try again.')
     } finally {
       setBusyId(null)
     }
   }
 
+  /** @param {string} id @param {string} status */
   async function updateReservation(id, status) {
     try {
       setError('')
       setNotice('')
       setBusyId(id)
-      if (status === 'cancelled') {
+      if (localAuthority) {
+        const reason = status === 'cancelled' ? 'Cancelled by staff' : status === 'no_show' ? 'No-show' : null
+        const result = await localReservationsApi.reservationAction({ reservation_id: id, action: status, table_ids: [], reason })
+        if (result?.success === false) throw new Error(result.error || 'Could not update reservation.')
+      } else if (status === 'cancelled') {
         await window.api.pos.cancelRestaurantReservation(id, 'Cancelled by staff')
       } else if (status === 'no_show') {
         await window.api.pos.markRestaurantReservationNoShow(id, 'No-show')
       } else {
-        const result = await window.api.pos.updateRestaurantReservation(id, { status })
+        const result = /** @type {ReservationMutationResultExpectedView} */ (await window.api.pos.updateRestaurantReservation(id, { status }))
         if (result?.success === false) throw new Error(result.error || 'Could not update reservation.')
       }
       setNotice(`Reservation marked ${status.replace('_', ' ')}.`)
       await loadData(selectedDate)
     } catch (err) {
       console.error('Failed to update reservation:', err)
-      setError(err.message || 'Could not update reservation. Please try again.')
+      setError((/** @type {ReservationCaughtMessageExpectedView} */ (err))?.message || 'Could not update reservation. Please try again.')
     } finally {
       setBusyId(null)
     }
   }
 
+  /** @param {ReservationExpectedView|WaitlistExpectedView} reservation @param {'confirmation'|'ready'} [kind] */
   function openWhatsApp(reservation, kind = 'confirmation') {
     const phone = String(reservation.customer_phone || '').replace(/[^0-9]/g, '')
     if (!phone) return
@@ -153,9 +196,13 @@ export default function RestaurantReservations() {
         quoted_wait_minutes: Number(waitlistForm.quotedWaitMinutes) || null,
         notes: waitlistForm.notes.trim() || null
       }
-      const result = editingWaitlist
-        ? await window.api.pos.updateRestaurantWaitlistEntry(editingWaitlist.id, payload)
-        : await window.api.pos.createRestaurantWaitlistEntry(payload)
+      const result = /** @type {ReservationMutationResultExpectedView} */ (localAuthority
+        ? (editingWaitlist
+          ? await localReservationsApi.updateWaitlist({ ...payload, waitlist_id: editingWaitlist.id, expected_version: editingWaitlist.version })
+          : await localReservationsApi.createWaitlist({ ...payload, waitlist_type: 'walk_in' }))
+        : (editingWaitlist
+          ? await window.api.pos.updateRestaurantWaitlistEntry(editingWaitlist.id, payload)
+          : await window.api.pos.createRestaurantWaitlistEntry(payload)))
       if (result?.success === false) throw new Error(result.error || 'Could not save the waitlist entry.')
       setShowWaitlistForm(false)
       setEditingWaitlist(null)
@@ -164,12 +211,13 @@ export default function RestaurantReservations() {
       await loadData(selectedDate)
     } catch (err) {
       console.error('Failed to create waitlist entry:', err)
-      setError(err.message || 'Could not save the waitlist entry. Please try again.')
+      setError((/** @type {ReservationCaughtMessageExpectedView} */ (err))?.message || 'Could not save the waitlist entry. Please try again.')
     } finally {
       setBusyId(null)
     }
   }
 
+  /** @param {WaitlistExpectedView} entry */
   function openEditWaitlist(entry) {
     setEditingWaitlist(entry)
     setWaitlistForm({
@@ -182,6 +230,7 @@ export default function RestaurantReservations() {
     setShowWaitlistForm(true)
   }
 
+  /** @param {WaitlistExpectedView} entry */
   async function removeWaitlistEntry(entry) {
     const reason = window.prompt(`Remove ${entry.customer_name} from the waitlist. This is recorded and does not delete history.`, 'Guest left')
     if (!reason?.trim()) return
@@ -189,17 +238,20 @@ export default function RestaurantReservations() {
       setBusyId(entry.id)
       setError('')
       setNotice('')
-      const result = await window.api.pos.removeRestaurantWaitlistEntry(entry.id, reason.trim())
+      const result = /** @type {ReservationMutationResultExpectedView} */ (localAuthority
+        ? await localReservationsApi.removeWaitlist({ waitlist_id: entry.id, reason: reason.trim() })
+        : await window.api.pos.removeRestaurantWaitlistEntry(entry.id, reason.trim()))
       if (result?.success === false) throw new Error(result.error || 'Could not remove this walk-in.')
       setNotice('Walk-in removed from the live waitlist with the reason recorded.')
       await loadData(selectedDate)
     } catch (err) {
-      setError(err.message || 'Could not remove this walk-in. Please try again.')
+      setError((/** @type {ReservationCaughtMessageExpectedView} */ (err))?.message || 'Could not remove this walk-in. Please try again.')
     } finally {
       setBusyId(null)
     }
   }
 
+  /** @param {'waitlist'|'reservation'} kind @param {string} id */
   async function seatParty(kind, id) {
     const selectedTables = tableChoice[id]
     const selectedTableIds = Array.isArray(selectedTables) ? selectedTables : selectedTables ? [selectedTables] : []
@@ -208,25 +260,30 @@ export default function RestaurantReservations() {
       setBusyId(id)
       setError('')
       setNotice('')
-      const result = kind === 'waitlist'
-        ? await window.api.pos.seatRestaurantWaitlistEntry(id, selectedTableIds[0])
-        : await window.api.pos.seatRestaurantReservation(id, selectedTableIds)
-      if (result?.success === false) throw new Error(result.error || 'Could not seat party.')
+      const result = localAuthority
+        ? (kind === 'waitlist'
+          ? await localReservationsApi.seatWaitlist({ waitlist_id: id, table_ids: [String(selectedTableIds[0])] })
+          : await localReservationsApi.reservationAction({ reservation_id: id, action: 'seated', table_ids: selectedTableIds }))
+        : (kind === 'waitlist'
+          ? await window.api.pos.seatRestaurantWaitlistEntry(id, /** @type {string} */ (selectedTableIds[0]))
+          : await window.api.pos.seatRestaurantReservation(id, selectedTableIds))
+      const mutationResult = /** @type {ReservationMutationResultExpectedView} */ (result)
+      if (mutationResult?.success === false) throw new Error(mutationResult.error || 'Could not seat party.')
       setNotice('Party seated and table assignment recorded.')
       setTableChoice(current => ({ ...current, [id]: '' }))
       await loadData(selectedDate)
     } catch (err) {
-      setError(err.message || 'Could not seat party.')
+      setError((/** @type {ReservationCaughtMessageExpectedView} */ (err))?.message || 'Could not seat party.')
     } finally {
       setBusyId(null)
     }
   }
 
   const todayRes = reservations.filter(r => r.reservation_date === selectedDate)
-  const grouped = STATUSES.reduce((acc, s) => {
+  const grouped = STATUSES.reduce(/** @type {(acc: Record<string, ReservationExpectedView[]>, s: string)=>Record<string, ReservationExpectedView[]>} */ ((acc, s) => {
     acc[s] = todayRes.filter(r => r.status === s)
     return acc
-  }, {})
+  }), /** @type {Record<string, ReservationExpectedView[]>} */ ({}))
   const availableTables = tables.filter(table => !table.status || table.status === 'available' || table.status === 'reserved')
 
   return (
@@ -256,6 +313,11 @@ export default function RestaurantReservations() {
       {loading ? (
         <div className="flex items-center justify-center h-64">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#174c3a] border-t-transparent" />
+        </div>
+      ) : !readVerified ? (
+        <div role="status" className="restaurant-native-empty">
+          <p className="text-lg text-gray-600">Reservation details are unavailable</p>
+          <p className="mt-1 text-sm text-gray-500">Refresh after resolving the error above. No empty reservation, waitlist, or table list is confirmed.</p>
         </div>
       ) : (
         <div className="space-y-6">

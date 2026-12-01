@@ -51,12 +51,15 @@ export default function Staff() {
   // AppShell renders this route only after its authenticated-user guard.
   const { user } = /** @type {{user: NonNullable<ReturnType<typeof useAuth>['user']>}} */ (useAuth())
   const { roleMeta, access } = useFeatures()
+  const [loadError, setLoadError] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [query, setQuery] = useState('')
   const [staff, setStaff] = useState(/** @type {StaffExpectedView[]} */ ([]))
 
   useEffect(() => {
     // listStaff may read persisted rows; this consumer retains its existing
     // expected staff view without validating that response.
-    listStaff(user.lodge_id).then((rows) => setStaff(/** @type {StaffExpectedView[]} */ (rows))).catch(() => setStaff([]))
+    listStaff(user.lodge_id).then((rows) => setStaff(/** @type {StaffExpectedView[]} */ (rows))).catch(() => setLoadError(true))
   }, [user.lodge_id])
 
   const summary = useMemo(() => ({
@@ -79,7 +82,7 @@ export default function Staff() {
       </div>
 
       <div className="px-4 py-4 space-y-3">
-        {staff.map((member) => {
+        <label className="block text-xs text-gray-300">Find staff<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-1 block w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-white" /></label><label className="block text-xs">Account status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="ml-2 rounded-lg bg-gray-800 p-2"><option value="all">All</option><option value="active">Active</option><option value="suspended">Suspended</option></select></label>{staff.filter((item) => statusFilter === "all" || (item.status || "active") === statusFilter).filter((item) => [item.name, item.email].some((value) => String(value || "").toLowerCase().includes(query.trim().toLowerCase()))).map((member) => {
           const snapshot = buildCapabilitySnapshot({
             role: member.role,
             // Keep the existing `features` read and fallback. The shared access
@@ -131,7 +134,8 @@ export default function Staff() {
             </div>
           )
         })}
-        {staff.length === 0 && <p className="text-sm text-gray-500">No staff profiles found.</p>}
+        {loadError && <p role="alert" className="text-sm text-red-300">Staff could not load. Reopen Staff to retry.</p>}
+        {!loadError && staff.length === 0 && <p className="text-sm text-gray-500">No staff profiles found.</p>}
       </div>
     </div>
   )

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { businessDate } from '../lib/format'
 import { RefreshCw } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { getNightAudit } from '../lib/api'
@@ -10,7 +11,7 @@ import { money, paymentStatusClass, shortDate, titleCase } from '../lib/format'
 export default function Audit() {
   // AppShell renders this route only after its authenticated-user guard.
   const { user } = /** @type {{user: NonNullable<ReturnType<typeof useAuth>['user']>}} */ (useAuth())
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(businessDate())
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState(/** @type {NightAuditExpectedView | null} */ (null))
   const [error, setError] = useState('')

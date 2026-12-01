@@ -1,0 +1,5 @@
+
+> tsa-bonno-hospitalityos@1.5.7 test:inventory-offline-sync
+> node .\tests\inventory-offline-sync-regression.test.mjs
+
+[32m✓ Inventory draft sync and day-use reporting checks passed![0m

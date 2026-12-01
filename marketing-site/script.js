@@ -4,6 +4,39 @@
   // Marker so CSS can keep navigation usable when JavaScript is unavailable.
   document.documentElement.classList.add('js')
 
+  // On phones, keep the restaurant feature page compact and let visitors
+  // expand only the topics they need. Feature-index and deep links open the
+  // matching native disclosure before the browser scrolls to the section.
+  var featureDetails = document.querySelectorAll('body[data-page="restaurant-pos"] details[data-feature-detail]')
+  if (featureDetails.length) {
+    var featureTarget = function (hash) {
+      if (!hash || hash.charAt(0) !== '#') return null
+      var id
+      try { id = decodeURIComponent(hash.slice(1)) } catch (_) { id = hash.slice(1) }
+      return document.getElementById(id)
+    }
+    var featurePanelFor = function (target) {
+      return target && target.closest ? target.closest('details[data-feature-detail]') : null
+    }
+    var initialFeatureTarget = featureTarget(window.location.hash)
+    var initialFeaturePanel = featurePanelFor(initialFeatureTarget)
+    var featureDisclosure = document.querySelector('body[data-page="restaurant-pos"] details.simple-details')
+    if (initialFeatureTarget && featureDisclosure) featureDisclosure.open = true
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      featureDetails.forEach(function (details) { details.open = details === initialFeaturePanel })
+    }
+    document.querySelectorAll('#features-nav a[href^="#"]').forEach(function (link) {
+      link.addEventListener('click', function () {
+        var panel = featurePanelFor(featureTarget(link.getAttribute('href')))
+        if (panel) panel.open = true
+      })
+    })
+    if (initialFeaturePanel) {
+      initialFeaturePanel.open = true
+      window.requestAnimationFrame(function () { initialFeatureTarget.scrollIntoView() })
+    }
+  }
+
   /* ======================================================================
      Shared configuration
      ====================================================================== */
@@ -11,7 +44,6 @@
   var SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9pY2dwa25zbXR2Y3NqYWN5bXVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM2OTM1MTEsImV4cCI6MjA4OTI2OTUxMX0.WbC5C1QaVeNaTbTG0_xdcsUlK3BoA8onWC607B_uGlY'
   var LEADS_TABLE = SUPABASE_URL + '/rest/v1/marketing_leads'
   var LEAD_TIMEOUT_MS = 12000
-  var CACHE_TTL = 3600000
 
   var WHATSAPP_LINK = 'https://wa.me/26772789415'
   var CONSENT_KEY = 'tsa_cookie_consent'
@@ -232,25 +264,9 @@
       } else if (state.status === 'unavailable') {
         ve.textContent = labelFor(state.productId) + ' installer is preparing for release. Contact us for early access.'
       } else if (state.status === 'error') {
-        ve.textContent = 'Could not check the latest ' + labelFor(state.productId) + ' release. Use the direct download link or contact us.'
+        ve.textContent = 'Could not check the latest ' + labelFor(state.productId) + ' release. Register your details to continue, or contact us for help.'
       } else {
         ve.textContent = 'Checking the latest ' + labelFor(state.productId) + ' release…'
-      }
-    }
-    var fb = document.getElementById('fallback-download')
-    if (fb) {
-      if (state.status === 'available' && state.url) {
-        fb.href = state.url
-        fb.removeAttribute('data-unavailable')
-        fb.removeAttribute('aria-disabled')
-      } else if (state.status === 'coming-soon') {
-        fb.href = PRODUCTS[state.productId] ? PRODUCTS[state.productId].page : PRODUCTS.hotel.page
-        fb.setAttribute('data-unavailable', '1')
-      } else if (state.status === 'unavailable' || state.status === 'error') {
-        fb.href = PRODUCTS[state.productId] && PRODUCTS[state.productId].fallbackUrl
-          ? PRODUCTS[state.productId].fallbackUrl
-          : WHATSAPP_LINK
-        fb.setAttribute('data-unavailable', '1')
       }
     }
   }
@@ -262,13 +278,6 @@
       return
     }
     var apiUrl = 'https://api.github.com/repos/Rabafi/' + product.repo + '/releases/latest'
-
-    var cached
-    try { cached = JSON.parse(localStorage.getItem(product.cacheKey)) } catch (_) {}
-    if (cached && Date.now() - cached.ts < CACHE_TTL && cached.url) {
-      settleRelease({ status: 'available', version: cached.version || '', url: cached.url, productId: productId })
-      return
-    }
 
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null
     var timer = controller ? setTimeout(function () { controller.abort() }, 8000) : null
@@ -293,7 +302,6 @@
         }
         if (asset && asset.browser_download_url) {
           var url = asset.browser_download_url
-          try { localStorage.setItem(product.cacheKey, JSON.stringify({ url: url, version: version, ts: Date.now() })) } catch (_) {}
           settleRelease({ status: 'available', version: version, url: url, productId: productId })
         } else {
           settleRelease({ status: 'unavailable', version: version, url: '', productId: productId })
@@ -470,7 +478,7 @@
 
   function openModal(html) {
     ensureModal()
-    modalReturnFocus = document.activeElement
+    if (!modalRoot.classList.contains('is-open')) modalReturnFocus = document.activeElement
     document.getElementById('modal-body').innerHTML = html
     modalRoot.classList.add('is-open')
     document.body.style.overflow = 'hidden'
@@ -510,12 +518,24 @@
   function trialFormHtml(productId, plan) {
     var p = PRODUCTS[productId] || PRODUCTS['lodge-camp']
     var planLine = plan ? '<p class="small muted">Package interest: <strong>' + plan + '</strong></p>' : ''
+    var page = (document.body && document.body.dataset.page) || 'website'
+    var venueDefault = page === 'restaurant-pos' ? 'restaurant' : (page === 'bar-pos' ? 'bar' : '')
+    var venueLine = productId === 'hospitality-pos'
+      ? '<div class="form-field"><label for="tf-venue">Venue type <select id="tf-venue" name="venueType" required>' +
+        '<option value=""' + (venueDefault ? '' : ' selected') + '>Choose your venue type</option>' +
+        '<option value="restaurant"' + (venueDefault === 'restaurant' ? ' selected' : '') + '>Restaurant</option>' +
+        '<option value="bar"' + (venueDefault === 'bar' ? ' selected' : '') + '>Bar</option>' +
+        '<option value="restaurant-bar"' + (venueDefault === 'restaurant-bar' ? ' selected' : '') + '>Restaurant and bar</option>' +
+        '<option value="other"' + (venueDefault === 'other' ? ' selected' : '') + '>Other hospitality venue</option>' +
+      '</select></label></div>'
+      : ''
     return '<h3 id="modal-title">Start your free month — ' + p.short + '</h3>' +
-      '<p>Register for the 1-month free trial of ' + p.name + '. We will confirm your registration by email. ' +
+      '<p>Register for the 1-month free trial of ' + p.name + '. Once your details are saved, we will show the installer for this product. ' +
       '<strong>The next page shows the safe steps.</strong></p>' +
       planLine +
       '<form class="modal-form" id="trial-form" novalidate>' +
         '<div class="form-field"><label for="tf-business">' + p.businessLabel + ' <input type="text" id="tf-business" name="business" placeholder="' + p.businessPlaceholder + '" required autocomplete="organization" /></label></div>' +
+        venueLine +
         '<div class="form-field"><label for="tf-name">Your name <input type="text" id="tf-name" name="contactName" placeholder="Your full name" required autocomplete="name" /></label></div>' +
         '<div class="form-field"><label for="tf-email">Email <input type="email" id="tf-email" name="email" placeholder="name@example.com" required autocomplete="email" /></label></div>' +
         '<div class="form-field"><label for="tf-phone">Phone or WhatsApp <input type="text" id="tf-phone" name="phone" placeholder="+267…" autocomplete="tel" /></label></div>' +
@@ -525,7 +545,7 @@
       '</form>'
   }
 
-  /* POST lead with timeout, ok-check, no silent success. Returns {ok, status}. */
+  /* Generic enquiry forms retain their current CRM insert contract. */
   function submitLead(payload) {
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null
     var timer = controller ? setTimeout(function () { controller.abort() }, LEAD_TIMEOUT_MS) : null
@@ -541,12 +561,22 @@
       signal: controller ? controller.signal : undefined
     }).then(function (res) {
       if (timer) clearTimeout(timer)
-      // 409 = already registered (idempotent success); 2xx = created.
-      if (res.ok || res.status === 409) return { ok: true, status: res.status }
+      // A conflict is not proof that this particular enquiry was saved.
+      if (res.ok) return { ok: true, status: res.status }
       return { ok: false, status: res.status }
     }).catch(function (err) {
       if (timer) clearTimeout(timer)
       return { ok: false, status: err && err.name === 'AbortError' ? 'timeout' : 'network' }
+    })
+  }
+
+  function newTrialConfirmationToken() {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID()
+    } catch (_) {}
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      var r = Math.random() * 16 | 0
+      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16)
     })
   }
 
@@ -565,6 +595,7 @@
       var contactName = (data.get('contactName') || '').trim()
       var email = (data.get('email') || '').trim()
       var phone = (data.get('phone') || '').trim()
+      var venueType = productId === 'hospitality-pos' ? (data.get('venueType') || '').trim() : ''
 
       if (!business || !contactName || !email) {
         showTrialError(errorBox, 'Please fill in your business name, your name and a valid email address.', form, submitBtn)
@@ -574,36 +605,48 @@
         showTrialError(errorBox, 'That email address does not look right. Please check it or use WhatsApp instead.', form, submitBtn)
         return
       }
+      if (productId === 'hospitality-pos' && !['restaurant', 'bar', 'restaurant-bar', 'other'].includes(venueType)) {
+        showTrialError(errorBox, 'Choose whether this request is for a restaurant, bar, both, or another hospitality venue.', form, submitBtn)
+        return
+      }
 
       inFlight = true
       submitBtn.disabled = true
       submitBtn.textContent = 'Sending…'
       if (errorBox) { errorBox.hidden = true; errorBox.innerHTML = '' }
 
+      var venueLabel = venueType === 'restaurant-bar' ? 'Restaurant and bar' : venueType ? venueType.charAt(0).toUpperCase() + venueType.slice(1) : ''
+      var planInterest = labelFor(productId) + (venueLabel ? ' — ' + venueLabel : '') + (plan ? ' — ' + plan : '')
       var payload = {
         lodge_name: business,
         contact_name: contactName,
         email: email,
         phone: phone || null,
-        interest: labelFor(productId) + (plan ? ' — ' + plan : '') + ' trial',
-        notes: 'Self-service trial registration for ' + labelFor(productId) + (plan ? ' (' + plan + ')' : ''),
-        source: 'website-trial-' + productId
+        interest: planInterest + ' trial',
+        notes: 'Self-service trial registration for ' + planInterest + '; page: ' + ((document.body && document.body.dataset.page) || 'website'),
+        source: 'website-trial-' + productId + (venueType ? '-' + venueType : '')
       }
-
       submitLead(payload).then(function (result) {
         if (result.ok) {
+          var confirmationToken = newTrialConfirmationToken()
+          writeTrialConfirmation({ productId: productId, venueType: venueType, plan: plan || '', confirmationToken: confirmationToken })
           trackEvent('lead_confirmed', productId)
-          showTrialSuccess(productId, plan)
+          showTrialSuccess(productId, plan, venueType, confirmationToken)
         } else {
           inFlight = false
-          submitBtn.disabled = false
-          submitBtn.textContent = 'Register and continue'
+          var definitiveRejection = [400, 401, 403, 404, 422].indexOf(result.status) >= 0
+          var ambiguous = !definitiveRejection
+          submitBtn.disabled = ambiguous
+          submitBtn.textContent = definitiveRejection ? 'Try again' : 'Registration status unknown'
+          if (ambiguous) form.querySelectorAll('input, select').forEach(function (field) { field.disabled = true })
           var reason = result.status === 'timeout'
             ? 'The request timed out.'
             : (typeof result.status === 'number' ? 'The server returned an error (' + result.status + ').' : 'We could not reach the server.')
           showTrialError(
             errorBox,
-            reason + ' Your registration was not saved. Please try again, or use WhatsApp or email — we will complete your registration manually.',
+            reason + (ambiguous
+              ? ' We could not confirm whether your registration was received, so no installer is shown. Do not submit again yet; contact us on WhatsApp or email and we will check the request.'
+              : ' The request was rejected and no installer is available. Correct any details above or try again; contact us if the problem continues.'),
             form,
             submitBtn
           )
@@ -630,18 +673,42 @@
     }
   }
 
-  function showTrialSuccess(productId, plan) {
+  var confirmedTrialAccess = null
+  function writeTrialConfirmation(details) {
+    confirmedTrialAccess = {
+      productId: details.productId,
+      venueType: details.venueType || '',
+      plan: details.plan || '',
+      confirmationToken: details.confirmationToken,
+      confirmedAt: Date.now()
+    }
+    try { window.sessionStorage.setItem('tsa_confirmed_trial_access', JSON.stringify(confirmedTrialAccess)) } catch (_) {}
+  }
+
+  function readTrialConfirmation(productId) {
+    var details = confirmedTrialAccess
+    try {
+      var stored = JSON.parse(window.sessionStorage.getItem('tsa_confirmed_trial_access') || 'null')
+      if (stored && stored.productId === productId && stored.confirmationToken) details = stored
+    } catch (_) {}
+    if (!details || details.productId !== productId || !details.confirmationToken) return null
+    if (!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(details.confirmationToken)) return null
+    if (Date.now() - Number(details.confirmedAt || 0) > 30 * 60 * 1000) return null
+    return details
+  }
+
+  function showTrialSuccess(productId, plan, venueType, confirmationToken) {
     var p = PRODUCTS[productId] || PRODUCTS['lodge-camp']
     var body = document.getElementById('modal-body')
     if (!body) return
+    var confirmed = readTrialConfirmation(productId)
+    if (!confirmed || confirmed.confirmationToken !== confirmationToken) return
 
     var readyHtml = ''
-    if (releaseState.status === 'available' && releaseState.url) {
+    if (releaseState.productId === productId && releaseState.status === 'available' && releaseState.url) {
       readyHtml = '<a class="btn btn-primary" href="' + releaseState.url + '" target="_blank" rel="noreferrer">Download ' + p.short + ' for Windows</a>' +
         (releaseState.version ? '<p class="modal-footnote">Version v' + releaseState.version + ' — Windows 10+ (64-bit)</p>' : '')
-    } else if (releaseState.status === 'loading') {
-      readyHtml = '<p class="small muted">Checking the latest installer… this page updates automatically.</p>'
-    } else if (releaseState.status === 'error') {
+    } else if (p.fallbackUrl) {
       readyHtml = '<a class="btn btn-primary" href="' + (p.fallbackUrl || WHATSAPP_LINK) + '" target="_blank" rel="noreferrer">Open the ' + p.short + ' release page</a>' +
         '<p class="modal-footnote">We could not automatically confirm the newest installer. The release page always shows the current download.</p>'
     } else {
@@ -650,13 +717,13 @@
     }
 
     // Privacy: never place contact details in the URL (browser history, logs).
-    var thankYouHref = './thank-you.html?from=trial' + '&product=' + encodeURIComponent(ACTIVE_PRODUCT_ID)
+    var thankYouHref = './thank-you.html?from=trial' + '&product=' + encodeURIComponent(productId) + (venueType ? '&venue=' + encodeURIComponent(venueType) : '')
 
     body.innerHTML =
       '<div class="demo-success">' +
         '<div class="demo-success-icon" aria-hidden="true">✓</div>' +
         '<h3 id="modal-title">Registration received</h3>' +
-        '<p class="muted">Thank you. We have your ' + p.name + ' trial request' + (plan ? ' for the <strong>' + plan + '</strong> package' : '') + ' and will confirm by email. Continue below to get the installer.</p>' +
+        '<p class="muted">Your ' + p.name + ' trial request has been saved' + (plan ? ' for the <strong>' + plan + '</strong> package' : '') + '. Continue below to get the matching installer and setup steps.</p>' +
         readyHtml +
         '<p style="margin-top:14px;"><a class="btn btn-secondary" href="' + thankYouHref + '">See the Windows install steps</a></p>' +
         '<p class="modal-footnote">Your free 1-month trial is once per property and works with your real setup. No credit card required.</p>' +
@@ -798,11 +865,11 @@
           inFlight = false
           if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.getAttribute('data-label') || 'Send enquiry' }
           var reason = result.status === 'timeout'
-            ? 'The request timed out before we could save it.'
+            ? 'The request timed out.'
             : (typeof result.status === 'number' ? 'The server returned an error (' + result.status + ').' : 'We could not reach the server.')
           setFormStatus(
             form,
-            reason + ' Your enquiry was not saved. Please try again, or use the WhatsApp or email buttons below — sending us the same details directly works just as well.',
+            reason + ' We could not confirm whether your enquiry was received. Please contact us on WhatsApp or email before trying again.',
             'error'
           )
         }
@@ -838,7 +905,7 @@
      ====================================================================== */
   var cookieBanner = document.querySelector('.cookie-banner')
   var cookieAccept = document.querySelector('.cookie-accept')
-  var cookieDecline = document.querySelector('.cookie-decline')
+  var cookieDecline = document.querySelector('.btn-cookie-decline')
 
   function showCookieBanner() {
     if (cookieBanner) {
@@ -1013,18 +1080,42 @@
     if (plan) writeStore('tsa_selected_plan', plan)
   })
 
-  /* ======================================================================
-     Product-aware blocks (thank-you page and similar):
-     elements with data-product-show="<id>" only render for that product.
-     ====================================================================== */
-  ;(function applyProductVisibility() {
-    var targets = document.querySelectorAll('[data-product-show]')
-    if (!targets.length) return
-    var shown = new URLSearchParams(window.location.search).get('product') || readStore('tsa_selected_product') || ACTIVE_PRODUCT_ID
-    targets.forEach(function (el) {
-      var wanted = el.getAttribute('data-product-show')
-      if (wanted === shown) el.removeAttribute('hidden')
-      else el.setAttribute('hidden', '')
+  /* A thank-you URL is not proof of a lead. Only a recent local confirmation
+     created after the database returned success can reveal a product link. */
+  ;(function applyTrialConfirmation() {
+    if (!document.body || document.body.dataset.page !== 'thank-you') return
+    var query = new URLSearchParams(window.location.search)
+    var productId = query.get('product') || ''
+    var product = PRODUCTS[productId]
+    var confirmation = query.get('from') === 'trial' ? readTrialConfirmation(productId) : null
+    var title = document.getElementById('trial-confirmation-title')
+    var copy = document.getElementById('trial-confirmation-copy')
+    var registrationActions = document.getElementById('trial-registration-actions')
+    var registrationLink = document.getElementById('trial-registration-link')
+    var confirmedActions = document.getElementById('trial-confirmed-actions')
+    var summary = document.getElementById('trial-confirmed-summary')
+    var installerAction = document.getElementById('confirmed-installer-action')
+    if (!confirmation || !product) {
+      if (registrationLink && product) {
+        registrationLink.href = product.page
+        registrationLink.textContent = 'Register for ' + product.short
+      }
+      return
+    }
+
+    if (title) title.textContent = 'Registration received'
+    if (copy) copy.textContent = 'Your registration was saved in this browser session. The installer below matches the product you selected.'
+    if (registrationActions) registrationActions.setAttribute('hidden', '')
+    if (confirmedActions) confirmedActions.removeAttribute('hidden')
+    if (summary) summary.textContent = 'Tsa Bonno ' + product.short + ' registration is confirmed for this session.'
+    onReleaseReady(function (state) {
+      if (!installerAction || state.productId !== productId) return
+      var href = state.status === 'available' && state.url ? state.url : product.fallbackUrl
+      if (href) {
+        installerAction.innerHTML = '<a class="btn btn-primary" href="' + href + '" target="_blank" rel="noreferrer">Open ' + product.short + ' installer</a>'
+      } else {
+        installerAction.innerHTML = '<a class="btn btn-secondary" href="' + WHATSAPP_LINK + '" target="_blank" rel="noreferrer">Contact us for ' + product.short + ' access</a>'
+      }
     })
   })()
 

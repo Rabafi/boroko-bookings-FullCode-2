@@ -7,18 +7,30 @@ export default function SavedLocalBarLoginChoice() {
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    Promise.resolve(window.api?.barLocal?.getChooserEntry?.()).then((value) => {
-      if (active && ['ready', 'draft', 'recovery'].includes(value?.status)) setEntry(value)
-    }).catch(() => { if (active) setError('Saved Bar selection could not be checked. Use Switch business and retry before entering Bar credentials.') })
-    return () => { active = false }
+    // Re-read the credential-free chooser label when Login regains focus: a Bar
+    // profile saved or renamed while this screen stays open must show its actual
+    // business name, never a stale or generic one. No credential crosses profiles.
+    const load = () => {
+      Promise.resolve(window.api?.barLocal?.getChooserEntry?.()).then((value) => {
+        if (!active) return
+        if (['ready', 'draft', 'recovery'].includes(value?.status)) { setEntry(value); setError('') }
+        else setEntry(null)
+      }).catch(() => {
+        if (active) setError('Saved Bar selection could not be checked. Use Switch business and retry before entering Bar credentials.')
+      })
+    }
+    load()
+    window.addEventListener('focus', load)
+    return () => { active = false; window.removeEventListener('focus', load) }
   }, [])
   const open = async () => {
     if (working) return
     setWorking(true)
     setError('')
     try {
+      try { sessionStorage.removeItem('hpos:neutral-restaurant-action') } catch { /* The main process still validates the selected workspace. */ }
       const result = await window.api.barLocal.selectLocalBarWorkspace()
-      if (result?.restart_required !== true || result?.workspace !== 'local_bar') throw new Error('The saved Bar switch was not confirmed. Your existing setup is preserved.')
+      if (result?.workspace !== 'local_bar' || (result?.restart_required !== true && result?.switched !== true)) throw new Error('The saved Bar switch was not confirmed. Your existing setup is preserved.')
       // Keep the switch fenced until the main-owned relaunch completes.
     } catch (cause) {
       setError(cause?.message || 'The saved Bar could not be opened. Keep the existing setup and retry from Switch business.')

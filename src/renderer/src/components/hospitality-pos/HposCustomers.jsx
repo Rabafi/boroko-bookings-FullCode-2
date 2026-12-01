@@ -33,6 +33,11 @@ const EMPTY_CUSTOMER = {
   marketing_opt_in: false,
 };
 
+const readCustomerRecoveryState = () => {
+  try { return { intent: readPendingCustomerIntent(window.localStorage), error: '' }; }
+  catch (cause) { return { intent: null, error: cause?.message || 'A saved customer change could not be verified. Keep it and contact the owner.' }; }
+};
+
 export default function HposCustomers() {
   const access = useAccess();
   const { user } = useAuth();
@@ -50,22 +55,30 @@ export default function HposCustomers() {
   const [draft, setDraft] = useState(EMPTY_CUSTOMER);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [pendingLocalCustomer, setPendingLocalCustomer] = useState(() => readPendingCustomerIntent(window.localStorage));
+  const [customerRecovery, setCustomerRecovery] = useState(readCustomerRecoveryState);
+  const pendingLocalCustomer = customerRecovery.intent;
+  const pendingCustomerError = customerRecovery.error;
+  const pendingCustomerLocked = Boolean(pendingLocalCustomer || pendingCustomerError);
 
   const loadCustomers = async () => {
     if (localAuthority) {
       const rows = await loadCompleteBarList((name, filters) => window.api.barLocal.query(name, filters), 'customers.list');
+      rows.sort((left, right) => String(left.name || '').localeCompare(String(right.name || ''))
+        || String(left.customer_id || '').localeCompare(String(right.customer_id || '')));
       setCustomers(rows.map((row) => ({
         id: row.customer_id,
         name: row.name,
         phone: row.phone,
         email: row.email,
+        notes: row.notes || '',
+        marketing_opt_in: row.marketing_opt_in === true,
+        version: row.version,
         outstanding: row.outstanding,
         credit_limit: row.credit_limit,
         status: row.status,
-        total_visits: null,
-        total_spent: null,
-        loyalty_points: null
+        total_visits: row.total_visits,
+        total_spent: row.total_spent,
+        loyalty_points: row.loyalty_points
       })))
       return
     }
@@ -111,19 +124,37 @@ export default function HposCustomers() {
   const saveCustomer = async (event) => {
     event.preventDefault();
     if (localAuthority) {
-      if (editing?.id) { setError('Editing an existing local customer is not supported yet. No change was made.'); return; }
-      if (!canManageLocal || pendingLocalCustomer) return;
+      if (!canManageLocal || pendingCustomerLocked) return;
       if (!draft.name.trim()) { setError('A customer name is required.'); return; }
+      const isUpdate = Boolean(editing?.id);
+      if (isUpdate && (!Number.isSafeInteger(editing?.version) || editing.version < 1)) {
+        setError('This customer record has no current version for a safe update. Refresh the list before saving.');
+        return;
+      }
       setSaving(true); setError(''); setNotice('');
       try {
-        const payload = { name: draft.name.trim(), ...(draft.phone.trim() ? { phone: draft.phone.trim() } : {}), ...(draft.email.trim() ? { email: draft.email.trim() } : {}) };
-        await submitLocalCustomer({ storage: window.localStorage, command: (intent) => window.api.barLocal.command(intent), payload });
-        setPendingLocalCustomer(null);
-        setNotice('Customer account saved in the local Bar database.');
+        const payload = isUpdate ? {
+          customer_id: String(editing.id),
+          expected_version: editing.version,
+          name: draft.name.trim(),
+          phone: draft.phone.trim() || null,
+          email: draft.email.trim() || null,
+          notes: draft.notes.trim() || null,
+          marketing_opt_in: draft.marketing_opt_in === true,
+        } : {
+          name: draft.name.trim(),
+          ...(draft.phone.trim() ? { phone: draft.phone.trim() } : {}),
+          ...(draft.email.trim() ? { email: draft.email.trim() } : {}),
+          notes: draft.notes.trim() || null,
+          marketing_opt_in: draft.marketing_opt_in === true,
+        };
+        await submitLocalCustomer({ storage: window.localStorage, command: (intent) => window.api.barLocal.command(intent), operationCommand: isUpdate ? 'customer.profile.update' : 'customer.create', payload });
+        setCustomerRecovery({ intent: null, error: '' });
+        setNotice(isUpdate ? 'Customer account updated in the local Bar database.' : 'Customer account saved in the local Bar database.');
         setEditing(null); setDraft(EMPTY_CUSTOMER);
         await loadCustomers();
       } catch (saveError) {
-        setPendingLocalCustomer(readPendingCustomerIntent(window.localStorage));
+        setCustomerRecovery(readCustomerRecoveryState());
         setError(saveError?.message || 'The local authority did not confirm the customer account.');
       } finally { setSaving(false); }
       return;
@@ -167,8 +198,8 @@ export default function HposCustomers() {
     );
   }, [customers, search]);
 
-  const loyaltyMembers = localAuthority ? null : customers.filter((row) => Number(row.loyalty_points || 0) > 0).length;
-  const returningCustomers = localAuthority ? null : customers.filter((row) => Number(row.total_visits || 0) > 1).length;
+  const loyaltyMembers = customers.filter((row) => Number(row.loyalty_points || 0) > 0).length;
+  const returningCustomers = customers.filter((row) => Number(row.total_visits || 0) > 1).length;
 
   return (
     <div className="hpos-page-frame hpos-customers-page">
@@ -176,17 +207,18 @@ export default function HposCustomers() {
         eyebrow={barOnly ? 'Bar customer growth' : 'Guest relationships'}
         title="Customers & loyalty"
         description={barOnly ? 'Recognise regular customers, manage loyalty details, and keep useful service notes without slowing the till.' : 'Recognise returning guests, keep useful service notes, and find contact details without leaving the POS.'}
-        actions={localAuthority ? canManageLocal && !pendingLocalCustomer ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null : canManage ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null}
+        actions={localAuthority ? canManageLocal && !pendingCustomerLocked ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null : canManage ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null}
       />
-      {localAuthority && <HposNotice tone="warning">Customer records are read from the local Bar database. New customer accounts can be saved with a name and optional contact details. Notes, marketing consent, history, loyalty changes, credit changes and editing existing customers are not available in this local workflow.</HposNotice>}
-      {localAuthority && pendingLocalCustomer && <section className="hpos-money-ledger" aria-live="polite"><strong>Saved customer submission needs resolution</strong><p>The original name, contact details and operation ID remain saved on this device. Submit again only to resolve that same operation; do not create another account.</p><HposButton tone="primary" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await submitLocalCustomer({ storage: window.localStorage, command: (intent) => window.api.barLocal.command(intent) }); setPendingLocalCustomer(null); setNotice('Saved customer submission was confirmed by the local authority.'); await loadCustomers(); } catch (cause) { setError(cause?.message || 'The saved customer result remains unresolved.'); setPendingLocalCustomer(readPendingCustomerIntent(window.localStorage)); } finally { setSaving(false); } }}>{saving ? 'Checking saved submission…' : 'Retry saved submission'}</HposButton></section>}
+      {localAuthority && <HposNotice tone="warning">Customer records are read from the local Bar database. You can create and edit names, contact details, service notes and explicitly recorded marketing permission. History, loyalty changes and credit changes remain unavailable in this local workflow.</HposNotice>}
+      {localAuthority && pendingCustomerError && <HposNotice tone="error">{pendingCustomerError} New customer changes are blocked so the saved operation cannot be overwritten.</HposNotice>}
+      {localAuthority && pendingLocalCustomer && <section className="hpos-money-ledger" aria-live="polite"><strong>Saved customer {pendingLocalCustomer.command === 'customer.profile.update' ? 'update' : 'submission'} needs resolution</strong><p>The original customer details and operation ID {pendingLocalCustomer.operation_id} remain saved on this device. Retry resolves that same operation; do not create or edit another account.</p><HposButton tone="primary" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await submitLocalCustomer({ storage: window.localStorage, command: (intent) => window.api.barLocal.command(intent) }); setCustomerRecovery({ intent: null, error: '' }); setEditing(null); setDraft(EMPTY_CUSTOMER); setNotice('Saved customer change was confirmed by the local authority.'); await loadCustomers(); } catch (cause) { setError(cause?.message || 'The saved customer result remains unresolved.'); setCustomerRecovery(readCustomerRecoveryState()); } finally { setSaving(false); } }}>{saving ? 'Checking saved change…' : 'Retry saved customer change'}</HposButton></section>}
       {error && !editing && <HposNotice tone="error">{error}</HposNotice>}
       {notice && <HposNotice>{notice}</HposNotice>}
 
       <section className="hpos-customer-summary">
         <article><UsersRound size={19} /><small>Customer accounts</small><strong>{loading ? '—' : customers.length}</strong></article>
-        <article><Star size={19} /><small>Loyalty members</small><strong>{loading || localAuthority ? '—' : loyaltyMembers}</strong></article>
-        <article><UserRound size={19} /><small>{barOnly ? 'Regular customers' : 'Returning guests'}</small><strong>{loading || localAuthority ? '—' : returningCustomers}</strong></article>
+        <article><Star size={19} /><small>Loyalty members</small><strong>{loading ? '—' : loyaltyMembers}</strong></article>
+        <article><UserRound size={19} /><small>{barOnly ? 'Regular customers' : 'Returning guests'}</small><strong>{loading ? '—' : returningCustomers}</strong></article>
         <label className="hpos-customer-search">
           <Search size={17} />
           <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, phone or email" />
@@ -211,7 +243,7 @@ export default function HposCustomers() {
                   <strong>{customer.name || 'Unnamed customer'}</strong>
                   <span>{Number(customer.total_visits || 0) > 1 ? (barOnly ? 'Regular customer' : 'Returning guest') : 'Customer account'}</span>
                 </div>
-                {canManage && !localAuthority && (
+                {(localAuthority ? canManageLocal && !pendingCustomerLocked : canManage) && (
                   <button type="button" className="hpos-icon-action" onClick={() => openEdit(customer)} aria-label={`Edit ${customer.name}`} title="Edit customer">
                     <Pencil size={15} />
                   </button>
@@ -221,13 +253,14 @@ export default function HposCustomers() {
                 {customer.phone ? <span><Phone size={14} />{customer.phone}</span> : <span className="is-muted"><Phone size={14} />No phone</span>}
                 {customer.email ? <span><Mail size={14} />{customer.email}</span> : <span className="is-muted"><Mail size={14} />No email</span>}
               </div>
-              {!localAuthority && customer.notes && <p className="hpos-customer-note">{customer.notes}</p>}
+              {customer.notes && <p className="hpos-customer-note">{customer.notes}</p>}
               <footer>
-                {!localAuthority && <><div><small>Visits</small><strong>{customer.total_visits || 0}</strong></div>
-                <div><small>Recorded spend</small><strong>{currency} {Number(customer.total_spent || 0).toFixed(2)}</strong></div></>}
-                {localAuthority ? <div><small>Outstanding credit</small><strong>{currency} {Number(customer.outstanding || 0).toFixed(2)}</strong></div> : <HposStatusBadge tone={Number(customer.loyalty_points || 0) > 0 ? 'warning' : 'neutral'}>
+                <div><small>Visits</small><strong>{customer.total_visits || 0}</strong></div>
+                <div><small>Recorded spend</small><strong>{currency} {Number(customer.total_spent || 0).toFixed(2)}</strong></div>
+                {localAuthority && <div><small>Outstanding credit</small><strong>{currency} {Number(customer.outstanding || 0).toFixed(2)}</strong></div>}
+                <HposStatusBadge tone={Number(customer.loyalty_points || 0) > 0 ? 'warning' : 'neutral'}>
                   <Star size={11} /> {Number(customer.loyalty_points || 0)} points
-                </HposStatusBadge>}
+                </HposStatusBadge>
               </footer>
             </article>
           ))}
@@ -245,17 +278,17 @@ export default function HposCustomers() {
               <label className="is-wide">Name<input autoFocus required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Customer name" /></label>
               <label>Phone<input type="tel" value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} placeholder="+267 …" /></label>
               <label>Email<input type="email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} placeholder="customer@example.com" /></label>
-              {!localAuthority && <label className="is-wide">Service notes<textarea rows="3" value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Preferences or useful service context" /></label>}
+              <label className="is-wide">Service notes<textarea rows="3" value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Preferences or useful service context" /></label>
             </div>
-            {!localAuthority && <label className="hpos-consent-row">
+            <label className="hpos-consent-row">
               <input type="checkbox" checked={draft.marketing_opt_in} onChange={(event) => setDraft({ ...draft, marketing_opt_in: event.target.checked })} />
               <Megaphone size={17} />
               <span><strong>Marketing permission recorded</strong><small>Enable only when the customer has explicitly opted in.</small></span>
-            </label>}
+            </label>
             {error && <HposNotice tone="error">{error}</HposNotice>}
             <div className="hpos-modal-actions">
               <HposButton onClick={() => setEditing(null)}>Cancel</HposButton>
-              <HposButton type="submit" tone="primary" disabled={saving || (localAuthority && (!canManageLocal || pendingLocalCustomer))}>{saving ? 'Saving…' : 'Save customer'}</HposButton>
+              <HposButton type="submit" tone="primary" disabled={saving || (localAuthority && (!canManageLocal || pendingCustomerLocked))}>{saving ? 'Saving…' : 'Save customer'}</HposButton>
             </div>
           </form>
         </div>

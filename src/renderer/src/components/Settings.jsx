@@ -1,5 +1,5 @@
 // @ts-check
-import { useEffect, useLayoutEffect, useState, useRef, useContext, useMemo, lazy, Suspense } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState, useRef, useContext, useMemo, lazy, Suspense } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Building2, Phone, Mail, MapPin, Globe, Hash, Save, Upload, X, Image, Moon, RefreshCw, CheckCircle2, AlertTriangle, Key, ShieldCheck, Clock, CreditCard, Copy, TrendingUp, ArrowUpCircle, Settings as SettingsIcon, MessageCircle, FileText, Info, Send, Sparkles, Download, RotateCcw, Sun, Monitor, Store } from 'lucide-react'
 import { useAccess, useAuth, useSettings, UnsavedChangesContext } from '../app-context'
@@ -65,13 +65,18 @@ const PUBLIC_OFFER_DEFAULTS = {
 }
 const PUBLIC_OFFER_DEFAULT_TRUE = new Set(['public_offer_rooms', 'public_offer_multi_room'])
 /** @typedef {import('../app-context.jsx').SettingsRowView} SettingsRowView */
+/** The settings:get/save row includes editor fields beyond the shared context projection.
+ * It is passed through from normalized database/cache data and is not runtime-validated.
+ * @typedef {SettingsRowView & {updated_at?: string|null, slug?: string|null, booking_faq?: unknown}} SettingsEditorRowExpectedView
+ */
 /**
- * Expected settings editor view produced by normalizeSettingsForForm. This
- * extends the shared settings-row read view with the editor defaults and the
- * form-only fields used here; it does not validate IPC or persisted values.
- * @typedef {Omit<import('../app-context.jsx').SettingsRowView, 'operating_profile'> & Partial<typeof PUBLIC_OFFER_DEFAULTS> & {
- *   operating_profile?: SettingsOperatingProfileExpectedView | null,
+ * normalizeSettingsForForm spreads the source row unchanged. Unknown persisted columns
+ * remain unknown; this type does not validate IPC or cache values.
+ * @typedef {Record<string, unknown> & Omit<SettingsEditorRowExpectedView, 'operating_profile'> & Partial<typeof PUBLIC_OFFER_DEFAULTS> & {
+ *   operating_profile?: SettingsOperatingProfileExpectedView | Record<string, unknown> | string | null,
+ *   updated_at?: string | null,
  *   slug?: string | null,
+ *   booking_faq?: unknown,
  *   logo?: string | null,
  *   hero_image?: string | null,
  *   booking_cancellation_policy?: string | null,
@@ -88,16 +93,22 @@ const PUBLIC_OFFER_DEFAULT_TRUE = new Set(['public_offer_rooms', 'public_offer_m
 /** @typedef {{hospitality_mode?: unknown, campsite_profile?: {enabled?: unknown} | null, accommodation_mix?: {rooms_or_units?: unknown, whole_property_exclusive_use?: unknown} | null, till_operator_policy?: {mode?: unknown, inactivity_minutes?: unknown} | null}} SettingsOperatingProfileExpectedView */
 /** @typedef {keyof typeof EMAIL_PROVIDER_PRESETS} EmailProvider */
 /** @typedef {{provider: EmailProvider, host: string, port: number, user: string, pass: string, from: string, reply_to: string, to: string, allow_insecure_tls: boolean, auto_send_quotations: boolean, auto_send_booking_invoice: boolean, auto_send_booking_confirmation: boolean, auto_send_booking_cancellation: boolean}} SettingsEmailConfigExpectedView */
-/** @typedef {{expected_match?: unknown, wording?: {from_label?: string, to_label?: string, unit_label_from?: string, unit_label_to?: string, exclusive_use_from?: string, exclusive_use_to?: string}, accommodation_mix?: {rooms?: number, sites?: number}, blockers?: Array<{code?: string, message?: string, repair?: string} | string> | null, navigation?: {notes?: Array<{code?: string, message?: string} | string> | null}, changed?: unknown, previous_type?: string, target_type?: string, created_at?: string}} PropertyTransitionDataExpectedView */
-/** @typedef {{success?: unknown, error?: unknown, message?: unknown, code?: unknown, data?: PropertyTransitionDataExpectedView | null, replayed?: unknown, target_type?: string, previous_type?: string, created_at?: string}} PropertyTransitionResultExpectedView */
-/** @typedef {{advisory: true, targetType: string, expectedPropertyType: string, expectedUpdatedAt: unknown, diff: string[], at: string} | {advisory: false, targetType: string, expectedPropertyType: string, expectedUpdatedAt: unknown, data: PropertyTransitionDataExpectedView | null, at: string}} PropertyTransitionPreviewExpectedView */
+/** The cloud mail form retains an empty numeric input as an empty string.
+ * @typedef {Omit<SettingsEmailConfigExpectedView, 'port'> & {port: number|''}} SettingsEmailConfigDraftView
+ */
+/** @typedef {{expected_match?: unknown, wording?: {from_label?: string, to_label?: string, unit_label_from?: string, unit_label_to?: string, exclusive_use_from?: string, exclusive_use_to?: string}, accommodation_mix?: {rooms?: number, sites?: number}, blockers?: Array<{code?: string, message?: string, repair?: string} | string> | null, navigation?: {notes?: Array<{code?: string, message?: string} | string> | null}, changed?: unknown, previous_type?: string, previousType?: string, target_type?: string, created_at?: string}} PropertyTransitionDataExpectedView */
+/** @typedef {{success?: unknown, error?: unknown, message?: unknown, code?: unknown, data?: PropertyTransitionDataExpectedView | null, replayed?: unknown, target_type?: string, previous_type?: string, previousType?: string, changed?: unknown, created_at?: string}} PropertyTransitionResultExpectedView */
+/** @typedef {{advisory: true, targetType: string, expectedPropertyType: string, expectedUpdatedAt: unknown, diff: string[], data?: undefined, at: string} | {advisory: false, targetType: string, expectedPropertyType: string, expectedUpdatedAt: unknown, data: PropertyTransitionDataExpectedView | null, at: string}} PropertyTransitionPreviewExpectedView */
 /** @typedef {{found: boolean, code?: string, message?: string, targetType?: string, previousType?: string, changed?: unknown, at?: string}} PropertyTransitionStatusReport */
 /** @typedef {{op?: {idempotencyKey?: string, targetType?: string} | null, terminal?: {at?: string, reason?: string} | null}} ArchivedTransitionEntryExpectedView */
-/** @typedef {{found?: boolean, stale?: boolean, result?: PropertyTransitionResultExpectedView | null}} ArchivedTransitionLookupExpectedView */
+/** @typedef {{key?: string, found?: boolean, stale?: boolean, retired?: boolean, mismatched?: boolean, result?: PropertyTransitionResultExpectedView | null, terminal?: {kind?: string, at?: string, reason?: string}|null}} ArchivedTransitionLookupExpectedView */
+/** Controller output wraps an unvalidated status result.
+ * @typedef {{found?: unknown, retired?: unknown, stale?: unknown, result?: unknown, refresh?: unknown}} PropertyTransitionControllerStatusExpectedView
+ */
 /** @typedef {{tone: 'info'|'warning'|'success', message: string}} SettingsSaveNotice */
 /** @typedef {{ok: boolean, msg: string}} SettingsEmailStatus */
 /** @typedef {{type: 'success'|'error', text: string}} SettingsActivationMessage */
-/** @typedef {{id?: string, name?: string, cash_model?: string}} SettingsOutletExpectedView */
+/** @typedef {{id?: string, name?: string, cash_model?: string, version?: number}} SettingsOutletExpectedView */
 /**
  * Expected trial:getInvoices envelope from loadClientCommercialInvoices and
  * the session-bound commercial ledger RPC. It is not runtime validation of
@@ -334,7 +345,7 @@ function transitionTargetLabel(targetType) {
  * only previews, confirms explicitly, and recovers.
  */
 /**
- * @param {{globalSettings: SettingsRowView | SettingsFormView | null, access?: {refreshEntitlement?: (options?: {forceFresh?: boolean}) => Promise<unknown>} | null, canManage: boolean, onCommitted?: () => Promise<unknown> | unknown}} props
+ * @param {{globalSettings: SettingsEditorRowExpectedView | SettingsFormView | null, access?: {refreshEntitlement?: (options?: {forceFresh?: boolean}) => Promise<unknown>} | null, canManage: boolean, onCommitted?: () => Promise<unknown> | unknown}} props
  */
 export function PropertyTypeSection({ globalSettings, access, canManage, onCommitted }) {
   const { user } = useAuth() || {}
@@ -360,16 +371,16 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   // mirrors it for rendering.
   const [pendingOp, setPendingOp] = useState(() => loadScopedTransitionOp(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))?.op || null)
   const [operationKey, setOperationKey] = useState(() => loadScopedTransitionOp(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))?.op?.idempotencyKey || '')
-  const [foreignKeys, setForeignKeys] = useState(/** @type {string[]} */ (() => findForeignTransitionKeys(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))))
+  const [foreignKeys, setForeignKeys] = useState(() => /** @type {string[]} */ (findForeignTransitionKeys(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))))
   // Archive JSON has been parsed by the existing storage helper; this view
   // describes expected fields and does not validate persisted bytes.
-  const [archiveEntries, setArchiveEntries] = useState(/** @type {ArchivedTransitionEntryExpectedView[]} */ (() => listScopedArchivedOps(globalSettings?.lodge_id || null, user?.id || user?.email || null)))
+  const [archiveEntries, setArchiveEntries] = useState(() => /** @type {ArchivedTransitionEntryExpectedView[]} */ (listScopedArchivedOps(globalSettings?.lodge_id || null, user?.id || user?.email || null)))
   // Scoped archive/history recovery selection: which archived entry the
   // operator chose to check, its latest read-only lookup, and in-flight flag.
   const [selectedArchivedKey, setSelectedArchivedKey] = useState(/** @type {string|null} */ (null))
   const [archivedLookups, setArchivedLookups] = useState(/** @type {Record<string, ArchivedTransitionLookupExpectedView>} */ ({}))
   const [archivedBusy, setArchivedBusy] = useState(false)
-  const [storageBlocked, setStorageBlocked] = useState(/** @type {TransitionStorageError|null} */ (() => loadScopedTransitionOp(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))?.storageError || null))
+  const [storageBlocked, setStorageBlocked] = useState(() => loadScopedTransitionOp(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))?.storageError || null)
   const [discardArmed, setDiscardArmed] = useState(false)
   const [refreshWarning, setRefreshWarning] = useState(/** @type {string|null} */ (null))
   const [notice, setNotice] = useState(/** @type {PropertyTransitionNotice|null} */ (null))
@@ -494,8 +505,12 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     && confirmText.trim().toLowerCase() === targetOption.label.toLowerCase()
     && ackPreserved
   )
-  const previewBlockers = Array.isArray(previewForTarget?.data?.blockers) ? previewForTarget.data.blockers : []
-  const previewNotes = Array.isArray(previewForTarget?.data?.navigation?.notes) ? previewForTarget.data.navigation.notes : []
+  const previewBlockers = Array.isArray(previewForTarget?.data?.blockers)
+    ? /** @type {NonNullable<PropertyTransitionDataExpectedView['blockers']>} */ (previewForTarget.data.blockers)
+    : []
+  const previewNotes = Array.isArray(previewForTarget?.data?.navigation?.notes)
+    ? /** @type {NonNullable<NonNullable<PropertyTransitionDataExpectedView['navigation']>['notes']>} */ (previewForTarget.data.navigation.notes)
+    : []
   // While a same-scope operation is pending, target/reason are immutable
   // (canEditDuringPending() is always false). Changing them requires an
   // explicit discard of the pending operation first.
@@ -577,6 +592,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     setStatusReport(null)
   }
 
+  /** @param {unknown} error */
   const storageFailureOf = (error) => (error instanceof TransitionStorageError
     ? { kind: 'storage', message: error.message, retryable: true }
     : mapPropertyTransitionError(error))
@@ -686,7 +702,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
           if (typeof window !== 'undefined' && typeof window.api?.settings?.commitPropertyTypeChange === 'function') {
             return window.api.settings.commitPropertyTypeChange(payload)
           }
-          const error = new Error('The property-type commit service is unavailable in this build.')
+          const error = /** @type {Error & {code?: unknown}} */ (new Error('The property-type commit service is unavailable in this build.'))
           error.code = 'unavailable'
           return Promise.reject(error)
         },
@@ -694,7 +710,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
           if (typeof window !== 'undefined' && typeof window.api?.settings?.getPropertyTypeTransitionStatus === 'function') {
             return window.api.settings.getPropertyTypeTransitionStatus(idempotencyKey)
           }
-          const error = new Error('The property-type status service is unavailable in this build.')
+          const error = /** @type {Error & {code?: unknown}} */ (new Error('The property-type status service is unavailable in this build.'))
           error.code = 'unavailable'
           return Promise.reject(error)
         },
@@ -1370,7 +1386,839 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
 
 
 
+/** @typedef {'cash_model'|'tax_inclusive'|'default_tax_rate'|'receipt_series'|'receipt_footer'|'discount_approval_threshold_percent'|'allow_negative_stock'} LocalBarSettingKey */
+/** @typedef {{key: LocalBarSettingKey, label: string, help: string, kind: 'boolean'|'decimal'|'percent'|'text'} | {key: LocalBarSettingKey, label: string, help: string, kind: 'select', options: Array<[string, string]>}} LocalBarSettingDefinition */
+/** @typedef {{version: number, value: unknown}} LocalBarSettingRowExpectedView */
+/** @typedef {{id: string, name?: string, currency?: string}} LocalBarBusinessExpectedView */
+/** @typedef {{id: string, name?: string, cash_model?: string, version?: number}} LocalBarOutletExpectedView */
+/** @typedef {{business: LocalBarBusinessExpectedView, outlet: LocalBarOutletExpectedView, operator: {staff_id: string, role?: string}, settings: Record<string, LocalBarSettingRowExpectedView>, authority?: {entitlement_features?: unknown}}} LocalBarBootstrapDataExpectedView */
+/** @typedef {{id: string, name: string, currency: string, timezone: string, profile: Record<string, unknown>, version: number}} LocalBusinessProfileRowExpectedView */
+/**
+ * Expected result of the existing scoped `bootstrap` query. This view follows
+ * the local query producer; it does not validate IPC data. The load path below
+ * still checks completeness, pagination, active business/outlet/operator scope,
+ * and every editable setting row before enabling those values.
+ * @typedef {{complete: unknown, pagination: {has_more?: unknown}|null, unavailable: unknown[]|null, scope: {business_id?: unknown, outlet_id?: unknown, actor_staff_id?: unknown}|null, data: LocalBarBootstrapDataExpectedView|null}} LocalBarBootstrapExpectedView
+ */
+/** Expected parsed local-storage shape; its fields are validated before the operation is reused.
+ * @typedef {{key?: unknown, command?: unknown, operation_id?: unknown, payload?: unknown}} LocalBarPendingSettingInputExpectedView
+ */
+/** @typedef {{command: 'settings.update'|'outlet.cash_model.update', key: LocalBarSettingKey, operation_id: string, payload: Record<string, unknown>}} LocalBarPendingSettingExpectedView */
+/** @typedef {{outcome?: unknown, error?: {message?: string}|null}} LocalBarSettingCommandResultExpectedView */
+/** @typedef {{key: string, kind?: unknown, command: 'business.profile.update', operation_id: string, payload: Record<string, unknown>}} LocalBarProfileRecoveryExpectedView */
+/** @typedef {{key: string, kind?: unknown, command?: unknown, operation_id?: unknown, payload?: LocalBarProfileRecoveryPayloadInputExpectedView|null}} LocalBarProfileRecoveryInputExpectedView */
+/** @typedef {{business_name?: unknown, currency?: unknown, timezone?: unknown, expected_version?: unknown, reason?: unknown, profile?: unknown}} LocalBarProfileRecoveryPayloadInputExpectedView */
+/** Expected business.profile query data; explicit checks below validate the fields used to construct the local row.
+ * @typedef {{id?: unknown, name?: unknown, currency?: unknown, timezone?: unknown, profile?: Record<string, unknown>|null, version?: unknown}} LocalBarBusinessProfileDataExpectedView
+ */
+/** @typedef {{complete?: unknown, pagination?: {has_more?: unknown}|null, unavailable?: unknown[]|null, scope?: {business_id?: unknown, outlet_id?: unknown, actor_staff_id?: unknown}|null, data?: LocalBarBusinessProfileDataExpectedView|null}} LocalBarBusinessProfileQueryExpectedView */
+/** @typedef {{ok?: unknown, command?: unknown, activation_available?: unknown, message?: unknown, trust?: {configured?: unknown}|null, entitlement?: {business_id?: unknown, version?: unknown, features?: unknown}|null}} LocalBarEntitlementAdminStatusExpectedView */
+/** @typedef {{status?: unknown, configured?: unknown, sender_configured?: unknown, from?: unknown, reason?: unknown}} LocalBarReceiptEmailStatusExpectedView */
+/** @typedef {{status?: unknown, configured?: unknown, sender_configured?: unknown, from?: unknown, host?: unknown, port?: unknown, user?: unknown, reply_to?: unknown, allow_insecure_tls?: unknown, reason?: unknown}} LocalBarReceiptEmailConfigStatusExpectedView */
+/** The existing receipt screen draft omits allow_insecure_tls and does not edit that field.
+ * @typedef {{host: string, port: string, user: string, password: string, from: string, reply_to: string, allow_insecure_tls?: boolean}} LocalBarReceiptEmailDraft
+ */
+/** @typedef {ReadonlyArray<LocalBarSettingDefinition>} LocalBarSettingDefinitionList */
+/** @type {LocalBarSettingDefinitionList} */
+const LOCAL_BAR_SETTINGS = Object.freeze([
+  { key: 'cash_model', label: 'Cash handling model', help: 'Choose one shared drawer for this outlet or separate staff cash-ups. The local authority blocks a change while shifts are open, a drawer is unfinished or awaiting review, or a cash-up is unreviewed.', kind: 'select', options: [['shared_drawer', 'One shared drawer for this outlet'], ['personal_bank', 'Separate staff cash-ups']] },
+  { key: 'tax_inclusive', label: 'Product prices include tax', help: 'When enabled, each saved product price is treated as already including tax. The local database saves the tax allocation with the sale and tab. Check your product prices and approved tax rate before changing this setting; it does not provide tax advice.', kind: 'boolean' },
+  { key: 'default_tax_rate', label: 'Default tax rate (0–1)', help: 'Enter a decimal between 0 and 1. For example, 0.14 is an input-format example for 14%; it is not a recommended rate.', kind: 'decimal' },
+  { key: 'receipt_series', label: 'Receipt number prefix', help: 'This short prefix appears before the receipt number.', kind: 'text' },
+  { key: 'receipt_footer', label: 'Receipt footer', help: 'A short message printed at the bottom of receipts. Leave blank to print no footer message.', kind: 'text' },
+  { key: 'discount_approval_threshold_percent', label: 'Manager approval threshold (%)', help: 'A discount above this percentage needs approval from a different authorised manager. There is no separate maximum discount percentage setting; the approved discount can be up to the item’s full menu value.', kind: 'percent' },
+  { key: 'allow_negative_stock', label: 'Allow sales below zero stock', help: 'When enabled, a sale may take recorded stock below zero. This does not create stock; record deliveries and counts to restore the balance.', kind: 'boolean' }
+])
+const LOCAL_SETTING_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const LOCAL_BUSINESS_PROFILE_FIELDS = Object.freeze([
+  { key: 'company_name', label: 'Legal or trading name', help: 'The name used on your business profile and documents.', max: 200 },
+  { key: 'address', label: 'Street address', help: 'The business street or postal address.', max: 240 },
+  { key: 'city', label: 'Town or city', help: 'The town or city shown with the business address.', max: 120 },
+  { key: 'country', label: 'Country', help: 'The country for this business profile.', max: 120 },
+  { key: 'phone', label: 'Business phone', help: 'A phone number customers can use to contact the business.', max: 80 },
+  { key: 'email', label: 'Business contact email', help: 'A contact address printed for customers. Emailing a receipt is a separate optional mail setting and never uses this field as the sender.', max: 254 },
+  { key: 'website', label: 'Website', help: 'The public website for this business, if it has one.', max: 240 },
+  { key: 'vat_number', label: 'VAT registration number', help: 'The business registration identifier supplied by the owner. This field does not calculate tax or confirm registration.', max: 80 }
+])
+
+/** @param {File} file */
+async function normalizeLocalBarLogoFile(file) {
+  if (!file || file.type !== 'image/png') throw new Error('Choose a PNG image. Other file types are not accepted for local Bar branding.')
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > 1024 * 1024) throw new Error('The selected PNG must be 1 MiB or smaller.')
+  const header = new Uint8Array(await file.slice(0, 29).arrayBuffer())
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10]
+  if (header.length !== 29 || signature.some((value, index) => header[index] !== value)
+    || header[8] !== 0 || header[9] !== 0 || header[10] !== 0 || header[11] !== 13
+    || String.fromCharCode(...header.slice(12, 16)) !== 'IHDR') throw new Error('The selected file is not a valid PNG image.')
+  const view = new DataView(header.buffer, header.byteOffset, header.byteLength)
+  const width = view.getUint32(16)
+  const height = view.getUint32(20)
+  if (!width || !height || width > 1024 || height > 1024 || width * height > 1_000_000) throw new Error('Choose a PNG no larger than 1024 × 1024 pixels.')
+  /** @type {ImageBitmap} */
+  let bitmap
+  try { bitmap = await createImageBitmap(file) }
+  catch { throw new Error('The selected PNG could not be decoded. Choose another image and try again.') }
+  try {
+    if (bitmap.width !== width || bitmap.height !== height || bitmap.width > 1024 || bitmap.height > 1024) {
+      throw new Error('The selected PNG dimensions could not be verified.')
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d', { alpha: true })
+    if (!context) throw new Error('The PNG could not be prepared for the local business profile.')
+    context.drawImage(bitmap, 0, 0, width, height)
+    const dataUrl = canvas.toDataURL('image/png')
+    if (!dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 174786) {
+      throw new Error('The normalized logo must be no larger than 128 KiB. Choose a smaller or simpler PNG.')
+    }
+    return dataUrl
+  } finally { bitmap.close() }
+}
+
+/** The existing Settings destination, backed only by the local Bar authority. */
+function LocalBarSettings() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const access = useAccess()
+  const { user } = useAuth()
+  const { settings } = useSettings()
+  const businessId = String(settings?.lodge_id || settings?.id || '')
+  const outletId = String(settings?.outlet_id || '')
+  const actorId = String(user?.id || '')
+  const [snapshot, setSnapshot] = useState(/** @type {LocalBarBootstrapDataExpectedView|null} */ (null))
+  const [values, setValues] = useState(/** @type {Record<string, unknown>} */ ({}))
+  const [profileSnapshot, setProfileSnapshot] = useState(/** @type {LocalBusinessProfileRowExpectedView|null} */ (null))
+  const [profileValues, setProfileValues] = useState(/** @type {Record<string, string>} */ ({}))
+  const [profileReason, setProfileReason] = useState('')
+  const [profileError, setProfileError] = useState('')
+  const [profilePending, setProfilePending] = useState(/** @type {LocalBarProfileRecoveryExpectedView|null} */ (null))
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const loadSequence = useRef(0)
+  const grantStatusSequence = useRef(0)
+  const receiptEmailStatusSequence = useRef(0)
+  const activeLocalScopeRef = useRef('')
+  activeLocalScopeRef.current = `${businessId}:${outletId}:${actorId}`
+  const [grantStatus, setGrantStatus] = useState(/** @type {LocalBarEntitlementAdminStatusExpectedView|null} */ (null))
+  const [grantStatusLoading, setGrantStatusLoading] = useState(false)
+  const [grantStatusError, setGrantStatusError] = useState('')
+  const [grantBusy, setGrantBusy] = useState(false)
+  const [grantOutcome, setGrantOutcome] = useState(/** @type {{tone: 'success'|'error'|'info', message: string}|null} */ (null))
+  const [receiptEmailStatus, setReceiptEmailStatus] = useState(/** @type {LocalBarReceiptEmailStatusExpectedView|null} */ (null))
+  const [receiptEmailConfigStatus, setReceiptEmailConfigStatus] = useState(/** @type {LocalBarReceiptEmailConfigStatusExpectedView|null} */ (null))
+  const [receiptEmailLoading, setReceiptEmailLoading] = useState(false)
+  const [receiptEmailSaving, setReceiptEmailSaving] = useState(false)
+  const [receiptEmailError, setReceiptEmailError] = useState('')
+  const [receiptEmailNotice, setReceiptEmailNotice] = useState('')
+  const receiptEmailTouchedRef = useRef(false)
+  const [receiptEmailChanged, setReceiptEmailChanged] = useState(false)
+  const [receiptEmailDraft, setReceiptEmailDraft] = useState(/** @type {LocalBarReceiptEmailDraft} */ ({
+    host: '', port: '587', user: '', password: '', from: '', reply_to: ''
+  }))
+  const canManage = canAccessCapability(access, 'settings.manage')
+  const isLocalOwner = snapshot?.operator?.role === 'owner'
+  const canManageLocalEmail = canManage && isLocalOwner
+  const activeTab = searchParams.get('tab') === 'license'
+    || (!searchParams.has('tab') && location.state?.activeTab === 'license')
+    ? 'license' : 'general'
+  const selectTab = (tab) => {
+    const next = new URLSearchParams(searchParams)
+    // Keep an explicit query selection so an older navigation state cannot
+    // reopen the license tab after the operator chooses general settings.
+    next.set('tab', tab)
+    setSearchParams(next)
+  }
+  useEffect(() => {
+    if (searchParams.has('tab') || location.state?.activeTab !== 'license') return
+    const next = new URLSearchParams(searchParams)
+    next.set('tab', 'license')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, location.state?.activeTab, setSearchParams])
+
+  const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
+    setLoading(true)
+    setError('')
+    try {
+      if (!LOCAL_SETTING_UUID.test(businessId) || !LOCAL_SETTING_UUID.test(outletId) || !LOCAL_SETTING_UUID.test(actorId)) {
+        throw new Error('The signed-in Bar, outlet and operator could not be verified. Sign in again before opening settings.')
+      }
+      // The IPC result remains dynamic; this is the query's expected envelope,
+      // while the checks below retain the existing scope and completeness gates.
+      const result = /** @type {LocalBarBootstrapExpectedView} */ (await window.api?.barLocal?.query?.('bootstrap', {}))
+      if (result?.complete !== true || result?.pagination?.has_more !== false || result?.unavailable?.length !== 0 ||
+          result?.scope?.business_id !== businessId || result?.scope?.outlet_id !== outletId || result?.scope?.actor_staff_id !== actorId ||
+          result?.data?.business?.id !== businessId || result?.data?.outlet?.id !== outletId || result?.data?.operator?.staff_id !== actorId ||
+          !result?.data?.settings || typeof result.data.settings !== 'object' || Array.isArray(result.data.settings)) {
+        throw new Error('The local Bar settings snapshot is incomplete or belongs to another signed-in scope. Refresh before editing.')
+      }
+      if (sequence !== loadSequence.current) return
+      const outletCashModel = result.data.outlet.cash_model
+      const outletVersion = result.data.outlet.version
+      if (outletCashModel !== undefined && (!['shared_drawer', 'personal_bank'].includes(String(outletCashModel))
+        || !Number.isSafeInteger(outletVersion) || outletVersion < 1)) {
+        throw new Error('The selected outlet cash model is incomplete. Refresh before changing cash handling.')
+      }
+      /** @type {Record<string, LocalBarSettingRowExpectedView>} */
+      const next = {}
+      for (const definition of LOCAL_BAR_SETTINGS) {
+        if (definition.key === 'cash_model') continue
+        const row = result.data.settings[definition.key]
+        if (row === undefined) continue
+        if (!row || typeof row !== 'object' || !Number.isSafeInteger(row.version) || row.version < 1 || !Object.hasOwn(row, 'value')) {
+          throw new Error(`The local ${definition.label.toLowerCase()} setting is incomplete. Refresh before editing.`)
+        }
+        next[definition.key] = row
+      }
+      setSnapshot(result.data)
+      setValues({ ...Object.fromEntries(Object.entries(next).map(([key, row]) => [key,
+        ['default_tax_rate', 'discount_approval_threshold_percent'].includes(key)
+          ? String(row.value ?? '') : row.value
+      ])), cash_model: outletCashModel === 'shared_drawer' || outletCashModel === 'personal_bank' ? outletCashModel : '' })
+      setProfileError('')
+      try {
+        const profileResult = await window.api?.barLocal?.query?.('business.profile', {})
+        const profileData = profileResult?.data
+        if (profileResult?.complete !== true || profileResult?.pagination?.has_more !== false
+          || profileResult?.unavailable?.length !== 0 || profileResult?.scope?.business_id !== businessId
+          || profileResult?.scope?.outlet_id !== outletId || profileResult?.scope?.actor_staff_id !== actorId
+          || !profileData || typeof profileData !== 'object' || Array.isArray(profileData)
+          || profileData.id !== businessId || typeof profileData.name !== 'string'
+          || typeof profileData.currency !== 'string' || typeof profileData.timezone !== 'string'
+          || !profileData.profile || typeof profileData.profile !== 'object' || Array.isArray(profileData.profile)
+          || (Object.hasOwn(profileData.profile, 'logo_data_url') && (typeof profileData.profile.logo_data_url !== 'string'
+            || profileData.profile.logo_data_url.length > 174786
+            || (profileData.profile.logo_data_url !== '' && !/^data:image\/png;base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(profileData.profile.logo_data_url))))
+          || !Number.isSafeInteger(profileData.version) || profileData.version < 1) {
+          throw new Error('The local business profile is incomplete or belongs to another signed-in scope.')
+        }
+        if (sequence !== loadSequence.current) return
+        const localProfile = /** @type {LocalBusinessProfileRowExpectedView} */ (profileData)
+        setProfileSnapshot(localProfile)
+        setProfileValues({
+          business_name: localProfile.name,
+          currency: localProfile.currency,
+          timezone: localProfile.timezone,
+          ...Object.fromEntries(LOCAL_BUSINESS_PROFILE_FIELDS.map(({ key }) => [key,
+            typeof localProfile.profile[key] === 'string' ? localProfile.profile[key] : ''
+          ])),
+          logo_data_url: typeof localProfile.profile.logo_data_url === 'string' ? localProfile.profile.logo_data_url : ''
+        })
+        const profileRecoveryKey = `business.profile.update:${businessId}:${actorId}`
+        const protectedRecovery = await window.api?.barLocal?.getControlRecovery?.(profileRecoveryKey)
+        if (protectedRecovery == null) {
+          setProfilePending(null)
+        } else {
+          const pending = /** @type {LocalBarProfileRecoveryExpectedView} */ ({ ...protectedRecovery, key: profileRecoveryKey })
+          const pendingPayload = pending?.payload
+          const pendingProfile = pendingPayload?.profile
+          if (!pending || pending.kind !== 'operation' || pending.key !== profileRecoveryKey
+            || pending.command !== 'business.profile.update' || !LOCAL_SETTING_UUID.test(String(pending.operation_id || ''))
+            || !pendingPayload || typeof pendingPayload !== 'object' || Array.isArray(pendingPayload)
+            || typeof pendingPayload.business_name !== 'string' || typeof pendingPayload.currency !== 'string'
+            || typeof pendingPayload.timezone !== 'string' || !Number.isSafeInteger(pendingPayload.expected_version)
+            || typeof pendingPayload.reason !== 'string' || !pendingProfile || typeof pendingProfile !== 'object' || Array.isArray(pendingProfile)
+            || LOCAL_BUSINESS_PROFILE_FIELDS.some(({ key }) => typeof pendingProfile[key] !== 'string')) {
+            throw new Error('The protected business-profile recovery record is damaged or out of scope. Preserve it and contact support before editing the profile.')
+          }
+          setProfilePending(pending)
+        }
+      } catch (profileReadError) {
+        if (sequence !== loadSequence.current) return
+        setProfileSnapshot(null)
+        setProfileError(expectedThrownErrorView(profileReadError)?.message || 'The authenticated local business profile could not be read.')
+      }
+    } catch (caught) {
+      if (sequence !== loadSequence.current) return
+      setSnapshot(null)
+      setProfileSnapshot(null)
+      setProfileError('')
+      setError(expectedThrownErrorView(caught)?.message || 'The local Bar settings could not be loaded.')
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false)
+    }
+  }, [businessId, outletId, actorId])
+
+  useEffect(() => { void load() }, [load])
+
+  const loadGrantStatus = useCallback(async () => {
+    const sequence = ++grantStatusSequence.current
+    const scopeKey = activeLocalScopeRef.current
+    setGrantStatusLoading(true)
+    setGrantStatusError('')
+    try {
+      if (!canManage || snapshot?.operator?.role !== 'owner') {
+        setGrantStatus(null)
+        return
+      }
+      if (snapshot?.business?.id !== businessId || snapshot?.outlet?.id !== outletId || snapshot?.operator?.staff_id !== actorId) {
+        throw new Error('The local Bar scope has changed. Refresh the authenticated settings snapshot before importing a grant.')
+      }
+      const raw = await window.api?.barLocal?.adminEntitlement?.()
+      const status = /** @type {LocalBarEntitlementAdminStatusExpectedView|null} */ (raw)
+      const entitlement = status?.entitlement
+      if (status?.ok !== true || status.command !== 'entitlement-status'
+        || typeof status.activation_available !== 'boolean'
+        || typeof status.trust?.configured !== 'boolean'
+        || status.activation_available !== status.trust.configured
+        || !entitlement || entitlement.business_id !== businessId
+        || !Number.isSafeInteger(Number(entitlement.version)) || Number(entitlement.version) < 0
+        || !Array.isArray(entitlement.features) || !entitlement.features.every((feature) => typeof feature === 'string')) {
+        throw new Error('The local signed-grant status was incomplete or belonged to another Bar. Refresh before importing a grant.')
+      }
+      if (sequence !== grantStatusSequence.current || scopeKey !== activeLocalScopeRef.current) return
+      setGrantStatus(status)
+    } catch (caught) {
+      if (sequence !== grantStatusSequence.current || scopeKey !== activeLocalScopeRef.current) return
+      setGrantStatus(null)
+      setGrantStatusError(expectedThrownErrorView(caught)?.message || 'Local signed-grant availability could not be read.')
+    } finally {
+      if (sequence === grantStatusSequence.current && scopeKey === activeLocalScopeRef.current) setGrantStatusLoading(false)
+    }
+  }, [actorId, businessId, canManage, outletId, snapshot?.business?.id, snapshot?.operator?.role, snapshot?.operator?.staff_id, snapshot?.outlet?.id])
+
+  const loadReceiptEmailStatus = useCallback(async () => {
+    const sequence = ++receiptEmailStatusSequence.current
+    const scopeKey = activeLocalScopeRef.current
+    setReceiptEmailLoading(true)
+    setReceiptEmailError('')
+    try {
+      if (snapshot?.business?.id !== businessId || snapshot?.outlet?.id !== outletId || snapshot?.operator?.staff_id !== actorId) {
+        throw new Error('The local Bar scope has changed. Refresh before reading or changing receipt email settings.')
+      }
+      const readReceiptStatus = window.api?.barLocal?.receiptEmailStatus
+      if (typeof readReceiptStatus !== 'function') throw new Error('Receipt email status is unavailable in this app build.')
+      const rawReceiptStatus = await readReceiptStatus()
+      const nextReceiptStatus = /** @type {LocalBarReceiptEmailStatusExpectedView|null} */ (rawReceiptStatus)
+      if (!nextReceiptStatus || typeof nextReceiptStatus.configured !== 'boolean'
+        || typeof nextReceiptStatus.sender_configured !== 'boolean'
+        || typeof nextReceiptStatus.from !== 'string'
+        || (nextReceiptStatus.reason !== null && typeof nextReceiptStatus.reason !== 'string')
+        || (nextReceiptStatus.configured && (!nextReceiptStatus.sender_configured || !nextReceiptStatus.from))) {
+        throw new Error('The receipt screen returned incomplete email status. Refresh before changing SMTP settings.')
+      }
+      if (sequence !== receiptEmailStatusSequence.current || scopeKey !== activeLocalScopeRef.current) return
+      setReceiptEmailStatus(nextReceiptStatus)
+
+      if (!canManageLocalEmail) {
+        setReceiptEmailConfigStatus(null)
+        return
+      }
+      const readConfigStatus = window.api?.barLocal?.receiptEmailConfigStatus
+      if (typeof readConfigStatus !== 'function') throw new Error('Local Bar SMTP configuration is unavailable in this app build.')
+      const rawConfigStatus = await readConfigStatus()
+      const nextConfigStatus = /** @type {LocalBarReceiptEmailConfigStatusExpectedView|null} */ (rawConfigStatus)
+      if (!nextConfigStatus || !['unset', 'configured', 'unavailable'].includes(String(nextConfigStatus.status))
+        || typeof nextConfigStatus.configured !== 'boolean'
+        || typeof nextConfigStatus.sender_configured !== 'boolean'
+        || typeof nextConfigStatus.from !== 'string'
+        || (nextConfigStatus.status === 'configured' && (!nextConfigStatus.configured || !nextConfigStatus.sender_configured || !nextConfigStatus.from || typeof nextConfigStatus.host !== 'string' || !nextConfigStatus.host || typeof nextConfigStatus.user !== 'string' || !nextConfigStatus.user))
+        || (nextConfigStatus.status === 'unset' && (nextConfigStatus.configured || nextConfigStatus.sender_configured || nextConfigStatus.from !== ''))
+        || (nextConfigStatus.reason !== null && typeof nextConfigStatus.reason !== 'string')) {
+        throw new Error('The local SMTP status was incomplete. Refresh before changing email setup.')
+      }
+      if (sequence !== receiptEmailStatusSequence.current || scopeKey !== activeLocalScopeRef.current) return
+      if (nextConfigStatus.configured !== nextReceiptStatus.configured
+        || nextConfigStatus.sender_configured !== nextReceiptStatus.sender_configured
+        || nextConfigStatus.from !== nextReceiptStatus.from) {
+        setReceiptEmailConfigStatus({ ...nextConfigStatus, status: 'unavailable', reason: 'Settings and the receipt screen returned different email status. Refresh before making a change.' })
+        setReceiptEmailError('Email setup status did not match the receipt screen. Refresh before editing.')
+        return
+      }
+      setReceiptEmailConfigStatus(nextConfigStatus)
+      if (!receiptEmailTouchedRef.current) {
+        setReceiptEmailDraft({
+          host: typeof nextConfigStatus.host === 'string' ? nextConfigStatus.host : '',
+          port: Number.isSafeInteger(Number(nextConfigStatus.port)) && Number(nextConfigStatus.port) > 0 ? String(nextConfigStatus.port) : '587',
+          user: typeof nextConfigStatus.user === 'string' ? nextConfigStatus.user : '',
+          password: '',
+          from: typeof nextConfigStatus.from === 'string' ? nextConfigStatus.from : '',
+          reply_to: typeof nextConfigStatus.reply_to === 'string' ? nextConfigStatus.reply_to : '',
+        })
+      }
+    } catch (caught) {
+      if (sequence !== receiptEmailStatusSequence.current || scopeKey !== activeLocalScopeRef.current) return
+      setReceiptEmailConfigStatus((current) => ({
+        ...(current || {}), status: 'unavailable', configured: false, sender_configured: false,
+        from: '', reason: expectedThrownErrorView(caught)?.message || 'Local receipt email status could not be verified.'
+      }))
+      setReceiptEmailError(expectedThrownErrorView(caught)?.message || 'Local receipt email status could not be verified.')
+    } finally {
+      if (sequence === receiptEmailStatusSequence.current && scopeKey === activeLocalScopeRef.current) setReceiptEmailLoading(false)
+    }
+  }, [actorId, businessId, canManageLocalEmail, outletId, snapshot?.business?.id, snapshot?.operator?.staff_id, snapshot?.outlet?.id])
+
+  useEffect(() => {
+    if (activeTab !== 'license' || !snapshot) return undefined
+    void loadGrantStatus()
+    return () => { grantStatusSequence.current += 1 }
+  }, [activeTab, businessId, outletId, actorId, snapshot?.business?.id, snapshot?.operator?.role, loadGrantStatus])
+
+  useEffect(() => {
+    if (activeTab !== 'general' || !snapshot) return undefined
+    void loadReceiptEmailStatus()
+    return () => { receiptEmailStatusSequence.current += 1 }
+  }, [activeTab, businessId, outletId, actorId, snapshot?.business?.id, snapshot?.operator?.role, loadReceiptEmailStatus])
+
+  useEffect(() => {
+    setGrantStatus(null)
+    setGrantStatusLoading(false)
+    setGrantStatusError('')
+    setGrantOutcome(null)
+    setReceiptEmailStatus(null)
+    setReceiptEmailConfigStatus(null)
+    setReceiptEmailLoading(false)
+    setReceiptEmailError('')
+    setReceiptEmailNotice('')
+    setReceiptEmailDraft({ host: '', port: '587', user: '', password: '', from: '', reply_to: '' })
+    receiptEmailTouchedRef.current = false
+    setReceiptEmailChanged(false)
+    setReceiptEmailSaving(false)
+  }, [businessId, outletId, actorId])
+
+  const importSignedLocalGrant = async () => {
+    if (!canManage || !isLocalOwner || grantBusy || grantStatus?.activation_available !== true) return
+    setGrantBusy(true)
+    setGrantOutcome(null)
+    try {
+      const importGrant = window.api?.barLocal?.adminImportGrant
+      if (typeof importGrant !== 'function') throw new Error('Signed grant import is unavailable in this app build.')
+      const raw = await importGrant()
+      if (raw?.canceled === true) return
+      const result = /** @type {{ok?: unknown, command?: unknown, activated?: unknown, message?: unknown, entitlement?: {business_id?: unknown, version?: unknown, features?: unknown}|null}} */ (raw)
+      if (result?.ok !== true || result.command !== 'entitlement-activate' || result.activated !== true
+        || result.entitlement?.business_id !== businessId
+        || !Number.isSafeInteger(Number(result.entitlement?.version)) || Number(result.entitlement?.version) < 1
+        || !Array.isArray(result.entitlement?.features) || !result.entitlement.features.every((feature) => typeof feature === 'string')) {
+        throw new Error('The local authority did not confirm activation of a valid grant for this Bar. Refresh status before trying again.')
+      }
+      let refreshWarning = ''
+      try { await access?.refreshEntitlement?.({ forceFresh: true }) }
+      catch { refreshWarning = ' The grant was installed, but the access display could not refresh yet.' }
+      await load()
+      await loadGrantStatus()
+      setGrantOutcome({ tone: refreshWarning ? 'info' : 'success', message: `${typeof result.message === 'string' ? result.message : 'The signed grant was verified and installed for this Bar.'}${refreshWarning}` })
+    } catch (caught) {
+      setGrantOutcome({ tone: 'error', message: expectedThrownErrorView(caught)?.message || 'The signed add-on grant could not be imported.' })
+      await loadGrantStatus()
+    } finally {
+      setGrantBusy(false)
+    }
+  }
+
+  /** @template {keyof LocalBarReceiptEmailDraft} K @param {K} field @param {LocalBarReceiptEmailDraft[K]} value */
+  const setReceiptEmailField = (field, value) => {
+    receiptEmailTouchedRef.current = true
+    setReceiptEmailChanged(true)
+    setReceiptEmailNotice('')
+    setReceiptEmailError('')
+    setReceiptEmailDraft((current) => ({ ...current, [field]: value }))
+  }
+
+  const saveLocalReceiptEmail = async () => {
+    if (!canManageLocalEmail || receiptEmailSaving || receiptEmailConfigStatus?.status === 'unavailable') return
+    const port = Number(receiptEmailDraft.port)
+    const host = receiptEmailDraft.host.trim()
+    const userName = receiptEmailDraft.user.trim()
+    const from = receiptEmailDraft.from.trim()
+    if (!host || !Number.isSafeInteger(port) || port < 1 || port > 65535 || !userName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)) {
+      setReceiptEmailError('Enter the SMTP host, a port from 1 to 65535, the SMTP user, and an explicit valid From email address.')
+      return
+    }
+    if (receiptEmailConfigStatus?.status !== 'configured' && !receiptEmailDraft.password) {
+      setReceiptEmailError('Enter the SMTP password for the first setup. After it is saved, the password stays hidden and is write-only.')
+      return
+    }
+    setReceiptEmailSaving(true)
+    setReceiptEmailError('')
+    setReceiptEmailNotice('')
+    const scopeKey = activeLocalScopeRef.current
+    try {
+      const saveConfig = window.api?.barLocal?.saveReceiptEmailConfig
+      if (typeof saveConfig !== 'function') throw new Error('Local Bar SMTP configuration is unavailable in this app build.')
+      const payload = {
+        host,
+        port,
+        user: userName,
+        from,
+        reply_to: receiptEmailDraft.reply_to.trim(),
+        ...(receiptEmailDraft.password ? { password: receiptEmailDraft.password } : {})
+      }
+      const result = /** @type {{success?: unknown, message?: unknown, error?: unknown}} */ (await saveConfig(payload))
+      if (result?.success !== true) throw new Error(typeof result?.error === 'string' ? result.error : 'The local Bar did not confirm saving SMTP settings.')
+      if (scopeKey !== activeLocalScopeRef.current) return
+      setReceiptEmailDraft((current) => ({ ...current, password: '' }))
+      receiptEmailTouchedRef.current = false
+      setReceiptEmailChanged(false)
+      setReceiptEmailNotice(typeof result.message === 'string' ? result.message : 'SMTP settings saved. Receipt email status is being refreshed.')
+      await loadReceiptEmailStatus()
+    } catch (caught) {
+      if (scopeKey === activeLocalScopeRef.current) setReceiptEmailError(expectedThrownErrorView(caught)?.message || 'SMTP settings could not be saved.')
+    } finally {
+      if (scopeKey === activeLocalScopeRef.current) {
+        setReceiptEmailDraft((current) => ({ ...current, password: '' }))
+        setReceiptEmailSaving(false)
+      }
+    }
+  }
+
+  const currentSetting = (key) => {
+    if (key === 'cash_model') {
+      const outlet = snapshot?.outlet
+      return (outlet?.cash_model === 'shared_drawer' || outlet?.cash_model === 'personal_bank')
+        && Number.isSafeInteger(outlet.version) && outlet.version > 0
+        ? { value: outlet.cash_model, version: outlet.version }
+        : null
+    }
+    return snapshot?.settings?.[key] || null
+  }
+  const canSeeSetting = (key) => Boolean(currentSetting(key))
+
+  /** @param {LocalBarSettingKey} key */
+  const save = async (key) => {
+    const definition = LOCAL_BAR_SETTINGS.find((item) => item.key === key)
+    const current = currentSetting(key)
+    if (!definition || !current || !canManage || busy) return
+    setBusy(key); setError(''); setNotice('')
+    const storageKey = `bar-local:settings:${businessId}:${outletId}:${actorId}:${key}`
+    try {
+      const storage = window.localStorage
+      /** @type {unknown} */
+      let pending = null
+      try { pending = JSON.parse(storage.getItem(storageKey) || 'null') } catch { throw new Error('Saved settings recovery data cannot be read. Stop before trying another change.') }
+      // The writer stores this expected envelope; the checks below validate its
+      // command, scope key, UUID syntax and original compare-and-set version.
+      const pendingView = /** @type {LocalBarPendingSettingExpectedView|null} */ (pending)
+      const value = values[key]
+      let payloadValue = /** @type {unknown} */ (value)
+      if (definition.kind === 'decimal' || definition.kind === 'percent') {
+        const number = Number(value)
+        if (String(value).trim() === '' || !Number.isFinite(number) || number < 0 || number > (definition.kind === 'percent' ? 100 : 1)) {
+          throw new Error(`${definition.label} must be between 0 and ${definition.kind === 'percent' ? 100 : 1}.`)
+        }
+        payloadValue = number
+      } else if (definition.kind === 'text') {
+        payloadValue = String(value ?? '').trim()
+        if ((key !== 'receipt_footer' && !payloadValue) || payloadValue.length > (key === 'receipt_footer' ? 500 : 8) || (key === 'receipt_series' && !/^[A-Za-z0-9_-]+$/.test(payloadValue))) {
+          throw new Error(key === 'receipt_series' ? 'Use 1–8 letters, digits, hyphens or underscores for the receipt prefix.' : `${definition.label} must contain ${key === 'receipt_footer' ? 'at most 500' : '1–500'} characters.`)
+        }
+      } else if (definition.kind === 'select') {
+        payloadValue = String(value ?? '')
+        if (!definition.options.some(([option]) => option === payloadValue)) {
+          throw new Error(`${definition.label} must be one of the available options.`)
+        }
+      } else if (definition.kind === 'boolean' && typeof value !== 'boolean') {
+        throw new Error(`${definition.label} must be selected.`)
+      }
+
+      /** @type {string} */
+      let operationId
+      const newCommand = key === 'cash_model' ? 'outlet.cash_model.update' : 'settings.update'
+      /** @type {Record<string, unknown>} */
+      let payload = key === 'cash_model'
+        ? { cash_model: payloadValue, expected_version: current.version }
+        : { key, value: payloadValue, expected_version: current.version }
+      let command = newCommand
+      if (pendingView !== null) {
+        const pendingKey = pendingView?.key || pendingView?.payload?.key
+        const pendingCommandValid = pendingView?.command === newCommand
+          || (key === 'cash_model' && pendingView?.command === 'settings.update' && pendingView?.payload?.key === 'cash_model')
+        const pendingVersion = pendingView?.payload?.expected_version
+        if (!pendingView || !pendingCommandValid || pendingKey !== key || !LOCAL_SETTING_UUID.test(String(pendingView.operation_id || '')) ||
+            !Number.isSafeInteger(pendingVersion) || pendingVersion < 1) {
+          throw new Error('A saved settings recovery record is invalid. Preserve it and contact support before continuing.')
+        }
+        // Always recover the exact original values after an interrupted save.
+        operationId = pendingView.operation_id
+        command = pendingView.command
+        payload = pendingView.payload
+        payloadValue = pendingView.command === 'outlet.cash_model.update' ? pendingView.payload.cash_model : pendingView.payload.value
+        setValues((previous) => ({ ...previous, [key]: definition.kind === 'boolean' ? Boolean(payloadValue) : String(payloadValue) }))
+      } else {
+        operationId = crypto.randomUUID()
+      }
+
+      if (key === 'allow_negative_stock' && payloadValue === true && current.value !== true &&
+          !window.confirm('Allow sales when recorded stock is zero or below? This does not create stock, and every later delivery or count must still be recorded in the local stock ledger.')) return
+
+      // The server refuses a real cash-model change while cash work is still
+      // open; this confirmation is guidance, never the safety boundary. A
+      // recovered uncertain operation is retried exactly as saved, without a
+      // second confirmation.
+      if (pendingView === null && key === 'cash_model' && payloadValue !== current.value &&
+          !window.confirm('Change the cash handling model? The local authority will refuse while any shift is open, a drawer period is open or awaiting review, or a cash-up is unreviewed. Close and review those first. If refused, nothing was saved. Continue?')) return
+
+      if (pendingView === null) {
+        const record = { key, command, operation_id: operationId, payload }
+        try { storage.setItem(storageKey, JSON.stringify(record)) } catch { throw new Error('The settings change could not be saved for safe retry. Nothing was sent to the local authority.') }
+      }
+
+      const bridge = window.api?.barLocal
+      if (!bridge?.getOpenIntents || !bridge?.retryOperation || !bridge?.command) throw new Error('The local settings command and recovery service is unavailable. No change was sent.')
+      const open = await bridge.getOpenIntents()
+      if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. Keep the saved setting and try again after recovery.')
+      const own = open.find((entry) => entry.operation_id === operationId)
+      if (own && own.command !== command) throw new Error('The saved settings change does not match its local operation. Preserve it and contact support.')
+      if (!own && open.length) throw new Error('Resolve the earlier local operation with its original details before changing settings.')
+      const result = /** @type {LocalBarSettingCommandResultExpectedView} */ (own
+        ? await bridge.retryOperation(operationId)
+        : await bridge.command({ command, operation_id: operationId, payload }))
+      if (result?.outcome === 'committed_local') {
+        storage.removeItem(storageKey)
+        setNotice(`${definition.label} saved to the local Bar database.`)
+        try {
+          await access?.refreshEntitlement?.({ forceFresh: true })
+          await load()
+        } catch (refreshError) {
+          setError(`${definition.label} was saved, but the refreshed local settings could not be verified. Use Refresh before relying on the displayed value. ${expectedThrownErrorView(refreshError)?.message || ''}`.trim())
+        }
+      } else if (result?.outcome === 'refused') {
+        storage.removeItem(storageKey)
+        throw new Error(result?.error?.message || `The local authority refused the ${definition.label.toLowerCase()} change.`)
+      } else {
+        throw Object.assign(new Error(`The ${definition.label.toLowerCase()} save is unresolved. Use Save again to retry the same local operation.`), { outcome: 'unknown', operationId })
+      }
+    } catch (caught) {
+      setError(expectedThrownErrorView(caught)?.message || 'The local setting could not be saved.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const dispatchBusinessProfile = async (saved) => {
+    const bridge = window.api?.barLocal
+    if (!bridge?.getOpenIntents || !bridge?.retryOperation || !bridge?.command || !bridge?.clearControlRecovery) {
+      throw new Error('The local profile command and protected recovery service are unavailable. No profile was changed.')
+    }
+    const open = await bridge.getOpenIntents()
+    if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. Keep the protected profile change and try again after recovery.')
+    const own = open.find((entry) => entry?.operation_id === saved.operation_id)
+    if (own && own.command !== saved.command) throw new Error('The saved profile change does not match its local operation. Preserve it and contact support.')
+    if (open.some((entry) => entry?.operation_id !== saved.operation_id)) throw new Error('Resolve the earlier local operation with its original details before changing the business profile.')
+    const result = /** @type {LocalBarSettingCommandResultExpectedView} */ (own
+      ? await bridge.retryOperation(saved.operation_id)
+      : await bridge.command({ command: saved.command, operation_id: saved.operation_id, payload: saved.payload }))
+    if (result?.outcome === 'committed_local') {
+      await bridge.clearControlRecovery({ key: saved.key, operation_id: saved.operation_id, expected_state: 'committed_local' })
+      setProfilePending(null); setProfileReason(''); setProfileError('')
+      setNotice('Business identity, contact details and logo were saved to the local Bar database.')
+      await access?.refreshEntitlement?.({ forceFresh: true })
+      await load()
+      return
+    }
+    if (result?.outcome === 'refused') {
+      await bridge.clearControlRecovery({ key: saved.key, operation_id: saved.operation_id, expected_state: 'terminal_refusal' })
+      setProfilePending(null)
+      throw new Error(result?.error?.message || 'The local authority refused the business profile change. No profile was changed.')
+    }
+    throw new Error(result?.error?.message || 'The business profile result is uncertain. Retry the same protected change; do not submit another profile update.')
+  }
+
+  const saveBusinessProfile = async (event) => {
+    event.preventDefault()
+    if (!canManage || !profileSnapshot || busy || profilePending) return
+    const reason = profileReason.trim()
+    const businessName = String(profileValues.business_name || '').trim()
+    const currency = String(profileValues.currency || '').trim().toUpperCase()
+    const timezone = String(profileValues.timezone || '').trim()
+    const profile = Object.fromEntries(LOCAL_BUSINESS_PROFILE_FIELDS.map(({ key }) => [key, String(profileValues[key] || '').trim()]))
+    if (Object.hasOwn(profileSnapshot.profile, 'logo_data_url') || profileValues.logo_data_url) {
+      profile.logo_data_url = String(profileValues.logo_data_url || '')
+    }
+    if (!businessName || businessName.length > 200) { setProfileError('Business name must contain 1–200 characters.'); return }
+    if (!/^[A-Z]{3}$/.test(currency)) { setProfileError('Currency must be a three-letter uppercase code such as BWP.'); return }
+    if (!timezone || timezone.length > 80) { setProfileError('Enter a valid IANA time-zone name, for example Africa/Gaborone.'); return }
+    const tooLong = LOCAL_BUSINESS_PROFILE_FIELDS.find(({ key, max }) => profile[key].length > max)
+    if (tooLong) { setProfileError(`${tooLong.label} must be no more than ${tooLong.max} characters.`); return }
+    if (reason.length < 8 || reason.length > 500) { setProfileError('Give a reason of 8–500 characters for this profile change.'); return }
+    const key = `business.profile.update:${businessId}:${actorId}`
+    setBusy('business.profile'); setProfileError(''); setError('')
+    try {
+      const bridge = window.api?.barLocal
+      if (!bridge?.getControlRecovery || !bridge?.setControlRecovery || !bridge?.getOpenIntents) {
+        throw new Error('Protected profile recovery is unavailable. No business profile was changed.')
+      }
+      const existing = await bridge.getControlRecovery(key)
+      if (existing != null) throw new Error('A saved business profile change needs recovery first. Use Retry saved profile change; do not overwrite its exact values.')
+      const open = await bridge.getOpenIntents()
+      if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No business profile was changed.')
+      if (open.length) throw new Error('Resolve the earlier local operation with its original details before changing the business profile.')
+      const operationId = crypto.randomUUID()
+      const payload = { business_name: businessName, currency, timezone, profile,
+        expected_version: profileSnapshot.version, reason }
+      const saved = /** @type {LocalBarProfileRecoveryExpectedView} */ ({ key, command: 'business.profile.update', operation_id: operationId, payload })
+      await bridge.setControlRecovery({ key, record: { kind: 'operation', operation_id: operationId,
+        command: saved.command, payload: saved.payload } })
+      setProfilePending(saved)
+      await dispatchBusinessProfile(saved)
+    } catch (caught) {
+      setProfileError(expectedThrownErrorView(caught)?.message || 'The local business profile could not be saved.')
+      if (!profilePending) {
+        try {
+          const saved = await window.api?.barLocal?.getControlRecovery?.(key)
+          if (saved?.kind === 'operation' && saved.command === 'business.profile.update' && LOCAL_SETTING_UUID.test(String(saved.operation_id || ''))) {
+            setProfilePending(/** @type {LocalBarProfileRecoveryExpectedView} */ ({ ...saved, key }))
+          }
+        } catch { /* the protected recovery record is left untouched */ }
+      }
+    } finally { setBusy('') }
+  }
+
+  const retryBusinessProfile = async () => {
+    if (!profilePending || busy) return
+    setBusy('business.profile'); setProfileError('')
+    try { await dispatchBusinessProfile(profilePending) }
+    catch (caught) { setProfileError(expectedThrownErrorView(caught)?.message || 'The saved local profile change remains unresolved.') }
+    finally { setBusy('') }
+  }
+
+  const rawLocalFeatures = snapshot?.authority?.entitlement_features
+  const localFeaturesVerified = access?.entitlement?.local_entitlement_status === 'verified'
+  const localFeaturesAbsent = access?.entitlement?.local_entitlement_status === 'absent'
+    && access?.entitlement?.local_entitlement_version === 0
+  const localFeatures = Array.isArray(rawLocalFeatures)
+    ? rawLocalFeatures.filter((feature) => typeof feature === 'string')
+    : rawLocalFeatures && typeof rawLocalFeatures === 'object' && !Array.isArray(rawLocalFeatures)
+      ? Object.entries(rawLocalFeatures).filter(([, enabled]) => enabled === true).map(([feature]) => feature)
+      : []
+  const cashModel = snapshot?.outlet?.cash_model
+  const cashModelLabel = cashModel === 'shared_drawer' ? 'one shared drawer' : cashModel === 'personal_bank' ? 'separate staff cash-ups' : 'not verified'
+  const profileChanged = Boolean(profileSnapshot && (
+    profileValues.business_name !== profileSnapshot.name
+    || profileValues.currency !== profileSnapshot.currency
+    || profileValues.timezone !== profileSnapshot.timezone
+    || LOCAL_BUSINESS_PROFILE_FIELDS.some(({ key }) => String(profileValues[key] || '') !== String(profileSnapshot.profile[key] || ''))
+    || String(profileValues.logo_data_url || '') !== String(profileSnapshot.profile.logo_data_url || '')
+  ))
+
+  return <div className="p-5 md:p-8 space-y-5 local-bar-settings">
+    <header className="flex flex-wrap items-start justify-between gap-4">
+      <div><p className="text-xs font-bold uppercase tracking-widest text-slate-500">Manage · Local database</p><h1 className="mt-1 text-2xl font-bold text-slate-900">{activeTab === 'license' ? 'Subscription & Access' : 'Settings'}</h1><p className="mt-1 text-sm text-slate-600">{activeTab === 'license' ? 'View the package and add-on access reported by this local Bar authority.' : 'Manage operating preferences for this Bar. Changes are scoped to the selected local business and outlet, then audited.'}</p></div>
+      <div className="flex gap-2"><button type="button" onClick={() => navigate('/hpos/system-health?tab=devices')} className="rounded-lg border px-3 py-2 text-sm">Devices & system health</button><button type="button" onClick={() => { void load(); if (activeTab === 'license') void loadGrantStatus(); else void loadReceiptEmailStatus() }} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><RefreshCw size={15} />Refresh</button></div>
+    </header>
+    <nav className="local-settings-tabs" aria-label="Settings sections">
+      <button type="button" aria-current={activeTab === 'general' ? 'page' : undefined} className={activeTab === 'general' ? 'is-active' : ''} onClick={() => selectTab('general')}><SettingsIcon size={15} />Operating settings</button>
+      <button type="button" aria-current={activeTab === 'license' ? 'page' : undefined} className={activeTab === 'license' ? 'is-active' : ''} onClick={() => selectTab('license')}><CreditCard size={15} />Subscription & access</button>
+    </nav>
+    {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><AlertTriangle className="mr-2 inline" size={16} />{error} <button type="button" className="ml-2 underline" onClick={() => void load()} disabled={loading}>Retry status read</button></div>}
+    {notice && <div role="status" aria-live="polite" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"><CheckCircle2 className="mr-2 inline" size={16} />{notice}</div>}
+    {loading ? <div className="rounded-xl border bg-white p-8 text-sm text-slate-500" role="status">Loading local Bar settings…</div> : !snapshot ? null : activeTab === 'license' ? <>
+      <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950"><ShieldCheck className="mr-2 inline" size={16} />Local authority: {snapshot?.business?.name || settings?.business_name || 'Bar'} · access facts are read from the authenticated local authority. Hosted subscriptions are not queried or changed here.</div>
+      <section className="rounded-xl border bg-white p-5" aria-label="Local subscription and access">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Subscription & access</h2><p className="mt-1 text-sm text-slate-600">This page shows locally available access facts. It does not renew a subscription, change a plan or create an entitlement.</p></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${localFeaturesVerified ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{localFeaturesVerified ? 'Signature-verified local access' : localFeaturesAbsent ? 'No local entitlement installed' : 'Access could not be verified'}</span></div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2"><div className="rounded-lg border border-slate-200 p-4"><small className="text-slate-500">Product</small><strong className="mt-1 block text-slate-900">Hospitality POS · Bar POS</strong></div><div className="rounded-lg border border-slate-200 p-4"><small className="text-slate-500">Subscription management</small><strong className="mt-1 block text-slate-900">{localFeaturesVerified ? 'Changes require an authorized local entitlement update.' : localFeaturesAbsent ? 'No local entitlement is installed. Add-on workspaces remain locked.' : 'Unavailable while local access status cannot be confirmed.'}</strong></div></div>
+        <h3 className="mt-5 text-sm font-semibold text-slate-800">Add-on access</h3>
+        {!localFeaturesVerified && !localFeaturesAbsent ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">The local grant list is unavailable or lacks a verifiable signature. Refresh after the local authority read succeeds. No add-ons are unlocked or removed by this page.</p>
+          : localFeaturesAbsent ? <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">This local authority has entitlement version 0 and no installed add-on grants. Add-on workspaces stay locked until an authorized signed entitlement is verified and installed.</p>
+          : localFeatures.length === 0 ? <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">No add-on grants are recorded for this local authority.</p>
+            : <div className="mt-2 flex flex-wrap gap-2">{localFeatures.map((key) => <span key={key} className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">{key.replaceAll('_', ' ')} · enabled</span>)}</div>}
+        <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-semibold text-slate-900">Import a signed add-on grant</h3><p className="mt-1 max-w-3xl text-sm text-slate-600">The local Bar verifies the signature, business, version, expiry and allowed features before installing a grant. This does not change the plan or contact a hosted service.</p></div>{grantStatusLoading && <span className="text-xs text-slate-500" role="status">Checking local grant support…</span>}</div>
+          {grantStatusError && <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{grantStatusError} <button type="button" className="ml-2 font-semibold underline" onClick={() => void loadGrantStatus()} disabled={grantStatusLoading || grantBusy}>Retry status</button></div>}
+          {grantStatus && grantStatus.activation_available === false && <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{typeof grantStatus.message === 'string' ? grantStatus.message : 'Signed grant import is unavailable on this local Bar service.'}</p>}
+          {grantOutcome && <p role={grantOutcome.tone === 'error' ? 'alert' : 'status'} className={`mt-3 rounded-lg border p-3 text-sm ${grantOutcome.tone === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : grantOutcome.tone === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{grantOutcome.message}</p>}
+          {!isLocalOwner ? <p className="mt-3 text-sm text-slate-600">Only the verified, signed-in local Bar owner can import an add-on grant. The current role could not be verified as owner.</p>
+            : !canManage ? <p className="mt-3 text-sm text-amber-900">Your local Bar role does not have the required settings permission to import a grant.</p>
+              : <button type="button" className="mt-3 inline-flex items-center gap-2 rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" onClick={() => void importSignedLocalGrant()} disabled={grantBusy || grantStatusLoading || loading || grantStatus?.activation_available !== true}><Upload size={15} />{grantBusy ? 'Verifying signed grant…' : grantStatus?.activation_available === true ? 'Choose signed grant file' : 'Import signed grant unavailable'}</button>}
+        </div>
+        <p className="mt-4 text-xs text-slate-500">To request a subscription or add-on change, open Manage. This screen will not send credentials or make a hosted request.</p><button type="button" className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold" onClick={() => navigate('/hpos/manage')}>Open Manage</button>
+      </section>
+    </> : <>
+    <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950"><ShieldCheck className="mr-2 inline" size={16} />Local authority: {snapshot?.business?.name || settings?.business_name || 'Bar'} · {snapshot?.outlet?.name || settings?.outlet_name || 'Outlet'} · {snapshot?.business?.currency || settings?.currency || 'BWP'} · Cash handling: {cashModelLabel}. Changes stay in this local scope.</div>
+      <nav className="flex flex-wrap gap-2" aria-label="Operating settings sections">
+        {[
+          ['local-business-profile', 'Business identity & contact'],
+          ['local-operating-settings', 'Operating settings'],
+           ['local-receipt-email', 'Receipt email'],
+          ['local-addon-access', 'Add-on access'],
+          ['local-settings-notes', 'Other settings & devices']
+        ].map(([target, label]) => <button key={target} type="button" className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600" onClick={() => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{label}</button>)}
+      </nav>
+      <section id="local-business-profile" className="scroll-mt-4 rounded-xl border bg-white p-5" aria-label="Local business identity and contact details">
+        <div><h2 className="text-lg font-semibold">Business identity & contact</h2><p className="mt-1 text-sm text-slate-600">These details are stored in this Bar’s local database. Saving updates the existing business profile and the name shown in the original app. A reason is recorded in the local audit journal.</p></div>
+        {profileError && <div role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{profileError} <button type="button" className="ml-2 underline" onClick={() => void load()} disabled={loading}>Refresh profile</button></div>}
+        {profilePending && <div role="alert" className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>A business profile change has an unresolved result.</strong><p className="mt-1">Retry the exact saved operation before editing these details. It keeps the original operation ID and values.</p><button type="button" className="mt-2 rounded-lg border border-amber-600 px-3 py-1.5 font-semibold disabled:opacity-50" onClick={() => void retryBusinessProfile()} disabled={busy !== ''}>{busy === 'business.profile' ? 'Checking saved change…' : 'Retry saved profile change'}</button></div>}
+        {!profileSnapshot ? <p className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">The local business profile is unavailable until its authenticated read succeeds. No cloud profile was used.</p> : <form className="mt-4" onSubmit={(event) => void saveBusinessProfile(event)}>
+          <div className="grid gap-4 md:grid-cols-2">
+            {[
+              { key: 'business_name', label: 'Business name', help: 'The verified local name shown in the app header and business chooser.', type: 'text', max: 200 },
+              { key: 'currency', label: 'Currency', help: 'A three-letter currency code. The local authority refuses changes after sales, cash-ups, expenses or accounting entries exist.', type: 'text', max: 3 },
+              { key: 'timezone', label: 'Business time zone', help: 'Use a valid IANA name such as Africa/Gaborone. Changing it is blocked while a Till shift or drawer period is open.', type: 'text', max: 80 }
+            ].map((field) => <label key={field.key} className="block text-sm font-medium text-slate-800">{field.label}<span id={`business-profile-${field.key}-help`} className="mt-1 block text-xs font-normal leading-5 text-slate-600">{field.help}</span><input id={`business-profile-${field.key}`} aria-describedby={`business-profile-${field.key}-help`} className="mt-2 w-full rounded-md border px-3 py-2" type={field.type} maxLength={field.max} value={profileValues[field.key] || ''} disabled={!canManage || busy !== '' || Boolean(profilePending)} onChange={(event) => setProfileValues((current) => ({ ...current, [field.key]: event.target.value }))} /></label>)}
+            {LOCAL_BUSINESS_PROFILE_FIELDS.map((field) => <label key={field.key} className="block text-sm font-medium text-slate-800">{field.label}<span id={`business-profile-${field.key}-help`} className="mt-1 block text-xs font-normal leading-5 text-slate-600">{field.help}</span><input id={`business-profile-${field.key}`} aria-describedby={`business-profile-${field.key}-help`} className="mt-2 w-full rounded-md border px-3 py-2" type={field.key === 'email' ? 'email' : 'text'} maxLength={field.max} value={profileValues[field.key] || ''} disabled={!canManage || busy !== '' || Boolean(profilePending)} onChange={(event) => setProfileValues((current) => ({ ...current, [field.key]: event.target.value }))} /></label>)}
+          </div>
+          <div className="mt-4 rounded-lg border border-slate-200 p-4"><label htmlFor="business-profile-logo" className="block text-sm font-medium text-slate-800">Business logo<span id="business-profile-logo-help" className="mt-1 block text-xs font-normal leading-5 text-slate-600">Choose a PNG up to 1 MiB and 1024 × 1024 pixels. It is normalized and saved in this Bar’s local database; the stored image is limited to 128 KiB. It appears in the existing receipt preview, PDF and Windows receipt output. Direct ESC/POS printing remains text-only.</span></label><div className="mt-3 flex flex-wrap items-center gap-3">{profileValues.logo_data_url ? <img src={profileValues.logo_data_url} alt="Local business logo preview" className="max-h-16 max-w-48 rounded border border-slate-200 object-contain" /> : <span className="text-sm text-slate-500">No local logo selected</span>}<input id="business-profile-logo" aria-describedby="business-profile-logo-help" className="min-w-0 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2" type="file" accept="image/png" disabled={!canManage || busy !== '' || Boolean(profilePending)} onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; if (!file) return; setBusy('business.profile.logo'); setProfileError(''); void normalizeLocalBarLogoFile(file).then((logo_data_url) => setProfileValues((current) => ({ ...current, logo_data_url }))).catch((cause) => setProfileError(expectedThrownErrorView(cause)?.message || 'The local logo could not be prepared.')).finally(() => setBusy('')) }} />{profileValues.logo_data_url && <button type="button" className="rounded-md border px-3 py-2 text-sm disabled:opacity-50" disabled={!canManage || busy !== '' || Boolean(profilePending)} onClick={() => setProfileValues((current) => ({ ...current, logo_data_url: '' }))}>Remove logo</button>}</div></div>
+          <label className="mt-4 block text-sm font-medium text-slate-800">Reason for this change<span id="business-profile-reason-help" className="mt-1 block text-xs font-normal leading-5 text-slate-600">This reason is stored with the local audit event. Enter 8–500 characters.</span><textarea id="business-profile-reason" aria-describedby="business-profile-reason-help" className="mt-2 min-h-20 w-full rounded-md border px-3 py-2" maxLength={500} value={profileReason} disabled={!canManage || busy !== '' || Boolean(profilePending)} onChange={(event) => setProfileReason(event.target.value)} /></label>
+          {!canManage && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Your local Bar role can view this profile but cannot change it.</p>}
+          <div className="mt-4 flex items-center justify-between gap-3"><small className="text-slate-500">Local profile version {profileSnapshot.version}</small><button type="submit" className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-40" disabled={!canManage || busy !== '' || Boolean(profilePending) || !profileChanged || profileReason.trim().length < 8}><Save size={14}/>{busy === 'business.profile' ? 'Saving…' : 'Save business profile'}</button></div>
+        </form>}
+      </section>
+      <section id="local-operating-settings" className="scroll-mt-4 rounded-xl border bg-white p-5"><h2 className="text-lg font-semibold">Bar operating settings</h2><p className="mt-1 text-sm text-slate-600">The local authority validates each value and records each change in its audit journal. The cash model can be changed here, but the local authority refuses while any shift is open, a drawer period is unfinished or awaiting review, or a cash-up is unreviewed. Unavailable controls stay disabled; nothing is written to cloud mode.</p>
+        {!canManage && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Your local Bar role can view settings but cannot change them.</p>}
+        <div className="mt-4 grid gap-4 md:grid-cols-2">{LOCAL_BAR_SETTINGS.map((item) => {
+          if (!canSeeSetting(item.key)) {
+            const unavailableReason = item.key === 'cash_model'
+              ? 'The authenticated outlet response did not contain a supported cash model and version. Cash handling is stored per outlet; an older business-wide value is not used as a fallback.'
+              : item.key === 'receipt_footer'
+                ? 'The authenticated settings response did not include this field. A blank footer is valid only when the service returns it explicitly, so no value is assumed.'
+                : 'The authenticated local settings response did not include a valid value and version, so no value is assumed.'
+            return <div key={item.key} className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-4 text-sm" role="status"><strong className="text-amber-950">{item.label}: unavailable</strong><p className="mt-1 text-xs leading-5 text-amber-900">{item.help}</p><p className="mt-2 text-amber-900">{unavailableReason} This is unavailable, not disabled. Refresh; if it remains missing, the local service setup or migrations need review. No setting can be changed here until its authenticated value is available.</p></div>
+          }
+          const value = values[item.key]
+          const current = currentSetting(item.key)
+          const helpId = `local-setting-${item.key}-help`
+          return <div key={item.key} className="rounded-lg border border-slate-200 p-4 text-sm font-medium text-slate-800"><label htmlFor={`local-setting-${item.key}`}>{item.label}</label><p id={helpId} className="mt-1 text-xs font-normal leading-5 text-slate-600">{item.help}</p><div className="mt-2 flex gap-2">
+            {item.kind === 'select' ? <select id={`local-setting-${item.key}`} aria-describedby={helpId} className="min-w-0 flex-1 rounded-md border px-3 py-2" value={String(value ?? '')} disabled={!canManage || busy === item.key} onChange={(event) => setValues((previous) => ({ ...previous, [item.key]: event.target.value }))}>{item.options.map(([option, label]) => <option key={option} value={option}>{label}</option>)}</select>
+              : item.kind === 'boolean' ? <select id={`local-setting-${item.key}`} aria-describedby={helpId} className="min-w-0 flex-1 rounded-md border px-3 py-2" value={String(value)} disabled={!canManage || busy === item.key} onChange={(event) => setValues((previous) => ({ ...previous, [item.key]: event.target.value === 'true' }))}><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                : <input id={`local-setting-${item.key}`} aria-describedby={helpId} className="min-w-0 flex-1 rounded-md border px-3 py-2" type={item.kind === 'text' ? 'text' : 'number'} min="0" max={item.kind === 'percent' ? '100' : item.kind === 'decimal' ? '1' : undefined} step={item.kind === 'decimal' || item.kind === 'percent' ? '0.01' : undefined} maxLength={item.kind === 'text' ? (item.key === 'receipt_footer' ? 500 : 8) : undefined} value={String(value ?? '')} disabled={!canManage || busy === item.key} onChange={(event) => setValues((previous) => ({ ...previous, [item.key]: event.target.value }))} />}
+            <button type="button" className="inline-flex shrink-0 items-center gap-2 rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-40" disabled={!canManage || !current || busy !== '' || String(value) === String(item.kind === 'boolean' ? Boolean(current?.value) : current?.value)} onClick={() => void save(item.key)}><Save size={14} />{busy === item.key ? 'Saving…' : 'Save'}</button>
+          </div><small className="mt-2 block text-slate-500">Local version {current?.version ?? 'unavailable'}</small></div>
+        })}</div>
+      </section>
+      <section id="local-receipt-email" className="scroll-mt-4 rounded-xl border bg-white p-5" aria-label="Local Bar receipt email">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-slate-900">Receipt email</h2><p className="mt-1 text-sm text-slate-600">Optional SMTP settings are saved for this local Bar. Saving them sends no email; the original receipt screen uses the same local sender status.</p></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${receiptEmailStatus?.configured === true && receiptEmailStatus?.sender_configured === true ? 'bg-emerald-100 text-emerald-800' : receiptEmailStatus ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>{receiptEmailLoading ? 'Checking…' : receiptEmailStatus?.configured === true && receiptEmailStatus?.sender_configured === true ? 'Configured; not tested' : receiptEmailStatus ? 'Not configured for receipts' : 'Status unavailable'}</span></div>
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" role={receiptEmailError ? 'alert' : 'status'}>
+          {receiptEmailLoading && !receiptEmailStatus ? 'Reading local SMTP status…' : receiptEmailStatus?.configured === true && receiptEmailStatus?.sender_configured === true
+            ? `The receipt screen confirms an explicit sender: ${receiptEmailStatus.from}. SMTP connectivity and delivery have not been tested.`
+            : receiptEmailStatus ? String(receiptEmailStatus.reason || 'Receipt email is not configured. Saved sales remain available for printing or another handover method.')
+              : receiptEmailError || 'Local receipt email status could not be confirmed. Refresh before relying on email delivery.'}
+          {receiptEmailError && receiptEmailStatus && <span className="mt-1 block text-rose-800">{receiptEmailError}</span>}
+        </div>
+        {receiptEmailNotice && <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{receiptEmailNotice}</p>}
+        {canManageLocalEmail ? <>
+          {receiptEmailConfigStatus?.status === 'unavailable' && <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{String(receiptEmailConfigStatus.reason || 'Local SMTP configuration cannot be verified. Refresh before editing.')}</p>}
+          {receiptEmailConfigStatus?.status && receiptEmailConfigStatus.status !== 'unavailable' && <form className="mt-4" onSubmit={(event) => { event.preventDefault(); void saveLocalReceiptEmail() }}>
+            <div className="grid gap-4 md:grid-cols-2">
+              <label htmlFor="local-receipt-smtp-host" className="block text-sm font-medium text-slate-800">SMTP host<span id="local-receipt-smtp-host-help" className="mt-1 block text-xs font-normal text-slate-600">The mail server address supplied by your email provider.</span><input id="local-receipt-smtp-host" aria-describedby="local-receipt-smtp-host-help" className="mt-2 w-full rounded-md border px-3 py-2" type="text" autoComplete="off" maxLength={255} value={receiptEmailDraft.host} disabled={receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'} onChange={(event) => setReceiptEmailField('host', event.target.value)} /></label>
+              <label htmlFor="local-receipt-smtp-port" className="block text-sm font-medium text-slate-800">SMTP port<span id="local-receipt-smtp-port-help" className="mt-1 block text-xs font-normal text-slate-600">Use the port your mail provider specifies.</span><input id="local-receipt-smtp-port" aria-describedby="local-receipt-smtp-port-help" className="mt-2 w-full rounded-md border px-3 py-2" type="number" min="1" max="65535" step="1" value={receiptEmailDraft.port} disabled={receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'} onChange={(event) => setReceiptEmailField('port', event.target.value)} /></label>
+              <label htmlFor="local-receipt-smtp-user" className="block text-sm font-medium text-slate-800">SMTP user<span id="local-receipt-smtp-user-help" className="mt-1 block text-xs font-normal text-slate-600">The account used to authenticate with the mail server.</span><input id="local-receipt-smtp-user" aria-describedby="local-receipt-smtp-user-help" className="mt-2 w-full rounded-md border px-3 py-2" type="text" autoComplete="username" maxLength={254} value={receiptEmailDraft.user} disabled={receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'} onChange={(event) => setReceiptEmailField('user', event.target.value)} /></label>
+              <label htmlFor="local-receipt-smtp-password" className="block text-sm font-medium text-slate-800">SMTP password<span id="local-receipt-smtp-password-help" className="mt-1 block text-xs font-normal text-slate-600">Write-only. It is never shown after saving. Leave blank to keep the saved password.</span><input id="local-receipt-smtp-password" aria-describedby="local-receipt-smtp-password-help" className="mt-2 w-full rounded-md border px-3 py-2" type="password" autoComplete="new-password" maxLength={1024} value={receiptEmailDraft.password} disabled={receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'} onChange={(event) => setReceiptEmailField('password', event.target.value)} /></label>
+              <label htmlFor="local-receipt-smtp-from" className="block text-sm font-medium text-slate-800">From address<span id="local-receipt-smtp-from-help" className="mt-1 block text-xs font-normal text-slate-600">Receipt email needs an explicit sender address accepted by your provider.</span><input id="local-receipt-smtp-from" aria-describedby="local-receipt-smtp-from-help" className="mt-2 w-full rounded-md border px-3 py-2" type="email" autoComplete="email" maxLength={254} value={receiptEmailDraft.from} disabled={receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'} onChange={(event) => setReceiptEmailField('from', event.target.value)} /></label>
+              <label htmlFor="local-receipt-smtp-reply-to" className="block text-sm font-medium text-slate-800">Reply-to address (optional)<span id="local-receipt-smtp-reply-to-help" className="mt-1 block text-xs font-normal text-slate-600">Where replies to emailed receipts should go.</span><input id="local-receipt-smtp-reply-to" aria-describedby="local-receipt-smtp-reply-to-help" className="mt-2 w-full rounded-md border px-3 py-2" type="email" autoComplete="email" maxLength={254} value={receiptEmailDraft.reply_to} disabled={receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'} onChange={(event) => setReceiptEmailField('reply_to', event.target.value)} /></label>
+            </div>
+            {receiptEmailError && <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{receiptEmailError}</p>}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">No test email is sent when you save. The receipt screen reports the saved sender status.</p><button type="submit" className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40" disabled={!receiptEmailChanged || receiptEmailLoading || receiptEmailSaving || receiptEmailConfigStatus.status === 'unavailable'}><Save size={14} />{receiptEmailSaving ? 'Saving SMTP settings…' : 'Save receipt email settings'}</button></div>
+          </form>}
+          {!receiptEmailConfigStatus && !receiptEmailLoading && <p className="mt-3 text-sm text-slate-600">Local SMTP configuration is being checked. Refresh before editing.</p>}
+        </> : <p className="mt-3 text-sm text-slate-600">Only the signed-in local Bar owner with settings permission can change SMTP details. Contact email in Business identity remains contact information only.</p>}
+      </section>
+      <section id="local-addon-access" className="scroll-mt-4 rounded-xl border bg-white p-5"><h2 className="text-lg font-semibold">Local add-on status</h2><p className="mt-1 text-sm text-slate-600">Add-on access comes from a signature-verified local entitlement. This screen does not create or renew a license.</p>{!localFeaturesVerified && !localFeaturesAbsent ? <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Local add-on access could not be verified. Refresh before treating any grant as present or absent.</p> : localFeaturesAbsent ? <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">No local entitlement is installed. The add-on workspaces remain locked.</p> : <div className="mt-3 flex flex-wrap gap-2">{['bar_stock_purchasing_pro', 'bar_accounting_workforce', 'bar_growth_multi_outlet'].map((key) => <span key={key} className={`rounded-full px-3 py-1 text-xs font-semibold ${localFeatures.includes(key) ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{key.replaceAll('_', ' ')} · {localFeatures.includes(key) ? 'enabled' : 'not granted locally'}</span>)}</div>}</section>
+      <section id="local-settings-notes" className="scroll-mt-4 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950"><b>Other Settings groups:</b><ul className="mt-2 list-disc space-y-1 pl-5"><li>Business name, currency, time zone, VAT identifier, address, contact details and a local PNG logo are editable above. VAT is stored as owner-supplied information; this screen does not verify registration or calculate statutory tax. The cloud Settings VAT on/off switch has no equivalent in the current local Bar contract; tax-inclusive pricing and the default rate are separate local controls, so they are not presented as that switch.</li><li>The fixed maximum discount percentage field is intentionally absent: the local policy allows discounts up to the item’s full menu value, with a different authorised manager required above the saved approval threshold. A discount cannot exceed the item value; this control does not determine tax treatment.</li><li>A business contact email is contact information only. Optional local SMTP is for receipt delivery; it does not enable the cloud quotation, booking or statement email workflows. Its sender status matches the original receipt screen, and saving SMTP details does not send a test email. Direct ESC/POS receipts do not print logos; the original receipt preview, PDF and Windows receipt output use the authenticated local profile logo.</li><li>The current outlet cash model is editable under Operating settings. Manage additional outlets and outlet reporting on the existing <button type="button" className="font-semibold underline" onClick={() => navigate('/multi-outlet-pos')}>Outlets page</button>, when that local add-on is authorized.</li><li>Printer, cash drawer, scanner, card machine and customer display preferences are on Devices & system health; physical hardware checks still require on-site qualification. Manage → Data &amp; backup opens local catalogue transfer and backup tools. Manage → System Health → Local Recovery shows recovery status and advanced controls.</li><li>Subscription & access shows verified local grants and owner-only signed grant import; hosted subscription changes are not available from a local Bar.</li></ul></section>
+    </>}
+  </div>
+}
+
 export default function Settings() {
+  const { settings } = useSettings()
+  if (settings?.authority_mode === 'bar_local') return <LocalBarSettings />
+  return <CloudSettings />
+}
+
+function CloudSettings() {
   const navigate = useNavigate()
   const UPDATE_SNOOZE_KEY = 'bb_update_snooze_until'
   const access = useAccess()
@@ -1432,7 +2280,7 @@ export default function Settings() {
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
   const [updateSnoozedUntil, setUpdateSnoozedUntil] = useState('')
   const updateListenersAdded = useRef(false)
-  const [emailConfig, setEmailConfig] = useState(/** @type {SettingsEmailConfigExpectedView} */ ({
+  const [emailConfig, setEmailConfig] = useState(/** @type {SettingsEmailConfigDraftView} */ ({
     provider: 'gmail',
     host: 'smtp.gmail.com',
     port: 587,
@@ -2202,7 +3050,7 @@ export default function Settings() {
     return saveSettingsDraft()
   }
 
-  /** @template {keyof SettingsEmailConfigExpectedView} K @param {K} field @param {SettingsEmailConfigExpectedView[K]} value */
+  /** @template {keyof SettingsEmailConfigDraftView} K @param {K} field @param {SettingsEmailConfigDraftView[K]} value */
   const setEmailField = (field, value) => {
     setEmailTouched(true)
     setEmailConfig((current) => ({ ...current, [field]: value }))

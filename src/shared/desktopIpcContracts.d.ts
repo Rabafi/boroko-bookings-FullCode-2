@@ -28,6 +28,112 @@ export interface UnavailablePosRead {
 }
 
 
+/** Positional tuples follow the 102 actual DB functions in main's allowlisted accounting operation registry. */
+export type RestaurantAccountingArguments = {
+  getAccounts: [];
+  exportChart: [filters?: unknown];
+  createAccount: [data: unknown];
+  updateAccount: [id: string, data: unknown];
+  setCashFlow: [id: string, classification: unknown];
+  deleteAccount: [id: string];
+  seedAccounts: [];
+  postOpeningBalance: [data: unknown];
+  getLedger: [filters?: unknown];
+  getLedgerPage: [filters?: unknown];
+  exportLedger: [filters?: unknown];
+  exportLedgerReport: [filters?: unknown];
+  createJournal: [data: unknown];
+  createManualJournalDraft: [data: unknown];
+  createAndSubmitManualJournal: [data: unknown];
+  getManualJournalSubmissionStatus: [operationId: string];
+  submitLegacyJournal: [id: string];
+  submitManualJournal: [id: string];
+  approveManualJournal: [id: string];
+  postManualJournal: [id: string];
+  reverseJournal: [data: unknown];
+  getPosMappings: [];
+  setPosMapping: [data: unknown];
+  setEffectivePosMapping: [data: unknown];
+  postPosOrder: [orderId: string];
+  getAp: [];
+  exportAp: [filters?: unknown];
+  getApSupplierStatement: [supplierName: string, startDate?: string, endDate?: string];
+  setApSettings: [data: unknown];
+  createBill: [data: unknown];
+  submitBill: [billId: string];
+  approveBill: [billId: string, operationKey: string];
+  payBill: [data: unknown];
+  createCreditNote: [data: unknown];
+  submitCreditNote: [creditNoteId: string];
+  approveCreditNote: [creditNoteId: string, operationKey: string];
+  saveBankAccount: [data: unknown];
+  getBank: [bankAccountId?: string];
+  exportBank: [filters?: unknown];
+  importBank: [data: unknown];
+  getBankCandidates: [bankTransactionId: string];
+  proposeBankAllocation: [data: unknown];
+  reviewBankAllocation: [allocationId: string, approve: unknown, reason?: string];
+  exceptBank: [transactionId: string, reason: string];
+  createReconciliation: [data: unknown];
+  completeReconciliation: [id: string, notes: unknown];
+  getBankPacket: [id: string];
+  matchSettlementToBank: [data: unknown];
+  getTax: [];
+  getTaxAdjustments: [];
+  exportTax: [filters?: unknown];
+  setTaxConfig: [data: unknown];
+  generateTax: [data: unknown];
+  createTaxAmendment: [data: unknown];
+  generateTaxAmendment: [data: unknown];
+  recordTaxAdjustment: [data: unknown];
+  approveTaxAdjustment: [adjustmentId: string];
+  reviewTax: [id: string];
+  approveTax: [id: string];
+  fileTax: [id: string, reference: string, notes: unknown];
+  getTaxPacket: [id: string];
+  getBudgets: [year: number];
+  exportBudgets: [year: number, filters?: unknown];
+  saveBudgets: [year: number, entries: unknown, operationKey: string];
+  approveBudgetVersion: [versionId: string];
+  createBudgetTemplate: [data: unknown];
+  applyBudgetTemplate: [data: unknown];
+  getStatements: [startDate: string, endDate: string];
+  exportStatements: [startDate: string, endDate: string, filters?: unknown];
+  getPayroll: [];
+  exportPayrollRegister: [periodId: string, filters?: unknown];
+  getPayrollRecords: [periodId: string];
+  getPayrollReadiness: [periodId: string];
+  setPayrollTerms: [data: unknown];
+  setPayrollConfig: [data: unknown];
+  createPayPeriod: [data: unknown];
+  setPayrollTime: [data: unknown];
+  approvePayrollTime: [id: string];
+  calculatePayroll: [id: string];
+  approvePayroll: [id: string, operationKey: string];
+  exportPayroll: [id: string, operationKey: string, debitAccountId: string, reason?: string];
+  setPayrollGl: [data: unknown];
+  postPayroll: [id: string];
+  settlePayroll: [id: string, operationKey: string, settlementDate: string, reference: string];
+  reconcilePayrollSettlement: [id: string, operationKey: string, bankReference: unknown];
+  closePayroll: [id: string, operationKey: string];
+  setPayrollAttendanceDisposition: [data: unknown];
+  getPayrollAttendanceReconciliation: [periodId: string];
+  getReadiness: [];
+  getActivationState: [];
+  prepareHistoricalCutover: [data: unknown];
+  approveCutover: [data: unknown];
+  getCutoverBatches: [limit?: number];
+  getCutoverBatch: [batchId: string];
+  applyCutover: [batchId: string];
+  activateAccounting: [data: unknown];
+  suspendAccounting: [reason: string];
+  getSourceCoverage: [startDate: string, endDate: string];
+  getPeriodClose: [periodStart: unknown, periodEnd: unknown];
+  preparePeriodClose: [data: unknown];
+  approvePeriodClose: [periodCloseId: string];
+  reopenPeriodClose: [periodCloseId: string, reason: string];
+};
+
 export type AuthLoginResult =
   | { ok: true; code: null; user: unknown; mode: unknown; warning: unknown }
   | { ok: false; code: unknown; error: unknown; memberships?: unknown };
@@ -58,6 +164,49 @@ export interface InventoryItemsReadStatus {
   source: unknown;
   complete: boolean;
 }
+
+/**
+ * Expected outer shapes constructed by the inventory domain and IPC handlers.
+ * IDs returned from RPC data and caught error values remain unknown: these
+ * declarations do not validate external data or change malformed-value behavior.
+ */
+export type InventoryCreateItemIpcResult =
+  | { success: true; id: unknown; offline?: true }
+  | { success: false; error: unknown };
+
+export type InventoryUpdateItemIpcResult =
+  | { success: true }
+  | { success: true; offline: true; queued: true }
+  | { success: false; error: unknown };
+
+export type InventoryBarcodeLabelPrintIpcResult =
+  | {
+      success: true;
+      verified: true;
+      transport: 'path';
+      target: string;
+      printed: number;
+      message: string;
+      error?: undefined;
+    }
+  | {
+      success: false;
+      error: unknown;
+      verified?: undefined;
+      transport?: undefined;
+      target?: undefined;
+      printed?: undefined;
+      message?: undefined;
+    };
+
+/**
+ * Expected outer results for the bar count/delivery producers. The online RPC
+ * value is returned after a truthy success check; this expected-data view does
+ * not validate the RPC payload or the offline queue metadata.
+ */
+export type InventoryBarBatchIpcResult =
+  | (Record<string, unknown> & { success: true; offline?: unknown })
+  | { success: false; error: unknown };
 
 export interface AdminNotificationsReadResult {
   count: unknown;
@@ -102,7 +251,14 @@ export interface DesktopProfileListReadView extends DesktopProfileReadView {
 }
 
 export interface DesktopProfileSettingsReadView {
-  lodge_id: string | null;
+  /** Expected values from the local settings cache; its JSON is not validated before IPC. */
+  lodge_id?: unknown;
+  property_type?: unknown;
+  business_type?: unknown;
+  setup_complete?: unknown;
+  lodge_name?: unknown;
+  company_name?: unknown;
+  [key: string]: unknown;
 }
 
 export type DesktopProfileSelectionDataReadView =
@@ -508,6 +664,11 @@ export interface DesktopIpcResultContracts {
   'app:getVersion': string;
   'app:getProduct': ProductInfo;
   'inventory:getItemsWithReadStatus': InventoryItemsReadStatus;
+  'inventory:createItem': InventoryCreateItemIpcResult;
+  'inventory:updateItem': InventoryUpdateItemIpcResult;
+  'inventory:printBarcodeLabels': InventoryBarcodeLabelPrintIpcResult;
+  'inventory:postBarPhysicalCount': InventoryBarBatchIpcResult;
+  'inventory:postBarSimpleDelivery': InventoryBarBatchIpcResult;
   'bookings:getCollectionsSummary': BookingCollectionsSummary;
   'profiles:list': DesktopProfileListReadView[];
   'profiles:getActive': DesktopProfileReadView | null;

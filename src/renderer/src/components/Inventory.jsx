@@ -763,7 +763,7 @@ export default function Inventory() {
   }, [catFilter, fnbOutlet, items, menuItems, outletMap, showArchived, sortBy, stockFilter])
   // Type-only views retain the existing JavaScript relational coercion for nullable scalar fields.
   const lowStockCount = items.filter((i) => /** @type {number | string} */ (i.current_stock) <= /** @type {number | string} */ (i.reorder_level)).length
-  const fnbBackTo = fnbOutlet ? `/food-beverage/stock?outlet=${encodeURIComponent(fnbOutlet)}` : '/food-beverage/stock'
+  const fnbBackTo = fnbOutlet ? `/food-beverage/today?outlet=${encodeURIComponent(fnbOutlet)}` : '/food-beverage/today'
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-6">

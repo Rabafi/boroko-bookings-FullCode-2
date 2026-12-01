@@ -5,22 +5,25 @@
 import type { AdminExportApi } from './admin-export.js';
 import type {
   DesktopIpcResult,
+  RestaurantAccountingArguments,
   DesktopProfileCreateDraftResult,
   DesktopProfileListReadView,
   DesktopProfileReadView,
   DesktopProfileRemoveDraftResult,
   DesktopProfileSelectionDataReadView,
   DesktopProfileSelectResult,
-  DesktopAuthRuntimeStatusReadView,
+  DesktopAuthRuntimeStatusReadView as DesktopAuthRuntimeStatusReadViewType,
   DesktopPosCurrentShiftReadView,
   PendingOnlineBookingReadView,
   ShellOpenExternalResult,
   SyncClearFailedResult,
   SyncRetryResult,
+  DesktopAuthRuntimeStatusReadView,
 } from '../../../shared/desktopIpcContracts.js';
 import type { BarcodeScannerVerificationResult, PosHardwareSettingsResult, SyncDetailsResult, SyncStatusSnapshot } from '../../../shared/desktopIpcContracts.js';
 export type {
   AdminNotificationsCleanupResult,
+  RestaurantAccountingArguments,
   AdminNotificationsReadResult,
   AuthLoginResult,
   AuthLogoutResult,
@@ -48,6 +51,7 @@ export type {
   BarcodeScannerVerificationResult,
   SyncClearFailedResult,
   SyncRetryResult,
+  DesktopAuthRuntimeStatusReadView,
 } from '../../../shared/desktopIpcContracts.js';
 
 export type IpcFailure = { success: false; error: unknown; code?: unknown };
@@ -72,9 +76,38 @@ export type AdminNotificationRecord = {
 };
 
 export type BookingPaymentResult =
-  | { success: true; offline: true; queued?: true }
-  | (Record<string, unknown> & { success: unknown; offline: unknown })
-  | IpcFailure;
+  | { success: true; offline: true; queued?: true; error?: never }
+  | (Record<string, unknown> & { success: unknown; offline: unknown; error?: unknown })
+  | (IpcFailure & { offline?: undefined });
+
+/**
+ * Existing customer credit allocation producer variants from
+ * `customerCredit.applyCustomerCreditToBooking` and the main IPC wrapper.
+ * Online values returned by the RPC remain unknown; this declaration does not
+ * validate IPC/JSON data or turn the offline estimate into confirmed money.
+ */
+export type CustomerCreditApplyToBookingResult =
+  | {
+      success: true;
+      offline: true;
+      queued: true;
+      entry_id: string;
+      payment_id: null;
+      balance: number;
+      amount_paid_estimate: unknown;
+      payment_status_pending: true;
+      amount_paid?: never;
+    }
+  | {
+      success: true;
+      offline: false;
+      entry_id: unknown;
+      payment_id: unknown;
+      balance: unknown;
+      amount_paid: unknown;
+      payment_status: unknown;
+    }
+  | { success: false; error: unknown; code?: unknown };
 
 export type BookingRefundResult =
   | {
@@ -159,111 +192,6 @@ export interface BarStockAgingRow {
   age_bucket: string;
 }
 
-/** Positional tuples follow the 102 actual DB functions in main's allowlisted accounting operation registry. */
-export type RestaurantAccountingArguments = {
-  getAccounts: [];
-  exportChart: [filters?: unknown];
-  createAccount: [data: unknown];
-  updateAccount: [id: string, data: unknown];
-  setCashFlow: [id: string, classification: unknown];
-  deleteAccount: [id: string];
-  seedAccounts: [];
-  postOpeningBalance: [data: unknown];
-  getLedger: [filters?: unknown];
-  getLedgerPage: [filters?: unknown];
-  exportLedger: [filters?: unknown];
-  exportLedgerReport: [filters?: unknown];
-  createJournal: [data: unknown];
-  createManualJournalDraft: [data: unknown];
-  createAndSubmitManualJournal: [data: unknown];
-  getManualJournalSubmissionStatus: [operationId: string];
-  submitLegacyJournal: [id: string];
-  submitManualJournal: [id: string];
-  approveManualJournal: [id: string];
-  postManualJournal: [id: string];
-  reverseJournal: [data: unknown];
-  getPosMappings: [];
-  setPosMapping: [data: unknown];
-  setEffectivePosMapping: [data: unknown];
-  postPosOrder: [orderId: string];
-  getAp: [];
-  exportAp: [filters?: unknown];
-  getApSupplierStatement: [supplierName: string, startDate?: string, endDate?: string];
-  setApSettings: [data: unknown];
-  createBill: [data: unknown];
-  submitBill: [billId: string];
-  approveBill: [billId: string, operationKey: string];
-  payBill: [data: unknown];
-  createCreditNote: [data: unknown];
-  submitCreditNote: [creditNoteId: string];
-  approveCreditNote: [creditNoteId: string, operationKey: string];
-  saveBankAccount: [data: unknown];
-  getBank: [bankAccountId?: string];
-  exportBank: [filters?: unknown];
-  importBank: [data: unknown];
-  getBankCandidates: [bankTransactionId: string];
-  proposeBankAllocation: [data: unknown];
-  reviewBankAllocation: [allocationId: string, approve: unknown, reason?: string];
-  exceptBank: [transactionId: string, reason: string];
-  createReconciliation: [data: unknown];
-  completeReconciliation: [id: string, notes: unknown];
-  getBankPacket: [id: string];
-  matchSettlementToBank: [data: unknown];
-  getTax: [];
-  getTaxAdjustments: [];
-  exportTax: [filters?: unknown];
-  setTaxConfig: [data: unknown];
-  generateTax: [data: unknown];
-  createTaxAmendment: [data: unknown];
-  generateTaxAmendment: [data: unknown];
-  recordTaxAdjustment: [data: unknown];
-  approveTaxAdjustment: [adjustmentId: string];
-  reviewTax: [id: string];
-  approveTax: [id: string];
-  fileTax: [id: string, reference: string, notes: unknown];
-  getTaxPacket: [id: string];
-  getBudgets: [year: number];
-  exportBudgets: [year: number, filters?: unknown];
-  saveBudgets: [year: number, entries: unknown, operationKey: string];
-  approveBudgetVersion: [versionId: string];
-  createBudgetTemplate: [data: unknown];
-  applyBudgetTemplate: [data: unknown];
-  getStatements: [startDate: string, endDate: string];
-  exportStatements: [startDate: string, endDate: string, filters?: unknown];
-  getPayroll: [];
-  exportPayrollRegister: [periodId: string, filters?: unknown];
-  getPayrollRecords: [periodId: string];
-  getPayrollReadiness: [periodId: string];
-  setPayrollTerms: [data: unknown];
-  setPayrollConfig: [data: unknown];
-  createPayPeriod: [data: unknown];
-  setPayrollTime: [data: unknown];
-  approvePayrollTime: [id: string];
-  calculatePayroll: [id: string];
-  approvePayroll: [id: string, operationKey: string];
-  exportPayroll: [id: string, operationKey: string, debitAccountId: string, reason?: string];
-  setPayrollGl: [data: unknown];
-  postPayroll: [id: string];
-  settlePayroll: [id: string, operationKey: string, settlementDate: string, reference: string];
-  reconcilePayrollSettlement: [id: string, operationKey: string, bankReference: unknown];
-  closePayroll: [id: string, operationKey: string];
-  setPayrollAttendanceDisposition: [data: unknown];
-  getPayrollAttendanceReconciliation: [periodId: string];
-  getReadiness: [];
-  getActivationState: [];
-  prepareHistoricalCutover: [data: unknown];
-  approveCutover: [data: unknown];
-  getCutoverBatches: [limit?: number];
-  getCutoverBatch: [batchId: string];
-  applyCutover: [batchId: string];
-  activateAccounting: [data: unknown];
-  suspendAccounting: [reason: string];
-  getSourceCoverage: [startDate: string, endDate: string];
-  getPeriodClose: [periodStart: unknown, periodEnd: unknown];
-  preparePeriodClose: [data: unknown];
-  approvePeriodClose: [periodCloseId: string];
-  reopenPeriodClose: [periodCloseId: string, reason: string];
-};
 
 /**
  * Expected renderer read views of the desktop auto-updater producer in
@@ -335,8 +263,8 @@ export interface DesktopApi {
     restoreCurrentSession(): Promise<unknown>;
     restoreSavedSession(email: string, password: string): Promise<unknown>;
     validateSession(): Promise<unknown>;
-    getRuntimeStatus(): Promise<DesktopAuthRuntimeStatusReadView>;
-    onRuntimeStatus(listener: (status: DesktopAuthRuntimeStatusReadView) => void): () => unknown;
+    getRuntimeStatus(): Promise<DesktopAuthRuntimeStatusReadViewType>;
+    onRuntimeStatus(listener: (status: DesktopAuthRuntimeStatusReadViewType) => void): () => unknown;
     logout(): Promise<DesktopIpcResult<'auth:logout'>>;
   };
   profiles: {
@@ -352,6 +280,15 @@ export interface DesktopApi {
   barLocal: {
     rendererReady(): Promise<unknown>;
     getStatus(): Promise<unknown>;
+    cloudRecoverySignIn(request: { email: string; password: string }): Promise<{ signed_in: boolean; email: string; user_id: string }>;
+    cloudRecoveryListOwnedBars(): Promise<Array<{ business_id: string; authority_id: string; authority_epoch: number; last_recoverable_at: string | null; restore_point_count: number }>>;
+    cloudRecoveryListRestorePoints(scope: { business_id: string; authority_id: string; authority_epoch: number }): Promise<Array<{ package_id: string; recoverable_at: string; created_at: string; postgres_major: number; external_assets: 'complete'|'verified_empty'; device_journals: 'complete'|'verified_empty'; pending_operations: 'complete'|'verified_empty'; object_count: number; acknowledgement_id: string; confirmed_at: string; manifest_signature_b64: string }>>;
+    cloudRecoveryPrepareReplacement(request: { business_id: string; authority_id: string; authority_epoch: number; package_id: string; target_time: string; key_passphrase: string }): Promise<{ prepared: true; package_id: string; recoverable_at: string; target_time: string; external_assets: 'complete'|'verified_empty'; device_journals: 'complete'|'verified_empty'; pending_operations: 'complete'|'verified_empty'; artifact_reconciliation: 'not_started' } | { cancelled: true }>;
+    cloudRecoveryDiscardPreparedReplacement(): Promise<{ discarded: boolean }>;
+    cloudRecoveryPreparedReplacementStatus(): Promise<{ prepared: false } | { prepared: true; package_id: string; recoverable_at: string; target_time: string; external_assets: 'complete'|'verified_empty'; device_journals: 'complete'|'verified_empty'; pending_operations: 'complete'|'verified_empty'; artifact_reconciliation: 'not_started' }>;
+    cloudRecoverySignOut(): Promise<{ signed_out: boolean }>;
+    getChooserEntry(): Promise<unknown>;
+    linkChooserDraft(request: { profile_id: string }): Promise<unknown>;
     serverSetupPreflight(): Promise<unknown>;
     serverSetupStatus(): Promise<unknown>;
       trainingLaunch(): Promise<unknown>;
@@ -360,9 +297,15 @@ export interface DesktopApi {
     serverSetupBegin(request: unknown): Promise<unknown>;
     serverSetupUpdateOwnerEmail(request: { owner_email: string }): Promise<unknown>;
     serverSetupResume(request?: unknown): Promise<unknown>;
+    serverSetupStartReplacementImport(request: { passphrase: string; target_time: string }): Promise<{ started: true; request_id: string }>;
+    serverSetupImportReplacementJournal(request?: { recovery_key?: string }): Promise<unknown>;
+    serverSetupReplayReplacementOperation(request: { operation_id: string; recovery_key: string; pin?: string; email?: string; password?: string }): Promise<unknown>;
+    prepareReplacementReconciliation(request: { candidate_id: string; passphrase: string }): Promise<{ success?: boolean; restart_required?: boolean; candidate_id?: string; business_id?: string; authority_id?: string; authority_epoch?: number; state?: string; error?: string; code?: string }>;
+    activateReplacementCandidate(request: { candidate_id: string; passphrase: string }): Promise<{ success?: boolean; restart_required?: boolean; candidate_id?: string; business_id?: string; authority_id?: string; authority_epoch?: number; state?: string; replayed?: boolean; error?: string; code?: string }>;
     serverSetupCancel(): Promise<unknown>;
     selectLocalBarWorkspace(): Promise<unknown>;
     selectCloudWorkspace(): Promise<unknown>;
+    showWorkspaceChooser(): Promise<unknown>;
     openLocalBarWorkspace(request: unknown): Promise<unknown>;
     setupOwner(request: unknown): Promise<unknown>;
     pairDevice(request: unknown): Promise<unknown>;
@@ -374,9 +317,25 @@ export interface DesktopApi {
     logout(): Promise<unknown>;
     startPairing(request?: unknown): Promise<unknown>;
     query(name: string, filters?: unknown): Promise<unknown>;
+    getControlRecovery(key: string): Promise<unknown>;
+    listDrawerRecovery(): Promise<Array<{ key: string; record: { kind: 'operation'; operation_id: string; command: string; payload: Record<string, unknown>; target_staff_id?: string } }>>;
+    listDrawerHandoverRecovery(): Promise<unknown>;
+    setControlRecovery(request: unknown): Promise<unknown>;
+    clearControlRecovery(request: unknown): Promise<unknown>;
     requestApprovalForCommand(request: unknown): Promise<unknown>;
     command(request: unknown): Promise<unknown>;
+    listDisplays(): Promise<unknown>;
+    listPrinters(): Promise<unknown>;
+    openDisplay(kind: string, options: unknown): Promise<unknown>;
+    receiptOutput(request: { mode: 'print'|'pdf'|'email'; saleId: string; to?: string }): Promise<{ success?: boolean; cancelled?: boolean; error?: string; code?: string; receipt_number?: string; to?: string; sender?: string }>;
+    receiptEmailStatus(): Promise<{ configured: boolean; sender_configured: boolean; from: string; status?: 'unset'|'configured'|'unavailable'; reason: string | null }>;
+    receiptEmailConfigStatus(): Promise<{ status: 'unset'|'configured'|'unavailable'; configured: boolean; sender_configured: boolean; host: string; port: number; user: string; from: string; reply_to: string; reason: string | null }>;
+    saveReceiptEmailConfig(request: { host: string; port: number; user: string; password?: string; from: string; reply_to?: string }): Promise<{ success: boolean; status?: 'unset'|'configured'|'unavailable'; configured?: boolean; sender_configured?: boolean; from?: string; message?: string; error?: string }>;
     readHposMenu(kind: 'menu'|'stock'|'modifiers'|'outlets'): Promise<LocalHposReadResult>;
+    catalogueExport(request: { defaultName?: string }): Promise<{ success: boolean; cancelled?: boolean; filePath?: string; rows?: number; error?: string }>;
+    catalogueImportPreview(): Promise<{ success: boolean; cancelled?: boolean; preview_id?: string; batch_id?: string|null; plan_hash?: string; scope?: { business_id: string|null; outlet_id: string|null; actor_id: string|null }; source?: { file_name?: string|null; sheet_name?: string|null; sha256?: string|null }; fileName?: string; sheetName?: string; rows?: Array<Record<string, unknown> & { row_id: string; operation_id: string; row_number: number; name: string; category: string; price: number }>; validation_errors?: string[]; errors?: string[]; error?: string }>;
+    catalogueImportStatus(): Promise<{ success: boolean; batch: null|{ batch_id: string; preview_id: string; state: string; scope: { business_id: string; outlet_id: string|null; actor_id: string }; source?: unknown; counts: { committed: number; refused: number; unknown: number; unattempted: number }; results: Array<{ row_id: string; operation_id: string; row_number: number; name: string; status: 'committed'|'refused'|'unknown'|'unattempted'; outcome: string|null; product_id: string|null; inventory_item_id: string|null; error: string|null }> } }>;
+    catalogueImportApply(request: { batch_id: string }): Promise<{ success: boolean; batch_id: string; imported: number; failed: number; counts: { committed: number; refused: number; unknown: number; unattempted: number }; results: Array<{ row_id: string; operation_id: string; row_number: number; name: string; status: 'committed'|'refused'|'unknown'|'unattempted'; outcome: string|null; product_id: string|null; inventory_item_id: string|null; error: string|null }> }>;
     saveHposBarProduct(request: unknown): Promise<unknown>;
     retryHposBarProduct(operationId: string): Promise<unknown>;
     retryOperation(operationId: string): Promise<unknown>;
@@ -386,6 +345,8 @@ export interface DesktopApi {
     adminBackups(): Promise<unknown>;
     reconnectServer(request: unknown): Promise<unknown>;
     adminRecoveryStatus(): Promise<unknown>;
+    adminExportDeviceJournal(request: { reason: string }): Promise<unknown>;
+    adminExportRecoveryOperations(request: { reason: string; offline_mode?: boolean; candidate_id?: string; recovery_key_bundle?: unknown; passphrase?: string }): Promise<unknown>;
     adminCopyRecoverySet(request: unknown): Promise<unknown>;
     adminChooseRecoveryDestination(): Promise<unknown>;
     adminRecoveryJob(id: string): Promise<unknown>;
@@ -402,7 +363,13 @@ export interface DesktopApi {
     adminImportUpdatePackage(): Promise<unknown>;
     adminStageUpdate(request: unknown): Promise<unknown>;
     adminApplyUpdate(request: unknown): Promise<unknown>;
+    desktopUpdateStatus(): Promise<unknown>;
+    desktopUpdateSelectPackage(): Promise<unknown>;
+    desktopUpdateInstall(request: unknown): Promise<unknown>;
     adminCloudSyncStatus(): Promise<unknown>;
+    adminCloudRecoveryStatus(jwt?: string | null): Promise<unknown>;
+    adminCloudRecoveryLink(jwt: string): Promise<unknown>;
+    adminCloudRecoveryUpload(jwt: string, requestId: string): Promise<unknown>;
     adminCloudSyncConfig(request: unknown): Promise<unknown>;
     adminCloudSyncClaimOwnerLink(request: { receiver_base_url: string; enrollment_code: string }): Promise<unknown>;
     adminCloudSyncRun(request?: unknown): Promise<unknown>;
@@ -526,7 +493,7 @@ export interface DesktopApi {
     createMultiRoom(data: unknown): Promise<unknown>;
     update(id: string, data: unknown): Promise<unknown>;
     updateStatus(id: string, status: string): Promise<unknown>;
-    updatePayment(id: string, amount: number, method: string, intentKey: string): Promise<unknown>;
+    updatePayment(id: string, amount: number, method: string, intentKey: string): Promise<BookingPaymentResult>;
     updateGroupPayment(groupId: string, amount: number, method: string, intentKey: string): Promise<unknown>;
     getPayments(bookingId: string): Promise<unknown>;
     getEventInvoicePayments(eventId: string): Promise<unknown>;
@@ -541,7 +508,7 @@ export interface DesktopApi {
     getHistory(customerId: string, limit: number, offset: number): Promise<unknown>;
     getSummary(search: string, limit: number, offset: number): Promise<unknown>;
     record(data: unknown): Promise<unknown>;
-    applyToBooking(data: unknown): Promise<unknown>;
+    applyToBooking(data: unknown): Promise<CustomerCreditApplyToBookingResult>;
     refund(data: unknown): Promise<unknown>;
     reverse(data: unknown): Promise<unknown>;
   };
@@ -715,8 +682,8 @@ export interface DesktopApi {
     getOfflineMode(): Promise<import('../../../shared/desktopIpcContracts.js').SyncOfflineModeResult>;
     setOfflineMode(payload: unknown): Promise<import('../../../shared/desktopIpcContracts.js').SyncOfflineModeWriteResult>;
     exportOfflineOperations(): Promise<unknown>;
-    retryFailed(queueIds?: string[]): Promise<DesktopIpcResult<'sync:retryFailed'>>;
-    clearFailed(queueIds?: string[]): Promise<DesktopIpcResult<'sync:clearFailed'>>;
+    retryFailed(queueIds?: unknown[]): Promise<DesktopIpcResult<'sync:retryFailed'>>;
+    clearFailed(queueIds?: unknown[]): Promise<DesktopIpcResult<'sync:clearFailed'>>;
     runNow(): Promise<unknown>;
     clearHealthFault(id: string): Promise<unknown>;
     getDeviceHealthRollup(): Promise<unknown>;
@@ -789,7 +756,7 @@ export interface DesktopApi {
     getCertifiedReportHistory(start: unknown, end: unknown): Promise<unknown>;
     getMyOrders(start: unknown, end: unknown): Promise<unknown>;
     getVoidHistory(start: unknown, end: unknown): Promise<unknown>;
-    discardLocalVoidRecord(overrideId: string, options: unknown): Promise<unknown>;
+    discardLocalVoidRecord(overrideId: unknown, options?: unknown): Promise<unknown>;
     exportHistoryExcel(filters: unknown): Promise<unknown>;
     exportHistoryPdf(filters: unknown): Promise<unknown>;
     exportDeviceRecordsExcel(filters: unknown): Promise<unknown>;
@@ -816,7 +783,7 @@ export interface DesktopApi {
     reviewDrawerPeriodCashup(data: unknown): Promise<unknown>;
     getDrawerPeriodState(outletId: string): Promise<unknown>;
     setOutletCashModel(outletId: string, cashModel: unknown): Promise<unknown>;
-    getTabs(filters: unknown): Promise<unknown>;
+    getTabs(filters?: unknown): Promise<unknown>;
     saveTab(data: unknown): Promise<unknown>;
     closeTab(id: string): Promise<unknown>;
     updateTabStatus(id: string, status: string): Promise<unknown>;
@@ -824,7 +791,7 @@ export interface DesktopApi {
     overrideTableTab(data: unknown): Promise<unknown>;
     splitBillByItems(data: unknown): Promise<unknown>;
     splitBillEvenly(data: unknown): Promise<unknown>;
-    getTablesWithStatus(outletId: string): Promise<unknown>;
+    getTablesWithStatus(outletId?: string | null): Promise<unknown>;
     getActiveTableTab(tableName: string, outletId: string): Promise<unknown>;
     openTableSession(data: unknown): Promise<unknown>;
     getTables(): Promise<unknown>;
@@ -929,13 +896,13 @@ export interface DesktopApi {
     createBarChecklistFromTemplate(data: unknown): Promise<unknown>;
     getExceptionAlerts(): Promise<unknown>;
     generateOwnerDigest(): Promise<DesktopIpcResult<'pos:generateOwnerDigest'>>;
-    getRestaurantReservations(startDate: string, endDate: string, outletId: string): Promise<unknown>;
+    getRestaurantReservations(startDate?: string | null, endDate?: string | null, outletId?: string | null): Promise<unknown>;
     createRestaurantReservation(data: unknown): Promise<unknown>;
     updateRestaurantReservation(id: string, data: unknown): Promise<unknown>;
     cancelRestaurantReservation(id: string, reason: string): Promise<unknown>;
-    seatRestaurantReservation(id: string, tableId: string): Promise<unknown>;
+    seatRestaurantReservation(id: string, tableIds: string | string[]): Promise<unknown>;
     markRestaurantReservationNoShow(id: string, reason: string): Promise<unknown>;
-    getRestaurantWaitlist(outletId: string, includeReservationWaitlist: unknown): Promise<unknown>;
+    getRestaurantWaitlist(outletId?: string | null, includeReservationWaitlist?: boolean): Promise<unknown>;
     createRestaurantWaitlistEntry(data: unknown): Promise<unknown>;
     updateRestaurantWaitlistEntry(id: string, data: unknown): Promise<unknown>;
     removeRestaurantWaitlistEntry(id: string, reason: string): Promise<unknown>;
@@ -991,20 +958,20 @@ export interface DesktopApi {
   inventory: {
     getItems(): Promise<unknown>;
     getItemsWithReadStatus(): Promise<DesktopIpcResult<'inventory:getItemsWithReadStatus'>>;
-    getBarStockAging(outletId: string | null): Promise<unknown>;
-    postBarPhysicalCount(payload: unknown): Promise<unknown>;
-    postBarSimpleDelivery(payload: unknown): Promise<unknown>;
-    getBarStockCountHistory(outletId: string, limit: number): Promise<unknown>;
-    findByBarcode(barcode: string, outletId: string): Promise<unknown>;
-    printBarcodeLabels(labels: unknown): Promise<unknown>;
-    createItem(data: unknown): Promise<unknown>;
-    updateItem(id: string, data: unknown): Promise<unknown>;
+    getBarStockAging(outletId: string | null): Promise<unknown[]>;
+    postBarPhysicalCount(payload: unknown): Promise<DesktopIpcResult<'inventory:postBarPhysicalCount'>>;
+    postBarSimpleDelivery(payload: unknown): Promise<DesktopIpcResult<'inventory:postBarSimpleDelivery'>>;
+    getBarStockCountHistory(outletId: string | null, limit: number): Promise<InventoryMovementsReadStatus>;
+    findByBarcode(barcode: string, outletId: string | null): Promise<unknown>;
+    printBarcodeLabels(labels: unknown): Promise<DesktopIpcResult<'inventory:printBarcodeLabels'>>;
+    createItem(data: unknown): Promise<DesktopIpcResult<'inventory:createItem'>>;
+    updateItem(id: string, data: unknown): Promise<DesktopIpcResult<'inventory:updateItem'>>;
     deleteItem(id: string): Promise<unknown>;
     addPurchase(data: unknown): Promise<unknown>;
     getPurchases(itemId: string): Promise<unknown>;
-    adjustStock(itemId: string, delta: number, notes: string | null, managerPin: string, adjustmentId: string): Promise<unknown>;
+    adjustStock(itemId: string, delta: number, notes: string | null, managerPin: string | null, adjustmentId: string): Promise<unknown>;
     getMovements(filters: unknown): Promise<unknown>;
-    getMovementsWithReadStatus(filters: unknown): Promise<unknown>;
+    getMovementsWithReadStatus(filters: unknown): Promise<InventoryMovementsReadStatus>;
     getLowStock(): Promise<unknown>;
     getStocktakes(limit: number): Promise<unknown>;
     getRestaurantStockSnapshot(movementDate: string): Promise<unknown>;
@@ -1180,7 +1147,7 @@ export interface DesktopApi {
     applyPackage(packageId: string, eventBookingId: string, quantity: number, intentKey: string): Promise<unknown>;
   };
   venueManagement: {
-    getEventLeads(status: string): Promise<unknown>;
+    getEventLeads(status?: string): Promise<unknown>;
     createEventLead(data: unknown): Promise<unknown>;
     updateEventLead(id: string, data: unknown): Promise<unknown>;
     convertLeadToBooking(leadId: string): Promise<unknown>;
@@ -1242,6 +1209,12 @@ export interface DesktopApi {
     add(data: unknown): Promise<unknown>;
     delete(id: string): Promise<unknown>;
     updateStatus(id: string, status: string): Promise<unknown>;
+    markChargeOutcome(id: string, options: unknown): Promise<unknown>;
+    confirmQueuedCharge(id: string, options: unknown): Promise<unknown>;
+    resolveBookingCharge(id: string, paymentMethod: string): Promise<unknown>;
+    getBillingStatus(id: string): Promise<unknown>;
+    updatePaymentMethod(id: string, paymentMethod: string): Promise<unknown>;
+    getPendingCharges(): Promise<unknown>;
     settleBalance(id: string, method: string, markCompleted?: boolean): Promise<unknown>;
     summary(date: string): Promise<unknown>;
     getInventoryItems(): Promise<unknown>;
@@ -1452,9 +1425,9 @@ export interface DesktopApi {
     getGroupMemberLodges(groupId: string): Promise<unknown>;
   };
   enterpriseOperations: {
-    getRecords(workflowKey: string, lodgeId: string): Promise<unknown>;
-    upsertRecord(workflowKey: string, record: unknown, lodgeId: string): Promise<unknown>;
-    appendEvent(workflowKey: string, event: unknown, lodgeId: string): Promise<unknown>;
+    getRecords(workflowKey: string, lodgeId: string | null): Promise<unknown>;
+    upsertRecord(workflowKey: string, record: unknown, lodgeId: string | null): Promise<unknown>;
+    appendEvent(workflowKey: string, event: unknown, lodgeId: string | null): Promise<unknown>;
     createPaymentLinkRequest(payload: unknown): Promise<unknown>;
     createChannelSyncItem(payload: unknown): Promise<unknown>;
     createDocument(payload: unknown): Promise<unknown>;
@@ -1579,7 +1552,7 @@ export interface DesktopApi {
     updateConfig(id: string, payload: unknown): Promise<unknown>;
     enableChannel(channelKey: string): Promise<unknown>;
     disableChannel(channelKey: string): Promise<unknown>;
-    processSyncQueue(channelKey: string): Promise<unknown>;
+    processSyncQueue(channelKey?: string): Promise<unknown>;
     pushAvailability(channelKey: string, payload: unknown): Promise<unknown>;
     pushRates(channelKey: string, payload: unknown): Promise<unknown>;
     fetchReservations(channelKey: string, since: unknown): Promise<unknown>;
@@ -1612,7 +1585,7 @@ export interface DesktopApi {
     deleteTrigger(id: string): Promise<unknown>;
     renderTemplate(templateId: string, variables: unknown): Promise<unknown>;
     getDeliveryStatus(status: string): Promise<unknown>;
-    getChannelReadiness(channel: string): Promise<unknown>;
+    getChannelReadiness(channel?: string): Promise<unknown>;
     dispatchMessage(messageId: string, options: unknown): Promise<unknown>;
   };
   guestPortal: {

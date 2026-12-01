@@ -6,7 +6,7 @@ import { readJson, readJsonWithText } from './http.js';
 import { hashOwnerPassword, verifyOwnerPassword, dummyOwnerPasswordVerify, normalizeOwnerEmail, assertOwnerPassword } from './password.js';
 import { digest, equalSignature, seal, sign, unseal } from './ownerCrypto.js';
 import { createRateLimiter } from './rate-limit.js';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool, PoolClient } from './pg.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 interface OwnerReceiverOptions {
     pool: Pool;

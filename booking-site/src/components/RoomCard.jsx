@@ -4,7 +4,7 @@ import { Users, Moon, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useSwipe, useFocusTrap } from '../lib/hooks.js'
 import { describeRateMode, normalizeRateMode } from '../../../src/shared/accommodation.js'
 
-/** @typedef {{room_number: string|null, room_type: string|null, max_occupancy: number|null, capacity_adults: number|null, amenities: string[], description: string|null, photos: string[], photo: string|null, accommodation_kind: string, is_powered: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, rate_per_night: number, total_price: number, max_tents: number|null, max_vehicles: number|null, site_surface: string|null, shared_facilities: boolean}} RoomCardUnitExpectedView */
+/** @typedef {{id: string, room_number: string|null, room_type: string|null, rate_per_night: number, max_occupancy: number|null, description: string|null, photos: string[], amenities: string[], nights: number, total_price: number, accommodation_kind: string, capacity_adults: number|null, capacity_children: number, max_tents: number|null, max_vehicles: number|null, is_powered: boolean, site_surface: string|null, shared_facilities: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, photo?: string|null}} RoomCardUnitExpectedView */
 
 /** @param {RoomCardUnitExpectedView} room @returns {string[]} */
 function buildRoomHighlights(room) {
@@ -23,9 +23,9 @@ function buildRoomHighlights(room) {
   if (text.includes('shower')) tags.push('Hot shower')
   if (text.includes('family')) tags.push('Family friendly')
   if (text.includes('workspace') || text.includes('desk')) tags.push('Work desk')
-  if (room?.max_occupancy >= 4) tags.push('Good for groups')
+  if (room?.max_occupancy !== null && room?.max_occupancy >= 4) tags.push('Good for groups')
   if (tags.length === 0) {
-    tags.push(room?.max_occupancy >= 3 ? 'Spacious stay' : 'Comfort stay')
+    tags.push(room?.max_occupancy !== null && room?.max_occupancy >= 3 ? 'Spacious stay' : 'Comfort stay')
   }
   return tags.slice(0, 4)
 }
@@ -43,12 +43,12 @@ export function optimizeImageUrl(url, width) {
     if (parsed.pathname.includes('/storage/v1/object/')) {
       parsed.searchParams.set('width', String(width))
       parsed.searchParams.set('format', 'webp')
-      return parsed.toString()
+      return /** @type {T extends string ? string : T} */ (parsed.toString())
     }
   } catch {
     // ignore malformed URLs
   }
-  return url
+  return /** @type {T extends string ? string : T} */ (url)
 }
 
 /** @param {{photos: string[], startIdx: number, roomName: string|null, onClose: () => void}} props */

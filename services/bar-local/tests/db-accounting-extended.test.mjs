@@ -1,3 +1,4 @@
+import {postManualFixture} from './manualJournalFixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -321,7 +322,7 @@ test('bank statements import idempotently and reconcile evidence exactly once', 
       { account_code: '4000', debit: '0.00', credit: '200.00' }
     ]
   })
-  const journal = await h.callWith(h.runtime, 'cmd_journal_post', journalEnvelope, { tokenHash: h.managerTokenHash })
+  const journal = await postManualFixture(h, journalEnvelope, { tokenHash: h.managerTokenHash })
   assert.equal(journal.ok, true, JSON.stringify(journal.error))
 
   const statement = await h.migrator.query(
@@ -381,11 +382,7 @@ test('bank statements import idempotently and reconcile evidence exactly once', 
       { account_code: '4000', debit: '0.00', credit: '300.00' }
     ] }
   }
-  const crossOutletJournalResult = await h.runtime.query(
-    'SELECT bar_local.cmd_journal_post($1,$2,$3::jsonb,$4,$5) AS result',
-    [otherSessionTokenHash, otherDeviceId, JSON.stringify(crossOutletEnvelope), sha256Json(crossOutletEnvelope.payload), null]
-  )
-  const crossOutletJournal = crossOutletJournalResult.rows[0].result
+  const crossOutletJournal = await postManualFixture(h,crossOutletEnvelope,{tokenHash:otherSessionTokenHash,deviceId:otherDeviceId})
   assert.equal(crossOutletJournal.ok, true, JSON.stringify(crossOutletJournal.error))
   const crossOutletAttempt = await h.callWith(h.runtime, 'cmd_bank_reconcile', h.envelope('accounting.bank.reconcile', {
     statement_line_id: (await h.migrator.query(
@@ -655,7 +652,7 @@ test('budgets keep historical line versions and calculate actuals from journals'
   assert.equal(replay.replayed, true)
   assert.equal(replay.result.budget_id, budgetId)
 
-  const journal = await h.callWith(h.runtime, 'cmd_journal_post', h.envelope('accounting.journal.post', {
+  const journal = await postManualFixture(h, h.envelope('accounting.journal.post', {
     entry_date: date,
     memo: 'Cost of sales',
     source_type: 'manual.test',

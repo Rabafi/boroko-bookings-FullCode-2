@@ -21,7 +21,8 @@ const f = window.fixture
 window.api = {settings:{getDiagnostics:async()=>({})},auth:{getStatus:async()=>({online:false}),login:async()=>{f.cloudLogins++;throw new Error('Cloud auth must not be called')}} ,
 updates:{check:async()=>{f.updateChecks++;return {success:false,unsupported:true}},install:async()=>{f.updateInstalls++}},
 barLocal:{login:async(credentials)=>{f.credentials=credentials;return {session:{staff:{id:'staff-1',email:credentials.email}}}},
-selectCloudWorkspace:async()=>{f.workspaceSwitches++;return {restart_required:true,workspace:'cloud'}}}}
+showWorkspaceChooser:async()=>{f.workspaceSwitches++;return {switched:true,workspace:'chooser'}},
+selectCloudWorkspace:async()=>{throw new Error('Returning to Welcome must not start Restaurant')}}}
 createRoot(document.getElementById('root')).render(<MemoryRouter><AuthContext.Provider value={{user:null,login:async(user)=>{f.loggedIn=user.session.staff},logout:()=>{}}}>
 <ProfilesContext.Provider value={{profiles:[{lodge_id:'local',status:'ready'}],activeProfile:{lodge_id:'local',status:'ready'},createDraftProfile:async()=>{}}}>
 <SettingsContext.Provider value={{settings:{business_name:'Saved Bar',property_type:'bar',authority_mode:'bar_local',lodge_id:'11111111-1111-4111-8111-111111111111'}}}><Login/></SettingsContext.Provider>

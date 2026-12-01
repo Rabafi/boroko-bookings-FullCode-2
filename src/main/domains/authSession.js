@@ -13,7 +13,7 @@ import {
   getBackendSession
 } from './authClients.js';
 import { readCache } from './cacheStore.js';
-import { checkOnline } from './connectivity.js';
+import { checkOnline, NETWORK_READ_TIMEOUT_MS } from './connectivity.js';
 import { touchUserPresence } from './users.js';
 import {
   normalizeStaffStatus,
@@ -34,6 +34,8 @@ import {
   getRuntimeProductId,
   isProductCompatiblePropertyType
 } from '../../shared/productIdentity.js';
+import { isBarOnlyBusiness } from '../../shared/propertyTypes.js';
+import { MASTER_ADMIN_SESSION_MAX_AGE_MS } from '../commandCentralAuthorization.js';
 
 /** @typedef {Record<string, unknown>} AuthRecordExpectedView */
 /** @typedef {AuthRecordExpectedView} StoredSessionExpectedView */
@@ -60,9 +62,38 @@ function assertCachedSettingsMatchCurrentProduct() {
   // readCache returns unknown JSON. This view records the existing indexed
   // property reads only; it does not validate persisted settings.
   const settings = /** @type {Array<CachedSettingsExpectedView | null | undefined> | null | undefined} */ (readCache('settings'))?.[0] || null;
-  if (!settings) return true;
+  if (!settings) {
+    if (getRuntimeProductId() === 'hospitality-pos') {
+      console.warn('[AUTH] business_classification_unavailable on session restore');
+      return false;
+    }
+    return true;
+  }
+  if (getRuntimeProductId() === 'hospitality-pos' && isBarOnlyBusiness(settings)) {
+    console.warn('[AUTH] local_bar_authority_required on session restore', {
+      propertyType: settings.property_type || settings.business_type || null
+    });
+    return false;
+  }
+  // A saved trusted session can be restored before an online session check.
+  // While offline, also honor a tenant-stamped legacy Bar package alias from
+  // this exact profile so nonce restoration cannot reopen it as cloud POS.
+  // Online admission is decided by verifyCloudBarBusinessAdmission below,
+  // using fresh settings and product entitlement RPC results.
+  if (getRuntimeProductId() === 'hospitality-pos' && !state.isOnline && hasScopedCachedBarOnlyEntitlement()) {
+    console.warn('[AUTH] local_bar_authority_required from scoped entitlement on session restore', {
+      lodge_id: state.lodgeId
+    });
+    return false;
+  }
   const propertyType = settings.property_type || settings.business_type;
-  if (!propertyType) return true;
+  if (!propertyType) {
+    if (getRuntimeProductId() === 'hospitality-pos') {
+      console.warn('[AUTH] business_classification_missing on session restore');
+      return false;
+    }
+    return true;
+  }
   const productId = getRuntimeProductId();
   if (isProductCompatiblePropertyType(productId, propertyType)) return true;
   console.warn('[AUTH] product_profile_mismatch on session restore', {
@@ -72,11 +103,133 @@ function assertCachedSettingsMatchCurrentProduct() {
   return false;
 }
 
-function clearSessionForProductMismatch() {
+function shouldPreserveTrustedSessionAfterBarAdmissionBlock() {
+  if (getRuntimeProductId() !== 'hospitality-pos') return false;
+  if (hasScopedCachedBarOnlyEntitlement()) return true;
+  const settings = /** @type {Array<CachedSettingsExpectedView | null | undefined> | null | undefined} */ (readCache('settings'))?.[0] || null;
+  if (!settings) return true;
+  if (isBarOnlyBusiness(settings)) return true;
+  return !(settings.property_type || settings.business_type);
+}
+
+function hasScopedCachedBarOnlyEntitlement() {
+  if (getRuntimeProductId() !== 'hospitality-pos') return false;
+  const lodgeId = normalizeLodgeId(state.lodgeId);
+  if (!lodgeId) return false;
+  const cached = readCache('trial_status');
+  if (!cached || typeof cached !== 'object' || Array.isArray(cached)) return false;
+  const entitlement = /** @type {CachedSettingsExpectedView & {lodge_id?: unknown}} */ (cached);
+  return normalizeLodgeId(entitlement.lodge_id) === lodgeId && isBarOnlyBusiness(entitlement);
+}
+
+/** @param {{preserveTrustedSession?: boolean}} [options] */
+function clearSessionForProductMismatch({ preserveTrustedSession = false } = {}) {
   state.replayAuthReady = false;
   state.currentUser = null;
   clearBackendSession();
-  clearSessionNonce();
+  stopMeshAfterSessionChange();
+  // A Bar-only cloud profile is blocked from operating here, but keep its
+  // protected identity/session record intact for an approved local transition.
+  if (!preserveTrustedSession) clearSessionNonce();
+}
+
+function stopMeshAfterSessionChange() {
+  // Authentication may change while a signed mesh request or queue sync is
+  // awaiting I/O. The lifecycle and route guards also recheck scope, while
+  // this eagerly closes any listener that belonged to the old session.
+  import('./mesh/meshLifecycle.js').then((module) => module.shutdownMesh()).catch(() => {});
+}
+
+/** @param {unknown} lodgeId @param {Record<string, unknown>|null} [verifiedSettings] @returns {Promise<'allowed'|'bar_only'|'unavailable'>} */
+export async function verifyCloudBarBusinessAdmission(lodgeId, verifiedSettings = null) {
+  if (getRuntimeProductId() !== 'hospitality-pos') return 'allowed';
+  const normalizedLodgeId = normalizeLodgeId(lodgeId);
+  if (!normalizedLodgeId || !state.supabase) return 'unavailable';
+  try {
+    let settings = verifiedSettings;
+    if (!settings) {
+      const { data, error } = await state.supabase.from('settings')
+        .select('lodge_id,property_type,business_type,operating_profile')
+        .eq('lodge_id', normalizedLodgeId)
+        .maybeSingle();
+      if (error || !data || typeof data !== 'object' || Array.isArray(data)) return 'unavailable';
+      settings = /** @type {Record<string, unknown>} */ (data);
+    }
+    if (normalizeLodgeId(settings.lodge_id) !== normalizedLodgeId) return 'unavailable';
+    if (![settings.property_type, settings.business_type].some((value) => typeof value === 'string' && value.trim())) return 'unavailable';
+    if (isBarOnlyBusiness(settings)) return 'bar_only';
+
+    // A standalone POS package can be Bar-only even when an older settings
+    // row still says Restaurant. Recheck the signed-in business's exact
+    // product entitlement at login, session restore and every cloud replay
+    // admission; a same-device entitlement cache is not sufficient here.
+    const { data: entitlementData, error: entitlementError } = await state.supabase.rpc('get_lodge_entitlement', {
+      p_lodge_id: normalizedLodgeId,
+      p_product_id: getRuntimeProductId()
+    });
+    if (entitlementError || !entitlementData || typeof entitlementData !== 'object' || Array.isArray(entitlementData)) return 'unavailable';
+    const entitlement = /** @type {Record<string, unknown>} */ (entitlementData);
+    if (normalizeLodgeId(entitlement.lodge_id) !== normalizedLodgeId
+      || entitlement.product_id !== getRuntimeProductId()
+      || entitlement.success === false) return 'unavailable';
+    return isBarOnlyBusiness({ ...settings, ...entitlement }) ? 'bar_only' : 'allowed';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/** @typedef {{productId: string, actorId: string, lodgeId: string, authGeneration: number}} LegacyMeshAdmissionScope */
+
+/** Capture the exact authenticated workspace which is allowed to use Modern mesh. */
+export function captureLegacyMeshAdmissionScope() {
+  const user = state.currentUser;
+  const lodgeId = normalizeLodgeId(state.lodgeId);
+  const actorId = String(user?.id || '').trim();
+  if (!user || user.isMasterAdmin || !lodgeId || !actorId) return null;
+  if (getRuntimeProductId() === 'hospitality-pos' && normalizeLodgeId(user.lodge_id) !== lodgeId) return null;
+  return /** @type {LegacyMeshAdmissionScope} */ ({
+    productId: getRuntimeProductId(),
+    actorId,
+    lodgeId,
+    authGeneration: state.authSessionGeneration
+  });
+}
+
+/** @param {LegacyMeshAdmissionScope|null} scope @returns {scope is LegacyMeshAdmissionScope} */
+export function isLegacyMeshAdmissionScopeCurrent(scope) {
+  if (!scope || scope.productId !== getRuntimeProductId()) return false;
+  const user = state.currentUser;
+  if (!user || user.isMasterAdmin
+    || String(user.id || '').trim() !== scope.actorId
+    || normalizeLodgeId(state.lodgeId) !== scope.lodgeId
+    || state.authSessionGeneration !== scope.authGeneration) return false;
+  if (scope.productId === 'hospitality-pos') {
+    if (state.backgroundWorkSuspended !== false || normalizeLodgeId(user.lodge_id) !== scope.lodgeId) return false;
+    if (!state.isOnline && !assertCachedSettingsMatchCurrentProduct()) return false;
+  }
+  return true;
+}
+
+/**
+ * Modern POS mesh is permitted only in the explicitly selected cloud workspace
+ * and only for an admitted Restaurant profile. Offline operation uses the
+ * existing trusted, tenant-scoped local admission cache; online operation
+ * refreshes the authoritative settings and product entitlement first.
+ * Other product builds retain their existing cloud/offline mesh behavior.
+ */
+/** @param {LegacyMeshAdmissionScope|null} [expectedScope] */
+export async function isLegacyMeshBusinessAdmitted(expectedScope = null) {
+  const scope = expectedScope || captureLegacyMeshAdmissionScope();
+  if (!isLegacyMeshAdmissionScopeCurrent(scope)) return false;
+  if (scope.productId !== 'hospitality-pos') return true;
+
+  if (!state.isOnline) {
+    // An offline mesh session must retain the same locally trusted business
+    // classification. A cached Bar alias or incomplete profile is rejected.
+    return isLegacyMeshAdmissionScopeCurrent(scope);
+  }
+  const admission = await verifyCloudBarBusinessAdmission(scope.lodgeId);
+  return admission === 'allowed' && isLegacyMeshAdmissionScopeCurrent(scope);
 }
 
 /** @param {unknown} role */
@@ -99,7 +252,7 @@ function ensureActiveSessionUser(user) {
 
 const CURRENT_SESSION_NONCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const TRUSTED_SESSION_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // password-unlocked offline sessions
-const MASTER_ADMIN_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+let masterAdminExpiresAt = 0;
 
 /** @param {import('../state.js').DesktopAuthRuntimeStatus['status']} status @param {string} reason */
 function publishAuthRuntimeStatus(status, reason) {
@@ -135,6 +288,7 @@ function publishAuthRuntimeStatus(status, reason) {
 }
 
 export function getAuthRuntimeStatus() {
+  getCurrentUser();
   return { ...state.authRuntimeStatus }
 }
 
@@ -229,7 +383,7 @@ export function normalizeTrustedSessionRecord(record) {
   };
 }
 
-/** @param {unknown} user @param {string} nonce @param {string} [password] */
+/** @param {unknown} user @param {unknown} nonce @param {string} [password] */
 function buildTrustedSessionRecord(user, nonce, password = '') {
   const session = getBackendSession();
   const normalizedUser = normalizeSessionUser(user);
@@ -265,12 +419,16 @@ function buildTrustedSessionRecord(user, nonce, password = '') {
     userId: record.id,
     ...record,
     nonce,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(record.isMasterAdmin && masterAdminExpiresAt
+      ? masterAdminExpiresAt - MASTER_ADMIN_SESSION_MAX_AGE_MS
+      : Date.now()).toISOString(),
     offline_password_hash: password && !record.isMasterAdmin ? bcrypt.hashSync(password, 10) : null
   };
 }
 
-/** @param {unknown} user @param {string} nonce @param {string} [password] */
+/** Persisted nonce JSON is not validated; this writer stores the received value unchanged.
+ * @param {unknown} user @param {unknown} nonce @param {string} [password]
+ */
 export function writeSessionNonce(user, nonce, password = '') {
   const record = buildTrustedSessionRecord(user, nonce, password);
   const nonceWritten = writeSecureJson(getSessionNoncePath(), record);
@@ -322,17 +480,19 @@ export function createSessionNonce(user, password = '') {
   return writeSessionNonce(user, nonce, password) ? nonce : null;
 }
 
-/** @param {unknown} user */
-export function setCurrentUser(user) {
+/** @param {unknown} user @param {{masterAdminDeadline?: number}} [options] */
+export function setCurrentUser(user, { masterAdminDeadline = Date.now() + MASTER_ADMIN_SESSION_MAX_AGE_MS } = {}) {
   // normalizeSessionUser preserves non-object truthy inputs; this expected view
   // reflects its actual object input from auth producers without adding a guard.
   state.currentUser = /** @type {typeof state.currentUser} */ (normalizeSessionUser(user));
+  masterAdminExpiresAt = state.currentUser?.isMasterAdmin ? masterAdminDeadline : 0;
   const backendToken = typeof state.backendSession?.token === 'string' ? state.backendSession.token : null
   if (backendToken && backendToken !== state.authSessionGenerationToken) {
     state.authSessionGeneration += 1
     state.authSessionGenerationToken = backendToken
   }
   if (state.currentUser?.isMasterAdmin) {
+    bumpAuthSessionGeneration()
     clearBackendSession();
     state.replayAuthReady = false
     publishAuthRuntimeStatus('authenticated', 'master_admin_local_session')
@@ -346,21 +506,27 @@ export function setCurrentUser(user) {
     import('./mesh/meshLifecycle.js').then((module) => {
       module.initializeMesh();
     }).catch((err) => console.error('[Mesh] Failed to initialize mesh:', err));
+  } else {
+    stopMeshAfterSessionChange();
   }
 }
 
 export function getCurrentUser() {
+  if (state.currentUser?.isMasterAdmin && Date.now() >= masterAdminExpiresAt) {
+    logoutCurrentUser({ reason: 'master_admin_session_expired' });
+  }
   return state.currentUser;
 }
 
-export function logoutCurrentUser({ forgetTrustedSession = false } = {}) {
+export function logoutCurrentUser({ forgetTrustedSession = false, reason = 'user_signed_out' } = {}) {
   const wasMasterAdmin = Boolean(state.currentUser?.isMasterAdmin);
   state.currentUser = null;
+  masterAdminExpiresAt = 0;
   bumpAuthSessionGeneration()
   state.replayAuthReady = false;
   clearBackendSession();
   if (forgetTrustedSession || wasMasterAdmin) clearSessionNonce();
-  publishAuthRuntimeStatus('sign_in_required', 'user_signed_out')
+  publishAuthRuntimeStatus('sign_in_required', reason)
 
   // Shut down local P2P Mesh operations
   import('./mesh/meshLifecycle.js').then((module) => {
@@ -369,9 +535,16 @@ export function logoutCurrentUser({ forgetTrustedSession = false } = {}) {
 }
 
 export function restoreCurrentTrustedSession() {
+  const current = getCurrentUser();
+  if (current?.isMasterAdmin) return current;
   const stored = /** @type {StoredSessionExpectedView | null} */ (readSessionNonce());
   const nonce = typeof stored?.nonce === 'string' ? stored.nonce : '';
-  if (!nonce) return null;
+  if (!nonce) {
+    if (!current && state.authRuntimeStatus.status !== 'sign_in_required') {
+      publishAuthRuntimeStatus('sign_in_required', 'missing_saved_session');
+    }
+    return current;
+  }
   return restoreUserSession(nonce);
 }
 
@@ -381,6 +554,7 @@ export function restoreUserSession(nonce, options = {}) {
   console.log('[AUTH] restoreSession requested');
   if (!nonce) {
     state.currentUser = null;
+    stopMeshAfterSessionChange();
     clearBackendSession();
     clearSessionNonce();
     console.log('[AUTH] restoreSession cleared current user');
@@ -402,6 +576,7 @@ export function restoreUserSession(nonce, options = {}) {
   if (!stored || stored.nonce !== nonce) {
     console.warn('[AUTH] restoreSession REJECTED: invalid or missing session nonce');
     state.currentUser = null;
+    stopMeshAfterSessionChange();
     clearBackendSession();
     authTrace('restoreSession result', { restored: false, reason: 'invalid_or_missing_nonce' });
     return null;
@@ -409,12 +584,20 @@ export function restoreUserSession(nonce, options = {}) {
 
   // createdAt is written as an ISO string; the view preserves Date's existing
   // coercion/invalid-date behavior for malformed persisted values.
-  const age = Date.now() - new Date(/** @type {string | number} */ (stored.createdAt)).getTime();
+  const createdAt = new Date(/** @type {string | number} */ (stored.createdAt)).getTime();
+  const age = Date.now() - createdAt;
+  if (stored.isMasterAdmin && (!Number.isFinite(age) || age < 0 || age >= maxAgeMs)) {
+    logoutCurrentUser({ forgetTrustedSession: true, reason: 'master_admin_session_expired' });
+    authTrace('restoreSession result', { restored: false, reason: 'master_admin_session_expired' });
+    return null;
+  }
   if (age > maxAgeMs) {
     console.warn('[AUTH] restoreSession REJECTED: nonce expired', { ageMs: age });
     state.currentUser = null;
+    stopMeshAfterSessionChange();
     clearBackendSession();
     clearSessionNonce();
+    publishAuthRuntimeStatus('sign_in_required', 'nonce_expired');
     authTrace('restoreSession result', { restored: false, reason: 'nonce_expired' });
     return null;
   }
@@ -429,7 +612,7 @@ export function restoreUserSession(nonce, options = {}) {
       role: stored.role || 'super_admin',
       isMasterAdmin: true
     }));
-    setCurrentUser(safeUser);
+    setCurrentUser(safeUser, { masterAdminDeadline: createdAt + maxAgeMs });
     console.log('[AUTH] restoreSession restored master admin:', {
       userId: safeUser.id,
       email: safeUser.email
@@ -439,7 +622,7 @@ export function restoreUserSession(nonce, options = {}) {
   }
 
   if (!assertCachedSettingsMatchCurrentProduct()) {
-    clearSessionForProductMismatch();
+    clearSessionForProductMismatch({ preserveTrustedSession: shouldPreserveTrustedSessionAfterBarAdmissionBlock() });
     authTrace('restoreSession result', { restored: false, reason: 'product_profile_mismatch' });
     return null;
   }
@@ -487,6 +670,7 @@ export function restoreUserSession(nonce, options = {}) {
     const inactiveMessage = ensureActiveSessionUser(safeUser);
     if (inactiveMessage) {
       state.currentUser = null;
+      stopMeshAfterSessionChange();
       clearBackendSession();
       clearSessionNonce();
       authTrace('restoreSession result', { restored: false, reason: 'inactive_staff', userId: safeUser.id, status: safeUser.status });
@@ -510,6 +694,7 @@ export function restoreUserSession(nonce, options = {}) {
   if (!user) {
     console.warn('[AUTH] restoreSession cache miss for stored userId:', userId);
     state.currentUser = null;
+    stopMeshAfterSessionChange();
     clearBackendSession();
     clearSessionNonce();
     authTrace('restoreSession result', { restored: false, reason: 'user_cache_miss', userId });
@@ -519,6 +704,7 @@ export function restoreUserSession(nonce, options = {}) {
   const inactiveMessage = ensureActiveSessionUser(safeUser);
   if (inactiveMessage) {
     state.currentUser = null;
+    stopMeshAfterSessionChange();
     clearBackendSession();
     clearSessionNonce();
     authTrace('restoreSession result', { restored: false, reason: 'inactive_staff', userId: safeUser.id, status: safeUser.status });
@@ -600,17 +786,16 @@ export function restoreSavedTrustedSession(email = '', password = '') {
 
 async function validateCurrentSessionImpl() {
   if (state.currentUser?.isMasterAdmin) {
-    state.replayAuthReady = false
-    publishAuthRuntimeStatus('authenticated', 'master_admin_local_session')
-    return state.currentUser
+    return getCurrentUser()
   }
   if (!state.currentUser) {
     state.replayAuthReady = false
+    stopMeshAfterSessionChange()
     publishAuthRuntimeStatus('sign_in_required', 'missing_main_user')
     return null
   }
   if (!assertCachedSettingsMatchCurrentProduct()) {
-    clearSessionForProductMismatch()
+    clearSessionForProductMismatch({ preserveTrustedSession: shouldPreserveTrustedSessionAfterBarAdmissionBlock() })
     publishAuthRuntimeStatus('sign_in_required', 'product_profile_mismatch')
     return null
   }
@@ -638,6 +823,7 @@ async function validateCurrentSessionImpl() {
       }
     } else {
       state.currentUser = null
+      stopMeshAfterSessionChange()
       state.replayAuthReady = false
       publishAuthRuntimeStatus('sign_in_required', 'missing_backend_token')
       return null
@@ -654,6 +840,7 @@ async function validateCurrentSessionImpl() {
     if (Number.isFinite(expiryTs) && expiryTs <= Date.now()) {
       state.replayAuthReady = false
       state.currentUser = null
+      stopMeshAfterSessionChange()
       clearBackendSession()
       clearSessionNonce()
       publishAuthRuntimeStatus('sign_in_required', 'locally_expired_server_session')
@@ -672,28 +859,16 @@ async function validateCurrentSessionImpl() {
     && actorAtStart === String(state.currentUser?.id || '')
     && lodgeAtStart === normalizeLodgeId(state.lodgeId)
     && tokenAtStart === String(getBackendSession()?.token || '')
-  const onlineCheck = checkOnline()
-  let reachabilityTimer
-  const timeout = new Promise((/** @type {(value: 'timeout') => void} */ resolve) => {
-    reachabilityTimer = setTimeout(() => resolve('timeout'), 3000)
-  })
-  let reachability
   try {
-    reachability = await Promise.race([onlineCheck, timeout])
-  } catch {
-    reachability = 'timeout'
-  } finally {
-    clearTimeout(reachabilityTimer)
-  }
-  if (!isCurrentSession()) return state.currentUser
-  if (reachability === 'timeout' || !state.isOnline) {
-    state.replayAuthReady = false
-    publishAuthRuntimeStatus(state.isOnline ? 'validation_unavailable' : 'offline_trusted', state.isOnline ? 'reachability_check_timeout' : 'offline')
-    return state.currentUser
-  }
-
-  try {
+    // checkOnline already bounds its probe. Let it finish so a slow response
+    // cannot stop a valid server session from being checked.
+    const online = await checkOnline()
     if (!isCurrentSession()) return state.currentUser
+    if (!online) {
+      state.replayAuthReady = false
+      publishAuthRuntimeStatus('offline_trusted', 'offline')
+      return state.currentUser
+    }
     // Rebuild exactly the existing anon-key client with this session token;
     // this repairs a lost header binding without changing role or tenant.
     applyBackendSession(activeSession)
@@ -701,7 +876,7 @@ async function validateCurrentSessionImpl() {
     const rpcPromise = supabase.rpc('validate_app_session', { p_session_token: activeSession.token })
     let rpcTimer
     const rpcTimeout = new Promise((/** @type {(value: never) => void} */ _resolve, /** @type {(reason: Error) => void} */ reject) => {
-      rpcTimer = setTimeout(() => reject(new Error('validate_app_session timed out')), 5000)
+      rpcTimer = setTimeout(() => reject(new Error('validate_app_session timed out')), NETWORK_READ_TIMEOUT_MS)
     })
     let result
     try {
@@ -725,6 +900,7 @@ async function validateCurrentSessionImpl() {
     if (!row) {
       state.replayAuthReady = false
       state.currentUser = null
+      stopMeshAfterSessionChange()
       clearBackendSession()
       clearSessionNonce()
       publishAuthRuntimeStatus('sign_in_required', 'server_session_missing_or_revoked')
@@ -736,10 +912,27 @@ async function validateCurrentSessionImpl() {
       || String(row.id || '') !== actorAtStart) {
       state.replayAuthReady = false
       state.currentUser = null
+      stopMeshAfterSessionChange()
       clearBackendSession()
       clearSessionNonce()
       publishAuthRuntimeStatus('sign_in_required', 'server_session_scope_mismatch')
       return null
+    }
+
+    // The local settings cache can be old or copied from an earlier profile.
+    // Recheck the authenticated business classification before this session is
+    // marked ready for cloud requests or queue replay.
+    const businessAdmission = await verifyCloudBarBusinessAdmission(rowLodgeId);
+    if (!isCurrentSession()) return state.currentUser;
+    if (businessAdmission !== 'allowed') {
+      state.replayAuthReady = false;
+      state.currentUser = null;
+      stopMeshAfterSessionChange();
+      clearBackendSession();
+      publishAuthRuntimeStatus('sign_in_required', businessAdmission === 'bar_only'
+        ? 'bar_local_authority_required'
+        : 'business_classification_unavailable');
+      return null;
     }
 
     const refreshedUser = /** @type {SessionUserExpectedView} */ (normalizeSessionUser({

@@ -32,7 +32,7 @@ const inventoryPath = resolve(repoRoot, 'docs/engineering/typescript-migration/e
 const apiTypesPath = resolve(repoRoot, 'src/renderer/src/types/desktop-api.d.ts');
 const appEntryPath = resolve(repoRoot, 'src/renderer/src/App.jsx');
 const localBarShellPath = resolve(repoRoot, 'src/renderer/src/components/hospitality-pos/LocalBarHposShell.jsx');
-const barLocalWorkspacePath = resolve(repoRoot, 'src/renderer/src/components/hospitality-pos/BarLocalWorkspace.jsx');
+const hposStockPath = resolve(repoRoot, 'src/renderer/src/components/hospitality-pos/HposStock.jsx');
 const positiveFixture = resolve(repoRoot, 'tests/typecheck/renderer-desktop-api/valid.ts');
 const negativeFixture = resolve(repoRoot, 'tests/typecheck/renderer-desktop-api/invalid.ts');
 const inventorySha256 = '30C24B5C0380AB1982FD24D68EE37E9A708669CFE29C0C8D81B0D4EF80BA0F6B';
@@ -149,7 +149,7 @@ function assertProgramContainsSources(actualPaths, required, label) {
 }
 
 function verifyProgramOmissionSensitivity() {
-  const required = resolve(barLocalWorkspacePath);
+  const required = resolve(hposStockPath);
   const inMemoryProgramPaths = new Set([required]);
   assertProgramContainsSources(inMemoryProgramPaths, [required], 'in-memory sensitivity baseline');
   const omittedProgramPaths = new Set(inMemoryProgramPaths);
@@ -216,9 +216,11 @@ if (negativeConfig.fileNames.some((file) => resolve(file) === positiveFixture)) 
 const appSource = readFileSync(appEntryPath, 'utf8');
 const localBarShellBinding = "const LocalBarHposShell = lazy(() => import('./components/hospitality-pos/LocalBarHposShell.jsx'))";
 if (!appSource.includes(localBarShellBinding)) fail('App.jsx must preserve the original HPOS local-authority route shell');
-const barLocalWorkspaceBinding = "const BarLocalWorkspace = lazy(() => import('./components/hospitality-pos/BarLocalWorkspace'))";
-if (!existsSync(barLocalWorkspacePath)) fail('BarLocalWorkspace.jsx is missing from the original App import tree');
-if (!appSource.includes(barLocalWorkspaceBinding)) fail('App.jsx must preserve the original BarLocalWorkspace lazy import until a reviewed route migration updates this guard');
+const shellSource = readFileSync(localBarShellPath, 'utf8');
+const hposStockLazyBinding = "const HposStock = lazy(() => import('./HposStock.jsx'))";
+if (!existsSync(hposStockPath)) fail('HposStock.jsx is missing from the HPOS local-authority route');
+if (!shellSource.includes(hposStockLazyBinding)) fail('LocalBarHposShell.jsx must preserve the HposStock lazy import');
+if (!shellSource.includes('<Route path="hpos/stock" element={<HposStock />} />')) fail('LocalBarHposShell.jsx must preserve the hpos/stock route');
 
 let positiveFailed = false;
 for (const [label, parsed, fixture] of [['positive', positiveConfig, positiveFixture], ['negative', negativeConfig, negativeFixture]]) {
@@ -227,23 +229,23 @@ for (const [label, parsed, fixture] of [['positive', positiveConfig, positiveFix
   // every application root would repeat the expensive positive diagnostics.
   const roots = label === 'positive' ? [...parsed.fileNames, ...callers] : parsed.fileNames;
   const program = ts.createProgram(roots, parsed.options);
-  requireProgramSources(program, label === 'positive' ? [...callers, apiTypesPath, fixture, localBarShellPath, barLocalWorkspacePath] : [apiTypesPath, fixture], label);
+  requireProgramSources(program, label === 'positive' ? [...callers, apiTypesPath, fixture, localBarShellPath, hposStockPath] : [apiTypesPath, fixture], label);
   let diagnostics;
   if (label === 'positive') {
     const sourceSnapshot = programSourceSnapshot(program, label);
     const actualProgramPaths = new Set(program.getSourceFiles().map((source) => resolve(source.fileName)));
-    assertProgramContainsSources(actualProgramPaths, [barLocalWorkspacePath], 'positive sensitivity baseline');
+    assertProgramContainsSources(actualProgramPaths, [hposStockPath], 'positive sensitivity baseline');
     const omittedPathProbe = new Set(actualProgramPaths);
-    omittedPathProbe.delete(barLocalWorkspacePath);
+    omittedPathProbe.delete(hposStockPath);
     let omissionDetected = false;
     try {
-      assertProgramContainsSources(omittedPathProbe, [barLocalWorkspacePath], 'positive sensitivity omission');
+      assertProgramContainsSources(omittedPathProbe, [hposStockPath], 'positive sensitivity omission');
     } catch (error) {
       omissionDetected = error instanceof Error && error.message ===
-        `positive sensitivity omission: required source excluded from actual program: ${toRel(barLocalWorkspacePath)}`;
+        `positive sensitivity omission: required source excluded from actual program: ${toRel(hposStockPath)}`;
     }
-    if (!omissionDetected) fail('actual-program import sensitivity did not detect an omitted original BarLocalWorkspace source');
-    console.log('[typecheck-renderer-ipc] sensitivity: detected an omitted original BarLocalWorkspace source through the actual-program inventory assertion');
+    if (!omissionDetected) fail('actual-program import sensitivity did not detect an omitted HPOS stock route source');
+    console.log('[typecheck-renderer-ipc] sensitivity: detected an omitted HPOS stock route source through the actual-program inventory assertion');
     diagnostics = diagnosticsFor(program);
     assertProgramSourceSnapshot(program, sourceSnapshot, label);
     if (readFileSync(appEntryPath, 'utf8') !== appSource) fail('App.jsx changed during renderer checking; this run is not comparable');
@@ -353,6 +355,7 @@ for (const [label, parsed, fixture] of [['positive', positiveConfig, positiveFix
       "api.bookings.updatePayment('booking-1', 10, 'cash')",
       "api.inventory.adjustStock('item-1', '-1'",
       "api.restaurantAccountingV2.invoke('unregisteredMutation')",
+      'api.channelManager.processSyncQueue(42)',
       'const numericHardwareResult: HardwareSettingsResult = 42',
       "const stringHardwareResult: HardwareSettingsResult = 'not a settings object'",
       'const unvalidatedQueueRow: string = syncDetailsResult.pending[0]',

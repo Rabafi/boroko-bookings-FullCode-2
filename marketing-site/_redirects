@@ -17,6 +17,7 @@ https://borokobookings.netlify.app/* https://tsabonno.com/:splat 301!
 /bar-pos /bar-pos.html 200
 /lodge-app /lodge-app.html 200
 /hotel /hotel.html 200
+/property /property.html 200
 /admin /admin.html 200
 /control-center /control-center.html 200
 /enterprise /enterprise.html 200

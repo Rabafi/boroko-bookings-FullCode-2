@@ -3,7 +3,7 @@ import {closeSync,existsSync,fsyncSync,mkdirSync,openSync,readFileSync,renameSyn
 import {dirname,isAbsolute} from 'node:path'
 import {randomUUID} from 'node:crypto'
 
-export interface IntentFrame {operation_id:string;revision:number;frame:string}
+export interface IntentFrame {operation_id:string;revision:number;frame:string;sequence?:number}
 export interface IntentFrameStore {
  readonly filePath:string
  read():IntentFrame[]
@@ -92,9 +92,9 @@ export class SqliteFrameStore implements IntentFrameStore {
  }
  read():IntentFrame[]{
   if(!this.db)throw new SqliteIntentStorageError('Saved-operation storage is closed.')
-  return this.db.prepare('SELECT operation_id,revision,frame FROM intent_frames ORDER BY sequence').all().map(row=>{
-   if(typeof row.operation_id!=='string'||typeof row.revision!=='number'||typeof row.frame!=='string')throw new SqliteIntentStorageError('Saved-operation storage contains malformed frames.')
-   return {operation_id:row.operation_id,revision:row.revision,frame:row.frame}
+  return this.db.prepare('SELECT sequence,operation_id,revision,frame FROM intent_frames ORDER BY sequence').all().map(row=>{
+   if(typeof row.sequence!=='number'||!Number.isSafeInteger(row.sequence)||row.sequence<1||typeof row.operation_id!=='string'||typeof row.revision!=='number'||typeof row.frame!=='string')throw new SqliteIntentStorageError('Saved-operation storage contains malformed frames.')
+   return {sequence:row.sequence,operation_id:row.operation_id,revision:row.revision,frame:row.frame}
   })
  }
  append(frame:IntentFrame):void{

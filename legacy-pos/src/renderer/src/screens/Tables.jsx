@@ -1,9 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 
+/** @typedef {{id: string, name: string, area: string|null, seats: number, status?: string|null}} LegacyTableExpectedView */
+/** @typedef {{id: string, name?: string|null, tab_name?: string|null, waiter_name?: string|null, financial_snapshot?: unknown, financial_complete?: unknown, _financial_complete?: unknown, total?: unknown}} LegacyTabExpectedView */
+
+/** @param {{user: unknown, settings: unknown, isOnline: boolean}} props */
 export default function Tables({ user, settings, isOnline }) {
-  const [tables, setTables] = useState([]);
-  const [tabs, setTabs] = useState([]);
+  const [tables, setTables] = useState(/** @type {LegacyTableExpectedView[]} */ ([]));
+  const [tabs, setTabs] = useState(/** @type {LegacyTabExpectedView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ name: '', area: '', seats: '' });
@@ -15,8 +19,9 @@ export default function Tables({ user, settings, isOnline }) {
         window.api.pos.getTables().catch(() => []),
         window.api.pos.getTabs().catch(() => [])
       ]);
-      setTables(t || []);
-      setTabs(tb || []);
+      // The IPC results remain unvalidated; these consumer views describe rows expected by this screen.
+      setTables(/** @type {LegacyTableExpectedView[]} */ (t || []));
+      setTabs(/** @type {LegacyTabExpectedView[]} */ (tb || []));
     } catch (e) {
       console.error('Failed to load tables/tabs:', e);
     } finally {
@@ -35,12 +40,13 @@ export default function Tables({ user, settings, isOnline }) {
       setForm({ name: '', area: '', seats: '' });
       await loadData();
     } catch (e) {
-      alert(e?.message || 'Failed to save table.');
+      alert(/** @type {{message?: unknown}|null|undefined} */ (e)?.message || 'Failed to save table.');
     } finally {
       setSaving(false);
     }
   };
 
+/** @param {unknown} status */
 const statusColor = (status) => {
     const s = String(status || 'available').toLowerCase();
     if (s === 'running' || s === 'open') return 'bg-amber-100 text-amber-700 border-amber-300';
@@ -48,8 +54,11 @@ const statusColor = (status) => {
     return 'bg-emerald-50 text-emerald-700 border-emerald-200';
 };
 
+/** @param {LegacyTabExpectedView} tab */
 const tabTotalLabel = (tab) => {
-  const snapshot = tab?.financial_snapshot && typeof tab.financial_snapshot === 'object' ? tab.financial_snapshot : null;
+  const snapshot = tab?.financial_snapshot && typeof tab.financial_snapshot === 'object'
+    ? /** @type {{financial_complete?: unknown, total?: unknown}} */ (tab.financial_snapshot)
+    : null;
   const certified = tab?.financial_complete === true || tab?._financial_complete === true || snapshot?.financial_complete === true;
   const value = Number(tab?.total ?? snapshot?.total);
   return certified && Number.isFinite(value) ? `P ${value.toFixed(2)}` : 'Amount unavailable';

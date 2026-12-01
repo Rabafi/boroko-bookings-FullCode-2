@@ -300,6 +300,17 @@ export function PostTrialImpactPreview({
  * therefore never mounts a protected premium workspace while showing the
  * showcase. Role/permission denials are handled separately by CapabilityRoute.
  */
+/** @typedef {object} UpgradeShowcaseProps
+ * @property {string} feature
+ * @property {string|null} [requiredPlan]
+ * @property {ReturnType<typeof getCommercialPackageForKey>|null} [requiredPackage]
+ * @property {string} [currentPlan]
+ * @property {import('../../../../shared/commercialPackages.js').ProductId} productId
+ * @property {ReturnType<typeof getModuleByKey>|null} [module]
+ * @property {string|null} [routePath]
+ * @property {((request: {feature: string, requiredPlan: string, module: ReturnType<typeof getModuleByKey>}) => void)|null} [onRequestUpgrade]
+ */
+/** @param {UpgradeShowcaseProps} props */
 export function UpgradeShowcase({
   feature,
   requiredPlan = null,

@@ -5,6 +5,10 @@ import { dedupePromise } from './infrastructure.js'
 const CACHE_KEY = 'abandoned-payments'
 
 /**
+ * @typedef {Error & { onlineOnly?: boolean }} AbandonedPaymentRecoveryError
+ */
+
+/**
  * Passes caller values to the authoritative RPC without locally interpreting them.
  * @param {unknown} bookingId
  * @param {unknown} amount
@@ -14,7 +18,9 @@ const CACHE_KEY = 'abandoned-payments'
  * @returns {Promise<unknown>}
  */
 async function _logAbandonedSession(bookingId, amount, provider, sessionToken, expiresAt) {
-  const { data, error } = await state.supabase.rpc('log_abandoned_session', {
+  // This module has always called the RPC directly; the view does not add a
+  // connection guard and preserves the existing dereference failure behavior.
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('log_abandoned_session', {
     p_lodge_id: state.lodgeId,
     p_booking_id: bookingId || null,
     p_amount: amount,
@@ -33,7 +39,7 @@ export function logAbandonedSession(bookingId, amount, provider, sessionToken, e
 
 /** @param {unknown} statusFilter @returns {Promise<unknown>} */
 async function _getAbandonedSessions(statusFilter) {
-  const { data, error } = await state.supabase.rpc('get_abandoned_sessions', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_abandoned_sessions', {
     p_lodge_id: state.lodgeId,
     p_status_filter: statusFilter || null
   })
@@ -52,13 +58,13 @@ async function _recoverSession(sessionToken) {
   if (!sessionToken) throw new Error('Session token is required')
   // Payment recovery is ONLINE-ONLY (docs/OFFLINE_MATRIX.md).
   if (state.isOnline === false) {
-    const err = new Error(
+    const err = /** @type {AbandonedPaymentRecoveryError} */ (new Error(
       'Recover abandoned payment session requires an internet connection. Payment recovery cannot be queued offline.'
-    )
+    ))
     err.onlineOnly = true
     throw err
   }
-  const { data, error } = await state.supabase.rpc('recover_abandoned_session', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('recover_abandoned_session', {
     p_lodge_id: state.lodgeId,
     p_session_token: sessionToken
   })
@@ -88,7 +94,7 @@ export function recoverSession(sessionToken) {
 }
 
 async function _expireSessions() {
-  const { data, error } = await state.supabase.rpc('expire_abandoned_sessions', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('expire_abandoned_sessions', {
     p_lodge_id: state.lodgeId
   })
   if (error) throw error
@@ -100,7 +106,7 @@ export function expireSessions() {
 }
 
 async function _getPendingRecoverySessions() {
-  const { data, error } = await state.supabase.rpc('get_pending_recovery_sessions', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_pending_recovery_sessions', {
     p_lodge_id: state.lodgeId
   })
   if (error) throw error

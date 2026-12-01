@@ -139,6 +139,16 @@ Do not announce a cross-surface feature as available until all required rows are
 - Confirm the Manager PWA and public booking site point at the same production Supabase project as the release.
 - Verify pending desktop and Legacy POS queues are clear or intentionally preserved before installing updates.
 
+### Staff signup email and delivery
+
+1. Deploy the Manager PWA and verify `/confirm-email` on its canonical origin before pointing signup links at that page. Check the initial form, a verified email, and a link that has expired or has already been used.
+2. Verify the sender domain with the transactional email provider and create credentials for Tsa Bonno authentication emails. Enter the SMTP settings in the linked Supabase project's Auth configuration. Disable click tracking for these messages.
+3. Test a signup email and a password reset with a controlled external mailbox. Record the sender, delivery result, and redirect behavior without storing the email link or any token.
+4. Use `supabase/templates/reset-password.html` for **Reset password** and `supabase/templates/confirm-signup.html` for **Confirm sign up**. The signup template requires the live confirmation route. Check that verification occurs after the user selects **Confirm email**, then verify the account's confirmation timestamp and sign-in. Keep `{{ .Token }}` in the signup template for Bar cloud recovery's verification-code entry.
+5. Keep a copy of the previous signup template before changing it. Restore that template if the confirmation page becomes unavailable or signup fails.
+
+The Auth project SMTP settings cover signup and recovery-account verification, account invitations, and emailed desktop and Manager PWA password resets. Direct administrator password changes and local Bar credential recovery are separate workflows. Public booking confirmations use the `send-booking-confirmation` Edge Function with its own SMTP secrets. Desktop booking confirmations, cancellations, invoices, quotations, licence and purchase-order email, and support or upgrade notifications use workstation SMTP settings. Commissioned local Bar receipt email uses the business's own configured sender. Verify separate senders in their own runtime before claiming mail delivery for those workflows.
+
 ## Security
 
 - Keep service-role keys out of desktop, PWA, and booking-site environment files.

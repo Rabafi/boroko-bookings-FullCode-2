@@ -70,7 +70,8 @@ const HotelDashboard = lazy(() => import('./HotelDashboard'))
 /**
  * Local consumer views for dashboard state. IPC/cache values are not runtime-
  * validated by these declarations; array checks below only establish array-ness.
- * @typedef {{id: string, status?: string|null, booking_type?: string|null, check_in?: string|null, check_out?: string|null, created_at?: string|null, customer_name?: string|null, customer_email?: string|null, customer_phone?: string|null, room_number?: string|null, room_type?: string|null, resource_name?: string|null, booking_number?: string|null, total_amount?: number|string|null, charges_total?: number|string|null, amount_paid?: number|string|null, outstanding_balance?: number, balance_due?: number|string|null, room_count?: number, is_exclusive_event?: boolean, notes?: string|null, adults?: number, children?: number, start_time?: string|null, end_time?: string|null, _event_group?: boolean, _label?: string}} DashboardBookingExpectedView
+ * @typedef {{id: string, status?: string|null, booking_type?: string|null, check_in?: string|null, check_out?: string|null, created_at?: string|null, customer_name?: string|null, customer_email?: string|null, customer_phone?: string|null, room_number?: string|null, room_type?: string|null, resource_name?: string|null, booking_number?: string|null, template_name?: string|null, payment_method?: string|null, total_amount?: number|string|null, charges_total?: number|string|null, amount_paid?: number|string|null, outstanding_balance?: number, balance_due?: number|string|null, room_count?: number, is_exclusive_event?: boolean, notes?: string|null, adults?: number, children?: number, start_time?: string|null, end_time?: string|null, _event_group?: boolean, _label?: string}} DashboardBookingExpectedView
+ * @typedef {Omit<DashboardBookingExpectedView, 'room_count'|'total_amount'|'amount_paid'> & {room_count: number, total_amount: number, amount_paid: number}} DashboardEventGroupExpectedView
  * @typedef {{id: string, status?: string|null, booking_date?: string|null, client_name?: string|null, payment_status?: string|null, total_amount?: number|string|null, deposit_paid?: number|string|null}} DashboardConferenceBookingExpectedView
  * @typedef {{id: string, category?: string|null, status?: string|null, title?: string|null, description?: string|null, requester_name?: string|null, created_at?: string|null, updated_at?: string|null}} DashboardRequestExpectedView
  * @typedef {{id: string, room_number?: string|null, accommodation_kind?: string|null, kind?: string|null}} DashboardRoomExpectedView
@@ -78,17 +79,28 @@ const HotelDashboard = lazy(() => import('./HotelDashboard'))
  * The offline/default report may omit gross/refund totals; consumers retain their existing `Number(value || 0)` fallbacks.
  * @typedef {{total_collected: number, gross_collected?: number, refunds_issued?: number, by_method: Record<string, number>, payment_count: number, date: string|null}} DashboardPaymentMix
  * @typedef {{outstandingTotal: number, unpaidCount: number}} DashboardBookingHealth
- * @typedef {{today: DashboardBookingExpectedView[], tomorrow: DashboardBookingExpectedView[], dayAfter: DashboardBookingExpectedView[]}} DashboardUpcoming
+ * Upcoming notification responses may omit buckets; the consumer already falls back to empty arrays for each one.
+ * @typedef {{today?: DashboardBookingExpectedView[], tomorrow?: DashboardBookingExpectedView[], dayAfter?: DashboardBookingExpectedView[]}} DashboardUpcoming
  * @typedef {{id: string, status?: string|null}} DashboardRestaurantTableExpectedView
  * @typedef {{id: string, status?: string|null}} DashboardKitchenTicketExpectedView
  * @typedef {{id: string, status?: string|null}} DashboardShiftExpectedView
  * @typedef {{id: string, status?: string|null}} DashboardAlertExpectedView
- * The pending-online IPC selects public.bookings dates, whose SQL columns are NOT NULL; returned IPC/cache rows remain unvalidated.
- * @typedef {Omit<DashboardBookingExpectedView, 'check_in'|'check_out'> & {check_in: string, check_out: string}} DashboardPendingOnlineBookingExpectedView
+ * Keep the IPC projection's unvalidated external fields unknown at the renderer boundary.
+ * @typedef {import('../types/desktop-api.js').PendingOnlineBookingReadView} DashboardPendingOnlineBookingExpectedView
+ * The conference summary objects below omit the optional timestamp by construction.
+ * @typedef {Omit<DashboardBookingExpectedView, 'created_at'> & {created_at?: undefined}} DashboardConferenceRecentBookingExpectedView
  * @typedef {{date: string, total: number, occupied: number}} DashboardForecastExpectedView
  * @typedef {{id: string, name: string, current_stock: number|string, unit?: string|null}} DashboardLowStockExpectedView
  * @typedef {{plan?: string, limits?: Record<string, number|null>, error?: unknown, usage?: {monthlyBookings?: number, rooms?: number, users?: number}, statuses?: Record<string, unknown>, recommendation?: unknown, monthlyResetCopy?: string, source?: string, usageStateKey?: unknown}} DashboardUsageExpectedView
  * @typedef {{total_rooms?: number, occupied_today?: number, checkins_today?: number, checkouts_today?: number, upcoming_bookings?: number, outstanding_total?: number, unpaid_count?: number, plan?: string, lodge_id?: string, lodge_name?: string, company_name?: string, business_type?: string, property_type?: string, currency?: string, rooms?: number, users?: number, phone?: string, email_host?: string, smtp_host?: string, pwa?: unknown}} DashboardStatsExpectedView
+ * @typedef {{key: string, label: string, value: string|number, detail: string, icon: typeof ShoppingCart, tone: string, to: string}} DashboardTodayQueueExpectedView
+ * @typedef {{label: string, value: string|number, detail: string, to: string}} DashboardCockpitCardExpectedView
+ * @typedef {{key: string, title: string, copy: string, icon: typeof ShoppingCart, to: string, action: string}} DashboardOnboardingActionExpectedView
+ * @typedef {{success?: boolean, error?: string}} DashboardSupportReplyResultExpected
+ * @typedef {{message?: string}|null|undefined} DashboardThrownMessageExpectedView
+ * @typedef {{opening_float?: unknown}|null|undefined} DashboardCashDrawerExpectedView
+ * @typedef {import('../types/desktop-api.js').BackupInfoReadResult|null} DashboardBackupInfoExpectedView
+ * @typedef {Partial<import('../../../shared/desktopIpcContracts.js').ManagedBackupStatusReadView>} DashboardBackupPolicyExpectedView
  */
 
 const SHORTCUTS = [
@@ -104,6 +116,7 @@ const SHORTCUTS = [
   { label: 'Room Supplies', to: '/supplies',   icon: Boxes,         feature: 'supplies',   tier: 'Pro' },
 ]
 
+/** @type {Record<string, typeof ShoppingCart>} */
 const SHORTCUT_ICONS = {
   '/pos': ShoppingCart,
   '/hpos/pos': ShoppingCart,
@@ -123,7 +136,7 @@ const SHORTCUT_ICONS = {
   '/settings': Settings
 }
 
-/** @param {unknown} settings */
+/** @param {object|boolean|null} settings */
 function resolveRestaurantShortcuts(settings) {
   return getRestaurantDashboardShortcuts(settings).map((item) => ({
     ...item,
@@ -165,7 +178,7 @@ function getRequestAgeMeta(createdAt) {
   }
 }
 
-/** @param {unknown} request */
+/** @param {Record<string, unknown>|null|undefined} request */
 function getLatestSupportMessage(request) {
   const messages = normalizeSupportMessages(request)
   return messages[messages.length - 1] || null
@@ -231,9 +244,7 @@ export default function Dashboard() {
   const dashExclusiveUse = dashPresentation?.exclusiveUseLabel || 'Full Lodge'
   const dashOccupancyDetail = dashPresentation?.dashboardHints?.occupancyDetail || 'Rooms occupied today'
   const dashFirstUnit = dashPresentation?.dashboardHints || { firstUnitTitle: 'Add your first room', firstUnitCopy: 'Create the room list before bookings, housekeeping, and availability can work properly.', firstUnitAction: 'Add rooms' }
-  // This view follows the pending-online bookings supplied by the existing
-  // preload/API provider; the provider does not validate returned JSON.
-  /** @type {{requests: DashboardPendingOnlineBookingExpectedView[], refresh: () => void}} */
+  // Keep the IPC/cache read view's unvalidated fields unknown at this boundary.
   const { requests: onlineRequests, refresh: refreshOnlineRequests } = useOnlineRequests()
   const [actioningId, setActioningId] = useState(/** @type {string|null} */ (null))
 
@@ -376,17 +387,20 @@ export default function Dashboard() {
     // Collapse exclusive event room-rows into one entry per event group
     const regularBookings = allBookings.filter(b => !b.is_exclusive_event)
     const eventRows       = allBookings.filter(b => b.is_exclusive_event)
+    /** @type {Record<string, DashboardEventGroupExpectedView>} */
     const eventGroupMap   = {}
     eventRows.forEach(b => {
       if (!b) return
       const match   = b.notes?.match(/\[GROUP:([^\]]+)\]/)
       const groupId = match?.[1] || b.check_in || 'unknown'
-      if (!eventGroupMap[groupId]) {
-        eventGroupMap[groupId] = { ...b, room_count: 0, total_amount: 0, amount_paid: 0, _event_group: true }
+      let eventGroup = eventGroupMap[groupId]
+      if (!eventGroup) {
+        eventGroup = { ...b, room_count: 0, total_amount: 0, amount_paid: 0, _event_group: true }
+        eventGroupMap[groupId] = eventGroup
       }
-      eventGroupMap[groupId].room_count++
-      eventGroupMap[groupId].total_amount += Number(b.total_amount || 0)
-      eventGroupMap[groupId].amount_paid  += Number(b.amount_paid  || 0)
+      eventGroup.room_count++
+      eventGroup.total_amount += Number(b.total_amount || 0)
+      eventGroup.amount_paid  += Number(b.amount_paid  || 0)
     })
 
     const combined = [...regularBookings, ...Object.values(eventGroupMap)]
@@ -394,9 +408,10 @@ export default function Dashboard() {
       .sort((a, b_) => {
         const da = a.check_in ? new Date(a.check_in) : new Date(0)
         const db_ = b_.check_in ? new Date(b_.check_in) : new Date(0)
-        return db_ - da
+        return db_.getTime() - da.getTime()
       })
     setRecentBookings(combined.slice(0, 6))
+    /** @type {DashboardConferenceRecentBookingExpectedView[]} */
     const confMapped = allConfBookings.map((cb) => ({
       id: cb.id,
       customer_name: cb.client_name,
@@ -433,8 +448,8 @@ export default function Dashboard() {
         )
       })
     setBookingHealth({
-      outstandingTotal: Number(s?.outstanding_total ?? computedOutstandingTotal),
-      unpaidCount: Number(s?.unpaid_count ?? computedUnpaidCount)
+      outstandingTotal: Number((/** @type {DashboardStatsExpectedView|null} */ (s))?.outstanding_total ?? computedOutstandingTotal),
+      unpaidCount: Number((/** @type {DashboardStatsExpectedView|null} */ (s))?.unpaid_count ?? computedUnpaidCount)
     })
     setActiveBalanceCount(
       revenueEligible.filter((booking) => (
@@ -443,7 +458,7 @@ export default function Dashboard() {
       )).length
     )
     setOverdueBalances(mostOverdueBalances.slice(0, 4))
-    setUpcoming(up && typeof up === 'object' ? up : { today: [], tomorrow: [], dayAfter: [] })
+    setUpcoming(up && typeof up === 'object' ? /** @type {DashboardUpcoming} */ (up) : { today: [], tomorrow: [], dayAfter: [] })
     setForecast(Array.isArray(fc) ? fc : [])
     setLowStock(Array.isArray(ls) ? ls : [])
     setFrontDeskRequests(Array.isArray(lodgeRequests) ? lodgeRequests : [])
@@ -457,10 +472,10 @@ export default function Dashboard() {
           const start = new Date(`${row.start_date}T00:00:00`)
           const end = new Date(`${row.end_date}T00:00:00`)
           const durationDays = Number.isFinite(start.getTime()) && Number.isFinite(end.getTime())
-            ? Math.max(1, Math.round((end - start) / 86400000) + 1)
+            ? Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1)
             : 0
           const daysRemaining = Number.isFinite(end.getTime())
-            ? Math.max(1, Math.round((end - new Date(`${todayKey}T00:00:00`)) / 86400000) + 1)
+            ? Math.max(1, Math.round((end.getTime() - new Date(`${todayKey}T00:00:00`).getTime()) / 86400000) + 1)
             : 0
           return {
             ...row,
@@ -507,16 +522,16 @@ export default function Dashboard() {
     setInboxSending(true)
     setInboxError('')
     try {
-      const result = await window.api.requests.addMessage(activeInboxRequest.id, {
+      const result = /** @type {DashboardSupportReplyResultExpected} */ (await window.api.requests.addMessage(activeInboxRequest.id, {
         body,
         status: 'in_progress',
         metadata: { source: 'desktop_dashboard_inbox' }
-      })
+      }))
       if (!result?.success) throw new Error(result?.error || 'Could not send inbox reply')
       setInboxDraft('')
       await loadData()
     } catch (error) {
-      setInboxError(error?.message || 'Could not send this inbox reply.')
+      setInboxError((/** @type {DashboardThrownMessageExpectedView} */ (error))?.message || 'Could not send this inbox reply.')
     } finally {
       setInboxSending(false)
     }
@@ -532,6 +547,7 @@ export default function Dashboard() {
     return () => window.removeEventListener('boroko:desktop-inbox-updated', refreshInbox)
   }, [loadData])
 
+  /** @param {string} bookingId @param {'confirmed'|'cancelled'} action */
   const handleOnlineBookingAction = async (bookingId, action) => {
     setActioningId(bookingId)
     try {
@@ -580,7 +596,7 @@ export default function Dashboard() {
   const totalTableCount = restaurantTables.length
   const pendingTicketCount = kitchenTickets.filter(t => ['pending', 'preparing'].includes(String(t.status || '').toLowerCase())).length
   const drawerOpen = !!cashDrawer
-  const todayQueue = restaurantMode ? [
+  const todayQueue = /** @type {DashboardTodayQueueExpectedView[]} */ (restaurantMode ? [
     {
       key: 'pos-sales',
       label: barOnlyMode ? 'Bar Sales' : 'POS Sales',
@@ -690,7 +706,7 @@ export default function Dashboard() {
       tone: 'orange',
       to: '/inventory'
     }
-  ]
+  ])
   const attentionSummary = restaurantMode ? [
     !barOnlyMode && pendingTicketCount > 0 && `${pendingTicketCount} pending kitchen ticket${pendingTicketCount === 1 ? '' : 's'}`,
     lowStock.length > 0 && `${lowStock.length} low-stock item${lowStock.length === 1 ? '' : 's'}`,
@@ -701,7 +717,7 @@ export default function Dashboard() {
     lowStock.length > 0 && `${lowStock.length} low-stock item${lowStock.length === 1 ? '' : 's'}`,
     pendingFrontDeskRequests.length > 0 && `${pendingFrontDeskRequests.length} desk request${pendingFrontDeskRequests.length === 1 ? '' : 's'}`
   ].filter(Boolean)
-  const cockpitCards = restaurantMode ? [
+  const cockpitCards = /** @type {DashboardCockpitCardExpectedView[]} */ (restaurantMode ? [
     {
       label: 'Today Sales',
       value: `${currency} ${Number(paymentMixToday.total_collected || 0).toFixed(2)}`,
@@ -734,7 +750,7 @@ export default function Dashboard() {
     },
     {
       label: 'Cash Drawer',
-      value: drawerOpen ? `${currency} ${Number(cashDrawer.opening_float || 0).toFixed(2)}` : 'Closed',
+      value: drawerOpen ? `${currency} ${Number((/** @type {NonNullable<DashboardCashDrawerExpectedView>} */ (cashDrawer)).opening_float || 0).toFixed(2)}` : 'Closed',
       detail: drawerOpen ? 'Drawer is open' : 'No active drawer',
       to: '/restaurant/cash-close'
     },
@@ -787,9 +803,9 @@ export default function Dashboard() {
       detail: 'Items below par level',
       to: '/inventory'
     }
-  ]
-  const backupPolicy = backupInfo?.policy || {}
-  const backupNeedsAttention = ['disabled', 'setup_required', 'pending_first_run', 'overdue'].includes(backupPolicy.compliance_state)
+  ])
+  const backupPolicy = /** @type {DashboardBackupPolicyExpectedView} */ ((/** @type {DashboardBackupInfoExpectedView|null} */ (backupInfo))?.policy || {})
+  const backupNeedsAttention = /** @type {unknown[]} */ (['disabled', 'setup_required', 'pending_first_run', 'overdue']).includes(backupPolicy.compliance_state)
   const backupEnforcement = backupPolicy.enforcement_level || 'reminder'
   const backupReminderTone = backupEnforcement === 'strict'
     ? 'border-l-red-500 bg-red-50 text-red-900'
@@ -812,7 +828,7 @@ export default function Dashboard() {
           : backupPolicy.compliance_state === 'overdue'
             ? 'A fresh off-device export is due. Run the weekly export before closing the release or handing over the device.'
             : 'Keep weekly exports current for recovery and support.'
-  const onboardingActions = restaurantMode ? [
+  const onboardingActions = /** @type {DashboardOnboardingActionExpectedView[]} */ (restaurantMode ? [
     {
       key: 'pos',
       title: 'Open the POS',
@@ -894,7 +910,7 @@ export default function Dashboard() {
       to: '/settings',
       action: 'Open settings'
     }
-  ].filter(Boolean).slice(0, 4)
+  ].filter(Boolean).slice(0, 4))
 
   return (
     <div className="bb-page">
@@ -1783,7 +1799,8 @@ export default function Dashboard() {
                   {b.customer_phone && (
                     <button
                       onClick={() => {
-                        const phone = formatWhatsAppPhone(b.customer_phone)
+                        // The enclosing `b.customer_phone` truthiness branch is the existing narrowing guard.
+                        const phone = formatWhatsAppPhone(/** @type {string} */ (b.customer_phone))
                         const lodge = getBusinessDisplayName(settings, vocab)
                         const msg = [
                           `Dear ${b.customer_name},`,
@@ -1852,6 +1869,7 @@ export default function Dashboard() {
   )
 }
 
+/** @param {{icon: typeof ShoppingCart, label: string, value: string|number, color: string}} props */
 function StatCard({ icon: Icon, label, value, color }) {
   return (
     <div className="bb-card p-4">
@@ -1864,6 +1882,7 @@ function StatCard({ icon: Icon, label, value, color }) {
   )
 }
 
+/** @param {unknown} status */
 function requestStatusLabel(status) {
   const value = String(status || 'open').trim().toLowerCase()
   if (value === 'acknowledged') return 'Acknowledged'
@@ -1873,6 +1892,7 @@ function requestStatusLabel(status) {
   return 'Open'
 }
 
+/** @param {unknown} status */
 function requestStatusTone(status) {
   const value = String(status || 'open').trim().toLowerCase()
   if (value === 'resolved' || value === 'closed') return 'bg-emerald-100 text-emerald-700'

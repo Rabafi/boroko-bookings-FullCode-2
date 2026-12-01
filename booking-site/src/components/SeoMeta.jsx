@@ -2,10 +2,14 @@ import { useEffect } from 'react'
 import { useLocation } from 'react-router'
 import { buildPublicBookingUrl } from '../lib/publicSiteUrl.js'
 
+/** @typedef {{'@context': string, '@type': string, name: string, description?: string|null, image?: string|null, telephone: string|null, email: string|null, url: string|null, address: {'@type': string, addressLocality: string|null, addressCountry: string|null}}} LodgeSchemaView */
+/** @typedef {Window & {__LODGE_SCHEMA__?: LodgeSchemaView}} WindowWithLodgeSchema */
+
 /**
  * SeoMeta — injects per-page SEO tags into <head> via runtime DOM manipulation.
  * React Helmet is not used to keep the bundle lean.
  */
+/** @param {{title?: string, description?: string, ogImage?: string, canonicalPath?: string, noindex?: boolean}} props */
 export default function SeoMeta({
   title,
   description,
@@ -44,8 +48,8 @@ export default function SeoMeta({
     setMeta('property', 'twitter:image', ogImage || '')
 
     // JSON-LD: LodgingBusiness schema when we have lodge data
-    if (window.__LODGE_SCHEMA__) {
-      injectJsonLd(window.__LODGE_SCHEMA__)
+    if (/** @type {WindowWithLodgeSchema} */ (window).__LODGE_SCHEMA__) {
+      injectJsonLd(/** @type {WindowWithLodgeSchema} */ (window).__LODGE_SCHEMA__)
     }
 
     return () => {
@@ -56,6 +60,7 @@ export default function SeoMeta({
   return null
 }
 
+/** @param {'name'|'property'} attrType @param {string} attrValue @param {string} content */
 function setMeta(attrType, attrValue, content) {
   const selector = attrType === 'name'
     ? `meta[name="${attrValue}"]`
@@ -69,6 +74,7 @@ function setMeta(attrType, attrValue, content) {
   el.setAttribute('content', content)
 }
 
+/** @param {string} rel @param {string} href */
 function setLink(rel, href) {
   let el = document.head.querySelector(`link[rel="${rel}"]`)
   if (!el) {
@@ -79,13 +85,14 @@ function setLink(rel, href) {
   el.setAttribute('href', href)
 }
 
+/** @param {LodgeSchemaView} schema */
 function injectJsonLd(schema) {
   const id = 'tsa-bonno-jsonld-schema'
   let el = document.getElementById(id)
   if (!el) {
     el = document.createElement('script')
-    el.id = id
-    el.type = 'application/ld+json'
+    el.id = id;
+    /** @type {HTMLScriptElement} */ (el).type = 'application/ld+json'
     document.head.appendChild(el)
   }
   el.textContent = JSON.stringify(schema)
@@ -94,6 +101,7 @@ function injectJsonLd(schema) {
 /**
  * Helper to set global lodge schema from pages.
  */
+/** @param {{lodge_name: string, booking_description?: string|null, description?: string|null, hero_image?: string|null, logo?: string|null, phone: string|null, email: string|null, website: string|null, city: string|null, country: string|null}|null|undefined} lodge */
 export function setLodgeSchema(lodge) {
   if (!lodge || typeof window === 'undefined') return
   const schema = {
@@ -110,6 +118,6 @@ export function setLodgeSchema(lodge) {
       addressLocality: lodge.city,
       addressCountry: lodge.country
     }
-  }
-  window.__LODGE_SCHEMA__ = schema
+  };
+  /** @type {WindowWithLodgeSchema} */ (window).__LODGE_SCHEMA__ = schema
 }

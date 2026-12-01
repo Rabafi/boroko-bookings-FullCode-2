@@ -68,7 +68,7 @@ const DEFAULT_SETTINGS = {
   setup_complete: false,
   operating_profile: {}
 };
-/** @typedef {Record<string, unknown> & {lodge_id: string | null, setup_complete?: boolean, property_type?: string, business_type?: string, operating_profile?: Record<string, unknown>}} SettingsRecordExpectedView */
+/** @typedef {Record<string, unknown> & {lodge_id: unknown, setup_complete?: boolean, property_type?: string, business_type?: string, operating_profile?: Record<string, unknown>}} SettingsRecordExpectedView */
 /** @typedef {Error & {code?: string}} SettingsErrorExpectedView */
 /**
  * @typedef {object} SettingsInputExpectedView
@@ -363,7 +363,7 @@ export async function getSettings() {
   return getDefaultSettings();
 }
 
-/** @param {string} [expectedLodgeId] */
+/** @param {string | null} [expectedLodgeId] */
 export async function getLodgeDiagnostics(expectedLodgeId = '') {
   await checkOnline();
   const expected = normalizeLodgeId(expectedLodgeId);
@@ -601,12 +601,13 @@ export async function saveSettings(data, options = {}) {
     // backstop, not the only defense. Setup-incomplete bootstrap still sends
     // classification so first-time setup keeps working.
     const setupLocked = existingSettings?.setup_complete === true;
-  const remotePayload = /** @type {Record<string, unknown>} */ ({ ...settings });
+  const remotePayload = /** @type {Record<string, unknown> & {lodge_id: string | null}} */ ({ ...settings });
     if (setupLocked) {
       delete remotePayload.property_type;
       delete remotePayload.business_type;
       if (remotePayload.operating_profile && typeof remotePayload.operating_profile === 'object') {
-        const { property_type: _droppedType, business_type: _droppedBusiness, ...safeProfile } = remotePayload.operating_profile;
+        const profile = /** @type {Record<string, unknown>} */ (remotePayload.operating_profile);
+        const { property_type: _droppedType, business_type: _droppedBusiness, ...safeProfile } = profile;
         remotePayload.operating_profile = safeProfile;
       }
     }
@@ -636,8 +637,9 @@ export async function saveSettings(data, options = {}) {
             throw new Error(error.message);
           }
         } catch (error) {
-          if (error?.code !== 'settings_save_timeout') throw error;
-          warnings.push(error.message);
+          const timeoutError = /** @type {{code?: unknown, message: string}|null|undefined} */ (error);
+          if (timeoutError?.code !== 'settings_save_timeout') throw error;
+          warnings.push(timeoutError.message);
         }
       }
     }

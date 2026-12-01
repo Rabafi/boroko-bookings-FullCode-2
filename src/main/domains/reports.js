@@ -1,4 +1,5 @@
 import { state } from '../state.js'
+import { isDayUseChargedToBooking, isDayUseRevenueProjectionEligible } from '../../shared/dayUseReporting.js'
 import {
   LOCAL_TIME_ZONE,
   getLocalDateKey,
@@ -22,9 +23,9 @@ import { getPoolDayUse } from './pool.js'
 
 /**
  * Expected fields from the occupancy bookings projection and its existing
- * cache consumers. Cache JSON is not validated here; this read-site view only
- * records the fields the current report reads and preserves native behavior
- * for malformed cache values.
+ * cache consumers. The booking cache producer preserves number/string amount
+ * variants; cache JSON is not validated or coerced here, so existing
+ * JavaScript arithmetic behavior remains unchanged.
  * @typedef {{room_id?: string|null, check_in: string|number, check_out: string|number, total_amount?: number|string|null, charges_total?: number|string|null, is_exclusive_event?: boolean|null, status?: string|null}} OccupancyBookingExpectedData
  */
 
@@ -51,12 +52,33 @@ import { getPoolDayUse } from './pool.js'
  */
 /**
  * Expected row views for the local revenue fallback's existing cache and query projections.
- * Cache JSON and Supabase results are not runtime-validated here.
+ * The booking cache producer preserves number/string amount variants; this
+ * view does not runtime-validate or coerce cache/Supabase data, so existing
+ * JavaScript arithmetic behavior remains unchanged.
  * @typedef {{total_amount?: number|string|null, charges_total?: number|string|null, amount_paid?: number|string|null, status?: string|null, payment_status?: string|null, check_in: string|number, check_out: string|number, is_exclusive_event?: boolean|null, notes?: string|null, event_daily_rate?: number|string|null, vat_enabled?: boolean|null, vat_rate?: number|string|null}} RevenueBookingExpectedData
  * @typedef {{booking_id?: string|null, amount?: number|string|null, method?: string|null, type?: string|null, paid_at?: string|null}} RevenuePaymentExpectedData
  * @typedef {{booking_id?: string|null, retained_amount?: number|string|null, amount?: number|string|null, created_at?: string|null}} RevenueRefundApprovalExpectedData
- * @typedef {{group_id: string|number, check_in: string|number, check_out: string|number, nights: number, daily_rate: number|string, total: number, charges_total: number|string, room_count: number, status?: string|null, payment_status?: string|null, amount_paid: number|string, vat_enabled: boolean, vat_rate: number}} RevenueEventGroupExpectedData
+ * @typedef {{group_id: string|number, check_in: string|number, check_out: string|number, nights: number, daily_rate: number|string, total: number, charges_total: number|string, room_count: number, status?: string|null|undefined, payment_status?: string|null|undefined, amount_paid: number|string, vat_enabled: boolean, vat_rate: number}} RevenueEventGroupExpectedData
  */
+
+/**
+ * Preserve the existing JavaScript `+` semantics for producer-backed numeric
+ * or string amount values. String-valued cached amounts still concatenate;
+ * this helper only makes the existing result union explicit to TypeScript.
+ * @param {number|string} left
+ * @param {number|string} right
+ * @returns {number|string}
+ */
+function addExpectedAmount(left, right) {
+  if (typeof left === 'string' || typeof right === 'string') {
+    return String(left) + String(right);
+  }
+  return left + right;
+}
+
+/** @type {number|string} */
+const INITIAL_EXPECTED_AMOUNT = 0;
+
 /**
  * Caught values from this module's existing fallback paths. Catch bindings are
  * unknown; `message` is the conventional Error/PostgrestError text and is not
@@ -174,7 +196,7 @@ export async function getOccupancyReport(startDate, endDate) {
       const end = new Date(Math.min(new Date(b.check_out).getTime(), new Date(endDate).getTime()));
       nights += Math.max(0, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
     }
-    const actualRevenue = roomBookings.reduce((sum, b) => sum + (b.total_amount || 0) + (b.charges_total || 0), 0);
+    const actualRevenue = roomBookings.reduce((sum, b) => addExpectedAmount(addExpectedAmount(sum, b.total_amount || 0), b.charges_total || 0), INITIAL_EXPECTED_AMOUNT);
     const hasEvent = roomBookings.some((b) => b.is_exclusive_event);
     return {
       ...room,
@@ -298,18 +320,18 @@ async function getRevenueReportLocal(startDate, endDate) {
       };
     }
     eventGroupMap[groupId].room_count++;
-    eventGroupMap[groupId].amount_paid += b.amount_paid || 0;
+    eventGroupMap[groupId].amount_paid = addExpectedAmount(eventGroupMap[groupId].amount_paid, b.amount_paid || 0);
     // E5 FIX: sum charges_total across all rooms in this event group
-    eventGroupMap[groupId].charges_total += b.charges_total || 0;
+    eventGroupMap[groupId].charges_total = addExpectedAmount(eventGroupMap[groupId].charges_total, b.charges_total || 0);
   });
   const uniqueEvents = /** @type {RevenueEventGroupExpectedData[]} */ (Object.values(eventGroupMap));
   // E5 FIX: event group revenue = base (daily_rate*nights) + accumulated folio charges
-  const eventRevenue = uniqueEvents.reduce((sum, e) => sum + e.total + e.charges_total, 0);
+  const eventRevenue = uniqueEvents.reduce((sum, e) => addExpectedAmount(addExpectedAmount(sum, e.total), e.charges_total), INITIAL_EXPECTED_AMOUNT);
   // Include charges_total in revenue; || 0 guards against null/undefined on older rows
-  const regularRevenue = regularBookings.reduce((sum, b) => sum + (b.total_amount || 0) + (b.charges_total || 0), 0);
-  const totalRevenue = regularRevenue + eventRevenue;
-  const totalPaid = regularBookings.reduce((sum, b) => sum + (b.amount_paid || 0), 0) +
-  uniqueEvents.reduce((sum, e) => sum + e.amount_paid, 0);
+  const regularRevenue = regularBookings.reduce((sum, b) => addExpectedAmount(addExpectedAmount(sum, b.total_amount || 0), b.charges_total || 0), INITIAL_EXPECTED_AMOUNT);
+  const totalRevenue = addExpectedAmount(regularRevenue, eventRevenue);
+  const totalPaid = addExpectedAmount(regularBookings.reduce((sum, b) => addExpectedAmount(sum, b.amount_paid || 0), INITIAL_EXPECTED_AMOUNT),
+  uniqueEvents.reduce((sum, e) => addExpectedAmount(sum, e.amount_paid), INITIAL_EXPECTED_AMOUNT));
 
   // Treat each unique event as 1 booking unit for counts / averages
   const allUnits = [...regularBookings, ...uniqueEvents];
@@ -366,7 +388,7 @@ async function getRevenueReportLocal(startDate, endDate) {
     event_count: uniqueEvents.length,
     event_bookings: uniqueEvents,
     total_bookings: allUnits.length,
-    avg_booking_value: allUnits.length > 0 ? totalRevenue / allUnits.length : 0,
+    avg_booking_value: allUnits.length > 0 ? Number(totalRevenue) / allUnits.length : 0,
     confirmed_count: allUnits.filter((b) => b.status === 'confirmed').length,
     checked_in_count: allUnits.filter((b) => b.status === 'checked_in').length,
     checked_out_count: allUnits.filter((b) => b.status === 'checked_out').length,
@@ -381,12 +403,12 @@ async function getRevenueReportLocal(startDate, endDate) {
     amount_paid_snapshot: totalPaid,
     retained_revenue: retainedRevenue,
     retained_count: cancelledRetained.length,
-    outstanding_amount: totalRevenue - totalPaid,
+    outstanding_amount: Number(totalRevenue) - Number(totalPaid),
     vat_enabled: vatRatesInUse.size > 0,
     vat_rate: vatRate,
     vat_mixed: vatRatesInUse.size > 1,
     vat_amount: vatAmount,
-    net_revenue: +(totalRevenue - vatAmount).toFixed(2),
+    net_revenue: +(Number(totalRevenue) - vatAmount).toFixed(2),
     booking_payment_by_method: bookingPaymentByMethod
   };
 }
@@ -813,7 +835,10 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
       .filter((order) => order?.status !== 'voided' && String(order?.payment_method || '').toLowerCase() !== 'folio' && inRange(order.created_at, monthStart, monthEnd))
       .reduce((sum, order) => sum + Number(order.total || 0), 0),
     conferenceRevenue: conferenceBookings.filter((booking) => String(booking?.payment_status || '').toLowerCase() !== 'cancelled' && inRange(booking.booking_date, monthStart, monthEnd)).reduce((sum, booking) => sum + Number(booking.total_amount || 0), 0),
-    poolRevenue: poolDayUse.filter((entry) => inRange(entry.date, monthStart, monthEnd)).reduce((sum, entry) => sum + Number(entry.total || 0), 0),
+    // Day-use entries charged to a booking are revenue in the booking ledger.
+    // Exclude them here to avoid double counting (same rule as the POS
+    // `folio` precedent and getPoolRevenueSummary below).
+    poolRevenue: poolDayUse.filter((entry) => inRange(entry.date, monthStart, monthEnd) && isDayUseRevenueProjectionEligible(entry) && !isDayUseChargedToBooking(entry)).reduce((sum, entry) => sum + Number(entry.total || 0), 0),
     source: state.isOnline ? 'fallback' : 'offline',
     as_of: today,
     last_synced_at: lastSyncedAt
@@ -1156,7 +1181,7 @@ export async function getDashboardStats() {
     checkouts_today: bookings.filter((b) => b.check_out === today && b.status !== 'cancelled').length,
     revenue_month: bookings.
     filter((b) => b.check_in?.startsWith(thisMonth) && b.status !== 'cancelled').
-    reduce((s, b) => s + (b.total_amount || 0) + (b.charges_total || 0), 0),
+    reduce((s, b) => addExpectedAmount(addExpectedAmount(s, b.total_amount || 0), b.charges_total || 0), INITIAL_EXPECTED_AMOUNT),
     upcoming_bookings: bookings.filter((b) => b.check_in > today && b.status === 'confirmed').length
   };
 }
@@ -1232,7 +1257,7 @@ export async function getUpcomingCheckins() {
     limit(50),
     /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('pool_day_use').
-    select('id, date, resource_key, resource_name, start_time, end_time, status, total, adults, children, notes, created_at, updated_at, deposit_amount, balance_due, fee_per_adult, fee_per_child, flat_fee, hourly_rate, package_fee, pricing_mode, created_by').
+    select('id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by').
     eq('lodge_id', state.lodgeId).
     in('date', upcomingDates).
     limit(50)]
@@ -1505,12 +1530,12 @@ async function getPoolRevenueSummary(startDate, endDate) {
   try {
     const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('pool_day_use').
-    select('total').
+    select('total, payment_method, status').
     eq('lodge_id', state.lodgeId).
     gte('date', startDate).
     lte('date', endDate);
     if (error) throw error;
-    const rows = data || [];
+    const rows = (data || []).filter((row) => isDayUseRevenueProjectionEligible(row) && !isDayUseChargedToBooking(row));
     return {
       total: rows.reduce((s, r) => s + Number(r.total || 0), 0),
       count: rows.length

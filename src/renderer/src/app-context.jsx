@@ -66,6 +66,7 @@ export const AuthContext = createContext(/** @type {AuthContextValue} */ ({
  *   logo_url?: string | null,
  *   outlet?: unknown,
  *   outlet_id?: string | null,
+  *   device_id?: unknown,
  *   outlet_name?: string | null,
  *   cash_model?: string | null,
  *   default_outlet_name?: string | null,
@@ -141,10 +142,17 @@ export const OnlineRequestsContext = createContext(/** @type {OnlineRequestsCont
   refresh: () => {}
 }))
 
-export const UnsavedChangesContext = createContext({
+/** @typedef {{isDirty: false, confirmLeave: null}|{isDirty: true, confirmLeave: (onProceed: () => void) => void}} UnsavedChangesGuardView */
+/** @typedef {import('react').MutableRefObject<UnsavedChangesGuardView>|UnsavedChangesGuardView} UnsavedChangesContextValue */
+export const UnsavedChangesContext = createContext(/** @type {UnsavedChangesContextValue} */ ({
   isDirty: false,
   confirmLeave: null
-})
+}))
+
+/** @param {UnsavedChangesContextValue} guard */
+export function getUnsavedChangesGuard(guard) {
+  return 'current' in guard ? guard.current : guard
+}
 
 export function useAuth() {
   return useContext(AuthContext)

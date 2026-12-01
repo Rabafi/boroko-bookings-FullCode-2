@@ -1,3 +1,4 @@
+// @ts-check
 import { computeStayTotal, isCampsitePriced, normalizeRateMode } from '../../../src/shared/accommodation.js'
 
 /** @typedef {{id: string, capacity_adults?: number|string|null, capacity_children?: number|string|null, max_tents?: number|string|null, max_vehicles?: number|string|null, max_occupancy?: number|string|null, total_price?: number|string|null, rate_per_night?: number|string|null, room_type?: unknown, room_number?: unknown, rate_mode?: unknown, accommodation_kind?: unknown}} PublicAccommodationUnitExpectedData */
@@ -27,7 +28,11 @@ function readOptionalCap(value) {
 function sumCaps(caps) {
   return caps.some((cap) => cap === null)
     ? null
-    : caps.reduce((sum, cap) => sum + cap, 0)
+    : caps.reduce(
+      /** @type {(sum: number, cap: number|null) => number} */
+      ((sum, cap) => sum + (cap ?? 0)),
+      /** @type {number} */ (0)
+    )
 }
 
 /** @param {PublicAccommodationUnitExpectedData} unit */
@@ -178,7 +183,7 @@ export function buildPublicAccommodationDraft(units, form, {
   const tentsPerPricedUnit = tents === null ? null : allocateCount(tents, pricedLimits.map((limit) => limit.tents), tentMinimums)
   if (tents !== null && tentsPerPricedUnit === null && pricedIndexes.length) {
     const cap = sumCaps(pricedLimits.map((limit) => limit.tents))
-    const minimum = tentMinimums.reduce((sum, value) => sum + value, 0)
+    const minimum = tentMinimums.reduce((sum, value) => sum + value, /** @type {number} */ (0))
     errors.push(tents < minimum
       ? `Choose at least ${minimum} tents for the selected per-tent priced units.`
       : (cap === null ? 'Tents could not be assigned to the selected units.' : `Tents exceed the selected units' combined limit of ${cap}.`))
@@ -186,7 +191,7 @@ export function buildPublicAccommodationDraft(units, form, {
   const vehiclesPerPricedUnit = vehicles === null ? null : allocateCount(vehicles, pricedLimits.map((limit) => limit.vehicles), vehicleMinimums)
   if (vehicles !== null && vehiclesPerPricedUnit === null && pricedIndexes.length) {
     const cap = sumCaps(pricedLimits.map((limit) => limit.vehicles))
-    const minimum = vehicleMinimums.reduce((sum, value) => sum + value, 0)
+    const minimum = vehicleMinimums.reduce((sum, value) => sum + value, /** @type {number} */ (0))
     errors.push(vehicles < minimum
       ? `Choose at least ${minimum} vehicles for the selected per-vehicle priced units.`
       : (cap === null ? 'Vehicles could not be assigned to the selected units.' : `Vehicles exceed the selected units' combined limit of ${cap}.`))

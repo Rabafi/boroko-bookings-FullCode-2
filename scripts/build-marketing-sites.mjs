@@ -39,7 +39,9 @@ import {
 const root = process.cwd()
 const siteRoot = path.join(root, 'marketing-site')
 const srcDir = path.join(siteRoot, 'src')
-const outRoot = path.join(root, 'output', 'marketing')
+const outputOverride = process.env.MARKETING_OUTPUT_DIR
+const qaRoot = path.resolve(root, '.tmp')
+const outRoot = path.resolve(root, outputOverride || path.join('output', 'marketing'))
 
 const BUILD_DATE = new Date().toISOString().slice(0, 10)
 const failures = []
@@ -266,6 +268,8 @@ function composePage(site, entry, parsed, partials) {
   })
 
   const topbar = fill(partials.topbar, {
+    BRAND_NAME: site.brand.name,
+    BRAND_LOGO: site.brand.logo,
     NAV: renderNav(site.nav, site.id, false),
     CTA_ACTION: site.cta.action,
     CTA_LABEL: site.cta.label
@@ -283,6 +287,8 @@ function composePage(site, entry, parsed, partials) {
   })
 
   const footer = fill(partials.footer, {
+    BRAND_NAME: site.brand.name,
+    BRAND_FOOTER_LOGO: site.brand.footerLogo,
     FOOTER_COPY: site.footerCopy,
     FOOTER_LINKS: renderFooterLinks(site.footerLinks, site.id)
   })
@@ -603,9 +609,34 @@ async function loadPartials() {
 }
 
 async function main() {
-  console.log(`[marketing-sites] building ${Object.keys(SITES).length} sites -> output/marketing/`)
-  await fs.rm(outRoot, { recursive: true, force: true })
-  await fs.mkdir(outRoot, { recursive: true })
+  if (outputOverride) {
+    const rootReal = await fs.realpath(root)
+    const qaRootReal = await fs.realpath(qaRoot)
+    const outputName = path.basename(outRoot)
+    if (
+      path.dirname(qaRootReal) !== rootReal ||
+      path.basename(qaRootReal) !== '.tmp' ||
+      path.dirname(outRoot) !== qaRoot ||
+      !outputName.startsWith('marketing-qa-')
+    ) {
+      throw new Error('MARKETING_OUTPUT_DIR must be a new direct child named marketing-qa-* inside the real workspace .tmp directory.')
+    }
+
+    // lstat detects symlinks/junctions too. Refuse every existing target so a
+    // QA run cannot recursively erase unrelated evidence or follow a link.
+    try {
+      await fs.lstat(outRoot)
+      throw new Error(`MARKETING_OUTPUT_DIR already exists; choose a fresh QA directory: ${outRoot}`)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    await fs.mkdir(outRoot, { recursive: false })
+  } else {
+    await fs.rm(outRoot, { recursive: true, force: true })
+    await fs.mkdir(outRoot, { recursive: true })
+  }
+
+  console.log(`[marketing-sites] building ${Object.keys(SITES).length} sites -> ${path.relative(root, outRoot) || outRoot}/`)
 
   const partials = await loadPartials()
   const sourceNames = (await fs.readdir(siteRoot)).filter((name) => name.endsWith('.html')).map((name) => name.replace(/\.html$/, ''))

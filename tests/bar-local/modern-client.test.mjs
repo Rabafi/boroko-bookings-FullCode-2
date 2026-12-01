@@ -590,6 +590,14 @@ test('manager approval command uses trusted local scope and verifies exact opera
     assert.equal(voidRequest.body.capability, 'pos.void')
     assert.equal(voidRequest.body.operation.command, 'sale.void')
     assert.equal(typeof voidApproval.approval_id, 'string')
+    const namedOperator = '99999999-9999-4999-8999-999999999999'
+    await harness.client.requestApprovalForCommand({ command: 'cashup.delegated_handover',
+      payload: { shift_id: '88888888-8888-4888-8888-888888888888', expected_shift_version: 1, counted_cash: '24.00', notes: null },
+      pin: '9753', operation_id: newOperationId(), approver_staff_id: namedOperator })
+    const namedRequest = server.requests.filter((entry) => entry.path === '/v1/approvals')[4]
+    assert.equal(namedRequest.body.approver_staff_id, namedOperator)
+    assert.equal(namedRequest.body.capability, 'pos.cashup')
+    assert.equal(namedRequest.body.operation.command, 'cashup.delegated_handover')
     await assert.rejects(harness.client.requestApprovalForCommand({ command: 'sale.return', payload, pin: 'bad' }),
       (error) => error instanceof BarLocalAdapterError && error.code === 'VALIDATION_FAILED')
   } finally {
@@ -1156,12 +1164,22 @@ test('report queries are allowlisted and dispatched through the local query cont
     complete: true,
     unavailable: []
   }))
+  server.route('POST', '/v1/queries/cashup.returned_mine', (req, res) => json(res, 200, {
+    ok: true, data: [], pagination: { next_cursor: null, has_more: false }, snapshot_watermark: 9,
+    scope: QUERY_SCOPE, as_of: '2026-10-20T10:00:00.000Z', complete: true, unavailable: []
+  }))
+  server.route('POST', '/v1/queries/workforce.performance', (req, res) => json(res, 200, {
+    ok: true, data: [], pagination: { next_cursor: null, has_more: false }, snapshot_watermark: 9,
+    scope: QUERY_SCOPE, as_of: '2026-10-20T10:00:00.000Z', complete: true, unavailable: []
+  }))
   const harness = makeClient(server)
   try {
     assert.equal(ALLOWED_QUERIES.has('reports.stock'), true)
     assert.equal(ALLOWED_QUERIES.has('reports.cashup'), true)
     assert.equal(ALLOWED_QUERIES.has('outbox.bundle.get'), true)
     assert.equal(ALLOWED_QUERIES.has('loyalty.account.get'), true)
+    assert.equal(ALLOWED_QUERIES.has('cashup.returned_mine'), true)
+    assert.equal(ALLOWED_QUERIES.has('workforce.performance'), true)
     assert.equal(ALLOWED_QUERIES.has('reports.unknown'), false)
 
     await harness.client.login({ staff_id: STAFF_ID, pin: '2468' })
@@ -1171,6 +1189,10 @@ test('report queries are allowlisted and dispatched through the local query cont
     const request = server.requests.find((entry) => entry.path === '/v1/queries/reports.stock')
     assert.ok(request)
     assert.equal(request.body.query, 'reports.stock')
+    await harness.client.query('cashup.returned_mine', { outlet_id: OUTLET_ID })
+    assert.equal(server.requests.find((entry) => entry.path === '/v1/queries/cashup.returned_mine').body.query, 'cashup.returned_mine')
+    await harness.client.query('workforce.performance', { outlet_id: OUTLET_ID, from: '2026-10-01', to: '2026-10-20' })
+    assert.equal(server.requests.find((entry) => entry.path === '/v1/queries/workforce.performance').body.query, 'workforce.performance')
 
     await assert.rejects(
       harness.client.query('reports.unknown', {}),
@@ -1507,6 +1529,68 @@ test('an event feed with rows still rejects a NULL latest-event watermark', asyn
   try {
     await harness.client.login({ staff_id: STAFF_ID, pin: '2468' })
     await assert.rejects(harness.client.pollEvents(), /events\.latest_event_sequence must be an integer/)
+  } finally {
+    harness.cleanup()
+    await server.close()
+  }
+})
+
+test('event feed normalizes safe PostgreSQL bigint strings before advancing the cursor', async () => {
+  const server = await createFakeService()
+  const event = {
+    commit_sequence: '1',
+    event_index: '0',
+    event_type: 'sale.committed',
+    operation_id: OP_EXECUTING,
+    payload: {},
+    payload_hash: '0'.repeat(64),
+    created_at: '2026-10-20T10:00:00.000Z'
+  }
+  server.route('POST', '/v1/sessions', (req, res) => json(res, 200, sessionPayload()))
+  server.route('GET', '/v1/events', (req, res) => json(res, 200, {
+    ok: true,
+    events: [event],
+    event_count: '1',
+    next_cursor: '1',
+    latest_commit_sequence: '1',
+    latest_event_sequence: '1',
+    retention_floor_sequence: '1',
+    gap_detected: false,
+    complete: true,
+    scope: QUERY_SCOPE
+  }))
+  const harness = makeClient(server)
+  try {
+    await harness.client.login({ staff_id: STAFF_ID, pin: '2468' })
+    const result = await harness.client.pollEvents()
+    assert.equal(result.cursor, 1)
+    assert.equal(typeof result.latest_event_sequence, 'number')
+    assert.equal(typeof result.events[0].commit_sequence, 'number')
+  } finally {
+    harness.cleanup()
+    await server.close()
+  }
+})
+
+test('event feed still refuses a PostgreSQL bigint outside JavaScript safe range', async () => {
+  const server = await createFakeService()
+  server.route('POST', '/v1/sessions', (req, res) => json(res, 200, sessionPayload()))
+  server.route('GET', '/v1/events', (req, res) => json(res, 200, {
+    ok: true,
+    events: [],
+    event_count: 0,
+    next_cursor: '0',
+    latest_commit_sequence: '9007199254740992',
+    latest_event_sequence: '0',
+    retention_floor_sequence: null,
+    gap_detected: false,
+    complete: true,
+    scope: QUERY_SCOPE
+  }))
+  const harness = makeClient(server)
+  try {
+    await harness.client.login({ staff_id: STAFF_ID, pin: '2468' })
+    await assert.rejects(harness.client.pollEvents(), /events\.latest_commit_sequence must be an integer/)
   } finally {
     harness.cleanup()
     await server.close()

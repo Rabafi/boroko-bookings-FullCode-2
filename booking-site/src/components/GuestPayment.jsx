@@ -14,10 +14,10 @@ export default function GuestPayment() {
   const { token } = useGuestPortal()
   const [booking, setBooking] = useState(/** @type {GuestPaymentBookingView|null} */ (null))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {unknown} */ (null))
   const [paymentLink, setPaymentLink] = useState(/** @type {string|null} */ (null))
   const [requesting, setRequesting] = useState(false)
-  const [requestError, setRequestError] = useState(/** @type {string|null} */ (null))
+  const [requestError, setRequestError] = useState(/** @type {unknown} */ (null))
   const [paymentHistory, setPaymentHistory] = useState(/** @type {GuestPaymentHistoryRow[]} */ ([]))
 
   useEffect(() => {
@@ -93,13 +93,13 @@ export default function GuestPayment() {
   if (error) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
 
   const balance = booking?.balance != null ? Number(booking.balance) : null
-  const hasBalance = balance > 0
+  const hasBalance = balance !== null && balance > 0
 
   return (
     <div className="space-y-5">
@@ -121,8 +121,8 @@ export default function GuestPayment() {
             Outstanding balances are settled with the property. Online payment links are only available when the property has enabled them.
           </p>
 
-          {requestError && (
-            <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{requestError}</p>
+          {/** @type {string} */ (requestError) && (
+            <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{/* Expected display text only; this does not validate unknown error data. */}{/** @type {string} */ (requestError)}</p>
           )}
 
           {paymentLink ? (

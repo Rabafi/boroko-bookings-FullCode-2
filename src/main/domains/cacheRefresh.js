@@ -12,6 +12,7 @@ import { mergeRemotePosOrdersWithLocalState } from './posMerge.js';
 import { applyQueuedPosInventoryReservations, applyQueuedDayUseInventoryReservations } from './posOffline.js';
 import { mergeRemoteInventoryWithLocalState } from './inventoryMerge.js';
 import { mergeRemoteQuotationsWithLocalState } from './quotationMerge.js';
+import { mergeDayUseChargeMarkers } from './dayUseChargeMarkers.js';
 import { getRuntimeProductId } from '../../shared/productIdentity.js';
 import { EVENT_BOOKING_CACHE_MAX_ROWS, EVENT_BOOKING_CACHE_PAGE_SIZE, EVENT_BOOKING_CACHE_SELECT } from './eventBookingProjection.js';
 
@@ -28,7 +29,7 @@ const BOOKING_LIST_SELECT_LEGACY = 'id, customer_id, room_id, check_in, check_ou
 const INVENTORY_ITEM_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at, updated_at, sku, barcode, is_active';
 const INVENTORY_ITEM_LEGACY_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at';
 const INVENTORY_PURCHASE_SELECT = 'id, item_id, quantity_purchased, unit_cost, total_cost, supplier, date, notes, lodge_id, created_at, updated_at';
-const POOL_DAY_USE_SELECT = 'id, date, resource_key, resource_name, start_time, end_time, status, total, adults, children, notes, created_at, updated_at, deposit_amount, balance_due, fee_per_adult, fee_per_child, flat_fee, hourly_rate, package_fee, pricing_mode, created_by';
+const POOL_DAY_USE_SELECT = 'id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by';
 const MAINTENANCE_TICKET_SELECT = 'id, room_id, title, issue, description, status, priority, reported_date, labour_cost, parts_cost, total_cost, vendor_name, cost_notes, completed_at, created_at, updated_at, rooms(room_number, room_type)';
 const MAINTENANCE_TICKET_LEGACY_SELECT = 'id, room_id, title, description, status, priority, reported_date, labour_cost, parts_cost, total_cost, vendor_name, cost_notes, created_at, rooms(room_number, room_type)';
 const BOOKING_PAGE_SIZE = 1000;
@@ -350,7 +351,10 @@ async function refreshCacheStrict(...names) {
         }
       }
       if (name === 'users') {
-        const normalizedUsers = data.map(normalizeUserRecord).filter((entry) => entry !== null);
+        // The users fetcher and its legacy retry are list selects. Keep the
+        // rows untrusted while letting normalizeUserRecord narrow each entry.
+        const userRows = /** @type {unknown[]} */ (data);
+        const normalizedUsers = userRows.map(normalizeUserRecord).filter((entry) => entry !== null);
         writeCache(name, normalizedUsers, { source: 'remote' });
         if (state.currentUser && !state.currentUser.isMasterAdmin) {
           const refreshedUser = normalizedUsers.find((entry) =>
@@ -379,6 +383,12 @@ async function refreshCacheStrict(...names) {
       }
       if (name === 'room-rate-overrides') {
         writeCache(name, mergeRemoteRowsPreservingPendingLocal(name, data || []), { source: 'remote' });
+        continue;
+      }
+      if (name === 'pool-day-use') {
+        // Re-apply the durable repair markers after the 500-row refresh. The
+        // marker cache is separate, so this cannot resurrect a stale row.
+        writeCache(name, mergeDayUseChargeMarkers(mergeRemoteRowsPreservingPendingLocal(name, data || [])), { source: 'remote' });
         continue;
       }
       if (name === 'customer-credit-summary') {

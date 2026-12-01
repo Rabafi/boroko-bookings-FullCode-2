@@ -10,7 +10,7 @@ import HorizontalScrollArea from './shared/HorizontalScrollArea'
 import { ErrorNotice } from './shared/ErrorNotice'
 import { canAccessCapability } from '../../../shared/accessControl'
 import { unpackTransport } from '../transportUnpack'
-import { getDayUseActivityLabel, normalizeDayUseReportRow, summarizeDayUseExtras } from '../../../shared/dayUseReporting'
+import { buildDayUseReportInsights, getDayUseActivityLabel, normalizeDayUseReportRow, summarizeDayUseExtras } from '../../../shared/dayUseReporting'
 import { isRestaurantOnly } from '../../../shared/propertyTypes'
 
 /**
@@ -280,7 +280,7 @@ export default function Reports() {
   const fnbOutletParam = searchParams.get('outlet') || ''
   const fnbFromParam = searchParams.get('from') || ''
   const fnbReturn = fnbFromParam === 'food-beverage'
-  const fnbBackTo = fnbOutletParam ? `/food-beverage/fnb-reports?outlet=${encodeURIComponent(fnbOutletParam)}` : '/food-beverage/fnb-reports'
+  const fnbBackTo = fnbOutletParam ? `/food-beverage/today?outlet=${encodeURIComponent(fnbOutletParam)}` : '/food-beverage/today'
   const reportTitle = REPORT_TITLES[activeTab] || 'Report'
   const companyDisplayName = settings?.lodge_name || settings?.company_name || 'Tsa Bonno LodgingOS'
   const companyLegalName = settings?.company_name && settings?.company_name !== companyDisplayName ? settings.company_name : ''
@@ -296,52 +296,7 @@ export default function Reports() {
     && (invSpend?.purchases || []).every((row) => recordedAmount(row, ['total_cost']) !== null)
     && (supSpend?.purchases || []).every((row) => recordedAmount(row, ['total_cost']) !== null)
   const expensesReady = expenses?._complete === true && expenses.every((row) => recordedAmount(row, ['amount']) !== null)
-  const dayUseInsights = useMemo(() => {
-    const templateMap = new Map()
-    const resourceMap = new Map()
-    const extrasMap = new Map()
-    const balances = []
-    for (const entry of dayUseEntries) {
-      const row = normalizeDayUseReportRow(entry)
-      const templateKey = row.templateName || row.activityLabel
-      const templateSummary = templateMap.get(templateKey) || { label: templateKey, count: 0, revenue: 0 }
-      templateSummary.count += 1
-      templateSummary.revenue += row.total
-      templateMap.set(templateKey, templateSummary)
-
-      if (row.resourceName) {
-        const resourceSummary = resourceMap.get(row.resourceName) || { label: row.resourceName, count: 0, revenue: 0 }
-        resourceSummary.count += 1
-        resourceSummary.revenue += row.total
-        resourceMap.set(row.resourceName, resourceSummary)
-      }
-
-      for (const extra of Array.isArray(entry.extras) ? entry.extras : []) {
-        const key = String(extra?.name || '').trim()
-        if (!key) continue
-        const extraSummary = extrasMap.get(key) || { label: key, quantity: 0, revenue: 0 }
-        extraSummary.quantity += Number(extra?.quantity || 0)
-        extraSummary.revenue += Number(extra?.quantity || 0) * Number(extra?.unit_price || 0)
-        extrasMap.set(key, extraSummary)
-      }
-
-      if (row.balanceDue > 0 && row.status !== 'cancelled') {
-        balances.push({
-          id: entry.id,
-          guest: row.guest,
-          template: templateKey,
-          balance: row.balanceDue,
-          date: row.date
-        })
-      }
-    }
-    return {
-      templates: Array.from(templateMap.values()).sort((a, b) => b.revenue - a.revenue),
-      resources: Array.from(resourceMap.values()).sort((a, b) => b.count - a.count || b.revenue - a.revenue),
-      extras: Array.from(extrasMap.values()).sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue),
-      balances: balances.sort((a, b) => b.balance - a.balance)
-    }
-  }, [dayUseEntries])
+  const dayUseInsights = useMemo(() => buildDayUseReportInsights(dayUseEntries), [dayUseEntries])
 
   useEffect(() => {
     window.api.outlets.getAll().then((/** @type {unknown} */ d) => setOutlets(/** @type {ReportOutletExpectedView[]} */ (d || []))).catch(() => {})
@@ -931,7 +886,7 @@ export default function Reports() {
       {fnbReturn && (
         <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-sm text-slate-700">
           <p><strong className="font-bold text-emerald-800">F&amp;B context.</strong> Server-confirmed POS sales evidence — the same source the F&amp;B report uses{fnbOutletParam ? ' for the selected outlet' : ''}.</p>
-          <a href={`#/food-beverage/fnb-reports${fnbOutletParam ? `?outlet=${encodeURIComponent(fnbOutletParam)}` : ''}`} onClick={(e) => { e.preventDefault(); navigate(fnbBackTo) }} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800">Back to F&amp;B</a>
+          <a href={`#/food-beverage/today${fnbOutletParam ? `?outlet=${encodeURIComponent(fnbOutletParam)}` : ''}`} onClick={(e) => { e.preventDefault(); navigate(fnbBackTo) }} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800">Back to F&amp;B</a>
         </div>
       )}
 
@@ -1879,12 +1834,12 @@ export default function Reports() {
               <h2 className="text-lg font-semibold tracking-[-0.02em] text-slate-800 flex items-center gap-2">
                 <Briefcase size={17} className="text-cyan-600" /> Day Use & Facility Access ({dayUseEntries.length})
               </h2>
-              <p className="mt-1 text-sm text-slate-500">Pool visits, facility chilling, braai usage, and optional extras for the selected period.</p>
+              <p className="mt-1 text-sm text-slate-500">Configured activities and optional extras for the selected period. Values are estimates, not cash collected; booking-owned and unresolved charges are excluded.</p>
             </div>
           </div>
           <div className="grid gap-4 border-b border-slate-200/80 bg-slate-50/70 px-5 py-4 lg:grid-cols-4">
             <div className="rounded-2xl border border-cyan-100 bg-white px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-700">Top Templates</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-700">Activity value estimates</p>
               <div className="mt-3 space-y-2">
                 {dayUseInsights.templates.slice(0, 3).map((item) => (
                   <div key={`template-${item.label}`} className="flex items-center justify-between gap-3 text-sm">

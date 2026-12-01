@@ -5,7 +5,7 @@
 /** @typedef {{product_id: string, category?: string | null, price: string | number, tax_rate: string | number, modifier_groups?: BarCashModifierGroup[]}} BarCashEstimateProduct */
 /** @typedef {{product: BarCashEstimateProduct, quantity: number, modifiers?: string[]}} BarCashEstimateLine */
 /** @typedef {{promotion_id: string, code: string, discount_type: 'percent' | 'amount', percent: string, amount: string, minimum_subtotal: string, scope: 'all' | 'product' | 'category', product_id?: string, category?: string}} BarCashPromotion */
-/** @typedef {{approval_threshold_percent: string, maximum_percent: string}} BarCashDiscountPolicy */
+/** @typedef {{approval_threshold_percent: string}} BarCashDiscountPolicy */
 /** @typedef {{promotions: BarCashPromotion[], discountPolicy: BarCashDiscountPolicy}} BarCashPromotionSnapshot */
 
 /** @param {unknown} value @param {number} scale @param {string} field */
@@ -43,10 +43,8 @@ export function validateBarPromotionSnapshot(result, businessId, outletId) {
   const policy = /** @type {Record<string, unknown>} */ (data.discount_policy)
   const rawPromotions = /** @type {unknown[]} */ (data.promotions)
   const policyDecimal = /^(0|[1-9]\d*)(?:\.\d{1,4})?$/
-  if (typeof policy.approval_threshold_percent !== 'string' || !policyDecimal.test(/** @type {string} */ (policy.approval_threshold_percent))
-    || typeof policy.maximum_percent !== 'string' || !policyDecimal.test(/** @type {string} */ (policy.maximum_percent))) fail()
-  if (scaledDecimal(/** @type {string} */ (policy.approval_threshold_percent), 4, 'Discount approval threshold') > 1000000n
-    || scaledDecimal(/** @type {string} */ (policy.maximum_percent), 4, 'Discount maximum') > 1000000n) fail()
+  if (typeof policy.approval_threshold_percent !== 'string' || !policyDecimal.test(/** @type {string} */ (policy.approval_threshold_percent))) fail()
+  if (scaledDecimal(/** @type {string} */ (policy.approval_threshold_percent), 4, 'Discount approval threshold') > 1000000n) fail()
   const seen = new Set()
   const promotions = rawPromotions.map((promotion) => {
     if (!promotion || typeof promotion !== 'object' || Array.isArray(promotion)
@@ -144,13 +142,6 @@ export function isDiscountApprovalRequired(discountCents, subtotalCents, thresho
   if (typeof discountCents !== 'bigint' || typeof subtotalCents !== 'bigint' || discountCents <= 0n || subtotalCents <= 0n) return false
   const threshold = scaledDecimal(thresholdPercent, 4, 'Discount approval threshold')
   return discountCents * 100n * 10000n > subtotalCents * threshold
-}
-
-/** @param {unknown} discountCents @param {unknown} subtotalCents @param {unknown} maximumPercent */
-export function exceedsDiscountMaximum(discountCents, subtotalCents, maximumPercent) {
-  if (typeof discountCents !== 'bigint' || typeof subtotalCents !== 'bigint' || discountCents <= 0n || subtotalCents <= 0n) return false
-  const maximum = scaledDecimal(maximumPercent, 4, 'Discount maximum')
-  return discountCents * 100n * 10000n > subtotalCents * maximum
 }
 
 /** @param {unknown} cents */

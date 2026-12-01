@@ -24,6 +24,7 @@ async function replace(file: string, job: Job) {
   await rename(staging, file)
 }
 export async function recoveryJobStatus(config: ServiceConfig, id: string): Promise<Job | null> {
+  if (config.training) throw new Error('Practice mode cannot inspect live recovery jobs.')
   const file = location(config, id)
   let encoded: string
   try { encoded = await readFile(file, 'utf8') }
@@ -35,6 +36,7 @@ export async function recoveryJobStatus(config: ServiceConfig, id: string): Prom
 }
 /** A lost HTTP reply never creates a second backup/drill. Same ID + changed payload is refused. */
 export async function startRecoveryJob(config: ServiceConfig, request: RecoveryJobRequest) {
+  if (config.training) throw new Error('Practice mode cannot start a live recovery job.')
   if (!['base', 'drill', 'copy'].includes(request.kind) || request.reason.trim().length < 8 || request.reason.length > 500) throw new Error('Choose a recovery action and a reason of8–500 characters.')
   if (request.kind === 'drill' && (!request.base_id || !UUID.test(request.base_id) || !request.target_time)) throw new Error('Choose a recovery package and an explicit target time.')
   const file = location(config, request.id)

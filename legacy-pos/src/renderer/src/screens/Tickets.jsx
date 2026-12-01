@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Clock, Check, RefreshCw } from 'lucide-react';
 
+/** @typedef {{item_name: string, quantity: number|string}} PrepTicketItemExpectedView */
+/** @typedef {{id: string, status?: string|null, table_name?: string|null, tab_name?: string|null, room_id?: string|null, created_at?: string|null, waiter_name?: string|null, items?: PrepTicketItemExpectedView[]|null, notes?: string|null}} PrepTicketExpectedView */
+/** @param {string|number|null|undefined} value @param {number} [now] */
 function formatElapsed(value, now = Date.now()) {
   const started = new Date(value || now).getTime();
   if (!Number.isFinite(started)) return '0m';
@@ -10,21 +13,24 @@ function formatElapsed(value, now = Date.now()) {
   return `${hours}h ${minutes % 60}m`;
 }
 
+/** @param {string} status */
 function statusTone(status) {
   if (status === 'ready') return 'border-emerald-400 bg-emerald-50 text-emerald-800';
   if (status === 'preparing') return 'border-blue-400 bg-blue-50 text-blue-800';
   return 'border-amber-300 bg-amber-50 text-amber-800';
 }
 
+/** @param {{user?: unknown, settings?: unknown, isOnline: boolean}} props */
 export default function Tickets({ user, settings, isOnline }) {
-  const [tickets, setTickets] = useState([]);
+  const [tickets, setTickets] = useState(/** @type {PrepTicketExpectedView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(Date.now());
   const [station, setStation] = useState('all');
 
   const loadTickets = useCallback(async () => {
     try {
-      const data = await window.api.pos.getTickets({ station });
+      // Expected rows from the main RPC/cache handler; this view does not validate returned data.
+      const data = /** @type {PrepTicketExpectedView[]} */ (await window.api.pos.getTickets({ station }));
       setTickets((data || []).filter((t) => !['served', 'cancelled'].includes(String(t.status || '').toLowerCase())));
     } catch (e) {
       console.error('Failed to load tickets:', e);
@@ -40,6 +46,7 @@ export default function Tickets({ user, settings, isOnline }) {
     return () => clearInterval(interval);
   }, [loadTickets]);
 
+  /** @param {PrepTicketExpectedView} ticket @param {'preparing'|'ready'|'served'} newStatus */
   const handleStatus = async (ticket, newStatus) => {
     try {
       await window.api.pos.updateTicketStatus({ ticketId: ticket.id, status: newStatus });

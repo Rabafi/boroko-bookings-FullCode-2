@@ -1,0 +1,24 @@
+{
+  "nonce": "1794438360565-d13ae26db4",
+  "results": [
+    {
+      "name": "server authority draft installs on an isolated PostgreSQL 17.6 schema",
+      "status": "PASS",
+      "sql": "20261111120000_day_use_server_authority.sql"
+    },
+    {
+      "name": "config compare-and-swap draft installs on the isolated schema",
+      "status": "PASS",
+      "sql": "20261111160000_day_use_config_compare_and_swap.sql"
+    },
+    {
+      "name": "shared resource contract draft installs on the isolated schema",
+      "status": "PASS",
+      "sql": "20261111180000_day_use_shared_resource_contract.sql"
+    },
+    {
+      "status": "FAIL",
+      "error": "Error: Concurrent same-revision config saves did not elect one winner: [{\"status\":\"rejected\",\"reason\":{\"length\":185,\"name\":\"error\",\"severity\":\"ERROR\",\"code\":\"40001\",\"where\":\"PL/pgSQL function save_day_use_config(jsonb) line 25 at RAISE\",\"file\":\"pl_exec.c\",\"line\":\"3925\",\"routine\":\"exec_stmt_raise\"}},{\"status\":\"rejected\",\"reason\":{\"length\":185,\"name\":\"error\",\"severity\":\"ERROR\",\"code\":\"40001\",\"where\":\"PL/pgSQL function save_day_use_config(jsonb) line 25 at RAISE\",\"file\":\"pl_exec.c\",\"line\":\"3925\",\"routine\":\"exec_stmt_raise\"}}]\n    at file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/day-use-disposable-sql-20261112.mjs:133:89\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    }
+  ]
+}

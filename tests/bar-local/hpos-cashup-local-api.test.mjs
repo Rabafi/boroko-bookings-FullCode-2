@@ -119,3 +119,24 @@ test('My Cash-up reads only its authenticated staff projection and sends an exac
   const otherStaff = createLocalHposMyCashupApi(bridge, { outletId: 'outlet', staffId: 'other-staff' })
   await assert.rejects(otherStaff.readMine(), /different session/)
 })
+
+test('My Cash-up finds returned counts in the same staff and outlet scope and reads the selected older shift', async () => {
+  const calls = []
+  const bridge = {
+    async query(name, filters) {
+      calls.push([name, filters])
+      if (name === 'cashup.returned_mine') return filters.cursor ? envelope([]) : envelope([
+        { shift_id: 'old-shift', business_date: '2026-11-01', review_notes: 'Please recount' }
+      ], { has_more: true, next_cursor: 'old-shift' })
+      return envelope({ shift: { id: 'old-shift', staff_id: 'manager', version: 2, status: 'closed' }, submission: { status: 'rejected' } })
+    },
+    async getOpenIntents() { return [] }, async command() { assert.fail('read must not write') }, async retryOperation() { assert.fail('read must not retry') }
+  }
+  const api = createLocalHposMyCashupApi(bridge, { outletId: 'outlet', staffId: 'manager' })
+  assert.deepEqual(await api.listReturned(), [{ shift_id: 'old-shift', business_date: '2026-11-01', review_notes: 'Please recount' }])
+  assert.equal((await api.readMine('old-shift')).submission.status, 'rejected')
+  assert.deepEqual(calls.at(-1), ['cashup.mine', { outlet_id: 'outlet', shift_id: 'old-shift' }])
+  await assert.rejects(api.readMine('someone-else'), /identity or version/)
+  const foreign = createLocalHposMyCashupApi(bridge, { outletId: 'outlet', staffId: 'other' })
+  await assert.rejects(foreign.listReturned(), /different staff session/)
+})

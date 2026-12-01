@@ -1,0 +1,5 @@
+
+> tsa-bonno-hospitalityos@1.5.7 test:financial-integrity
+> node .\tests\financial-integrity-regression.test.mjs
+
+financial-integrity-regression: ok

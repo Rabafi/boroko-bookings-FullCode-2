@@ -427,7 +427,7 @@ function stripTrailingJson(text) {
 
 // ─── P0-1 + P0-2: PROVIDER CONFIG & ERROR NORMALIZATION ───────────────────
 
-/** @param {typeof import('../database.js')} db */
+/** @param {AiOrchestratorDatabase} db */
 function readAiApiKey(db) {
   const key = (
     process.env.BOROKO_AI_API_KEY ||
@@ -444,7 +444,9 @@ function readAiApiKey(db) {
   if (key) return key
 
   try {
-    const settings = db?.getSettingsSync?.() || null
+    // The optional legacy/local adapter returns settings expected to hold string API keys.
+    // Keep malformed values on the existing caught .trim() failure path.
+    const settings = /** @type {{ai_api_key?: string, gemini_api_key?: string}|null} */ (db?.getSettingsSync?.() || null)
     if (settings?.ai_api_key) return settings.ai_api_key.trim()
     if (settings?.gemini_api_key) return settings.gemini_api_key.trim()
   } catch {
@@ -1537,7 +1539,8 @@ function createToolRunner({ db, appUserDataPath, now = () => new Date() }) {
           safeDbCall(() => db.getSyncStatus?.(), null)
         ]))
         const fraudResult = /** @type {AiFraudDetectionExpectedResult} */ (await runTool('detect_payment_anomalies', {}).catch(() => ({ summary: { critical: 0, high: 0, medium: 0, low: 0 } })))
-        let revenueToday = paymentMix?.total_collected || stats?.revenue || 0
+        // The report producer emits a numeric total_collected. `stats.revenue` is a legacy fallback name not emitted by the current stats producer.
+        let revenueToday = /** @type {number} */ (paymentMix?.total_collected || stats?.revenue || 0)
         let outstanding = 0
         let checkIns = 0
         let checkOuts = 0
@@ -1722,8 +1725,8 @@ function createToolRunner({ db, appUserDataPath, now = () => new Date() }) {
         const userPayments = {}
         for (const p of allRecentPayments) {
           const user = p.user_id || p.created_by || 'system'
-          userPayments[user] ||= []
-          userPayments[user].push(p)
+          userPayments[/** @type {string} */ (user)] ||= []
+          userPayments[/** @type {string} */ (user)].push(p)
         }
         for (const user in userPayments) {
           const up = userPayments[user]
@@ -1748,8 +1751,8 @@ function createToolRunner({ db, appUserDataPath, now = () => new Date() }) {
         /** @type {Record<string, ScoredAiBookingFraudAlert[]>} */
         const alertsByUser = {}
         for (const a of dedupAlerts) {
-          alertsByUser[a.user] ||= []
-          alertsByUser[a.user].push(a)
+          alertsByUser[/** @type {string} */ (a.user)] ||= []
+          alertsByUser[/** @type {string} */ (a.user)].push(a)
         }
         /** @type {AiUserRiskCluster[]} */
         const clusters = []

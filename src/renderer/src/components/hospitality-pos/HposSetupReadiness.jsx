@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import { HposButton, HposNotice, HposPageHero, HposStatusBadge } from './HposUi';
 import { useSettings } from '../../app-context';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
+import { parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
 
 const STAGES = [
   ['business_profile', 'Business profile', 'Open Settings and save the venue identity and operating profile.', '/settings'],
@@ -61,16 +62,25 @@ export default function HposSetupReadiness() {
   const navigate = useNavigate();
   const { settings } = useSettings();
   const barOnly = isBarOnlyMode(settings);
+  const localAuthority = settings?.authority_mode === 'bar_local';
   const stages = barOnly ? BAR_STAGES : STAGES;
   const [rows, setRows] = useState([]);
   const [readStatus, setReadStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [localReadiness, setLocalReadiness] = useState(/** @type {ReturnType<typeof parseBarLocalSetupReadiness>|null} */ (null));
 
   const load = useCallback(async () => {
-    setLoading(true); setError(''); setReadStatus(null);
+    setLoading(true); setError(''); setReadStatus(null); setLocalReadiness(null);
     try {
+      if (localAuthority) {
+        const result = await window.api?.barLocal?.refreshReadiness?.();
+        if (!result) throw new Error('The local Bar service did not return readiness evidence.');
+        setLocalReadiness(parseBarLocalSetupReadiness(result));
+        setRows([]);
+        return;
+      }
       const [status, hardware] = await Promise.all([
         (async () => {
           const readWithStatus = window.api?.pos?.getSetupProgressWithReadStatus;
@@ -99,10 +109,11 @@ export default function HposSetupReadiness() {
         ? { ...row, detected: hardwareVerified, completed_at: hardwareVerified ? hardware.hardware_last_test_at : null, evidence: hardwareEvidence }
         : row));
     } catch (loadError) {
+      setLocalReadiness(null);
       setReadStatus({ source: 'unavailable', complete: false, online: null, rows: [], error: loadError?.message || 'Setup evidence could not be verified.' });
       setError(loadError?.message || 'Setup progress could not be loaded.');
     } finally { setLoading(false); }
-  }, [barOnly]);
+  }, [barOnly, localAuthority]);
 
   useEffect(() => { load(); }, [load]);
   const latest = useMemo(() => new Map(rows.map((row) => [row.stage_key, row])), [rows]);
@@ -133,10 +144,51 @@ export default function HposSetupReadiness() {
   };
 
   const barStageByKey = useMemo(() => new Map(stages.map((stage) => [stage[0], stage])), [stages]);
+  const readinessBlockerCodes = localReadiness?.blockers.map((blocker) => blocker.code) || [];
+  const localServiceFaultCodes = ['authority_not_commissioned', 'authority_read_only', 'durable_storage_settings_required', 'authority_fenced', 'local_database_unavailable'];
+  // Setup blockers are known only after the authenticated readiness query has
+  // succeeded. Unknown future blockers stay visibly blocked instead of being
+  // mistaken for a connected service with merely incomplete trading setup.
+  const hasLocalServiceFault = readinessBlockerCodes.some((code) =>
+    !['empty_catalogue', 'no_active_staff'].includes(code) || localServiceFaultCodes.includes(code)
+  );
+  const needsFirstProductOnly = readinessBlockerCodes.length === 1 && readinessBlockerCodes[0] === 'empty_catalogue';
+  const localTradingSetupOnly = readinessBlockerCodes.length > 0 && readinessBlockerCodes.every((code) => ['empty_catalogue', 'no_active_staff'].includes(code));
   let barStageNumber = 0;
 
   return <div className="hpos-page-frame hpos-setup-readiness-page">
-    <HposPageHero eyebrow="New venue setup" title={barOnly ? 'Bar setup readiness' : 'Restaurant setup readiness'} description={barOnly ? 'A focused path from empty till to safe first sale. Each stage advances only when the underlying setup evidence exists.' : 'An evidence-based 20-stage path from first configuration to a safe go-live. A stage only advances when the system detects its underlying setup data.'} actions={<HposButton icon={RefreshCw} onClick={load} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</HposButton>} />
+    <HposPageHero eyebrow="New venue setup" title={barOnly ? 'Bar setup readiness' : 'Restaurant setup readiness'} description={localAuthority ? 'Check the core local authority gates that allow this Bar to trade. This service check does not certify hardware, cash-up, or full venue commissioning.' : barOnly ? 'A focused path from empty till to safe first sale. Each stage advances only when the underlying setup evidence exists.' : 'An evidence-based 20-stage path from first configuration to a safe go-live. A stage only advances when the system detects its underlying setup data.'} actions={<HposButton icon={RefreshCw} onClick={load} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</HposButton>} />
+    {localAuthority ? (
+      <section className="hpos-setup-stage-list" aria-busy={loading} aria-label="Local Bar authority readiness">
+        {error && <HposNotice tone="error">{error}</HposNotice>}
+        {loading ? <div className="hpos-list-loading">Checking the local Bar authority…</div> : localReadiness ? (
+          <>
+            <HposNotice tone={localReadiness.readiness.ready ? 'success' : 'warning'}>
+              {localReadiness.readiness.ready
+                ? 'The local authority confirms its core trading gates: the authority is commissioned, an active staff account and active product exist, and required database durability checks pass. This does not confirm full venue setup or hardware readiness.'
+                : needsFirstProductOnly
+                  ? 'The local Bar is connected and authenticated. Trading setup is waiting for the first product; add it in Products, then refresh. This empty catalogue does not block local service, backup or recovery status.'
+                  : localTradingSetupOnly && !hasLocalServiceFault
+                    ? 'The local Bar is connected and authenticated, but trading setup is incomplete. Resolve the setup items below, then refresh. Local maintenance and recovery status remain separate.'
+                    : 'The local authority has blocked trading because one or more authority, staff, catalogue or durability gates are not satisfied. Resolve the listed items, then refresh.'}
+            </HposNotice>
+            <section className="hpos-setup-summary">
+              <div><ClipboardCheck size={24} /><span><small>Local service</small><strong>{hasLocalServiceFault ? 'Blocked' : 'Connected'}</strong></span><span><small>Trading setup</small><strong>{localReadiness.readiness.ready ? 'Ready' : localTradingSetupOnly ? 'Setup needed' : 'Blocked'}</strong></span></div>
+              <div className="hpos-setup-local-evidence"><p>Source: authenticated local authority · Cloud reporting: disabled · Commit sequence: {localReadiness.readiness.commit_sequence}</p></div>
+            </section>
+            {localReadiness.blockers.length > 0 && <section className="hpos-setup-stage-list" aria-label="Local trading blockers">
+              {localReadiness.blockers.map((blocker) => <article key={blocker.code}>
+                <span className="hpos-setup-stage-number"><Circle size={18} /></span>
+                <div><h2>{blocker.label}</h2><small>{blocker.code === 'empty_catalogue' ? 'First product required before trading.' : blocker.code === 'no_active_staff' ? 'An active staff account is required before trading.' : `Authority check: ${blocker.code}`}</small></div>
+                <HposStatusBadge tone={['empty_catalogue', 'no_active_staff'].includes(blocker.code) ? 'warning' : 'danger'}>{['empty_catalogue', 'no_active_staff'].includes(blocker.code) ? 'Setup needed' : 'Blocked'}</HposStatusBadge>
+                <div className="hpos-setup-stage-actions"><HposButton icon={ExternalLink} onClick={() => navigate(blocker.route)}>{blocker.code === 'empty_catalogue' ? 'Add first product' : 'Review'}</HposButton></div>
+              </article>)}
+            </section>}
+            {localReadiness.readiness.ready && <HposNotice>Core service gates pass. Continue the venue setup checklist on Manage and verify till hardware before opening a live shift.</HposNotice>}
+          </>
+        ) : <HposNotice tone="warning">Local readiness was not verified. Refresh before relying on this page.</HposNotice>}
+      </section>
+    ) : <>
     {error && <HposNotice tone="error">{error}</HposNotice>}
     {!loading && readStatus && readStatus.complete !== true && <HposNotice tone="warning">Setup evidence is not verified{readStatus.online === false ? ' because this POS is offline' : ''}. {readStatus.error || 'Reconnect and refresh before treating any stage as complete.'}</HposNotice>}
     {notice && <HposNotice>{notice}</HposNotice>}
@@ -157,5 +209,6 @@ export default function HposSetupReadiness() {
           ))
         : stages.map((stage, index) => renderStage(stage, index))}
     </section>
+    </>}
   </div>;
 }

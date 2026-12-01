@@ -259,10 +259,12 @@ export function getSyncDetails() {
   /** @param {string|null|undefined} value @returns {value is string} */
   const hasBookingId = (value) => Boolean(value)
 
-  const financialPendingBookingIds = [...new Set(pending.filter((i) => FINANCIAL_SYNC_TABLES.has(i?.table)).map(extractBookingId).filter(hasBookingId))];
-  const financialFailedBookingIds = [...new Set(failed.filter((i) => FINANCIAL_SYNC_TABLES.has(i?.table)).map(extractBookingId).filter(hasBookingId))];
-  const financialPendingCount = pending.filter((i) => FINANCIAL_SYNC_TABLES.has(i?.table)).length;
-  const financialFailedCount = failed.filter((i) => FINANCIAL_SYNC_TABLES.has(i?.table)).length;
+   // Set.has(undefined) is false; these expected lookup views preserve that
+   // lookup without validating persisted queue fields.
+   const financialPendingBookingIds = [...new Set(pending.filter((i) => FINANCIAL_SYNC_TABLES.has(/** @type {string} */ (i?.table))).map(extractBookingId).filter(hasBookingId))];
+   const financialFailedBookingIds = [...new Set(failed.filter((i) => FINANCIAL_SYNC_TABLES.has(/** @type {string} */ (i?.table))).map(extractBookingId).filter(hasBookingId))];
+   const financialPendingCount = pending.filter((i) => FINANCIAL_SYNC_TABLES.has(/** @type {string} */ (i?.table))).length;
+   const financialFailedCount = failed.filter((i) => FINANCIAL_SYNC_TABLES.has(/** @type {string} */ (i?.table))).length;
   const groupedCounts = buildSyncGroupedCounts(pending, failed, depResolver);
   const bookings = /** @type {CacheRowExpectedView[]} */ (readCache('bookings')).filter((row) => row?._pending_sync || row?._sync_state === 'manual_review_required');
   const customers = /** @type {CacheRowExpectedView[]} */ (readCache('customers')).filter((row) => row?._pending_sync || row?._sync_state === 'manual_review_required');
@@ -333,12 +335,18 @@ export function getSyncDetails() {
   };
 }
 
-/** @param {string[]} [queueIds] @returns {Promise<import('../../shared/desktopIpcContracts.js').SyncRetryResult>} */
+/** @param {unknown[]} [queueIds] @returns {Promise<import('../../shared/desktopIpcContracts.js').SyncRetryResult>} */
 export async function retrySyncItems(queueIds = []) {
   const failed = /** @type {QueueItemExpectedView[]} */ (readFailedSyncQueue()).map((item) => ensureQueuedItem(item, item?.type || 'op'));
   const targetIds = new Set((queueIds || []).filter(Boolean));
   const shouldRetryAll = targetIds.size === 0;
-  const retryItems = failed.filter((item) => shouldRetryAll || targetIds.has(/** @type {string} */ (item._queue_id)));
+  // A deleted Day Use create receipt is definitive: replaying that create can
+  // never restore the deleted entry and could obscure the required ledger
+  // review. Keep it parked even when the manager uses the bulk retry action.
+  const retryItems = failed.filter((item) =>
+    item._last_failure_code !== 'DAY_USE_CREATE_DELETED' &&
+    (shouldRetryAll || targetIds.has(/** @type {string} */ (item._queue_id)))
+  );
   if (retryItems.length === 0) return { success: true, retried: 0, remaining: failed.length };
 
   const keepFailed = failed.filter((item) => !retryItems.some((entry) => entry._queue_id === item._queue_id));
@@ -400,7 +408,7 @@ export async function retrySyncItems(queueIds = []) {
   return { success: true, retried: retryItems.length, remaining: keepFailed.length };
 }
 
-/** @param {string[]} [queueIds] @returns {import('../../shared/desktopIpcContracts.js').SyncClearFailedResult} */
+/** @param {unknown[]} [queueIds] @returns {import('../../shared/desktopIpcContracts.js').SyncClearFailedResult} */
 export function clearSyncFailed(queueIds = []) {
   const failed = /** @type {QueueItemExpectedView[]} */ (readFailedSyncQueue());
   const targetIds = new Set((queueIds || []).filter(Boolean));

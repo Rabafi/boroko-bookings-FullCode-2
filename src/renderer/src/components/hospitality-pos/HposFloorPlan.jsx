@@ -1,7 +1,9 @@
 // @ts-check
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Clock3, LayoutGrid, List, MapPinned, RefreshCw, Users } from 'lucide-react'
 import { useNavigate } from 'react-router'
+import { useAuth } from '../../app-context'
+import { createLocalHposFloorApi } from './bar-local/hposFloorApi.js'
 import { HposButton, HposEmptyState, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
 
 const TABLE_STATES = {
@@ -40,9 +42,13 @@ export default function HposFloorPlan({
   posRoute = '/hpos/pos',
   reservationsRoute = null,
   outletId = null,
-  contextLabel = 'Floor plan'
+  contextLabel = 'Floor plan',
+  showReservations = true
 }) {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localFloorApi = useMemo(() => localAuthority ? createLocalHposFloorApi(window.api.barLocal, { outletId }) : null, [localAuthority, outletId])
   const [tables, setTables] = useState([])
   const [viewMode, setViewMode] = useState('floor')
   const [loading, setLoading] = useState(true)
@@ -50,10 +56,16 @@ export default function HposFloorPlan({
   const loadTables = useCallback(async ({ quiet = false } = {}) => {
     if (!quiet) setLoading(true)
     setActionError('')
-    try { setTables(await window.api?.pos?.getTablesWithStatus?.(outletId || null) || []) }
+    try {
+      const rows = localAuthority
+        ? await localFloorApi.listTables()
+        : await window.api?.pos?.getTablesWithStatus?.(outletId || null)
+      if (!Array.isArray(rows)) throw new Error('The floor table list could not be verified. Refresh before seating or opening a table.')
+      setTables(rows)
+    }
     catch (error) { setActionError(error?.message || 'The live floor could not be refreshed.') }
     finally { if (!quiet) setLoading(false) }
-  }, [outletId])
+  }, [outletId, localAuthority, localFloorApi])
 
   useEffect(() => {
     loadTables()
@@ -97,9 +109,9 @@ export default function HposFloorPlan({
   }
 
   return <div className="hpos-page-frame hpos-service-floor">
-    <HposPageHero eyebrow={isLodgeFlow ? 'Live outlet floor' : 'Live dining room'} title={contextLabel} description={floorDescription} actions={<div className="flex gap-2"><HposButton onClick={() => navigate(resolvedReservationsRoute)}>Reservations & waitlist</HposButton><HposButton icon={RefreshCw} onClick={() => loadTables()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</HposButton></div>}/>
-    <section className="hpos-service-floor-toolbar" aria-label="Floor controls"><div className="hpos-service-floor-stats">{Object.entries(stats).map(([status, count]) => <div key={status} className={`is-${status}`}><span>{TABLE_STATES[status].label}</span><strong>{count}</strong></div>)}</div><div className="hpos-service-view-toggle" aria-label="View mode"><button type="button" className={viewMode === 'floor' ? 'is-active' : ''} onClick={() => setViewMode('floor')}><LayoutGrid size={16}/>Floor</button><button type="button" className={viewMode === 'list' ? 'is-active' : ''} onClick={() => setViewMode('list')}><List size={16}/>List</button></div></section>
+    <HposPageHero eyebrow={isLodgeFlow ? 'Live outlet floor' : 'Live dining room'} title={contextLabel} description={floorDescription} actions={<div className="flex gap-2">{showReservations && <HposButton onClick={() => navigate(resolvedReservationsRoute)}>Reservations & waitlist</HposButton>}<HposButton icon={RefreshCw} onClick={() => loadTables()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</HposButton></div>}/>
+    <section className="hpos-service-floor-toolbar" aria-label="Floor controls"><div className="hpos-service-floor-stats">{Object.entries(stats).map(([status, count]) => <div key={status} className={`is-${status}`}><span>{TABLE_STATES[status].label}</span><strong>{loading || actionError ? '—' : count}</strong></div>)}</div><div className="hpos-service-view-toggle" aria-label="View mode"><button type="button" className={viewMode === 'floor' ? 'is-active' : ''} onClick={() => setViewMode('floor')}><LayoutGrid size={16}/>Floor</button><button type="button" className={viewMode === 'list' ? 'is-active' : ''} onClick={() => setViewMode('list')}><List size={16}/>List</button></div></section>
     {actionError && <HposNotice tone="error">{actionError}</HposNotice>}
-    {loading ? <div className="hpos-service-loading"><RefreshCw className="is-spinning" size={22}/><span>Preparing the dining room…</span></div> : !tables.length ? <HposEmptyState icon={MapPinned} title="No tables configured" description={isLodgeFlow ? 'Add tables from Food & Beverage → Tables & service before service begins.' : 'A manager can add tables from Manage → Floor & Service before service begins.'}/> : viewMode === 'floor' ? <section className="hpos-service-floor-map"><div className="hpos-service-floor-map__label"><span>Main dining room</span><small>Tap a table to start or continue its transaction</small></div><div className="hpos-service-table-grid">{tables.map((table) => <TableCard key={table.id} table={table} onAction={openTill}/>)}</div></section> : <section className="hpos-service-table-list"><table><thead><tr>{['Table', 'Seats', 'Status', 'Guest', 'Server', 'Open time', ''].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{tables.map((table) => { const status = normalizeTableStatus(table.status); const tab = table.tab || {}; const elapsed = elapsedMinutes(table); return <tr key={table.id} onClick={() => openTill(table)}><td><strong>{table.name || table.table_number || `Table ${table.id}`}</strong></td><td>{table.seats || 4}</td><td><HposStatusBadge tone={TABLE_STATES[status].tone}>{TABLE_STATES[status].label}</HposStatusBadge></td><td>{tab.customer_name || tab.guest_name || table.reservation?.customer_name || '—'}</td><td>{tab.waiter_name || (table.reservation ? 'Reservation' : '—')}</td><td className={elapsed > 60 ? 'is-late' : ''}>{elapsed ? `${elapsed} min` : '—'}</td><td><ArrowRight size={16}/></td></tr> })}</tbody></table></section>}
+    {loading ? <div className="hpos-service-loading"><RefreshCw className="is-spinning" size={22}/><span>Preparing the dining room…</span></div> : actionError ? <div role="status" className="hpos-service-loading">Floor details are unavailable. Refresh after resolving the error; table counts and occupancy are unverified.</div> : !tables.length ? <HposEmptyState icon={MapPinned} title="No tables configured" description={isLodgeFlow ? 'Add tables from Food & Beverage → Tables & service before service begins.' : 'A manager can add tables from Manage → Floor & Service before service begins.'}/> : viewMode === 'floor' ? <section className="hpos-service-floor-map"><div className="hpos-service-floor-map__label"><span>Main dining room</span><small>Tap a table to start or continue its transaction</small></div><div className="hpos-service-table-grid">{tables.map((table) => <TableCard key={table.id} table={table} onAction={openTill}/>)}</div></section> : <section className="hpos-service-table-list"><table><thead><tr>{['Table', 'Seats', 'Status', 'Guest', 'Server', 'Open time', ''].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>{tables.map((table) => { const status = normalizeTableStatus(table.status); const tab = table.tab || {}; const elapsed = elapsedMinutes(table); return <tr key={table.id} onClick={() => openTill(table)}><td><strong>{table.name || table.table_number || `Table ${table.id}`}</strong></td><td>{table.seats || 4}</td><td><HposStatusBadge tone={TABLE_STATES[status].tone}>{TABLE_STATES[status].label}</HposStatusBadge></td><td>{tab.customer_name || tab.guest_name || table.reservation?.customer_name || '—'}</td><td>{tab.waiter_name || (table.reservation ? 'Reservation' : '—')}</td><td className={elapsed > 60 ? 'is-late' : ''}>{elapsed ? `${elapsed} min` : '—'}</td><td><ArrowRight size={16}/></td></tr> })}</tbody></table></section>}
   </div>
 }

@@ -108,6 +108,28 @@ test('event feeds expose ordered, complete replay metadata', () => {
   )
 })
 
+test('event feed normalizes safe PostgreSQL bigint decimal strings and rejects unsafe cursors', () => {
+  const stringFeed = {
+    ...eventFeed,
+    events: eventFeed.events.map((event) => ({
+      ...event,
+      commit_sequence: String(event.commit_sequence),
+      event_index: String(event.event_index)
+    })),
+    next_cursor: '4',
+    latest_commit_sequence: '4',
+    latest_event_sequence: '4'
+  }
+  const normalized = validateEventFeed(stringFeed)
+  assert.equal(normalized.latest_event_sequence, 4)
+  assert.equal(normalized.events[0].commit_sequence, 4)
+  assert.equal(typeof normalized.next_cursor, 'number')
+  assert.throws(
+    () => validateEventFeed({ ...stringFeed, latest_event_sequence: '9007199254740992' }),
+    /latest_event_sequence must be a safe integer/
+  )
+})
+
 test('an empty event outbox has a zero event watermark and an unchanged cursor', () => {
   const empty = {
     events: [], event_count: 0, next_cursor: 0, latest_commit_sequence: 7,
@@ -117,7 +139,11 @@ test('an empty event outbox has a zero event watermark and an unchanged cursor',
   assert.equal(validateEventFeed(empty).latest_event_sequence, 0)
   assert.equal(validateEventFeed(empty).next_cursor, 0)
   assert.equal(validateEventFeed({ ...empty, latest_event_sequence: null }).latest_event_sequence, 0)
+  const { latest_event_sequence: _missingEmptyWatermark, ...legacyEmpty } = empty
+  assert.equal(validateEventFeed(legacyEmpty).latest_event_sequence, 0)
   assert.throws(() => validateEventFeed({ ...empty, events: [eventFeed.events[0]], event_count: 1, latest_event_sequence: null }), /latest_event_sequence/)
+  const { latest_event_sequence: _missingNonEmptyWatermark, ...legacyNonEmpty } = eventFeed
+  assert.throws(() => validateEventFeed(legacyNonEmpty), /latest_event_sequence/)
 })
 
 const operationStatus = {

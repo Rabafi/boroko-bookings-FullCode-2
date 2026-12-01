@@ -1,6 +1,14 @@
 // Legacy-compatible company selection. Memberships are supplied by the server,
 // never by a renderer-provided profile or remembered company identifier.
+import { isBarOnlyBusiness } from '../../../src/shared/propertyTypes.js';
+
 export const MEMBERSHIP_PRODUCTS = ['lodge-camp', 'hotel', 'hospitality-pos'];
+
+function legacyBarLocalAuthorityError() {
+  const error = new Error('This business is classified for Bar-only operation. Cloud Bar sign-in and queue replay are disabled; its identity and queued work are preserved for an approved local transition and reconciliation.');
+  error.code = 'BAR_LOCAL_AUTHORITY_REQUIRED';
+  return error;
+}
 
 /** @param {unknown} value @param {string} lodgeId @param {string|null} legacyOwner */
 export function scopeCompanyRows(value, lodgeId, legacyOwner) {
@@ -19,7 +27,7 @@ export function mergeCompanyRows(previous, rows, lodgeId, legacyOwner) {
   return [...foreign, ...own];
 }
 
-/** @typedef {{lodge_id:string,lodge_display_name:string,property_type?:string,product_family?:string,role?:string}} CompanyMembership */
+/** @typedef {{lodge_id:string,lodge_display_name:string,property_type?:string,business_type?:string,operating_profile?:unknown,commercial_package_key?:string,package_key?:string,product_family?:string,role?:string}} CompanyMembership */
 /**
  * @param {{rpc:(name:string,args:{p_product_id:string})=>PromiseLike<{data:unknown,error?:unknown}>}} client
  * @param {(value:unknown)=>string|null} normalizeId
@@ -39,6 +47,10 @@ export async function listLegacyCompanies(client, normalizeId) {
         lodge_id: id,
         lodge_display_name: String(row.lodge_display_name || 'Unnamed company'),
         property_type: String(row.property_type || ''),
+        business_type: String(row.business_type || ''),
+        operating_profile: row.operating_profile ?? null,
+        commercial_package_key: row.commercial_package_key == null ? undefined : String(row.commercial_package_key),
+        package_key: row.package_key == null ? undefined : String(row.package_key),
         product_family: String(row.product_family || product),
         role: String(row.role || '')
       });
@@ -55,12 +67,22 @@ export async function listLegacyCompanies(client, normalizeId) {
 export function selectLegacyCompany(companies, requestedId, normalizeId) {
   const id = requestedId == null || requestedId === '' ? null : normalizeId(requestedId);
   if (requestedId && !id) throw new Error('Select a valid company.');
-  if (id && !companies.some((company) => company.lodge_id === id)) {
+  if (!companies.length) throw new Error('This account has no company memberships. Ask an administrator to link your staff profile.');
+
+  // This selector is used only by Legacy's cloud POS login. Bar-only
+  // restaurant/POS identities (including older commercial package aliases)
+  // must not be admitted to cloud operations. The shared classifier keeps
+  // Hotel/Lodge businesses eligible when they merely include a bar outlet.
+  const cloudEligibleCompanies = companies.filter((company) => !isBarOnlyBusiness(company));
+  if (id && companies.some((company) => company.lodge_id === id && isBarOnlyBusiness(company))) {
+    throw legacyBarLocalAuthorityError();
+  }
+  if (id && !cloudEligibleCompanies.some((company) => company.lodge_id === id)) {
     throw new Error('This account does not have access to the selected company. Sign in again.');
   }
-  if (!companies.length) throw new Error('This account has no company memberships. Ask an administrator to link your staff profile.');
-  if (!id && companies.length > 1) return { code: 'company_selection_required', memberships: companies };
-  return { lodgeId: id || companies[0].lodge_id };
+  if (!cloudEligibleCompanies.length) throw legacyBarLocalAuthorityError();
+  if (!id && cloudEligibleCompanies.length > 1) return { code: 'company_selection_required', memberships: cloudEligibleCompanies };
+  return { lodgeId: id || cloudEligibleCompanies[0].lodge_id };
 }
 
 /** @typedef {{createdAt:string,email:string,lodge_id:string,lodge_name?:string,role?:string,offline_password_hash:string,[key:string]:unknown}} TrustedCompanySession */

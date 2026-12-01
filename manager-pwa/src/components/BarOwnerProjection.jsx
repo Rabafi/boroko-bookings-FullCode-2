@@ -221,7 +221,8 @@ export default function BarOwnerProjection() {
     try {
       if (registerMode) {
         const result = await registerBarOwner(email.trim(), password)
-        setNotice(result.message || 'Check your email to verify this owner account, then sign in here.')
+        // The register endpoint's expected message remains unvalidated response data.
+        setNotice(/** @type {string} */ (result.message) || 'Check your email to verify this owner account, then sign in here.')
         setRegisterMode(false)
       } else {
         const next = await loginBarOwner(email.trim(), password)
@@ -314,7 +315,7 @@ export default function BarOwnerProjection() {
       <header className="overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-700 via-teal-700 to-blue-800 p-5 text-white shadow-lg sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-100">Tsa Bonno Manager · Bar</p><h1 className="mt-2 text-2xl font-bold sm:text-3xl">Bar Owner View</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-white/80">Read-only view of locally committed Bar records that the approved connection has received.</p></div>
-          <div className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs"><span className="h-2 w-2 rounded-full bg-emerald-300" /><span>{session.email}</span><button type="button" className="ml-1 rounded-lg p-1.5 hover:bg-white/15" title="Sign out of owner view" aria-label="Sign out of owner view" onClick={() => { clearBarOwnerSession(); setSession(null); setBars([]); setSales(null) }}><LogOut size={15} /></button></div>
+          <div className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs"><span className="h-2 w-2 rounded-full bg-emerald-300" /><span>{/** Session storage getter validates the token only; this is the existing expected display value, not a runtime validation. */}{/** @type {import('react').ReactNode} */ (session.email)}</span><button type="button" className="ml-1 rounded-lg p-1.5 hover:bg-white/15" title="Sign out of owner view" aria-label="Sign out of owner view" onClick={() => { clearBarOwnerSession(); setSession(null); setBars([]); setSales(null) }}><LogOut size={15} /></button></div>
         </div>
       </header>
 

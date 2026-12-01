@@ -7,8 +7,10 @@ export function barLocalOperatorError(error) {
   const code = typeof record.code === 'string' ? record.code : ''
   const raw = typeof record.message === 'string' ? record.message : ''
   const message = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').replace(/^Error:\s*/, '')
-  const blockers = record.details && typeof record.details === 'object' && Array.isArray(record.details.blockers)
-    ? record.details.blockers.filter((item) => typeof item === 'string') : []
+  const blockers = record.details && typeof record.details === 'object'
+    && Array.isArray(/** @type {Record<string, unknown>} */ (record.details).blockers)
+    ? /** @type {Record<string, unknown>} */ (record.details).blockers.filter((/** @type {unknown} */ item) => typeof item === 'string')
+    : []
   if (code === 'SERVICE_UNAVAILABLE' && blockers.includes('empty_catalogue')) {
     return 'Add your first product to finish setting up this Bar. Sales stay paused until the menu and stock are ready.'
   }

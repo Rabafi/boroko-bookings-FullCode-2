@@ -9,11 +9,27 @@ export function createLocalHposVoucherApi(bridge, scope) {
   if (!bridge || !businessId || !outletId || !staffId) throw new Error('The signed-in local Bar, outlet, or operator scope is unavailable.')
   const pendingKey = `${PREFIX}${businessId}:${outletId}:${staffId}`
   const readPending = (storage) => {
+    const raw = storage?.getItem(pendingKey)
+    if (raw === null || raw === undefined) return null
+    let value
     try {
-      const value = JSON.parse(storage?.getItem(pendingKey) || 'null')
-      if (!record(value) || value.command !== 'voucher.issue' || !UUID.test(String(value.operation_id || '')) || !record(value.payload)) return null
-      return value
-    } catch { throw new Error('Saved voucher recovery data cannot be read. Stop and contact support before issuing another voucher.') }
+      value = JSON.parse(raw)
+    } catch {
+      throw new Error('Saved voucher recovery data is damaged and was left untouched. Stop and reconcile the original issue with the local authority before issuing another voucher.')
+    }
+    if (!record(value) || value.command !== 'voucher.issue' || !UUID.test(String(value.operation_id || '')) || !record(value.payload)) {
+      throw new Error('Saved voucher recovery data is incomplete and was left untouched. Stop and reconcile the original issue with the local authority before issuing another voucher.')
+    }
+    return value
+  }
+  const persistPending = (storage, intent) => {
+    storage.setItem(pendingKey, JSON.stringify(intent))
+    const saved = readPending(storage)
+    if (!saved || saved.operation_id !== intent.operation_id
+      || JSON.stringify(saved.payload) !== JSON.stringify(JSON.parse(JSON.stringify(intent.payload)))) {
+      throw new Error('The voucher operation could not be saved for safe retry. Nothing was sent to the local authority.')
+    }
+    return saved
   }
   const settle = (storage, result) => {
     if (result?.outcome === 'committed_local') { storage?.removeItem(pendingKey); return result }
@@ -77,8 +93,7 @@ export function createLocalHposVoucherApi(bridge, scope) {
           if (!/^\d{4,12}$/.test(pin)) throw new Error('The saved voucher is awaiting manager approval. Enter the approving manager PIN to continue.')
           const approval = await bridge.requestApprovalForCommand({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload, pin })
           if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('Manager approval was not confirmed. The saved operation remains available for safe retry.')
-          intent = { ...intent, payload: { ...intent.payload, approval_id: approval.approval_id } }
-          storage.setItem(pendingKey, JSON.stringify(intent))
+          intent = persistPending(storage, { ...intent, payload: { ...intent.payload, approval_id: approval.approval_id } })
         }
       } else {
         const existing = await bridge.getOpenIntents()
@@ -94,11 +109,10 @@ export function createLocalHposVoucherApi(bridge, scope) {
         const operation_id = globalThis.crypto?.randomUUID?.()
         if (!UUID.test(String(operation_id || ''))) throw new Error('A stable operation ID could not be created. No voucher was submitted.')
         intent = { command: 'voucher.issue', operation_id, payload: { amount, code, expires_on: expiry } }
-        storage.setItem(pendingKey, JSON.stringify(intent))
+        intent = persistPending(storage, intent)
         const approval = await bridge.requestApprovalForCommand({ command: intent.command, operation_id, payload: intent.payload, pin })
         if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('Manager approval was not confirmed. The saved operation remains available for safe retry.')
-        intent = { ...intent, payload: { ...intent.payload, approval_id: approval.approval_id } }
-        storage.setItem(pendingKey, JSON.stringify(intent))
+        intent = persistPending(storage, { ...intent, payload: { ...intent.payload, approval_id: approval.approval_id } })
       }
       return settle(storage, await bridge.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload }))
     }

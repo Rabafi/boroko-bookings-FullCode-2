@@ -49,7 +49,9 @@ function buildFolioSummary(booking, charges = []) {
 
 /** @returns {Promise<FolioPropertyView[]>} */
 async function _getAllFolios() {
-  const bookings = activeHotelBookings(await getAllBookings());
+  // The concrete booking-list producer returns an array. This expectation
+  // preserves activeHotelBookings' existing .filter failure on malformed data.
+  const bookings = activeHotelBookings(/** @type {unknown[]} */ (await getAllBookings()));
   const cachedCharges = /** @type {unknown[]} */ (readCache('booking-charges') || []);
   return bookings.map((booking) => {
     const charges = cachedCharges.filter((rawCharge) => {
@@ -62,12 +64,16 @@ async function _getAllFolios() {
 
 /** @returns {Promise<FolioPropertyView[]>} */
 export function getAllFolios() {
-  return dedupePromise('hotelFolios', _getAllFolios);
+  // The fixed key is private to this factory; dedupePromise returns that same
+  // factory promise (or its identical in-flight instance), without reshaping it.
+  return /** @type {ReturnType<typeof _getAllFolios>} */ (dedupePromise('hotelFolios', _getAllFolios));
 }
 
 /** @param {unknown} bookingId @returns {Promise<FolioPropertyView[]>} */
 export async function getFolioEntries(bookingId) {
-  const rawCharges = /** @type {unknown[]} */ ((await getBookingCharges(bookingId)) || []);
+  // The Folios screen forwards selectedFolio.booking_id from the database row;
+  // this expected-data assertion does not validate renderer IPC input.
+  const rawCharges = /** @type {unknown[]} */ ((await getBookingCharges(/** @type {string} */ (bookingId))) || []);
   return rawCharges.map((rawCharge) => {
     const charge = /** @type {FolioPropertyView} */ (rawCharge)
     const outlets = /** @type {FolioPropertyView | null | undefined} */ (charge.outlets)
@@ -101,15 +107,17 @@ export async function postFolioCharge(bookingId, data) {
   const booking = /** @type {FolioPropertyView | null | undefined} */ (rawBooking)
   const result = state.isOnline
     ? await submitIntent('booking_charge', {
-      bookingId,
+      bookingId: /** @type {string} */ (bookingId),
       description: values.description,
       category: values.category || 'folio',
       quantity,
       unitPrice,
       outletId: values.outlet_id || null,
       expectedUpdatedAt: booking?.updated_at || null
-    }, values.idempotency_key)
-    : await addBookingCharge(bookingId, {
+    // Folios.jsx initializes and preserves this UUID across retries. If an
+    // older/malformed caller omits it, retain submitIntent's original default.
+    }, /** @type {string|undefined} */ (values.idempotency_key))
+    : await addBookingCharge(/** @type {string} */ (bookingId), {
       description: values.description,
       category: values.category || 'folio',
       quantity,

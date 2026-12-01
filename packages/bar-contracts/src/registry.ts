@@ -1,8 +1,9 @@
 import { BAR_LOCAL_ERROR_CODES, BarLocalError } from './errors.js'
+import { validateLocalLogoPngDataUrl } from './localLogo.js'
 import {
   array, boolean, dateString, enumeration, fail, integer, keys, longText, money, monthString,
   object, optionalBoolean, optionalInteger, optionalMoney, optionalString, optionalUuid,
-  pin, quantity, string, uuid, validateItems, validateTenders
+  pin, quantity, string, uuid, validateItemModifiers, validateItems, validateTenders
 } from './validation.js'
 import type { Payload } from './validation.js'
 
@@ -71,7 +72,36 @@ export interface QueryDefinition {
 }
 
 const ITEM_KEYS = ['items']
-const saleItems = (payload: Payload) => validateItems(payload.items, 'items', { max: 200 })
+function validateSaleItems(items: unknown, field = 'items') {
+  return array(items, field, { min: 1, max: 200 }).map((value, index) => {
+    const path = `${field}[${index}]`
+    const row = object(value, path)
+    if (!('combo_id' in row)) return validateItems([row], field, { max: 1 })[0]
+    keys(row, path, ['combo_id', 'combo_version', 'quantity', 'selections'])
+    const comboVersion = integer(row.combo_version, `${path}.combo_version`, { min: 1, max: 999999999 })
+    const comboQuantity = quantity(row.quantity, `${path}.quantity`)
+    if (!/^[1-9][0-9]{0,3}$/.test(comboQuantity) || Number(comboQuantity) > 1000) {
+      fail(`${path}.quantity`, 'must be a whole number from 1 to 1000 for a combo')
+    }
+    const seen = new Set<string>()
+    const selections = array(row.selections, `${path}.selections`, { min: 1, max: 1000 }).map((selection, selectionIndex) => {
+      const selectionPath = `${path}.selections[${selectionIndex}]`
+      const selected = object(selection, selectionPath)
+      keys(selected, selectionPath, ['slot_id', 'menu_item_id', 'modifiers'])
+      const slotId = uuid(selected.slot_id, `${selectionPath}.slot_id`)
+      const menuItemId = uuid(selected.menu_item_id, `${selectionPath}.menu_item_id`)
+      const pair = `${slotId}:${menuItemId}`
+      if (seen.has(pair)) fail(`${selectionPath}.menu_item_id`, 'must not repeat in the same combo slot')
+      seen.add(pair)
+      return { slot_id: slotId, menu_item_id: menuItemId,
+        modifiers: validateItemModifiers(selected.modifiers, `${selectionPath}.modifiers`) }
+    })
+    return { combo_id: uuid(row.combo_id, `${path}.combo_id`), combo_version: comboVersion,
+      quantity: comboQuantity, selections }
+  })
+}
+
+const saleItems = (payload: Payload) => validateSaleItems(payload.items, 'items')
 const saleTenders = (payload: Payload) => validateTenders(payload.tenders, 'tenders', { max: 20 })
 
 function optionalDate(value: unknown, field: string): string | null {
@@ -87,11 +117,29 @@ function validateSaleCommit(payload: Payload) {
   object(payload, 'payload')
   keys(payload, 'payload', [
     'shift_id', 'tab_id', 'expected_tab_version', 'customer_id', 'walk_in_name', 'items',
-    'tenders', 'discount_amount', 'discount_reason', 'tip_amount', 'note', 'promotion_code', 'approval_id'
+    'tenders', 'discount_amount', 'discount_percent', 'discount_reason', 'tip_amount', 'note', 'promotion_code', 'approval_id', 'quote_hash'
   ])
+  const quoteHash = string(payload.quote_hash, 'quote_hash', { min: 64, max: 64, trim: true })
+  if (!/^[0-9a-f]{64}$/.test(quoteHash)) fail('quote_hash', 'must be a lowercase SHA-256 digest')
   const tabId = optionalUuid(payload.tab_id, 'tab_id')
   const items = tabId ? (payload.items === undefined ? [] : saleItems(payload)) : saleItems(payload)
   if (!tabId && items.length === 0) throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'items or tab_id is required')
+  const discountAmount = optionalMoney(payload.discount_amount, 'discount_amount', { maxScale: 2 }) ?? '0.00'
+  const discountPercent = optionalMoney(payload.discount_percent, 'discount_percent', { allowZero: true, maxScale: 4 }) ?? '0.0000'
+  const discountReason = optionalString(payload.discount_reason, 'discount_reason', { max: 300, trim: true })
+  if (Number(discountPercent) > 100) fail('discount_percent', 'must not exceed 100')
+  if (Number(discountPercent) > 0 && !discountReason) fail('discount_reason', 'is required for a manual discount')
+  if (Number(discountPercent) === 0 && (Number(discountAmount) > 0 || discountReason)) {
+    fail('discount_percent', 'must be supplied with a positive manual discount amount and reason')
+  }
+  const tipAmount = optionalMoney(payload.tip_amount, 'tip_amount', { maxScale: 2 }) ?? '0.00'
+  const promotionCode = optionalString(payload.promotion_code, 'promotion_code', { max: 32, trim: true })
+  const zeroDueCompensation = Number(discountPercent) === 100 && Number(tipAmount) === 0 && !promotionCode && !tabId
+  const tenderRows = zeroDueCompensation && payload.tenders === undefined
+    ? []
+    : zeroDueCompensation && Array.isArray(payload.tenders) && payload.tenders.length === 0
+      ? []
+      : saleTenders(payload)
   return {
     shift_id: uuid(payload.shift_id, 'shift_id'),
     tab_id: tabId,
@@ -99,13 +147,50 @@ function validateSaleCommit(payload: Payload) {
     customer_id: optionalUuid(payload.customer_id, 'customer_id'),
     walk_in_name: optionalString(payload.walk_in_name, 'walk_in_name', { max: 120, trim: true }),
     items,
-    tenders: saleTenders(payload),
-    discount_amount: optionalMoney(payload.discount_amount, 'discount_amount', { maxScale: 2 }) ?? '0.00',
-    discount_reason: optionalString(payload.discount_reason, 'discount_reason', { max: 300, trim: true }),
-    tip_amount: optionalMoney(payload.tip_amount, 'tip_amount', { maxScale: 2 }) ?? '0.00',
-    note: optionalString(payload.note, 'note', { max: 1000, trim: true }),
-    promotion_code: optionalString(payload.promotion_code, 'promotion_code', { max: 32, trim: true }),
-    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+    tenders: tenderRows,
+    discount_amount: discountAmount,
+    discount_percent: discountPercent,
+    discount_reason: discountReason,
+    tip_amount: tipAmount,
+    note: optionalString(payload.note, 'note', { max: 500, trim: true }),
+    promotion_code: promotionCode,
+    approval_id: optionalUuid(payload.approval_id, 'approval_id'),
+    quote_hash: quoteHash
+  }
+}
+
+function validateSaleComp(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'shift_id', 'items', 'reason', 'approval_id', 'quote_hash',
+    'tenders', 'tip_amount', 'promotion_code', 'tab_id', 'discount_amount'
+  ])
+  const items = validateSaleItems(payload.items, 'items')
+  if (items.length !== 1) fail('items', 'a comp must contain exactly one sale line')
+  if ('combo_id' in items[0]) fail('items[0]', 'a comp must reference one standalone menu product')
+  const quoteHash = string(payload.quote_hash, 'quote_hash', { min: 64, max: 64, trim: true })
+  if (!/^[0-9a-f]{64}$/.test(quoteHash)) fail('quote_hash', 'must be a lowercase SHA-256 digest')
+  const tenders = payload.tenders === undefined ? [] : array(payload.tenders, 'tenders', { max: 20 })
+  if (tenders.length !== 0) fail('tenders', 'must be empty for a comp')
+  const tipAmount = optionalMoney(payload.tip_amount, 'tip_amount', { maxScale: 2 }) ?? '0.00'
+  if (!/^-?0(?:\.0+)?$/.test(tipAmount)) fail('tip_amount', 'must be zero for a comp')
+  const discountAmount = optionalMoney(payload.discount_amount, 'discount_amount', { maxScale: 2 }) ?? '0.00'
+  if (!/^-?0(?:\.0+)?$/.test(discountAmount)) fail('discount_amount', 'must be zero; the authority derives the full comp discount')
+  const promotionCode = optionalString(payload.promotion_code, 'promotion_code', { max: 32, trim: true })
+  if (promotionCode !== null) fail('promotion_code', 'must be empty for a comp')
+  const tabId = optionalUuid(payload.tab_id, 'tab_id')
+  if (tabId !== null) fail('tab_id', 'must be empty for a comp')
+  return {
+    shift_id: uuid(payload.shift_id, 'shift_id'),
+    items,
+    reason: string(payload.reason, 'reason', { min: 1, max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id'),
+    quote_hash: quoteHash,
+    tenders,
+    tip_amount: tipAmount,
+    promotion_code: promotionCode,
+    tab_id: tabId,
+    discount_amount: discountAmount
   }
 }
 
@@ -193,7 +278,8 @@ function validateTabAdd(payload: Payload) {
 
 function validateTabSettle(payload: Payload) {
   object(payload, 'payload')
-  keys(payload, 'payload', ['tab_id', 'expected_version', 'tenders', 'tip_amount', 'customer_id', 'discount_amount', 'promotion_code', 'approval_id'])
+  keys(payload, 'payload', ['tab_id', 'expected_version', 'tenders', 'tip_amount', 'customer_id', 'discount_amount', 'promotion_code', 'approval_id', 'quote_hash'])
+  const quoteHash = string(payload.quote_hash, 'quote_hash', { min: 64, max: 64, pattern: /^[a-f0-9]{64}$/ })
   return {
     tab_id: uuid(payload.tab_id, 'tab_id'),
     expected_version: integer(payload.expected_version, 'expected_version', { min: 1 }),
@@ -202,7 +288,8 @@ function validateTabSettle(payload: Payload) {
     customer_id: optionalUuid(payload.customer_id, 'customer_id'),
     discount_amount: optionalMoney(payload.discount_amount, 'discount_amount', { maxScale: 2 }) ?? '0.00',
     promotion_code: optionalString(payload.promotion_code, 'promotion_code', { max: 32, trim: true }),
-    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+    approval_id: optionalUuid(payload.approval_id, 'approval_id'),
+    quote_hash: quoteHash
   }
 }
 
@@ -331,6 +418,14 @@ function validateCashupHandover(payload: Payload) {
   }
 }
 
+function validateDelegatedCashupHandover(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['shift_id', 'expected_shift_version', 'counted_cash', 'notes', 'approval_id', 'attendance_id'])
+  const { approval_id, attendance_id, ...count } = payload
+  return { ...validateCashupHandover(count), approval_id: optionalUuid(approval_id, 'approval_id'),
+    ...(attendance_id !== undefined ? { attendance_id: optionalUuid(attendance_id, 'attendance_id') } : {}) }
+}
+
 function validateCashupReopen(payload: Payload) {
   object(payload, 'payload')
   keys(payload, 'payload', ['cashup_id', 'expected_status', 'counted_cash', 'counted_card', 'notes', 'proof_refs', 'reason', 'approval_id'])
@@ -349,6 +444,29 @@ function validateCashupReopen(payload: Payload) {
     proof_refs: proofRefs,
     reason: longText(payload.reason, 'reason', 1000),
     approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateCloseReportApprove(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'outlet_id', 'business_date', 'report_id', 'snapshot_watermark', 'content_sha256',
+    'note', 'acknowledge_external_unverified', 'approval_id', 'operator_counted_mobile_money',
+    'operator_counted_card'
+  ])
+  const reportId = string(payload.report_id, 'report_id', { min: 32, max: 32, pattern: /^[a-f0-9]{32}$/ })
+  const contentHash = string(payload.content_sha256, 'content_sha256', { min: 64, max: 64, pattern: /^[a-f0-9]{64}$/ })
+  return {
+    outlet_id: uuid(payload.outlet_id, 'outlet_id'),
+    business_date: dateString(payload.business_date, 'business_date'),
+    report_id: reportId,
+    snapshot_watermark: integer(payload.snapshot_watermark, 'snapshot_watermark', { min: 0 }),
+    content_sha256: contentHash,
+    note: optionalString(payload.note, 'note', { max: 1000, trim: true }),
+    acknowledge_external_unverified: boolean(payload.acknowledge_external_unverified, 'acknowledge_external_unverified'),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id'),
+    operator_counted_mobile_money: optionalMoney(payload.operator_counted_mobile_money, 'operator_counted_mobile_money', { allowZero: true, maxScale: 2, maxIntegerDigits: 12 }),
+    operator_counted_card: optionalMoney(payload.operator_counted_card, 'operator_counted_card', { allowZero: true, maxScale: 2, maxIntegerDigits: 12 })
   }
 }
 
@@ -458,6 +576,100 @@ function validateStockLotWaste(payload: Payload) {
   }
 }
 
+function nonnegativeStockQuantity(value: unknown, field: string) {
+  const amount = quantity(value, field, { allowZero: true, maxScale: 6 })
+  if (amount.startsWith('-')) fail(field, 'must not be negative')
+  return amount
+}
+
+function positiveStockQuantity(value: unknown, field: string) {
+  const amount = nonnegativeStockQuantity(value, field)
+  if (/^0+(?:\.0+)?$/.test(amount)) fail(field, 'must be greater than zero')
+  return amount
+}
+
+function validateStockUnitConversionUpdate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'product_id', 'expected_product_version', 'expected_conversion_version',
+    'base_per_bottle', 'bottles_per_case', 'base_per_pour', 'apply_to_existing_lots', 'reason', 'approval_id'
+  ])
+  return {
+    product_id: uuid(payload.product_id, 'product_id'),
+    expected_product_version: integer(payload.expected_product_version, 'expected_product_version', { min: 1 }),
+    expected_conversion_version: integer(payload.expected_conversion_version, 'expected_conversion_version', { min: 0 }),
+    base_per_bottle: positiveStockQuantity(payload.base_per_bottle, 'base_per_bottle'),
+    bottles_per_case: integer(payload.bottles_per_case, 'bottles_per_case', { min: 1, max: 1000000 }),
+    base_per_pour: positiveStockQuantity(payload.base_per_pour, 'base_per_pour'),
+    apply_to_existing_lots: boolean(payload.apply_to_existing_lots, 'apply_to_existing_lots'),
+    reason: string(payload.reason, 'reason', { min: 8, max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateStockCaseReceive(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'product_id', 'expected_product_version', 'expected_stock_version', 'expected_conversion_version',
+    'case_quantity', 'case_unit_cost', 'supplier_reference', 'lot_code', 'expires_on', 'reason'
+  ])
+  const caseUnitCost = money(payload.case_unit_cost, 'case_unit_cost', { allowZero: true, maxScale: 4, maxIntegerDigits: 10 })
+  if (caseUnitCost.startsWith('-')) fail('case_unit_cost', 'must not be negative')
+  return {
+    product_id: uuid(payload.product_id, 'product_id'),
+    expected_product_version: integer(payload.expected_product_version, 'expected_product_version', { min: 1 }),
+    expected_stock_version: integer(payload.expected_stock_version, 'expected_stock_version', { min: 0 }),
+    expected_conversion_version: integer(payload.expected_conversion_version, 'expected_conversion_version', { min: 1 }),
+    case_quantity: positiveStockQuantity(payload.case_quantity, 'case_quantity'),
+    case_unit_cost: caseUnitCost,
+    supplier_reference: optionalString(payload.supplier_reference, 'supplier_reference', { max: 160, trim: true }),
+    lot_code: optionalString(payload.lot_code, 'lot_code', { max: 120, trim: true }),
+    expires_on: optionalDate(payload.expires_on, 'expires_on'),
+    reason: string(payload.reason, 'reason', { min: 3, max: 500, trim: true })
+  }
+}
+
+function validateStockLiquorCount(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'product_id', 'lot_id', 'expected_product_version', 'expected_lot_version',
+    'expected_stock_version', 'counted_quantity', 'expected_conversion_version', 'counted_bottles', 'counted_pours',
+    'disposition_code', 'reason', 'approval_id'
+  ])
+  const countedQuantity = payload.counted_quantity === undefined
+    ? null
+    : nonnegativeStockQuantity(payload.counted_quantity, 'counted_quantity')
+  const expectedConversionVersion = optionalInteger(payload.expected_conversion_version, 'expected_conversion_version', { min: 0 })
+  const countedBottles = payload.counted_bottles === undefined
+    ? null
+    : integer(payload.counted_bottles, 'counted_bottles', { min: 0, max: 1000000000 })
+  const countedPours = payload.counted_pours === undefined
+    ? null
+    : nonnegativeStockQuantity(payload.counted_pours, 'counted_pours')
+  const usesBottleConversion = expectedConversionVersion !== null || countedBottles !== null || countedPours !== null
+  if (usesBottleConversion && (expectedConversionVersion === null || expectedConversionVersion < 1
+    || countedBottles === null || countedPours === null)) {
+    fail('expected_conversion_version', 'a configured conversion version, whole bottles and measured pours are required together')
+  }
+  if (!usesBottleConversion && countedQuantity === null) {
+    fail('counted_quantity', 'is required when no verified bottle conversion is configured')
+  }
+  return {
+    product_id: uuid(payload.product_id, 'product_id'),
+    lot_id: uuid(payload.lot_id, 'lot_id'),
+    expected_product_version: integer(payload.expected_product_version, 'expected_product_version', { min: 1 }),
+    expected_lot_version: integer(payload.expected_lot_version, 'expected_lot_version', { min: 1 }),
+    expected_stock_version: integer(payload.expected_stock_version, 'expected_stock_version', { min: 0 }),
+    counted_quantity: countedQuantity,
+    expected_conversion_version: expectedConversionVersion,
+    counted_bottles: countedBottles,
+    counted_pours: countedPours,
+    disposition_code: enumeration(payload.disposition_code, 'disposition_code', ['waste', 'comp', 'unexplained']),
+    reason: string(payload.reason, 'reason', { min: 1, max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
 function validateStockLotRelease(payload: Payload) {
   object(payload, 'payload')
   keys(payload, 'payload', ['lot_id', 'expected_version', 'verified_lot_code', 'verified_expires_on', 'no_expiry_confirmed', 'reason', 'approval_id'])
@@ -479,7 +691,7 @@ function validateStockTransfer(payload: Payload) {
     product_id: uuid(payload.product_id, 'product_id'),
     to_outlet_id: uuid(payload.to_outlet_id, 'to_outlet_id'),
     quantity: quantity(payload.quantity, 'quantity'),
-    reason: longText(payload.reason, 'reason', 500)
+    reason: string(payload.reason, 'reason', { min: 8, max: 500, trim: true })
   }
 }
 
@@ -503,6 +715,21 @@ function validateSupplierUpsert(payload: Payload) {
     address: optionalString(payload.address, 'address', { max: 500, trim: true }),
     notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true }),
     active: optionalBoolean(payload.active, 'active', true)
+  }
+}
+
+function validateSupplierItemSet(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'product_id', 'supplier_id', 'expected_product_version', 'expected_supplier_version', 'expected_version', 'unit_cost'
+  ])
+  return {
+    product_id: uuid(payload.product_id, 'product_id'),
+    supplier_id: uuid(payload.supplier_id, 'supplier_id'),
+    expected_product_version: integer(payload.expected_product_version, 'expected_product_version', { min: 1 }),
+    expected_supplier_version: integer(payload.expected_supplier_version, 'expected_supplier_version', { min: 1 }),
+    expected_version: optionalInteger(payload.expected_version, 'expected_version', { min: 1 }),
+    unit_cost: optionalMoney(payload.unit_cost, 'unit_cost', { allowZero: true, maxScale: 4, maxIntegerDigits: 10 })
   }
 }
 
@@ -550,14 +777,26 @@ function validatePurchaseOrderReceive(payload: Payload) {
   keys(payload, 'payload', ['purchase_order_id', 'expected_version', 'supplier_reference', 'notes', 'received_on', 'lines'])
   const lines = array(payload.lines, 'lines', { min: 1, max: 200 }).map((line, index) => {
     const row = object(line, `lines[${index}]`)
-    keys(row, `lines[${index}]`, ['purchase_order_line_id', 'quantity', 'unit_cost', 'lot_code', 'expires_on'])
-    return {
+    keys(row, `lines[${index}]`, ['purchase_order_line_id', 'quantity', 'unit_cost', 'lot_code', 'expires_on', 'receipt_unit', 'expected_conversion_version'])
+    const receiptUnit = row.receipt_unit === undefined ? 'base' : string(row.receipt_unit, `lines[${index}].receipt_unit`, { min: 4, max: 4, trim: true })
+    if (receiptUnit !== 'base' && receiptUnit !== 'case') fail(`lines[${index}].receipt_unit`, 'must be base or case')
+    const expectedConversionVersion = optionalInteger(row.expected_conversion_version, `lines[${index}].expected_conversion_version`, { min: 1 })
+    if (receiptUnit === 'case' && expectedConversionVersion === null) fail(`lines[${index}].expected_conversion_version`, 'is required for case receipts')
+    if (receiptUnit === 'base' && expectedConversionVersion !== null) fail(`lines[${index}].expected_conversion_version`, 'is only valid for case receipts')
+    const receiptQuantity = quantity(row.quantity, `lines[${index}].quantity`)
+    if (receiptUnit === 'case' && !/^\d+(?:\.0+)?$/.test(receiptQuantity)) {
+      fail(`lines[${index}].quantity`, 'must be a whole number of cases')
+    }
+    const parsed = {
       purchase_order_line_id: uuid(row.purchase_order_line_id, `lines[${index}].purchase_order_line_id`),
-      quantity: quantity(row.quantity, `lines[${index}].quantity`),
+      quantity: receiptQuantity,
       unit_cost: optionalMoney(row.unit_cost, `lines[${index}].unit_cost`, { allowZero: true, maxScale: 4 }),
       lot_code: optionalString(row.lot_code, `lines[${index}].lot_code`, { max: 120, trim: true }),
       expires_on: row.expires_on ? dateString(row.expires_on, `lines[${index}].expires_on`) : null
     }
+    // Omit the additive fields for existing base-unit receipts so those saved
+    // operation payloads remain compatible with earlier local service schemas.
+    return receiptUnit === 'case' ? { ...parsed, receipt_unit: 'case', expected_conversion_version: expectedConversionVersion } : parsed
   })
   return {
     purchase_order_id: uuid(payload.purchase_order_id, 'purchase_order_id'),
@@ -571,12 +810,32 @@ function validatePurchaseOrderReceive(payload: Payload) {
 
 function validateCustomerCreate(payload: Payload) {
   object(payload, 'payload')
-  keys(payload, 'payload', ['name', 'phone', 'email', 'credit_limit'])
+  keys(payload, 'payload', ['name', 'phone', 'email', 'credit_limit', 'notes', 'marketing_opt_in'])
+  const email = optionalString(payload.email, 'email', { max: 200, trim: true })
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('email', 'must be a valid email address')
   return {
     name: string(payload.name, 'name', { min: 1, max: 160, trim: true }),
     phone: optionalString(payload.phone, 'phone', { max: 40, trim: true }),
-    email: optionalString(payload.email, 'email', { max: 200, trim: true }),
-    credit_limit: optionalMoney(payload.credit_limit, 'credit_limit', { allowZero: true, maxScale: 2 }) ?? '0.00'
+    email,
+    credit_limit: optionalMoney(payload.credit_limit, 'credit_limit', { allowZero: true, maxScale: 2 }) ?? '0.00',
+    notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true }),
+    marketing_opt_in: optionalBoolean(payload.marketing_opt_in, 'marketing_opt_in') ?? false
+  }
+}
+
+function validateCustomerProfileUpdate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['customer_id', 'expected_version', 'name', 'phone', 'email', 'notes', 'marketing_opt_in'])
+  const email = optionalString(payload.email, 'email', { max: 200, trim: true })
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('email', 'must be a valid email address')
+  return {
+    customer_id: uuid(payload.customer_id, 'customer_id'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1, max: 999999999 }),
+    name: string(payload.name, 'name', { min: 1, max: 160, trim: true }),
+    phone: optionalString(payload.phone, 'phone', { max: 40, trim: true }),
+    email,
+    notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true }),
+    marketing_opt_in: boolean(payload.marketing_opt_in, 'marketing_opt_in')
   }
 }
 
@@ -721,13 +980,17 @@ function validateExpenseVoid(payload: Payload) {
 
 function validateAccountingAccountUpsert(payload: Payload) {
   object(payload, 'payload')
-  keys(payload, 'payload', ['code', 'name', 'type', 'active', 'expected_version'])
+  keys(payload, 'payload', ['code', 'name', 'type', 'active', 'expected_version', 'cash_flow_classification'])
+  const cashFlow = payload.cash_flow_classification === undefined || payload.cash_flow_classification === null
+    ? payload.cash_flow_classification
+    : enumeration(payload.cash_flow_classification, 'cash_flow_classification', ['cash', 'operating', 'investing', 'financing'])
   return {
     code: string(payload.code, 'code', { min: 1, max: 32, trim: true, pattern: /^[0-9A-Za-z][0-9A-Za-z.-]{0,31}$/ }),
     name: string(payload.name, 'name', { min: 1, max: 120, trim: true }),
     type: enumeration(payload.type, 'type', ['asset', 'liability', 'equity', 'revenue', 'expense']),
     active: payload.active === undefined ? true : boolean(payload.active, 'active'),
-    expected_version: optionalInteger(payload.expected_version, 'expected_version', { min: 1 })
+    expected_version: optionalInteger(payload.expected_version, 'expected_version', { min: 1 }),
+    ...(cashFlow === undefined ? {} : { cash_flow_classification: cashFlow })
   }
 }
 
@@ -812,21 +1075,39 @@ function validateWorkforceShiftCancel(payload: Payload) {
 
 function validateWorkforceClockIn(payload: Payload) {
   object(payload, 'payload')
-  keys(payload, 'payload', ['staff_id', 'workforce_shift_id', 'trading_shift_id', 'note'])
+  keys(payload, 'payload', ['staff_id', 'workforce_shift_id', 'trading_shift_id', 'note', 'approval_id', 'role', 'expected_hours'])
   return {
     staff_id: optionalUuid(payload.staff_id, 'staff_id'),
     workforce_shift_id: optionalUuid(payload.workforce_shift_id, 'workforce_shift_id'),
     trading_shift_id: optionalUuid(payload.trading_shift_id, 'trading_shift_id'),
-    note: optionalString(payload.note, 'note', { max: 500, trim: true })
+    note: optionalString(payload.note, 'note', { max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id'),
+    role: optionalString(payload.role, 'role', { max: 40, trim: true }),
+    expected_hours: payload.expected_hours === undefined ? undefined : (() => {
+      const hours = Number(payload.expected_hours)
+      if (!Number.isFinite(hours) || hours < 0 || hours > 24) fail('expected_hours', 'must be a number of hours between 0 and 24')
+      return hours
+    })()
   }
 }
 
 function validateWorkforceClockOut(payload: Payload) {
   object(payload, 'payload')
-  keys(payload, 'payload', ['attendance_id', 'note'])
+  keys(payload, 'payload', ['attendance_id', 'note', 'approval_id'])
   return {
     attendance_id: uuid(payload.attendance_id, 'attendance_id'),
-    note: optionalString(payload.note, 'note', { max: 500, trim: true })
+    note: optionalString(payload.note, 'note', { max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateWorkforceAttendanceSelfClockIn(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['trading_shift_id', 'note', 'approval_id'])
+  return {
+    trading_shift_id: optionalUuid(payload.trading_shift_id, 'trading_shift_id'),
+    note: optionalString(payload.note, 'note', { max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
   }
 }
 
@@ -856,29 +1137,56 @@ function validateStaffStatus(payload: Payload) {
   }
 }
 
+function validateStaffUpdate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['staff_id', 'expected_version', 'display_name', 'role', 'pin', 'capabilities', 'reason', 'approval_id'])
+  const role = enumeration(payload.role, 'role', ['manager', 'cashier'])
+  const capabilities = payload.capabilities === undefined
+    ? undefined
+    : array(payload.capabilities, 'capabilities', { max: 40 }).map((value, index) => enumeration(value, `capabilities[${index}]`, Object.values(CAPABILITIES)))
+  const roleCapabilities: readonly string[] = ROLE_CAPABILITIES[role]
+  if (capabilities && (new Set(capabilities).size !== capabilities.length
+    || !capabilities.includes(CAPABILITIES.POS_VIEW)
+    || capabilities.some((capability) => !roleCapabilities.includes(capability)))) {
+    fail('capabilities', 'must be unique, include pos.view, and stay within the selected role template')
+  }
+  return {
+    staff_id: uuid(payload.staff_id, 'staff_id'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1 }),
+    display_name: string(payload.display_name, 'display_name', { min: 1, max: 120, trim: true }),
+    role,
+    pin: payload.pin === undefined ? null : pin(payload.pin),
+    ...(capabilities === undefined ? {} : { capabilities: [...capabilities].sort() }),
+    reason: longText(payload.reason, 'reason', 500),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateStaffChangeOwnPin(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['current_pin', 'pin'])
+  const currentPin = pin(payload.current_pin)
+  const newPin = pin(payload.pin)
+  if (currentPin === newPin) fail('pin', 'must be different from the current PIN')
+  return { current_pin: currentPin, pin: newPin }
+}
+
 const SETTING_KEYS = [
-  'business_name', 'currency', 'timezone', 'receipt_footer', 'tax_inclusive',
+  'cash_model', 'receipt_footer', 'tax_inclusive',
   'allow_negative_stock', 'default_tax_rate', 'receipt_series',
-  'discount_approval_threshold_percent', 'discount_max_percent'
+  'discount_approval_threshold_percent'
 ]
 
 function validateSettingValue(key: string, value: unknown) {
-  if (key === 'business_name' || key === 'receipt_footer') {
-    return string(value, key, { min: 1, max: 500, trim: true })
-  }
+  if (key === 'receipt_footer') return string(value, key, { min: 0, max: 500, trim: true })
   if (key === 'receipt_series') {
     return string(value, key, { min: 1, max: 8, pattern: /^[A-Za-z0-9_-]+$/ })
   }
-  if (key === 'currency') {
-    return string(value, key, { min: 3, max: 3, pattern: /^[A-Z]{3}$/ })
-  }
-  if (key === 'timezone') {
-    return string(value, key, { min: 1, max: 80, pattern: /^[A-Za-z_+-]+(?:\/[A-Za-z0-9_+-]+)*$/ })
-  }
+  if (key === 'cash_model') return enumeration(value, key, ['shared_drawer', 'personal'])
   if (key === 'tax_inclusive' || key === 'allow_negative_stock') {
     return boolean(value, key)
   }
-  if (key === 'discount_approval_threshold_percent' || key === 'discount_max_percent') {
+  if (key === 'discount_approval_threshold_percent') {
     const percent = money(String(value ?? ''), key, { allowZero: true, maxScale: 4, maxIntegerDigits: 3 })
     if (Number.parseFloat(percent) > 100) fail(key, 'must be between 0 and 100')
     return percent
@@ -896,6 +1204,43 @@ function validateSettingsUpdate(payload: Payload) {
     key,
     value: validateSettingValue(key, payload.value),
     expected_version: optionalInteger(payload.expected_version, 'expected_version', { min: 0 })
+  }
+}
+
+function validateOutletCashModelUpdate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['cash_model', 'expected_version'])
+  return {
+    cash_model: enumeration(payload.cash_model, 'cash_model', ['shared_drawer', 'personal_bank']),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1, max: 999999999 })
+  }
+}
+
+function validateBusinessProfileUpdate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['business_name', 'currency', 'timezone', 'profile', 'expected_version', 'reason'])
+  const profile = object(payload.profile, 'profile')
+  const profileLimits = { company_name: 200, address: 240, city: 120, country: 120, phone: 80, email: 254, website: 240, vat_number: 80 }
+  const profileFields = [...Object.keys(profileLimits), 'logo_data_url']
+  keys(profile, 'profile', profileFields)
+  const cleanProfile: Record<string, string> = Object.fromEntries(Object.entries(profileLimits).map(([key, max]) => [
+    key, string(profile[key], `profile.${key}`, { min: 0, max, trim: true })
+  ]))
+  if (Object.hasOwn(profile, 'logo_data_url')) {
+    const logo = string(profile.logo_data_url, 'profile.logo_data_url', { min: 0, max: 174786 })
+    if (logo) {
+      try { validateLocalLogoPngDataUrl(logo) }
+      catch { fail('profile.logo_data_url', 'must be a valid canonical PNG no larger than 128 KiB and 1024 × 1024 pixels') }
+    }
+    cleanProfile.logo_data_url = logo
+  }
+  return {
+    business_name: string(payload.business_name, 'business_name', { min: 1, max: 200, trim: true }),
+    currency: string(payload.currency, 'currency', { min: 3, max: 3, pattern: /^[A-Z]{3}$/ }),
+    timezone: string(payload.timezone, 'timezone', { min: 1, max: 80, pattern: /^[A-Za-z_+-]+(?:\/[A-Za-z0-9_+-]+)*$/ }),
+    profile: cleanProfile,
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1 }),
+    reason: longText(payload.reason, 'reason', 500)
   }
 }
 
@@ -921,11 +1266,44 @@ function validateJournalPost(payload: Payload) {
   }
 }
 
-function validatePeriodClose(payload: Payload) {
+function validateManualJournalSubmit(payload: Payload) {
   object(payload, 'payload')
-  keys(payload, 'payload', ['period', 'approval_id'])
+  keys(payload, 'payload', ['entry_date','description','reference_number','evidence_ref','lines'])
+  const journal=validateJournalPost({entry_date:payload.entry_date,memo:payload.description,source_type:'manual.approved',lines:array(payload.lines,'lines',{min:2,max:500}).map((line,index)=>{
+    const row=object(line,`lines[${index}]`)
+    keys(row,`lines[${index}]`,['account_id','debit','credit','memo'])
+    return {account_code:row.account_id,debit:row.debit,credit:row.credit,description:row.memo}
+  })})
+  return {entry_date:journal.entry_date,description:journal.memo,reference_number:optionalString(payload.reference_number,'reference_number',{max:200,trim:true}),evidence_ref:string(payload.evidence_ref,'evidence_ref',{min:1,max:1000,trim:true}),lines:journal.lines.map(row=>({account_id:row.account_code,debit:row.debit,credit:row.credit,memo:row.description}))}
+}
+function validateManualJournalAction(payload: Payload) {
+  object(payload,'payload'); keys(payload,'payload',['draft_id','expected_version'])
+  return {draft_id:uuid(payload.draft_id,'draft_id'),expected_version:integer(payload.expected_version,'expected_version',{min:1})}
+}
+function validatePeriodClosePrepare(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period'])
+  return { period: monthString(payload.period, 'period') }
+}
+
+function validatePeriodCloseClose(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period', 'expected_version', 'checklist_hash', 'approval_id'])
   return {
     period: monthString(payload.period, 'period'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1 }),
+    checklist_hash: string(payload.checklist_hash, 'checklist_hash', { min: 64, max: 64, pattern: /^[a-f0-9]{64}$/i }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validatePeriodCloseReopen(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period', 'expected_version', 'reason', 'approval_id'])
+  return {
+    period: monthString(payload.period, 'period'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1 }),
+    reason: string(payload.reason, 'reason', { min: 8, max: 500, trim: true }),
     approval_id: optionalUuid(payload.approval_id, 'approval_id')
   }
 }
@@ -1364,6 +1742,131 @@ function validatePayrollRunFinalise(payload: Payload) {
   }
 }
 
+function validatePayrollTermsUpsert(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['staff_id', 'effective_from', 'effective_to', 'pay_type', 'hourly_rate', 'monthly_salary',
+    'overtime_multiplier', 'standard_monthly_hours', 'payment_reference', 'bank_account_name', 'bank_account_number', 'bank_branch_code'])
+  const overtimeMultiplier = money(payload.overtime_multiplier, 'overtime_multiplier', { allowZero: false, maxScale: 4 })
+  const standardMonthlyHours = money(payload.standard_monthly_hours, 'standard_monthly_hours', { allowZero: false, maxScale: 2 })
+  if (Number(overtimeMultiplier) > 5) fail('overtime_multiplier', 'must be at most 5')
+  if (Number(standardMonthlyHours) > 744) fail('standard_monthly_hours', 'must be at most 744')
+  return {
+    staff_id: uuid(payload.staff_id, 'staff_id'),
+    effective_from: dateString(payload.effective_from, 'effective_from'),
+    effective_to: optionalDate(payload.effective_to, 'effective_to'),
+    pay_type: enumeration(payload.pay_type, 'pay_type', ['hourly', 'monthly_salary']),
+    hourly_rate: money(payload.hourly_rate, 'hourly_rate', { allowZero: true, maxScale: 4 }),
+    monthly_salary: money(payload.monthly_salary, 'monthly_salary', { allowZero: true, maxScale: 2 }),
+    overtime_multiplier: overtimeMultiplier,
+    standard_monthly_hours: standardMonthlyHours,
+    payment_reference: optionalString(payload.payment_reference, 'payment_reference', { max: 120, trim: true }),
+    bank_account_name: optionalString(payload.bank_account_name, 'bank_account_name', { max: 160, trim: true }),
+    bank_account_number: optionalString(payload.bank_account_number, 'bank_account_number', { max: 80, trim: true }),
+    bank_branch_code: optionalString(payload.bank_branch_code, 'bank_branch_code', { max: 40, trim: true })
+  }
+}
+
+function validatePayrollVersionApproval(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['record_id', 'approval_id'])
+  return {
+    record_id: uuid(payload.record_id, 'record_id'),
+    approval_id: uuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validatePayrollConfigUpsert(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['jurisdiction_code', 'rule_version', 'effective_from', 'effective_to', 'currency', 'tax_brackets',
+    'social_security_rate_percent', 'pension_rate_percent', 'health_fixed_amount', 'source_reference', 'source_document_hash'])
+  const brackets = array(payload.tax_brackets, 'tax_brackets', { min: 1, max: 100 }).map((item, index) => {
+    const path = `tax_brackets[${index}]`
+    const row = object(item, path)
+    keys(row, path, ['from', 'to', 'rate_percent'])
+    const rate = money(row.rate_percent, `${path}.rate_percent`, { allowZero: true, maxScale: 4 })
+    if (Number(rate) > 100) fail(`${path}.rate_percent`, 'must be at most 100')
+    return {
+      from: money(row.from, `${path}.from`, { allowZero: true, maxScale: 2 }),
+      to: optionalMoney(row.to, `${path}.to`, { allowZero: true, maxScale: 2 }),
+      rate_percent: rate
+    }
+  })
+  const socialRate = money(payload.social_security_rate_percent, 'social_security_rate_percent', { allowZero: true, maxScale: 4 })
+  const pensionRate = money(payload.pension_rate_percent, 'pension_rate_percent', { allowZero: true, maxScale: 4 })
+  if (Number(socialRate) > 100) fail('social_security_rate_percent', 'must be at most 100')
+  if (Number(pensionRate) > 100) fail('pension_rate_percent', 'must be at most 100')
+  return {
+    jurisdiction_code: string(payload.jurisdiction_code, 'jurisdiction_code', { min: 2, max: 16, trim: true }),
+    rule_version: string(payload.rule_version, 'rule_version', { min: 1, max: 80, trim: true }),
+    effective_from: dateString(payload.effective_from, 'effective_from'),
+    effective_to: optionalDate(payload.effective_to, 'effective_to'),
+    currency: string(payload.currency, 'currency', { min: 3, max: 3, trim: true, pattern: /^[A-Z]{3}$/ }),
+    tax_brackets: brackets,
+    social_security_rate_percent: socialRate,
+    pension_rate_percent: pensionRate,
+    health_fixed_amount: money(payload.health_fixed_amount, 'health_fixed_amount', { allowZero: true, maxScale: 2 }),
+    source_reference: string(payload.source_reference, 'source_reference', { min: 3, max: 240, trim: true }),
+    source_document_hash: string(payload.source_document_hash, 'source_document_hash', { min: 64, max: 64, pattern: /^[a-f0-9]{64}$/ })
+  }
+}
+
+function validatePayrollTimeUpsert(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['staff_id', 'period_start', 'period_end', 'regular_hours', 'overtime_hours', 'source_reference'])
+  const regularHours = money(payload.regular_hours, 'regular_hours', { allowZero: true, maxScale: 2 })
+  const overtimeHours = money(payload.overtime_hours, 'overtime_hours', { allowZero: true, maxScale: 2 })
+  if (Number(regularHours) > 744) fail('regular_hours', 'must be at most 744')
+  if (Number(overtimeHours) > 744) fail('overtime_hours', 'must be at most 744')
+  return {
+    staff_id: uuid(payload.staff_id, 'staff_id'),
+    period_start: dateString(payload.period_start, 'period_start'),
+    period_end: dateString(payload.period_end, 'period_end'),
+    regular_hours: regularHours,
+    overtime_hours: overtimeHours,
+    source_reference: string(payload.source_reference, 'source_reference', { min: 3, max: 240, trim: true })
+  }
+}
+
+function validatePayrollRosterUpsert(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['staff_id', 'period_start', 'period_end', 'disposition', 'reason'])
+  const disposition = enumeration(payload.disposition, 'disposition', ['included', 'excluded'])
+  const reason = string(payload.reason, 'reason', { min: disposition === 'excluded' ? 8 : 3, max: 500, trim: true })
+  const periodStart = dateString(payload.period_start, 'period_start')
+  const periodEnd = dateString(payload.period_end, 'period_end')
+  if (periodEnd < periodStart) fail('period_end', 'must not be before period_start')
+  return {
+    staff_id: uuid(payload.staff_id, 'staff_id'),
+    period_start: periodStart,
+    period_end: periodEnd,
+    disposition,
+    reason
+  }
+}
+
+function validatePayrollCalculate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period_start', 'period_end', 'pay_date', 'expense_account_code', 'payable_account_code', 'deductions_account_code'])
+  return {
+    period_start: dateString(payload.period_start, 'period_start'),
+    period_end: dateString(payload.period_end, 'period_end'),
+    pay_date: dateString(payload.pay_date, 'pay_date'),
+    expense_account_code: string(payload.expense_account_code, 'expense_account_code', { min: 1, max: 40, trim: true }),
+    payable_account_code: string(payload.payable_account_code, 'payable_account_code', { min: 1, max: 40, trim: true }),
+    deductions_account_code: optionalString(payload.deductions_account_code, 'deductions_account_code', { max: 40, trim: true })
+  }
+}
+
+function validatePayrollExport(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['payroll_run_id', 'export_kind', 'reason'])
+  return {
+    payroll_run_id: uuid(payload.payroll_run_id, 'payroll_run_id'),
+    export_kind: enumeration(payload.export_kind, 'export_kind', ['payment', 'register']),
+    reason: string(payload.reason, 'reason', { min: 8, max: 500, trim: true })
+  }
+}
+
 function validateBudgetUpsert(payload: Payload) {
   object(payload, 'payload')
   keys(payload, 'payload', [
@@ -1390,6 +1893,233 @@ function validateBudgetUpsert(payload: Payload) {
   }
 }
 
+function optionalTime(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || value === '') return null
+  const text = string(value, field, { min: 5, max: 5, trim: true })
+  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(text)) fail(field, 'must be a 24-hour time')
+  return text
+}
+
+function validateComboSave(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', [
+    'combo_id', 'expected_version', 'name', 'description', 'base_price', 'category', 'active',
+    'available_from', 'available_to', 'days_of_week', 'slots'
+  ])
+  const slots = payload.slots === undefined ? undefined : array(payload.slots, 'slots', { max: 20 }).map((value, index) => {
+    const path = `slots[${index}]`
+    const row = object(value, path)
+    keys(row, path, ['slot_name', 'min_selections', 'max_selections', 'required', 'sort_order', 'items'])
+    const items = array(row.items, `${path}.items`, { min: 1, max: 50 }).map((item, itemIndex) => {
+      const itemPath = `${path}.items[${itemIndex}]`
+      const line = object(item, itemPath)
+      keys(line, itemPath, ['menu_item_id', 'price_delta', 'default_selected'])
+      return {
+        menu_item_id: uuid(line.menu_item_id, `${itemPath}.menu_item_id`),
+        price_delta: optionalMoney(line.price_delta, `${itemPath}.price_delta`, { allowZero: true, maxScale: 2 }) ?? '0',
+        default_selected: optionalBoolean(line.default_selected, `${itemPath}.default_selected`, false)
+      }
+    })
+    return {
+      slot_name: string(row.slot_name, `${path}.slot_name`, { min: 1, max: 80, trim: true }),
+      min_selections: integer(row.min_selections, `${path}.min_selections`, { min: 0, max: 100 }),
+      max_selections: integer(row.max_selections, `${path}.max_selections`, { min: 1, max: 100 }),
+      required: optionalBoolean(row.required, `${path}.required`, true),
+      sort_order: integer(row.sort_order, `${path}.sort_order`, { min: 0, max: 100 }),
+      items
+    }
+  })
+  const days = payload.days_of_week === undefined
+    ? undefined
+    : array(payload.days_of_week, 'days_of_week', { max: 7 }).map((day, index) => integer(day, `days_of_week[${index}]`, { min: 0, max: 6 }))
+  if (days && new Set(days).size !== days.length) fail('days_of_week', 'must not contain duplicate days')
+  return {
+    combo_id: optionalUuid(payload.combo_id, 'combo_id'),
+    expected_version: optionalInteger(payload.expected_version, 'expected_version', { min: 0 }),
+    name: string(payload.name, 'name', { min: 1, max: 120, trim: true }),
+    description: optionalString(payload.description, 'description', { max: 500, trim: true }),
+    base_price: money(payload.base_price, 'base_price', { allowZero: true, maxScale: 2 }),
+    category: optionalString(payload.category, 'category', { max: 80, trim: true }),
+    active: optionalBoolean(payload.active, 'active', true),
+    available_from: optionalTime(payload.available_from, 'available_from'),
+    available_to: optionalTime(payload.available_to, 'available_to'),
+    ...(days !== undefined ? { days_of_week: days } : {}),
+    ...(slots !== undefined ? { slots } : {})
+  }
+}
+
+function validateComboDelete(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['combo_id', 'expected_version'])
+  return {
+    combo_id: uuid(payload.combo_id, 'combo_id'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 0 })
+  }
+}
+
+function validatePrepItemSave(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['prep_item_id', 'expected_version', 'name', 'produced_product_id', 'default_yield_quantity', 'yield_unit', 'active', 'ingredients'])
+  const ingredients = array(payload.ingredients, 'ingredients', { min: 1, max: 100 }).map((value, index) => {
+    const path = `ingredients[${index}]`
+    const row = object(value, path)
+    keys(row, path, ['product_id', 'quantity', 'unit', 'waste_percent'])
+    return {
+      product_id: uuid(row.product_id, `${path}.product_id`),
+      quantity: quantity(row.quantity, `${path}.quantity`),
+      unit: optionalString(row.unit, `${path}.unit`, { max: 20, trim: true }),
+      waste_percent: optionalMoney(row.waste_percent, `${path}.waste_percent`, { allowZero: true, maxScale: 4 }) ?? '0'
+    }
+  })
+  return {
+    prep_item_id: optionalUuid(payload.prep_item_id, 'prep_item_id'),
+    expected_version: optionalInteger(payload.expected_version, 'expected_version', { min: 0 }),
+    name: string(payload.name, 'name', { min: 1, max: 120, trim: true }),
+    produced_product_id: uuid(payload.produced_product_id, 'produced_product_id'),
+    default_yield_quantity: quantity(payload.default_yield_quantity, 'default_yield_quantity'),
+    yield_unit: string(payload.yield_unit, 'yield_unit', { min: 1, max: 20, trim: true }),
+    active: optionalBoolean(payload.active, 'active', true),
+    ingredients
+  }
+}
+
+function validatePrepBatchCreate(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['prep_item_id', 'batch_code', 'planned_yield_quantity', 'actual_yield_quantity', 'unit', 'notes'])
+  return {
+    prep_item_id: uuid(payload.prep_item_id, 'prep_item_id'),
+    batch_code: string(payload.batch_code, 'batch_code', { min: 1, max: 40, trim: true }),
+    planned_yield_quantity: quantity(payload.planned_yield_quantity, 'planned_yield_quantity'),
+    actual_yield_quantity: quantity(payload.actual_yield_quantity, 'actual_yield_quantity'),
+    unit: string(payload.unit, 'unit', { min: 1, max: 20, trim: true }),
+    notes: optionalString(payload.notes, 'notes', { max: 500, trim: true })
+  }
+}
+
+function validatePrepBatchPost(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['batch_id', 'expected_version'])
+  return {
+    batch_id: uuid(payload.batch_id, 'batch_id'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 0 })
+  }
+}
+
+function validateDrawerPeriodOpen(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['opening_float', 'notes'])
+  return {
+    opening_float: money(payload.opening_float, 'opening_float', { allowZero: true, maxScale: 2, maxIntegerDigits: 12 }),
+    notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true })
+  }
+}
+
+function validateDrawerPeriodMovement(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period_id', 'movement_type', 'amount', 'operator_staff_id', 'notes', 'approval_id'])
+  return {
+    period_id: uuid(payload.period_id, 'period_id'),
+    movement_type: enumeration(payload.movement_type, 'movement_type', ['drop_to_safe', 'paid_out', 'float_topup', 'pouch_to_drawer', 'drawer_to_pouch']),
+    amount: money(payload.amount, 'amount', { allowZero: false, maxScale: 2, maxIntegerDigits: 12 }),
+    operator_staff_id: uuid(payload.operator_staff_id, 'operator_staff_id'),
+    notes: optionalString(payload.notes, 'notes', { max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateDrawerPeriodCount(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period_id', 'count_type', 'counted_cash', 'operator_staff_id', 'notes', 'approval_id'])
+  return {
+    period_id: uuid(payload.period_id, 'period_id'),
+    count_type: enumeration(payload.count_type, 'count_type', ['handover']),
+    counted_cash: money(payload.counted_cash, 'counted_cash', { allowZero: true, maxScale: 2, maxIntegerDigits: 12 }),
+    operator_staff_id: uuid(payload.operator_staff_id, 'operator_staff_id'),
+    notes: optionalString(payload.notes, 'notes', { max: 500, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateDrawerPeriodSubmit(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period_id', 'counted_cash', 'notes'])
+  return {
+    period_id: uuid(payload.period_id, 'period_id'),
+    counted_cash: money(payload.counted_cash, 'counted_cash', { allowZero: true, maxScale: 2, maxIntegerDigits: 12 }),
+    notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true })
+  }
+}
+
+function validateDrawerPeriodReview(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['period_id', 'decision', 'notes', 'approval_id'])
+  return {
+    period_id: uuid(payload.period_id, 'period_id'),
+    decision: enumeration(payload.decision, 'decision', ['approve', 'reject']),
+    notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id')
+  }
+}
+
+function validateDrawerPeriodHandover(payload: Payload) {
+  object(payload, 'payload')
+  keys(payload, 'payload', ['shift_id', 'expected_shift_version', 'counted_cash', 'notes', 'approval_id', 'attendance_id'])
+  return {
+    shift_id: uuid(payload.shift_id, 'shift_id'),
+    expected_shift_version: integer(payload.expected_shift_version, 'expected_shift_version', { min: 1, max: 999999999 }),
+    counted_cash: money(payload.counted_cash, 'counted_cash', { allowZero: true, maxScale: 2, maxIntegerDigits: 12 }),
+    notes: optionalString(payload.notes, 'notes', { max: 2000, trim: true }),
+    approval_id: optionalUuid(payload.approval_id, 'approval_id'),
+    ...(payload.attendance_id !== undefined ? { attendance_id: optionalUuid(payload.attendance_id, 'attendance_id') } : {})
+  }
+}
+
+function validateDevicePreferencesUpdate(payload: Payload): Payload {
+  const body = object(payload, 'payload')
+  keys(body, 'payload', ['expected_version', 'preferences'])
+  const preferences = object(body.preferences, 'payload.preferences')
+  const booleans = [
+    'auto_print_receipts', 'receipt_cut_enabled', 'cash_drawer_enabled', 'cash_drawer_manual',
+    'cash_drawer_open_on_cash', 'escpos_enabled', 'barcode_scanner_enabled',
+    'barcode_scanner_accept_enter', 'barcode_scanner_accept_tab', 'barcode_scanner_sound_enabled',
+    'customer_display_enabled', 'display_customer_auto_open'
+  ] as const
+  const strings: Readonly<Record<string, number>> = {
+    receipt_printer_name: 160, escpos_network_host: 253, escpos_printer_path: 512,
+    barcode_scanner_prefix: 16, barcode_scanner_suffix: 16, display_welcome_message: 140,
+    display_customer_display_id: 128, display_bar_display_id: 128, display_kitchen_display_id: 128,
+    payment_terminal_provider: 100, payment_terminal_name: 100
+  }
+  const integers: Readonly<Record<string, readonly [number, number]>> = {
+    cash_drawer_pulse_on_ms: [10, 2550], cash_drawer_pulse_off_ms: [10, 2550], escpos_network_port: [1, 65535],
+    escpos_timeout_ms: [1500, 60000], barcode_scanner_min_length: [1, 128], barcode_scanner_max_length: [1, 128],
+    barcode_scanner_inter_key_ms: [10, 1000], barcode_scanner_idle_complete_ms: [50, 2000]
+  }
+  const enums: Readonly<Record<string, readonly string[]>> = {
+    receipt_paper_width: ['80mm', '58mm'], receipt_print_mode: ['windows', 'escpos'],
+    cash_drawer_command: ['ESC/POS kick'], cash_drawer_open_timing: ['after_payment', 'before_receipt'],
+    cash_drawer_pin: ['0', '1'], payment_terminal_mode: ['manual'],
+    escpos_connection_type: ['network', 'share', 'serial', 'path'], escpos_codepage: ['cp437', 'cp850', 'cp858']
+  }
+  keys(preferences, 'payload.preferences', [...booleans, ...Object.keys(strings), ...Object.keys(integers), ...Object.keys(enums)])
+  const normalized: Payload = {}
+  for (const field of booleans) if (preferences[field] !== undefined) normalized[field] = boolean(preferences[field], `payload.preferences.${field}`)
+  for (const [field, max] of Object.entries(strings)) {
+    if (preferences[field] === undefined) continue
+    const value = string(preferences[field], `payload.preferences.${field}`, { min: 0, max, trim: true })
+    if (/[\u0000-\u001f\u007f]/.test(value)) fail(`payload.preferences.${field}`, 'cannot contain control characters')
+    if (field === 'escpos_printer_path' && value.includes('@')) fail(`payload.preferences.${field}`, 'cannot contain credentials')
+    if (field === 'escpos_network_host' && value !== '' && !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(value)) fail(`payload.preferences.${field}`, 'must be a host name or IP address without credentials')
+    normalized[field] = value
+  }
+  for (const [field, [min, max]] of Object.entries(integers)) if (preferences[field] !== undefined) normalized[field] = integer(preferences[field], `payload.preferences.${field}`, { min, max })
+  for (const [field, allowed] of Object.entries(enums)) if (preferences[field] !== undefined) normalized[field] = enumeration(preferences[field], `payload.preferences.${field}`, allowed)
+  if (!Object.keys(normalized).length) fail('payload.preferences', 'must include at least one device preference')
+  if (typeof normalized.barcode_scanner_min_length === 'number' && typeof normalized.barcode_scanner_max_length === 'number'
+    && normalized.barcode_scanner_min_length > normalized.barcode_scanner_max_length) fail('payload.preferences', 'scanner minimum length cannot exceed its maximum')
+  return { expected_version: integer(body.expected_version, 'payload.expected_version', { min: 0, max: 999999999 }), preferences: normalized }
+}
+
 function validateQueryFilters(payload: Payload, allowed: readonly string[]): Payload {
   const filters = object(payload, 'filters')
   keys(filters, 'filters', allowed)
@@ -1408,14 +2138,73 @@ function validateSalesMineQuery(payload: Payload): Payload {
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) }
 }
 
+function validateSalesQuoteQuery(payload: Payload): Payload {
+  const filters = object(payload, 'filters')
+  keys(filters, 'filters', ['shift_id', 'items', 'promotion_id', 'tip_amount', 'discount_percent', 'discount_reason'])
+  const discountPercent = optionalMoney(filters.discount_percent, 'discount_percent', { allowZero: true, maxScale: 4 }) ?? '0.0000'
+  const discountReason = optionalString(filters.discount_reason, 'discount_reason', { max: 300, trim: true })
+  if (Number(discountPercent) > 100) fail('discount_percent', 'must not exceed 100')
+  if (Number(discountPercent) > 0 && !discountReason) fail('discount_reason', 'is required for a manual discount')
+  if (Number(discountPercent) === 0 && discountReason) fail('discount_percent', 'a reason requires a positive discount')
+  return {
+    shift_id: uuid(filters.shift_id, 'shift_id'),
+    items: validateSaleItems(filters.items, 'items'),
+    promotion_id: optionalUuid(filters.promotion_id, 'promotion_id'),
+    tip_amount: optionalMoney(filters.tip_amount, 'tip_amount', { maxScale: 2 }) ?? '0.00',
+    discount_percent: discountPercent,
+    discount_reason: discountReason
+  }
+}
+
+function validateTabSettlementQuoteQuery(payload: Payload): Payload {
+  object(payload, 'filters')
+  keys(payload, 'filters', ['tab_id', 'expected_version', 'tip_amount'])
+  return {
+    tab_id: uuid(payload.tab_id, 'tab_id'),
+    expected_version: integer(payload.expected_version, 'expected_version', { min: 1 }),
+    tip_amount: optionalMoney(payload.tip_amount, 'tip_amount', { maxScale: 2 }) ?? '0.00'
+  }
+}
+
 function validateExportBundleGet(payload: Payload): Payload {
   const filters = object(payload, 'filters')
   keys(filters, 'filters', ['batch_id'])
   return { batch_id: uuid(filters.batch_id, 'batch_id') }
 }
 
+/** Validation for newly added local-only command payloads. The authoritative
+ * input, scope and state checks remain in the scoped PostgreSQL command
+ * functions; this boundary keeps every envelope an object and validates any
+ * supplied identity/date fields without rejecting additional adapter fields. */
+function validateLocalCommand(knownUuid: string[] = [], knownDate: string[] = []) {
+  return (payload: Payload): Payload => {
+    const body = object(payload, 'payload')
+    for (const field of knownUuid) {
+      if (body[field] !== undefined && body[field] !== null && body[field] !== '') uuid(body[field], `payload.${field}`)
+    }
+    for (const field of knownDate) {
+      if (body[field] !== undefined && body[field] !== null && body[field] !== '') dateString(body[field], `payload.${field}`)
+    }
+    return body
+  }
+}
+
+/** Validation for newly added local-only query filters. Scope, capability and
+ * completeness are enforced by query_dispatch; identity filters are checked
+ * here when present. */
+function validateLocalQuery(knownUuid: string[] = []) {
+  return (payload: Payload): Payload => {
+    const filters = object(payload, 'filters')
+    for (const field of knownUuid) {
+      if (filters[field] !== undefined && filters[field] !== null && filters[field] !== '') uuid(filters[field], `filters.${field}`)
+    }
+    return filters
+  }
+}
+
 const commandDefinitions = {
   'sale.commit': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: CAPABILITIES.POS_DISCOUNT, validate: validateSaleCommit, description: 'Atomically price, stock-deplete, tender, receipt and audit a counter sale or tab settlement, with a discount approval when policy requires it.' },
+  'sale.comp': { version: 1, capability: CAPABILITIES.POS_VIEW, approval: CAPABILITIES.POS_DISCOUNT, validate: validateSaleComp, description: 'Allow an authenticated Till operator to comp one fully-priced sale line as a 100% discount; a different manager must approve it, and the exact zero-tax, zero-tender sale and stock evidence are recorded.' },
   'sale.return': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: CAPABILITIES.POS_VOID, validate: validateSaleReturn, description: 'Atomically reverse sale lines and linked stock/tender/credit effects.' },
   'sale.void': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: CAPABILITIES.POS_VOID, validate: validateSaleVoid, description: 'Cancel remaining original sale items and unallocated tip with exact original-linked compensation.' },
   'sale.correct_after_close': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: CAPABILITIES.POS_VOID, validate: validateSaleCorrectAfterClose, description: 'Post a manager-approved current-date compensating return for a closed-day sale without rewriting the closed receipt.' },
@@ -1430,21 +2219,28 @@ const commandDefinitions = {
   'drawer.movement': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_CASHUP, validate: validateDrawerMovement, description: 'Record a drawer movement; paired handovers require outgoing-operator approval and receiving-operator confirmation.' },
   'cashup.submit': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: null, validate: validateCashupSubmit, description: 'Submit counted cash/card evidence for manager review.' },
   'cashup.handover': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: null, validate: validateCashupHandover, description: 'Atomically close your own shift and submit or correct its blind physical cash count.' },
+  'cashup.delegated_handover': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: CAPABILITIES.POS_CASHUP, validate: validateDelegatedCashupHandover, description: 'Assist another operator to submit their blind cash count using their own PIN-bound approval.' },
   'cashup.review': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_CASHUP, validate: validateCashupReview, description: 'Approve or reject a submitted cash-up with a distinct reviewer.' },
   'cashup.reopen': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_CASHUP, validate: validateCashupReopen, description: 'Reopen a reviewed cash-up as a new submission revision with an exact approval.' },
+  'reports.close.approve': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_CASHUP, validate: validateCloseReportApprove, description: 'Approve the exact current local close-report snapshot after independent PIN approval.' },
   'stock.receive': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateStockReceive, description: 'Receive stock into the outlet movement ledger.' },
   'stock.adjust': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateStockAdjust, description: 'Apply a negative stock adjustment with approval.' },
   'stock.stocktake': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateStockStocktake, description: 'Reconcile a locked counted quantity against the movement ledger.' },
   'stock.batch.record': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateStockBatchRecord, description: 'Atomically receive or version-check and count a complete stock batch.' },
   'stock.waste': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateStockWaste, description: 'Record stock waste with approval.' },
   'stock.lot.waste': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateStockLotWaste, description: 'Record manager-approved waste from one selected stock lot.' },
+  'stock.liquor_count': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateStockLiquorCount, description: 'Record a blind lot count with a different manager approving the exact variance disposition.' },
+  'stock.unit_conversion.update': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateStockUnitConversionUpdate, description: 'Set owner-approved case, bottle and measured-pour conversions with independent manager approval.' },
+  'stock.case.receive': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateStockCaseReceive, description: 'Receive a case using the saved conversion version into the stock lot ledger.' },
   'stock.lot.release': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateStockLotRelease, description: 'Release a quarantined return lot after an approved physical inspection.' },
   'stock.transfer': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateStockTransfer, description: 'Transfer stock between outlets on the same local authority.' },
   'supplier.upsert': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateSupplierUpsert, description: 'Create or update a locally owned supplier with optimistic versioning.' },
+  'supplier_item.set': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateSupplierItemSet, description: 'Set an outlet-scoped preferred stock supplier with optimistic product, supplier and preference versions.' },
   'purchase_order.create': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validatePurchaseOrderCreate, description: 'Create a priced purchase order with manager approval.' },
   'purchase_order.cancel': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validatePurchaseOrderCancel, description: 'Cancel an unreceived purchase order with manager approval.' },
   'purchase_order.receive': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validatePurchaseOrderReceive, description: 'Receive purchase-order quantities into stock with lot and cost evidence.' },
   'customer.create': { version: 1, capability: CAPABILITIES.CUSTOMERS_MANAGE, approval: null, validate: validateCustomerCreate, description: 'Create a locally owned customer account.' },
+  'customer.profile.update': { version: 1, capability: CAPABILITIES.CUSTOMERS_MANAGE, approval: null, validate: validateCustomerProfileUpdate, description: 'Update a locally owned customer profile with stale-write protection.' },
   'customer.credit.payment': { version: 1, capability: CAPABILITIES.CUSTOMERS_MANAGE, approval: null, validate: validateCreditPayment, description: 'Record a customer credit payment against the local credit ledger.' },
   'voucher.issue': { version: 1, capability: CAPABILITIES.VOUCHERS_MANAGE, approval: CAPABILITIES.VOUCHERS_MANAGE, validate: validateVoucherIssue, description: 'Issue a locally owned voucher liability.' },
   'catalogue.upsert': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateCatalogueUpsert, description: 'Create or version-update a catalogue product with stale-write protection.' },
@@ -1460,13 +2256,24 @@ const commandDefinitions = {
   'control.incident.resolve': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateIncidentResolve, description: 'Resolve an operational incident with versioned resolution evidence.' },
   'workforce.shift.schedule': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: null, validate: validateWorkforceShiftSchedule, description: 'Create or version-edit an outlet roster shift for active staff.' },
   'workforce.shift.cancel': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: null, validate: validateWorkforceShiftCancel, description: 'Cancel a scheduled roster shift with versioned audit evidence.' },
-  'workforce.clock.in': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: null, validate: validateWorkforceClockIn, description: 'Record one open attendance period for an active staff member.' },
-  'workforce.clock.out': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: null, validate: validateWorkforceClockOut, description: 'Close an open attendance period with audit evidence.' },
+  'workforce.clock.in': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: CAPABILITIES.STAFF_MANAGE, validate: validateWorkforceClockIn, description: 'Record one open attendance period for an active staff member only after that staff member’s own PIN is approved for this operation.' },
+  'workforce.clock.out': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: CAPABILITIES.STAFF_MANAGE, validate: validateWorkforceClockOut, description: 'Close an open attendance period only after that staff member’s own PIN is approved for this operation; refuse to strand an open Till shift.' },
+  'workforce.attendance.self.clock.in': { version: 1, capability: CAPABILITIES.POS_VIEW, approval: CAPABILITIES.POS_VIEW, validate: validateWorkforceAttendanceSelfClockIn, description: 'Open only the signed-in staff member’s attendance after their own PIN is approved for this exact operation.' },
+  'workforce.attendance.self.clock.out': { version: 1, capability: CAPABILITIES.POS_VIEW, approval: CAPABILITIES.POS_VIEW, validate: validateWorkforceClockOut, description: 'Close only the signed-in staff member’s attendance after their own PIN is approved; refuse while their Till shift remains open.' },
   'staff.create': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: null, validate: validateStaffCreate, description: 'Create a local staff identity with a service-hashed PIN.' },
   'staff.status': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: CAPABILITIES.STAFF_MANAGE, validate: validateStaffStatus, description: 'Suspend or reactivate a staff identity and revoke sessions.' },
+  'staff.update': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: CAPABILITIES.STAFF_MANAGE, validate: validateStaffUpdate, description: 'Edit a non-owner local staff profile with independent approval and an optional service-hashed PIN reset.' },
+  'staff.pin.change_own': { version: 1, capability: CAPABILITIES.POS_VIEW, approval: null, validate: validateStaffChangeOwnPin, description: 'Change the signed-in local staff member’s own PIN after verifying the current PIN.' },
   'settings.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateSettingsUpdate, description: 'Update an allowlisted versioned local setting.' },
+  'outlet.cash_model.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateOutletCashModelUpdate, description: 'Change the selected local outlet cash model with version and drawer-safety checks.' },
+  'business.profile.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateBusinessProfileUpdate, description: 'Update the versioned local business identity and contact profile with a reason.' },
+  'accounting.manual.submit': {version:1,capability:CAPABILITIES.ACCOUNTING_MANAGE,approval:null,validate:validateManualJournalSubmit,description:'Submit immutable evidence for independent journal approval.'},
+  'accounting.manual.approve': {version:1,capability:CAPABILITIES.ACCOUNTING_APPROVE,approval:null,validate:validateManualJournalAction,description:'Independently approve an immutable journal.'},
+  'accounting.manual.post': {version:1,capability:CAPABILITIES.ACCOUNTING_MANAGE,approval:null,validate:validateManualJournalAction,description:'Atomically post an independently approved journal.'},
   'accounting.journal.post': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateJournalPost, description: 'Post an immutable balanced local journal with source provenance.' },
-  'accounting.period.close': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePeriodClose, description: 'Close an accounting period with maker-checker approval.' },
+  'accounting.period_close.prepare': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePeriodClosePrepare, description: 'Prepare an outlet-scoped period close checklist with a stable operation.' },
+  'accounting.period_close.close': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePeriodCloseClose, description: 'Revalidate and close a ready outlet period with a checker PIN proof bound to the checklist.' },
+  'accounting.period_close.reopen': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePeriodCloseReopen, description: 'Reopen a closed outlet period with an audited reason and independent checker proof.' },
   'catalogue.modifier_group.upsert': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateModifierGroupUpsert, description: 'Create or version a modifier group with selection limits.' },
   'catalogue.modifier_option.upsert': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateModifierOptionUpsert, description: 'Create or version an option within a modifier group.' },
   'catalogue.product_modifier.set': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateProductModifierSet, description: 'Replace the ordered modifier groups linked to a product.' },
@@ -1494,7 +2301,58 @@ const commandDefinitions = {
   'accounting.payroll_run.create': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollRunCreate, description: 'Create a draft payroll run with opaque employee references.' },
   'accounting.payroll_run.prepare': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollRunPrepare, description: 'Snapshot and prepare a non-empty draft payroll run.' },
   'accounting.payroll_run.finalise': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePayrollRunFinalise, description: 'Finalise a prepared payroll run into balanced journals with approval.' },
-  'accounting.budget.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateBudgetUpsert, description: 'Create or version an outlet budget with non-negative account lines.' }
+  'accounting.payroll.terms.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollTermsUpsert, description: 'Save versioned effective-dated employee pay terms.' },
+  'accounting.payroll.terms.approve': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePayrollVersionApproval, description: 'Independently approve an employee pay-terms version.' },
+  'accounting.payroll.config.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollConfigUpsert, description: 'Save versioned, sourced payroll calculation rules without bundled statutory rates.' },
+  'accounting.payroll.config.approve': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePayrollVersionApproval, description: 'Independently approve a sourced payroll rules version.' },
+  'accounting.payroll.time.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollTimeUpsert, description: 'Save approved-period regular and overtime inputs for an employee.' },
+  'accounting.payroll.time.approve': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePayrollVersionApproval, description: 'Independently approve employee time inputs.' },
+  'accounting.payroll.roster.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollRosterUpsert, description: 'Record an included or reasoned excluded employee for an exact outlet payroll period.' },
+  'accounting.payroll.roster.approve': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validatePayrollVersionApproval, description: 'Independently approve an exact employee inclusion or exclusion disposition.' },
+  'accounting.payroll.run.calculate': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validatePayrollCalculate, description: 'Calculate and snapshot a payroll run from approved terms, rules, and time.' },
+  'accounting.payroll.export': { version: 1, capability: CAPABILITIES.EXPORT_MANAGE, approval: null, validate: validatePayrollExport, description: 'Create an audited local payment or payroll register export.' },
+  'accounting.budget.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateBudgetUpsert, description: 'Create or version an outlet budget with non-negative account lines.' },
+  'drawer.period.open': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateDrawerPeriodOpen, description: 'Open one shared drawer period for this outlet with the counted starting change.' },
+  'drawer.period.movement': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_VIEW, validate: validateDrawerPeriodMovement, description: 'Record an operator-proven movement of cash in or out of the open shared drawer.' },
+  'drawer.period.count': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_VIEW, validate: validateDrawerPeriodCount, description: 'Record an operator-proven handover count of the open shared drawer without changing money.' },
+  'drawer.period.submit': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: null, validate: validateDrawerPeriodSubmit, description: 'Submit the blind closing count of the shared drawer for manager review.' },
+  'drawer.period.review': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_CASHUP, validate: validateDrawerPeriodReview, description: 'Approve and close or return a submitted shared drawer count with a manager PIN.' },
+  'drawer.period.handover': { version: 1, capability: CAPABILITIES.POS_CASHUP, approval: CAPABILITIES.POS_VIEW, validate: validateDrawerPeriodHandover, description: 'Atomically close a staff Till shift and record that operator’s blind count of the open shared drawer.' },
+  'catalogue.combo.save': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateComboSave, description: 'Create or version a combo with ordered choice slots and available menu items.' },
+  'catalogue.combo.delete': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateComboDelete, description: 'Delete a version-checked combo and its choice slots.' },
+  'catalogue.prep_item.save': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validatePrepItemSave, description: 'Create or version a prep item with its produced stock item and ingredient specification.' },
+  'stock.prep_batch.create': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validatePrepBatchCreate, description: 'Create a draft preparation batch for a prep item with planned and actual yield.' },
+  'stock.prep_batch.post': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validatePrepBatchPost, description: 'Atomically consume batch ingredients and increase produced stock when the whole batch can post.' },
+  // Additional authoritative local Bar workflows (Areas 2, 4 and 6). Each is
+  // committed by a scoped atomic PostgreSQL command with the original stable
+  // operation key; SQL remains the authoritative validator.
+  'accounting.journal.reverse': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validateLocalCommand(['entry_id'], ['reversal_date']), description: 'Post a sign-negated reversal of an immutable journal entry with independent approval.' },
+  'accounting.pos_mapping.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateLocalCommand(['outlet_id', 'mapping_id']), description: 'Create or version a scoped POS-to-GL account mapping.' },
+  'accounting.pos_order.post': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validateLocalCommand(['sale_id']), description: 'Post one deterministic, retry-safe journal for a committed local POS sale or the frozen stock cost of one approved complimentary item.' },
+  'accounting.ap.credit_note.upsert': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateLocalCommand(['credit_note_id', 'ap_invoice_id']), description: 'Create or version a draft supplier credit note with exact line evidence.' },
+  'accounting.ap.credit_note.submit': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateLocalCommand(['credit_note_id']), description: 'Submit a supplier credit note for independent approval.' },
+  'accounting.ap.credit_note.approve': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validateLocalCommand(['credit_note_id']), description: 'Approve a supplier credit note and post its compensating journal.' },
+  'accounting.bank.reconciliation.create': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateLocalCommand(['bank_account_id', 'statement_import_id'], ['statement_date']), description: 'Open a bank reconciliation packet from an imported statement.' },
+  'accounting.bank.reconciliation.complete': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validateLocalCommand(['packet_id']), description: 'Complete a balanced bank reconciliation packet with independent approval.' },
+  'accounting.bank.transaction.except': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateLocalCommand(['statement_line_id']), description: 'Flag a bank statement line as an exception with a reason.' },
+  'accounting.bank.allocation.propose': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateLocalCommand(['statement_line_id', 'journal_entry_id']), description: 'Propose an exact-amount bank allocation for review.' },
+  'accounting.bank.allocation.review': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: CAPABILITIES.ACCOUNTING_APPROVE, validate: validateLocalCommand(['proposal_id']), description: 'Accept or reject a proposed bank allocation with independent approval.' },
+  'outlet.upsert': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateLocalCommand(['outlet_id']), description: 'Create or version an outlet on the local Bar authority with entitlement checks.' },
+  'table.save': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['table_id']), description: 'Create, edit or archive a dining table with version and occupancy checks.' },
+  'reservation.create': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand([], ['reservation_date']), description: 'Create a scoped reservation with server-side capacity checking.' },
+  'reservation.update': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['reservation_id']), description: 'Update a reservation with version checking.' },
+  'reservation.action': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['reservation_id']), description: 'Confirm, seat, complete, cancel or mark a reservation no-show with table binding.' },
+  'waitlist.create': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand([], ['requested_reservation_date']), description: 'Add a guest to the scoped waitlist.' },
+  'waitlist.update': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['waitlist_id'], ['requested_reservation_date']), description: 'Update a waitlist entry with version checking.' },
+  'waitlist.seat': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['waitlist_id']), description: 'Seat a waitlist guest at one or more tables.' },
+  'waitlist.remove': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['waitlist_id']), description: 'Logically remove a waitlist entry with a retained reason.' },
+  'ticket.status': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['ticket_id']), description: 'Advance a kitchen/bar ticket through legal states with a caller-supplied stable operation key.' },
+  'station.save': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['station_id']), description: 'Create or version a kitchen/bar station.' },
+  'station.delete': { version: 1, capability: CAPABILITIES.POS_MANAGE, approval: null, validate: validateLocalCommand(['station_id']), description: 'Remove a station when it has no active tickets.' },
+  'device.preferences.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateDevicePreferencesUpdate, description: 'Update safe hardware preferences for this authenticated local Bar device.' },
+  'customer_display.write': { version: 1, capability: CAPABILITIES.POS_VIEW, approval: null, validate: validateLocalCommand(), description: 'Write a device-scoped customer-display snapshot from committed local sale evidence only.' },
+  'lot.register': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateLocalCommand(['product_id'], ['expires_on']), description: 'Register traceability-only lot metadata for a stock product without changing on-hand quantity.' },
+  'lot.expiry.correct': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: CAPABILITIES.INVENTORY_APPROVE, validate: validateLocalCommand(['lot_id'], ['expires_on']), description: 'Correct a stock lot expiry date with version checking, reason and full audit history.' }
 } satisfies Readonly<Record<string, CommandDefinition>>
 
 export const COMMANDS = Object.freeze(commandDefinitions)
@@ -1510,6 +2368,22 @@ const queryDefinitions = {
     keys(filters,'filters',['kind','outlet_id','limit','cursor','record_id'])
     return {...filters,kind:enumeration(filters.kind,'kind',['ap_invoices','ap_payments','bank_accounts','bank_statement_lines','bank_reconciliations','tax_codes','tax_return_periods','payroll_runs','budgets','journal_entries','suppliers']),record_id:optionalUuid(filters.record_id,'record_id')}
   } },
+  'accounting.payroll.workspace': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, validate: (payload: Payload) => validateQueryFilters(payload, ['outlet_id', 'limit']) },
+  'accounting.payroll.detail': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, validate: (payload: Payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'record_id', 'limit'])
+    return { ...filters, record_id: uuid(filters.record_id, 'record_id') }
+  } },
+  'accounting.payroll.roster': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, validate: (payload: Payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'period_start', 'period_end', 'limit', 'cursor'])
+    const periodStart = dateString(filters.period_start, 'period_start')
+    const periodEnd = dateString(filters.period_end, 'period_end')
+    if (periodEnd < periodStart) fail('period_end', 'must not be before period_start')
+    return { ...filters, period_start: periodStart, period_end: periodEnd }
+  } },
+  'accounting.payroll.roster.snapshot': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, validate: (payload: Payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'record_id', 'limit'])
+    return { ...filters, record_id: uuid(filters.record_id, 'record_id') }
+  } },
   'bootstrap': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, []) },
   'menu.list': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_inactive', 'limit', 'cursor']) },
   'menu.availability': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_inactive', 'available_only', 'limit', 'cursor']) },
@@ -1518,6 +2392,7 @@ const queryDefinitions = {
   'expenses.list': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'status', 'category', 'limit', 'cursor']) },
   'expense.get': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'expense_id']) },
   'accounting.accounts.list': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: (payload) => validateQueryFilters(payload, ['type', 'include_inactive', 'search', 'limit', 'cursor']) },
+  'accounting.manual_journal': {version:1,capability:CAPABILITIES.ACCOUNTING_READ,validate:(payload:Payload)=>{object(payload,'filters');keys(payload,'filters',['draft_id','operation_id']);if(Boolean(payload.draft_id)===Boolean(payload.operation_id))throw new Error('Choose one journal draft or submission operation.');return payload.draft_id?{draft_id:uuid(payload.draft_id,'draft_id')}:{operation_id:uuid(payload.operation_id,'operation_id')}}},
   'accounting.journal_entries': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: (payload: Payload) => {
     const filters = validateQueryFilters(payload, ['from', 'to', 'account_code', 'limit', 'cursor'])
     return {
@@ -1527,10 +2402,17 @@ const queryDefinitions = {
       account_code: optionalString(filters.account_code, 'account_code', { max: 64, trim: true })
     }
   } },
+  'accounting.period_close.checklist': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, validate: (payload: Payload) => {
+    object(payload, 'filters')
+    keys(payload, 'filters', ['period'])
+    return { period: monthString(payload.period, 'period') }
+  } },
   'tabs.list': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'status', 'limit', 'cursor']) },
   'tab.get': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['tab_id']) },
   'sales.list': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor']) },
   'sales.mine': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: validateSalesMineQuery },
+  'sales.quote': { version: 1, capability: CAPABILITIES.POS_MANAGE, validate: validateSalesQuoteQuery },
+  'tabs.settlement_quote': { version: 1, capability: CAPABILITIES.POS_MANAGE, validate: validateTabSettlementQuoteQuery },
   'reports.sales_summary': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'shift_id']) },
   'reports.post_close_corrections': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'original_sale_id', 'limit', 'cursor']) },
   'reports.stock': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'threshold']) },
@@ -1540,22 +2422,30 @@ const queryDefinitions = {
   'control.checklist.get': { version: 1, capability: CAPABILITIES.POS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'checklist_id']) },
   'control.incidents.list': { version: 1, capability: CAPABILITIES.POS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'status', 'severity', 'limit', 'cursor']) },
   'workforce.roster': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'staff_id', 'status', 'limit', 'cursor']) },
+  'workforce.performance': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor']) },
   'workforce.attendance.list': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'staff_id', 'status', 'limit', 'cursor']) },
   'workforce.attendance.current': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'staff_id']) },
+  'workforce.attendance.self': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, []) },
   'sale.get': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['sale_id', 'receipt_number']) },
   'shift.current': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
   'cashup.summary': { version: 1, capability: CAPABILITIES.POS_CASHUP, validate: (payload) => validateQueryFilters(payload, ['shift_id', 'outlet_id']) },
   'cashup.pending': { version: 1, capability: CAPABILITIES.POS_CASHUP, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'cashup.mine': { version: 1, capability: CAPABILITIES.POS_CASHUP, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'shift_id']) },
+  'cashup.delegated_candidates': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
+  'cashup.returned_mine': { version: 1, capability: CAPABILITIES.POS_CASHUP, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'stock.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'low_only', 'limit', 'cursor']) },
   'stock.history': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'product_id', 'counts_only', 'limit', 'cursor']) },
   'stock.aging': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'stock.lot_expiry': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'stock.lot_balances': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'suppliers.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['search', 'include_inactive', 'limit', 'cursor']) },
+  'supplier_items.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'purchase_orders.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'supplier_id', 'status', 'from', 'to', 'limit', 'cursor']) },
   'purchase_order.get': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['purchase_order_id']) },
-  'customers.list': { version: 1, capability: CAPABILITIES.CUSTOMERS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['search', 'limit', 'cursor']) },
+  'customers.list': { version: 1, capability: CAPABILITIES.CUSTOMERS_MANAGE, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['search', 'limit', 'cursor'])
+    return { ...filters, cursor: optionalUuid(filters.cursor, 'cursor') }
+  } },
   'vouchers.list': { version: 1, capability: CAPABILITIES.VOUCHERS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['status', 'limit', 'cursor']) },
   'staff.list': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, validate: (payload) => validateQueryFilters(payload, ['include_suspended']) },
   'audit.search': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['from', 'to', 'action', 'operation_id', 'search', 'actor_staff_id', 'limit', 'cursor']) },
@@ -1567,7 +2457,57 @@ const queryDefinitions = {
     const filters = validateQueryFilters(payload, ['from', 'to'])
     return { ...filters, from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
   } },
-  'support.reports.list': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) }
+  'support.reports.list': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
+  'menu.combos': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_inactive', 'limit', 'cursor']) },
+  'menu.prep_items': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_inactive', 'limit', 'cursor']) },
+  'menu.prep_batches': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'status', 'limit', 'cursor'])
+    return { ...filters, status: optionalString(filters.status, 'status', { max: 20, trim: true }) }
+  } },
+  'reports.recipe_variance': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor'])
+    return { ...filters, from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
+  } },
+  'reports.liquor_count_variance': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor'])
+    return { ...filters, from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
+  } },
+  'stock.unit_conversions': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor'])
+    return { ...filters, outlet_id: optionalUuid(filters.outlet_id, 'outlet_id') }
+  } },
+  'reports.prep_yield_variance': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor'])
+    return { ...filters, from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
+  } },
+  'reports.preparation_loss': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor'])
+    return { ...filters, from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
+  } },
+  'reports.preparation_loss_by_ingredient': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor'])
+    return { ...filters, from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
+  } },
+  'outlets.overview': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => {
+    const filters = validateQueryFilters(payload, ['from', 'to'])
+    return { from: optionalDate(filters.from, 'from'), to: optionalDate(filters.to, 'to') }
+  } },
+  'drawer.period': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
+  // Additional authoritative local Bar reads (Areas 4 and 6). Each is served
+  // by a scoped query_dispatch branch with complete scope/watermark metadata.
+  'accounting.pos_mappings': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'mapping_type', 'limit', 'cursor']) },
+  'accounting.ap_supplier_statement': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: validateLocalQuery(['supplier_id']) },
+  'outlets.admin_list': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['include_inactive', 'limit', 'cursor']) },
+  'pos.tables': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_inactive', 'limit', 'cursor']) },
+  'pos.reservations': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'status', 'limit', 'cursor']) },
+  'pos.waitlist': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_seated', 'limit', 'cursor']) },
+  'pos.tickets': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'station', 'status', 'from', 'to', 'limit', 'cursor']) },
+  'pos.stations': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'include_disabled', 'limit', 'cursor']) },
+  'reports.kitchen_timing': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'station', 'limit', 'cursor']) },
+  'pos.customer_display': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'device_id']) },
+  'device.preferences': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
+  'device.receipt_profile': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
+  'business.profile': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, []) }
 } satisfies Readonly<Record<string, QueryDefinition>>
 
 export const QUERIES = Object.freeze(queryDefinitions)

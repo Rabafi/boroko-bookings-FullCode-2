@@ -1,0 +1,40 @@
+{
+  "captured_at": "2026-11-12T00:43:00+02:00",
+  "browser": "Edge, actual browser tab",
+  "url": "http://127.0.0.1:57960/?scenario=normal",
+  "fixture": "Actual DayUse.jsx bundle and production CSS, with synthetic IPC only; no Supabase or installed desktop shell.",
+  "component_sha256": "d856a0c233aa3fadfe10fd93e88c6dd3917a503d300090eac55309530c3b1cb2",
+  "observations": {
+    "desktop": {
+      "desk_renders": true,
+      "configured_empty_schedule_slot_14_00": true,
+      "guest_list_preserves_group_operational_note": true,
+      "cancelled_entry_excluded_from_default_active_list": true,
+      "cancelled_entry_visible_when_cancelled_filter_selected": true,
+      "guest_list_contains_money_values": false,
+      "browser_console_errors": 0
+    },
+    "activity_setup": {
+      "maximum_people_control_count": 1,
+      "help": "Total adults and children across all bookings for this activity at the same date and start time. Enter 0 for no limit.",
+      "resource_needs_are_planning_only": true
+    },
+    "phone_390px": {
+      "viewport_width": 390,
+      "document_scroll_width": 382,
+      "horizontal_overflow": false,
+      "entry_dialog_role_present": true,
+      "entry_controls": 19,
+      "entry_controls_without_label_or_accessible_name": 0,
+      "initial_focus_inside_form": true,
+      "dialog_scroll_height": 1857,
+      "dialog_client_height": 776,
+      "resource_request_is_provisional_and_no_fee_is_added": true
+    }
+  },
+  "limits": [
+    "Synthetic fixture data and IPC; this is not signed-in acceptance or production database verification.",
+    "No physical printer or installed desktop shell was tested.",
+    "Screenshots were visually inspected in the browser session; this evidence file records measured DOM checks."
+  ]
+}

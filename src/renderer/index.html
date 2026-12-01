@@ -19,17 +19,29 @@
       .startup-fallback p { margin: 0; max-width: 32rem; color: #d1d5db; font-size: 14px; }
       .startup-spinner { width: 22px; height: 22px; border: 3px solid #fed7aa; border-top-color: transparent; border-radius: 50%; animation: startup-spin 0.9s linear infinite; }
       .startup-fallback button { border: 0; border-radius: 8px; padding: 10px 18px; background: #f59e0b; color: #111827; font-weight: 700; cursor: pointer; }
+      .startup-card { display: contents; }
+      .startup-logo { display: none; }
+      html[data-startup-product="hospitality-pos"] body { background: radial-gradient(circle at top left,rgba(242,181,170,.34),transparent 28%),radial-gradient(circle at top right,rgba(205,218,183,.34),transparent 24%),linear-gradient(135deg,#f1dfc6 0%,#d08a64 52%,#6f8061 100%); color: #24362c; font-family: Inter, "Segoe UI", sans-serif; }
+      html[data-startup-product="hospitality-pos"] .startup-card { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(100%, 28rem); box-sizing: border-box; padding: 40px; border: 1px solid rgba(255,255,255,.5); border-radius: 28px; background: rgba(255,250,244,.96); box-shadow: 0 30px 90px rgba(15,23,42,.28); }
+      html[data-startup-product="hospitality-pos"] .startup-mark { display: none; }
+      html[data-startup-product="hospitality-pos"] .startup-logo { display: block; width: min(100%, 20rem); height: 7rem; object-fit: contain; }
+      html[data-startup-product="hospitality-pos"] .startup-fallback p { color: #647067; }
+      html[data-startup-product="hospitality-pos"] .startup-spinner { border-color: #e8c4b7; border-top-color: #a83c26; }
+      html[data-startup-product="hospitality-pos"] .startup-fallback button { background: linear-gradient(135deg,#c95635,#a83c26); color: white; }
       @keyframes startup-spin { to { transform: rotate(360deg); } }
     </style>
   </head>
   <body>
     <div id="root">
       <main class="startup-fallback" role="status" aria-live="polite">
+        <div class="startup-card">
         <div class="startup-mark" aria-hidden="true">TB</div>
+        <img class="startup-logo" src="/src/assets/tsa-bonno-restaurant-bar-os-logo-color.png" alt="Tsa Bonno Restaurant &amp; Bar POS" />
         <h1>Starting the application…</h1>
         <p id="startup-message">Preparing this computer. This screen can open without an internet connection.</p>
         <span class="startup-spinner" aria-hidden="true"></span>
         <button id="startup-retry" type="button" hidden>Try again</button>
+        </div>
       </main>
     </div>
     <script src="/startup-fallback.js"></script>

@@ -99,7 +99,7 @@ const DEFAULT_PLAN = 'Starter'
  * @typedef {{label: string, recommendedPlan: string|null, reason: string, tone?: string, strong?: boolean, details?: string, currentUsage?: CompanyUsageMetrics, currentUsagePct?: CompanyUsageMetrics, metrics?: unknown[]}} CompanyUsageRecommendation
  * @typedef {{ id: string, auth_user_id: string|null, name: string|null, email: string|null, role: string, status: string|null, lodge_id: string, created_at: string|null, pwa_enabled: boolean|null, pwa_password_set_at: string|null, pwa_disabled_reason: string|null, pwa_password_reset_by: string|null }} CompanySecurityUser
  * @typedef {{ lodge_id: string, lodge_name: string }} AdminCompanyIdentity
- * @typedef {{ lodge_id: string, lodge_name: string, company_name: string, business_type: string, property_type: string, city: string, country: string, email: string, phone: string, operating_profile: object, updated_at: string|null, setup_complete: boolean, trial_started_at: string|null, deleted: boolean }} AdminCompanyRecord
+ * @typedef {{ lodge_id: string, lodge_name: string, company_name: string, name?: string|null, business_type: string, property_type: string, city: string, country: string, email: string, phone: string, operating_profile: object, updated_at: string|null, setup_complete: boolean, trial_started_at: string|null, deleted: boolean }} AdminCompanyRecord
  * @typedef {{success: true}|{success: false, error: string}} CompanyLifecycleResultExpected
  * Main staff mutation handlers return their domain success value or convert a caught Error to `{success:false,error}`. IPC values are not validated by this expected-data view.
  * @typedef {{success: true, audit?: unknown}|{success: false, error: string}} AdminStaffMutationResultExpected
@@ -109,11 +109,11 @@ const DEFAULT_PLAN = 'Starter'
  * @typedef {{ rooms: number, users: number, bookings_30d: number, monthly_confirmed_bookings: number, monthly_created_bookings: number, plan: string, usage: {monthlyBookings: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}, usage_limits: Record<string, number|null>, usage_status: {bookings: CompanyUsageStatus, booking_target_month: CompanyUsageStatus, booking_creation_month: CompanyUsageStatus, rooms: CompanyUsageStatus, users: CompanyUsageStatus}, warning: string, recommendation: CompanyUsageRecommendation, next_recommended_plan: string, monthly_reset_copy: string, expenses_30d: number, open_maintenance: number, last_booking_date: string|null}} CompanyUsageStats
  * @typedef {{label: string, cls: string, key: string, plan: string, recommendation: CompanyUsageRecommendation, usage?: {bookings: number, rooms: number, users: number}, usageLimits?: Record<string, number|null>, bookingStatus?: CompanyUsageStatus, bookingStateKey?: string, roomStatus?: CompanyUsageStatus, roomStateKey?: string, userStatus?: CompanyUsageStatus, userStateKey?: string, statusKey?: string, lastBookingDate?: string|null}} CompanyUsageRollupExpectedView
  * @typedef {{ id: string, lodge_id: string|null, lodge_name: string|null, business_type: string|null, subscription_plan: string, subscription_state: string, payment_status: string, is_active: boolean|null, monthly_fee: number|string|null, currency: string|null, issued_at: string|null, expires_at: string|null, next_due_date: string|null, last_payment_date: string|null, created_at?: string|null, updated_at?: string|null }} CompanyLicenseUsageView
- * @typedef {{ id: string, invoice_number: string, lodge_id: string, lodge_name: string, product_id: string, status: string, currency: string, issued_date: string|null, due_date: string|null, amount: number|string, balance_due: number|string|null, package_name: string|null, description: string|null, paid_date?: unknown, notes?: unknown }} CommercialInvoiceRow
+ * @typedef {{ id: string, invoice_number: string, lodge_id: string, lodge_name: string, product_id: string, status: string, currency: string, issued_date: string|null, due_date: string|null, amount: number|string, balance_due: number|string|null, package_name: string|null, description: string|null, paid_date?: string|null, notes?: string|null }} CommercialInvoiceRow
  * @typedef {{ rows?: unknown }} CommercialInvoiceListExpected
  * @typedef {{ month: string, amount: number|string }} CommercialBillingMonth
  * @typedef {{ success: true, source: string, currency: string, total: number|string, outstanding: number|string, paid_count: number, pending_count: number, byMonth: CommercialBillingMonth[] }} CommercialBillingSummary
- * @typedef {{ id: string, date: string, category: string|null, amount: number|string, description: string, currency?: unknown, vendor?: unknown }} AdminExpenseRow
+ * @typedef {{ id: string, date: string, category: string|null, amount: number|string, description: string, currency?: string|null, vendor?: string|null }} AdminExpenseRow
  * @typedef {{ type: 'invoice'|'expense', id: string }} BookkeepingConfirmState
  * Main IPC handlers rethrow these failures as Error; this expected read view does not validate rejection values.
  * @typedef {{message?: string}|null|undefined} AdminRejectedErrorMessageExpectedView
@@ -134,7 +134,7 @@ const DEFAULT_PLAN = 'Starter'
  * @typedef {{host: string, port: number|string, user: string, pass: string, from: string, to: string, allow_insecure_tls: boolean}} AdminEmailConfigExpectedView
  * @typedef {{type: 'success'|'error', text: string}} AdminFlashExpectedView
  * @typedef {{mode: string, days: number|string, reason: string, confirmation: string}} AdminTestResetFormExpectedView
- * @typedef {{deleted_counts?: Record<string, unknown>, counts?: Record<string, unknown>}} AdminTestResetPreviewExpectedView
+ * @typedef {{success?: boolean, error?: string, deleted_counts?: Record<string, unknown>, counts?: Record<string, unknown>}} AdminTestResetPreviewExpectedView
  * @typedef {{id: string, reset_mode: string, created_at: string, triggered_by_name?: string|null, reason?: string|null, deleted_counts?: Record<string, unknown>}} AdminTestResetAuditExpectedView
  * Command Central reauth response views mirror the main IPC handlers. These expected shapes do not validate IPC values.
  * @typedef {{ok: true, verified: boolean, expires_at: number|null}} AdminCommandCentralReauthStatusExpected
@@ -142,7 +142,7 @@ const DEFAULT_PLAN = 'Starter'
  * @typedef {Partial<Record<string, number>> & {total: number, near_limit: number, critical: number, in_grace: number, blocked: number, above_plan: number, pro: number, upgradeOpportunities: number}} AdminUsageFilterCounts
  * @typedef {DateConstructor & {new(value: string|null): Date}} CompanyDateConstructor
  * The master-admin App branch mounts this component under ToastProvider, whose callable hook value has these attached methods.
- * @typedef {((message: string, options?: {duration?: number}) => number) & {error: (message: string, options?: {duration?: number}) => number, success: (message: string, options?: {duration?: number}) => number, warning: (message: string, options?: {duration?: number}) => number}} AdminToastApi
+ * @typedef {((message: string, options?: {duration?: number}) => number) & {error: (message: string, options?: {duration?: number}) => number, success: (message: string, options?: {duration?: number}) => number, warning: (message: string, options?: {duration?: number}) => number, info: (message: string, options?: {duration?: number}) => number}} AdminToastApi
  * Marketing lead rows mirror the CRM query/migration columns; they remain expected-data views, not runtime validation.
  * The marketing_leads schema has no country column. This remains an unknown optional compatibility read from unvalidated IPC rows, not a claim about the SQL producer.
  * @typedef {{id: string, lodge_name: string, contact_name: string, email: string, status: string, stage: string, created_at: string, phone?: string|null, interest?: string|null, notes?: string|null, source?: string, updated_at?: string|null, follow_up_at?: string|null, sales_notes?: string|null, estimated_value?: number|string|null, probability?: number|null, lost_reason?: string|null, converted_lodge_id?: string|null, country?: unknown}} MarketingLeadExpectedView
@@ -467,6 +467,7 @@ function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany }
     { label: 'Closed', value: ticketByStatus.closed || 0, color: '#6b7280' }
   ].filter(d => d.value > 0)
 
+  /** @type {AdminActionLabelLookupView} */
   const ACTION_LABELS = {
     booking_created: 'Booking Created', booking_cancelled: 'Booking Cancelled',
     payment_received: 'Payment Received', company_archived: 'Company Archived',
@@ -3058,7 +3059,7 @@ function Bookkeeping({ companies }) {
     else errors.push(`summary: ${(/** @type {AdminRejectedErrorMessageExpectedView} */ ('reason' in summaryResult ? summaryResult.reason : undefined))?.message || 'unavailable'}`)
     // The existing array guard is retained; cache rows are not normalized or validated.
     if (expensesResult.status === 'fulfilled' && Array.isArray(expensesResult.value)) setExpenses(/** @type {AdminExpenseRow[]} */ (expensesResult.value))
-    else errors.push(`expenses: ${(/** @type {AdminRejectedErrorMessageExpectedView} */ (expensesResult.reason))?.message || 'unavailable'}`)
+    else errors.push(`expenses: ${(/** @type {AdminRejectedErrorMessageExpectedView} */ (/** @type {PromiseSettledResult<unknown>&{reason?: unknown}} */ (expensesResult).reason))?.message || 'unavailable'}`)
     setLoadError(errors.length > 0 ? `Authoritative bookkeeping data is unavailable (${errors.join('; ')}).` : '')
     setLoading(false)
   }, [])
@@ -3619,6 +3620,7 @@ function Bookkeeping({ companies }) {
       )}
 
       {/* Edit invoice modal */}
+      {/* The controls only render while an invoice is selected. These erased expected-state assertions keep the updater's object-spread semantics and do not validate IPC/cache rows. */}
       {editInvoice && (
         <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onKeyDown={(e) => { if (e.key === 'Escape') setEditInvoice(null) }} tabIndex={-1} autoFocus>
           <div className="bg-gray-900 rounded-2xl p-6 w-full max-w-md space-y-3 border border-gray-700">
@@ -3628,7 +3630,7 @@ function Bookkeeping({ companies }) {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Package">
-                <select className={inp} value={editInvoice.package_name} onChange={e => setEditInvoice(v => ({ ...v, package_name: e.target.value }))}>
+                <select className={inp} value={/** @type {string|undefined} */ (editInvoice.package_name)} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), package_name: e.target.value }))}>
                   {TIERS.map((planName) => (
                     <option key={planName} value={planName}>
                       {planName} - {getSubscriptionPlan(planName).headline}
@@ -3637,30 +3639,30 @@ function Bookkeeping({ companies }) {
                 </select>
               </Field>
               <Field label="Status">
-                <select className={inp} value={editInvoice.status} onChange={e => setEditInvoice(v => ({ ...v, status: e.target.value }))}>
+                <select className={inp} value={editInvoice.status} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), status: e.target.value }))}>
                   {['draft', 'sent', 'paid', 'overdue', 'cancelled'].map(s => <option key={s} value={s} className="capitalize">{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
                 </select>
               </Field>
               <Field label="Amount">
-                <input type="number" step="0.01" className={inp} value={editInvoice.amount} onChange={e => setEditInvoice(v => ({ ...v, amount: e.target.value }))} />
+                <input type="number" step="0.01" className={inp} value={editInvoice.amount} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), amount: e.target.value }))} />
               </Field>
               <Field label="Currency">
-                <select className={inp} value={editInvoice.currency} onChange={e => setEditInvoice(v => ({ ...v, currency: e.target.value }))}>
+                <select className={inp} value={editInvoice.currency} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), currency: e.target.value }))}>
                   {INVOICE_CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </Field>
               <Field label="Due Date">
-                <input type="date" className={inp} value={editInvoice.due_date || ''} onChange={e => setEditInvoice(v => ({ ...v, due_date: e.target.value }))} />
+                <input type="date" className={inp} value={editInvoice.due_date || ''} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), due_date: e.target.value }))} />
               </Field>
               <Field label="Paid Date">
-                <input type="date" className={inp} value={editInvoice.paid_date || ''} onChange={e => setEditInvoice(v => ({ ...v, paid_date: e.target.value }))} />
+                <input type="date" className={inp} value={editInvoice.paid_date || ''} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), paid_date: e.target.value }))} />
               </Field>
             </div>
             <Field label="Description">
-              <input className={inp} value={editInvoice.description || ''} onChange={e => setEditInvoice(v => ({ ...v, description: e.target.value }))} />
+              <input className={inp} value={editInvoice.description || ''} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), description: e.target.value }))} />
             </Field>
             <Field label="Notes">
-              <input className={inp} value={editInvoice.notes || ''} onChange={e => setEditInvoice(v => ({ ...v, notes: e.target.value }))} />
+              <input className={inp} value={editInvoice.notes || ''} onChange={e => setEditInvoice(v => ({ .../** @type {CommercialInvoiceRow} */ (v), notes: e.target.value }))} />
             </Field>
             <div className="flex gap-2 pt-1">
               <button onClick={() => setEditInvoice(null)} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
@@ -3671,6 +3673,7 @@ function Bookkeeping({ companies }) {
       )}
 
       {/* Edit expense modal */}
+      {/* The controls only render while an expense is selected; this erased view preserves the existing updater and object-spread behavior. */}
       {editExpense && (
         <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onKeyDown={(e) => { if (e.key === 'Escape') setEditExpense(null) }} tabIndex={-1} autoFocus>
           <div className="bg-gray-900 rounded-2xl p-6 w-full max-w-md space-y-3 border border-gray-700">
@@ -3680,27 +3683,27 @@ function Bookkeeping({ companies }) {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Date">
-                <input type="date" className={inp} value={editExpense.date} onChange={e => setEditExpense(v => ({ ...v, date: e.target.value }))} />
+                <input type="date" className={inp} value={editExpense.date} onChange={e => setEditExpense(v => ({ .../** @type {AdminExpenseRow} */ (v), date: e.target.value }))} />
               </Field>
               <Field label="Category">
-                <select className={inp} value={editExpense.category} onChange={e => setEditExpense(v => ({ ...v, category: e.target.value }))}>
+                <select className={inp} value={/** @type {string|undefined} */ (editExpense.category)} onChange={e => setEditExpense(v => ({ .../** @type {AdminExpenseRow} */ (v), category: e.target.value }))}>
                   {['Infrastructure', 'Development', 'Marketing', 'Legal', 'Payroll', 'Other'].map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </Field>
               <Field label="Amount">
-                <input type="number" step="0.01" className={inp} value={editExpense.amount} onChange={e => setEditExpense(v => ({ ...v, amount: e.target.value }))} />
+                <input type="number" step="0.01" className={inp} value={editExpense.amount} onChange={e => setEditExpense(v => ({ .../** @type {AdminExpenseRow} */ (v), amount: e.target.value }))} />
               </Field>
               <Field label="Currency">
-                <select className={inp} value={editExpense.currency} onChange={e => setEditExpense(v => ({ ...v, currency: e.target.value }))}>
+                <select className={inp} value={/** @type {string|undefined} */ (editExpense.currency)} onChange={e => setEditExpense(v => ({ .../** @type {AdminExpenseRow} */ (v), currency: e.target.value }))}>
                   {INVOICE_CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </Field>
               <Field label="Vendor">
-                <input className={inp} value={editExpense.vendor} onChange={e => setEditExpense(v => ({ ...v, vendor: e.target.value }))} />
+                <input className={inp} value={/** @type {string|undefined} */ (editExpense.vendor)} onChange={e => setEditExpense(v => ({ .../** @type {AdminExpenseRow} */ (v), vendor: e.target.value }))} />
               </Field>
             </div>
             <Field label="Description">
-              <input className={inp} value={editExpense.description} onChange={e => setEditExpense(v => ({ ...v, description: e.target.value }))} />
+              <input className={inp} value={editExpense.description} onChange={e => setEditExpense(v => ({ .../** @type {AdminExpenseRow} */ (v), description: e.target.value }))} />
             </Field>
             <div className="flex gap-2 pt-1">
               <button onClick={() => setEditExpense(null)} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
@@ -4003,17 +4006,17 @@ function TestResetMaintenance({ companies }) {
     setLoading(true)
     try {
       if (enabled) {
-        const result = await window.api.admin.setLodgeFeature(
+        const result = /** @type {{success?: boolean, error?: string}|null|undefined} */ (await window.api.admin.setLodgeFeature(
           selectedLodge.lodge_id,
           'test_mode_enabled',
           true,
           { reason: 'Tsa Bonno internal test reset mode enabled' }
-        )
+        ))
         if (result?.success === false) throw new Error(result.error || 'Could not enable test mode')
         setTestModeEnabled(true)
         pushFlash('success', 'Test mode enabled for this lodge.')
       } else {
-        const result = await window.api.admin.clearLodgeFeature(selectedLodge.lodge_id, 'test_mode_enabled')
+        const result = /** @type {{success?: boolean, error?: string}|null|undefined} */ (await window.api.admin.clearLodgeFeature(selectedLodge.lodge_id, 'test_mode_enabled'))
         if (result?.success === false) throw new Error(result.error || 'Could not disable test mode')
         setTestModeEnabled(false)
         pushFlash('success', 'Test mode disabled for this lodge.')
@@ -4030,10 +4033,10 @@ function TestResetMaintenance({ companies }) {
     if (!selectedLodge?.lodge_id) return
     setPreviewLoading(true)
     try {
-      const result = await window.api.admin.getTestDataResetPreview(selectedLodge.lodge_id, {
+      const result = /** @type {AdminTestResetPreviewExpectedView} */ (await window.api.admin.getTestDataResetPreview(selectedLodge.lodge_id, {
         mode: form.mode,
         days: Number(form.days || 30)
-      })
+      }))
       if (result?.success === false) throw new Error(result.error || 'Could not load preview')
       setPreview(result)
       pushFlash('success', 'Reset preview loaded.')
@@ -4048,13 +4051,13 @@ function TestResetMaintenance({ companies }) {
     if (!selectedLodge?.lodge_id) return
     setRunning(true)
     try {
-      const result = await window.api.admin.runTestDataReset(selectedLodge.lodge_id, {
+      const result = /** @type {AdminTestResetPreviewExpectedView} */ (await window.api.admin.runTestDataReset(selectedLodge.lodge_id, {
         lodge_name: selectedLodge.lodge_name,
         mode: form.mode,
         days: Number(form.days || 30),
         reason: form.reason,
         confirmation: form.confirmation
-      })
+      }))
       if (result?.success === false) throw new Error(result.error || 'Could not run test reset')
       pushFlash('success', 'Test data reset completed.')
       setPreview(result)

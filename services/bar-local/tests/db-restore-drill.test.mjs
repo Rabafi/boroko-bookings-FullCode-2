@@ -35,7 +35,11 @@ test('a same-PC restore drill restores into a disposable cluster, verifies it an
   const root = mkdtempSync(path.join(os.tmpdir(), 'bar-local-drill-'))
   const backupDir = path.join(root, 'backups')
   const drillRoot = path.join(root, 'drills')
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => {
+    // A retained lock means the drill could not prove its cluster stopped.
+    // Preserve that exact fixture for inspection rather than deleting it.
+    if (!existsSync(path.join(drillRoot, 'restore-drill.lock'))) rmSync(root, { recursive: true, force: true })
+  })
   const config = loadConfig({
     ...process.env,
     BAR_LOCAL_BACKUP_DIR: backupDir,

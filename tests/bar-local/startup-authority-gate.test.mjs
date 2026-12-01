@@ -6,42 +6,41 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', '..', 'src', 'main', 'index.js'), 'utf8')
+const workspace = readFileSync(join(here, '..', '..', 'src', 'main', 'workspaceHost.js'), 'utf8')
+const localRuntime = readFileSync(join(here, '..', '..', 'src', 'main', 'bar-local', 'electronRuntime.js'), 'utf8')
 
-const registrationAt = source.indexOf('barLocalRuntime = registerBarLocalIpc({ ipcMain, app, safeStorage, dialog, buildProductId: BUILD_PRODUCT_ID })')
+const registrationAt = source.indexOf('barLocalRuntime = registerBarLocalIpc({')
 const initDatabaseAt = source.indexOf('await db.initDatabase()')
 const startupErrorAt = source.indexOf('if (barLocalStartupError !== null) {')
-const localGateAt = source.indexOf('if (barLocalRuntime?.mode === AUTHORITY_MODES.BAR_LOCAL || barLocalRuntime?.cloudStartupDeferred) {')
+const localGateAt = source.indexOf('if (hostManagedWorkspaces) {')
 
 function branchSource(startAt) {
   assert.notEqual(startAt, -1, 'startup branch marker is missing')
-  const nextCloudInit = source.indexOf('// Init DB', startAt)
-  assert.notEqual(nextCloudInit, -1, 'cloud initialization marker is missing after startup branch')
-  return source.slice(startAt, nextCloudInit)
+  const nextProductBranch = source.indexOf('// Lodge/Hotel builds have no local Bar workspace', startAt)
+  assert.notEqual(nextProductBranch, -1, 'non-Bar startup marker is missing after workspace branch')
+  return source.slice(startAt, nextProductBranch)
 }
 
 test('Modern startup loads the committed authority profile before cloud database initialization', () => {
-  assert.match(source, /import \{ AUTHORITY_MODES \} from '\.\/bar-local\/authority\.js'/)
+  assert.match(source, /import \{ WorkspaceHost \} from '\.\/workspaceHost\.js'/)
+  assert.match(workspace, /export const WORKSPACE_STATES/)
   assert.notEqual(registrationAt, -1, 'local Bar runtime registration is missing')
   assert.notEqual(initDatabaseAt, -1, 'cloud database initialization is missing')
-  assert.ok(registrationAt < initDatabaseAt, 'authority profile must be loaded before db.initDatabase()')
-  assert.match(source, /!process\.argv\.includes\('--bar-training'\) && !isDedicatedLocalBarWorkspaceArgv\(process\.argv\)/)
+  assert.ok(registrationAt < localGateAt, 'Bar workspace authority must be registered before the chooser opens')
+  assert.ok(localGateAt < initDatabaseAt, 'Bar must keep cloud initialization behind an explicit Restaurant selection')
+  assert.match(source, /workspaceHost: hostManagedWorkspaces \? workspaceHost : null/)
+  assert.match(localRuntime, /this\.training = process\.argv\.includes\('--bar-training'\)/)
+  assert.match(localRuntime, /isDedicatedLocalBarWorkspaceArgv\(process\.argv\)/)
 })
 
 test('bar_local authority skips cloud database and background startup work', () => {
-  assert.notEqual(localGateAt, -1, 'bar_local startup gate is missing')
-  assert.ok(localGateAt < initDatabaseAt, 'bar_local gate must run before db.initDatabase()')
+  assert.notEqual(localGateAt, -1, 'Hospitality POS chooser gate is missing')
+  assert.ok(localGateAt < initDatabaseAt, 'Bar must return from its chooser before cloud database initialization')
 
   const branch = branchSource(localGateAt)
-  assert.match(branch, /createWindow\(\)/, 'local mode must start the local Bar window')
-  assert.match(branch, /return\b/, 'local mode must stop before the cloud startup path')
-  assert.doesNotMatch(branch, /db\.initDatabase\(\)/, 'local mode must not initialize the cloud database')
-  assert.doesNotMatch(branch, /setupAutoUpdater\(/, 'local mode must not start the cloud-gated updater')
-  assert.doesNotMatch(branch, /setInterval\(/, 'local mode must not start cloud timers')
-  assert.doesNotMatch(branch, /setTimeout\(/, 'local mode must not start cloud timers')
-  assert.doesNotMatch(branch, /'mesh:/, 'local mode must not register mesh IPC')
-  assert.doesNotMatch(branch, /runScheduledFinancialValidation/, 'local mode must not start cloud financial sync')
-  assert.doesNotMatch(branch, /publishDeviceHealth/, 'local mode must not publish cloud device health')
-  assert.doesNotMatch(branch, /evaluateAllRules/, 'local mode must not run cloud notification automation')
+  assert.match(branch, /createWindow\(\)/, 'the original Hospitality POS window must start')
+  assert.match(branch, /return\b/, 'the chooser must stop before the cloud startup path')
+  assert.doesNotMatch(branch, /initializeCloudWorkspace\(\)/, 'the chooser must not initialize the Restaurant database')
 })
 
 test('an unavailable committed local profile fails closed before cloud initialization', () => {
@@ -57,7 +56,8 @@ test('an unavailable committed local profile fails closed before cloud initializ
 
 test('authority selection is the committed profile mode, not internet reachability', () => {
   assert.notEqual(localGateAt, -1, 'bar_local startup gate is missing')
-  assert.match(source, /barLocalRuntime\?\.mode === AUTHORITY_MODES\.BAR_LOCAL/)
+  assert.match(source, /if \(target === 'cloud'\) await startCloudWorkspace\(\)/)
+  assert.match(workspace, /local_bar/)
   const gateLine = source.slice(localGateAt, source.indexOf('\n', localGateAt))
   assert.doesNotMatch(gateLine, /online|offline|fetch|navigator|net\.|isOnline/i)
 })

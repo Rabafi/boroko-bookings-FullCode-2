@@ -1,11 +1,12 @@
 import { performance } from 'node:perf_hooks'
-import type { Pool } from 'pg'
+import { randomUUID } from 'node:crypto'
+import type { Pool } from '../pg.js'
 import type { ServiceConfig } from '../config.js'
 import { callFunction } from '../db.js'
 import type { JsonRecord } from '../db.js'
 import { connectPostgres, ReplicationError, setDurability } from './replication.js'
 import type { ReplicationClient, ReplicationDependencies, ReplicationSettings } from './replication.js'
-import { WitnessClient, WitnessError } from './witness.js'
+import { promotionFenceProofMatches, promotionFenceReplayBarrierReached, WitnessClient, WitnessError } from './witness.js'
 import type { WitnessLeaseGrant, WitnessSnapshot } from './witness.js'
 
 /**
@@ -20,16 +21,17 @@ import type { WitnessLeaseGrant, WitnessSnapshot } from './witness.js'
  *   2. If the lease cannot be renewed, the primary closes its in-process write
  *      gate immediately and fences the database before the lease expires.
  *   3. A standby promotes only after the lease has expired, its replay position
- *      covers the primary's last reported WAL position, synchronous durability
- *      was in force, and the witness grants a strictly newer epoch.
+ *      covers the provider-signed final WAL barrier captured after old-primary
+ *      storage writes were revoked, synchronous durability was in force, and
+ *      the witness grants a strictly newer epoch.
  *   4. Promotion advances the authority epoch by exactly one and revokes every
  *      session. A stale or partitioned host therefore cannot re-join by simply
  *      restarting: its epoch no longer matches and it is fenced.
  *
- * Known bound: a command already executing on the old primary when the fence
- * lands can still commit. The lease TTL is required to exceed the database
- * statement timeout plus a renewal margin, and the standby does not promote
- * until the lease has expired, so that window is bounded by configuration.
+ * An operation interrupted by host fencing can still have an uncertain reply.
+ * The promotion barrier preserves every flushed WAL record the provider can
+ * certify; clients must resolve uncertain command IDs against the promoted
+ * ledger rather than repeat them under a new ID.
  */
 
 export type FailoverMode = 'disabled' | 'witness'
@@ -57,6 +59,9 @@ export type FailoverDecisionCode =
   | 'PROMOTION_REFUSED'
   | 'PROMOTION_FAILED'
   | 'PROMOTION_EPOCH_FAILED'
+  | 'DURABILITY_NOT_VERIFIED'
+  | 'OLD_PRIMARY_FENCE_UNAVAILABLE'
+  | 'OLD_PRIMARY_FENCE_REJECTED'
 
 export interface FailoverLogger {
   info?(record: JsonRecord): void
@@ -66,6 +71,44 @@ export interface FailoverLogger {
 export interface AuthorityGate {
   allowWrites(): boolean
   reason(): string | null
+  beginWrite(): (() => void) | null
+  assertWriteAllowed(): boolean
+  drainWrites(): Promise<void>
+}
+
+export interface OldPrimaryFenceRequest {
+  cluster_id: string
+  old_instance_id: string
+  old_process_id: string
+  candidate_instance_id: string
+  candidate_process_id: string
+  previous_epoch: number
+  promotion_epoch: number
+  authority_url: string | null
+}
+
+/** A provider must attest that both compute and database storage are fenced. */
+export interface OldPrimaryFenceProof {
+  provider_id: string
+  proof_id: string
+  cluster_id: string
+  old_instance_id: string
+  old_process_id: string
+  candidate_instance_id: string
+  candidate_process_id: string
+  previous_epoch: number
+  promotion_epoch: number
+  /** Final old-primary flush LSN captured after old storage writes were revoked. */
+  final_primary_lsn: string
+  old_host_powered_off: true
+  old_storage_write_access_revoked: true
+  completed_at: string
+  signature: string
+}
+
+export interface OldPrimaryFencer {
+  fence(request: OldPrimaryFenceRequest): Promise<OldPrimaryFenceProof>
+  verify(proof: OldPrimaryFenceProof, request: OldPrimaryFenceRequest): Promise<boolean> | boolean
 }
 
 export interface FailoverStatus extends JsonRecord {
@@ -94,7 +137,7 @@ export interface FailoverStatus extends JsonRecord {
     promoted_epoch: number | null
     in_recovery: boolean | null
   } | null
-  durability: { downgraded: boolean; detail: string | null; reported: 'synchronous' | 'single_host' | null }
+  durability: { downgraded: boolean; detail: string | null; reported: 'candidate_remote_apply' | 'single_host' | null; candidate_instance_id: string | null }
   last_success_at: string | null
   last_error_code: string | null
   last_error_message: string | null
@@ -136,6 +179,10 @@ export interface FailoverDependencies {
   /** Test/embedding seam: apply the promotion epoch. Defaults to the trusted
    *  `service_failover_promote` function. */
   promote?: (epoch: number, evidence: Record<string, unknown>) => Promise<void>
+  /** Must independently prove the former primary cannot commit before a
+   *  standby is allowed to promote. There is deliberately no software-only
+   *  default implementation. */
+  oldPrimaryFencer?: OldPrimaryFencer | null
   replicationDependencies?: ReplicationDependencies
 }
 
@@ -235,6 +282,10 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
   const now = deps.now ?? (() => new Date())
   const monoNow = deps.monotonicNow ?? (() => performance.now())
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  // A host ID survives service restarts; this unique process session does not.
+  // The witness binds every lease operation to both values so a restarted or
+  // duplicated process cannot silently renew the old writer's lease.
+  const processId = randomUUID().replaceAll('-', '')
 
   const witness = deps.witness ?? (
     settings.mode === 'witness' && settings.witnessUrl && settings.clusterId && settings.secret
@@ -251,8 +302,14 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
 
   let started = false
   let stopped = false
+  let manuallyFenced = false
+  let leaseLost = false
+  let leaseLossFenceConfirmed = false
+  let leaseLossFencePromise: Promise<boolean> | null = null
   let timer: NodeJS.Timeout | null = null
   let inFlight: Promise<FailoverDecision> | null = null
+  let activeWriteAdmissions = 0
+  let writeDrainResolvers: Array<() => void> = []
   let gateOpen = settings.mode === 'disabled'
   let gateReason: string | null = settings.mode === 'disabled' ? null : 'FAILOVER_NOT_VERIFIED'
   let leaseEpoch: number | null = null
@@ -265,22 +322,62 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
   let lastDecision: FailoverDecisionCode | null = null
   let lastBlockers: string[] = []
   let witnessSnapshot: WitnessSnapshot | null = null
-  let reportedDurability: 'synchronous' | 'single_host' | null = null
+  let reportedDurability: 'candidate_remote_apply' | 'single_host' | null = null
   let databaseFailureStreak = 0
 
   const gate: AuthorityGate = {
     allowWrites: () => {
-      if (settings.mode === 'witness' && (leaseDeadlineMono === null || monoNow() >= leaseDeadlineMono)) {
+      if (leaseLost) {
         setGate(false, 'LEASE_EXPIRED')
+        return false
+      }
+      if (settings.mode === 'witness' && (leaseDeadlineMono === null || monoNow() >= leaseDeadlineMono)) {
+        if (leaseEpoch !== null) {
+          leaseLost = true
+          setGate(false, 'LEASE_EXPIRED')
+          // A request can observe the conservative local deadline before the
+          // next scheduled renewal. Drain and fence promptly so already
+          // admitted writes do not outlive this lease.
+          void fenceExpiredLease()
+        } else {
+          setGate(false, 'FAILOVER_NOT_VERIFIED')
+        }
       }
       return gateOpen
     },
-    reason: () => gateReason
+    reason: () => gateReason,
+    assertWriteAllowed: () => gate.allowWrites(),
+    beginWrite: () => {
+      if (!gate.allowWrites()) return null
+      activeWriteAdmissions += 1
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        activeWriteAdmissions = Math.max(0, activeWriteAdmissions - 1)
+        if (activeWriteAdmissions === 0) {
+          const resolvers = writeDrainResolvers
+          writeDrainResolvers = []
+          for (const resolve of resolvers) resolve()
+        }
+      }
+    },
+    drainWrites: async () => {
+      if (activeWriteAdmissions === 0) return
+      await new Promise<void>((resolve) => writeDrainResolvers.push(resolve))
+    }
   }
 
-  const safetyMs = Math.max(2000, Math.floor(settings.renewIntervalMs * 1.5))
+  const safetyMs = Math.max(
+    settings.renewIntervalMs * 2,
+    config.db.statementTimeoutMs + config.db.lockTimeoutMs + settings.requestTimeoutMs + 1000
+  )
 
   function setGate(open: boolean, reason: string | null): void {
+    if (open && leaseLost) {
+      open = false
+      reason = 'LEASE_EXPIRED'
+    }
     if (gateOpen === open && gateReason === reason) return
     gateOpen = open
     gateReason = open ? null : reason
@@ -327,7 +424,7 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     const result = await query(
       `SELECT pg_is_in_recovery() AS in_recovery,
               CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()::text
-                   ELSE pg_current_wal_lsn()::text END AS lsn`
+                   ELSE pg_current_wal_flush_lsn()::text END AS lsn`
     )
     const row = result.rows[0] ?? {}
     return {
@@ -336,15 +433,59 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     }
   }
 
-  async function readDurability(): Promise<{ synchronous_commit: string | null; synchronous_standby_names: string | null }> {
+  async function readLastReplayLsn(): Promise<string | null> {
+    const result = await query('SELECT pg_last_wal_replay_lsn()::text AS lsn')
+    return stringValue(result.rows[0]?.lsn)
+  }
+
+  async function waitForFenceReplayBarrier(
+    proof: OldPrimaryFenceProof,
+    lastReportedPrimaryLsn: string | null
+  ): Promise<string> {
+    if (!promotionFenceReplayBarrierReached(proof, proof.final_primary_lsn)
+      || (lastReportedPrimaryLsn !== null && compareLsn(proof.final_primary_lsn, lastReportedPrimaryLsn) < 0)) {
+      throw new ReplicationError('FAILOVER_FENCE_BARRIER_INVALID', 'The signed final primary WAL barrier is missing, malformed, or behind the witness barrier.')
+    }
+    const deadline = monoNow() + settings.promoteTimeoutSeconds * 1000
+    while (monoNow() <= deadline) {
+      const current = await readPosition()
+      if (current.in_recovery !== true) {
+        throw new ReplicationError('FAILOVER_STANDBY_ROLE_CHANGED', 'The candidate left PostgreSQL recovery before the final primary WAL barrier was confirmed.')
+      }
+      if (promotionFenceReplayBarrierReached(proof, current.lsn)) return current.lsn as string
+      await sleep(250)
+    }
+    throw new ReplicationError('FAILOVER_FENCE_BARRIER_NOT_REPLAYED', 'The candidate did not replay through the provider-signed final primary WAL barrier. Promotion remains stopped.')
+  }
+
+  async function readDurability(): Promise<{
+    synchronous_commit: string | null
+    synchronous_standby_names: string | null
+    candidate_application_name: string | null
+    candidate_state: string | null
+    candidate_sync_state: string | null
+    candidate_replay_lsn: string | null
+  }> {
     const result = await query(
       `SELECT current_setting('synchronous_commit') AS synchronous_commit,
-              current_setting('synchronous_standby_names') AS synchronous_standby_names`
+              current_setting('synchronous_standby_names') AS synchronous_standby_names,
+              r.application_name AS candidate_application_name,
+              r.state AS candidate_state,
+              r.sync_state AS candidate_sync_state,
+              r.replay_lsn::text AS candidate_replay_lsn
+         FROM (SELECT 1) AS singleton
+         LEFT JOIN pg_stat_replication r
+           ON r.application_name = $1 AND r.state = 'streaming'`,
+      [settings.candidateInstanceId]
     )
     const row = result.rows[0] ?? {}
     return {
       synchronous_commit: stringValue(row.synchronous_commit),
-      synchronous_standby_names: stringValue(row.synchronous_standby_names)
+      synchronous_standby_names: stringValue(row.synchronous_standby_names),
+      candidate_application_name: stringValue(row.candidate_application_name),
+      candidate_state: stringValue(row.candidate_state),
+      candidate_sync_state: stringValue(row.candidate_sync_state),
+      candidate_replay_lsn: stringValue(row.candidate_replay_lsn)
     }
   }
 
@@ -357,7 +498,7 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
   async function promotedDurabilityUsable(): Promise<boolean> {
     try {
       const durability = await readDurability()
-      if (durability.synchronous_commit !== 'on') return true
+      if (durability.synchronous_commit !== 'on') return false
       if (durability.synchronous_standby_names === null || durability.synchronous_standby_names.trim() === '') return true
       const result = await query(
         `SELECT count(*)::int AS streaming FROM pg_stat_replication WHERE state = 'streaming'`
@@ -368,17 +509,43 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     }
   }
 
-  function deadlineFrom(grant: WitnessLeaseGrant): number {
+  function deadlineFrom(grant: WitnessLeaseGrant, requestStartedMono: number): number {
     const remaining = Math.max(0, grant.expires_at - grant.server_time)
-    return monoNow() + Math.max(0, remaining - safetyMs)
+    // The witness starts the TTL before its response arrives. Anchoring at
+    // request start consumes network delay and prevents a late response from
+    // extending the holder's authority window.
+    return requestStartedMono + Math.max(0, remaining - safetyMs)
   }
 
-  function classifyDurability(value: { synchronous_commit: string | null; synchronous_standby_names: string | null }): 'synchronous' | 'single_host' {
-    return value.synchronous_commit === 'on'
-      && value.synchronous_standby_names !== null
-      && value.synchronous_standby_names.trim() !== ''
-      ? 'synchronous'
+  function classifyDurability(value: {
+    synchronous_commit: string | null
+    synchronous_standby_names: string | null
+    candidate_application_name?: string | null
+    candidate_state?: string | null
+    candidate_sync_state?: string | null
+  }): 'candidate_remote_apply' | 'single_host' {
+    const candidateId = settings.candidateInstanceId
+    const expectedNames = candidateId ? `FIRST 1 ("${candidateId}")` : null
+    return candidateId !== null
+      && value.synchronous_commit === 'remote_apply'
+      && value.synchronous_standby_names === expectedNames
+      && value.candidate_application_name === candidateId
+      && value.candidate_state === 'streaming'
+      && value.candidate_sync_state === 'sync'
+      ? 'candidate_remote_apply'
       : 'single_host'
+  }
+
+  async function waitForCandidateWalBarrier(targetLsn: string): Promise<boolean> {
+    const deadline = monoNow() + settings.catchupTimeoutMs
+    do {
+      const durability = await readDurability()
+      if (classifyDurability(durability) === 'candidate_remote_apply'
+        && durability.candidate_replay_lsn !== null
+        && compareLsn(durability.candidate_replay_lsn, targetLsn) >= 0) return true
+      await sleep(Math.min(250, Math.max(1, deadline - monoNow())))
+    } while (monoNow() < deadline)
+    return false
   }
 
   async function releaseLease(): Promise<void> {
@@ -388,7 +555,7 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return
     }
     try {
-      await witness.release({ holderId: settings.instanceId as string, epoch: leaseEpoch })
+      await witness.release({ holderId: settings.instanceId as string, processId, epoch: leaseEpoch })
     } catch {
       // The lease expires naturally; never wait on a release before fencing.
     }
@@ -400,23 +567,21 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     databaseFailureStreak += 1
     setGate(false, 'LOCAL_DATABASE_UNAVAILABLE')
     recordFailure(errorCode(error), errorMessage(error), 'LOCAL_DATABASE_UNAVAILABLE')
-    if (databaseFailureStreak >= 3) {
-      // This host cannot serve and cannot prove it still owns the data. Stop
-      // holding the lease so a healthy, caught-up standby is not blocked
-      // forever behind a primary that is not trading.
-      await releaseLease()
-    }
+    // A database connection failure is not proof that every writer session is
+    // unable to commit. Keep the lease until it expires naturally.
     return { decision: 'LOCAL_DATABASE_UNAVAILABLE', blockers: ['local_database_unavailable'], retry_after_ms: settings.renewIntervalMs }
   }
 
-  async function fenceDatabase(reason: string): Promise<void> {
+  async function fenceDatabase(reason: string): Promise<boolean> {
     setGate(false, reason)
+    await gate.drainWrites()
     try {
       if (deps.fence) {
         await deps.fence(reason)
       } else {
         await callFunction(pool, 'bar_local.service_failover_fence', [{ value: reason }])
       }
+      return true
     } catch (error) {
       // The in-process gate is already closed. If the database cannot be
       // reached, it cannot accept a financial write either. The epoch check on
@@ -427,7 +592,21 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
         code: errorCode(error),
         message: errorMessage(error)
       })
+      return false
     }
+  }
+
+  function fenceExpiredLease(): Promise<boolean> {
+    leaseLost = true
+    setGate(false, 'LEASE_EXPIRED')
+    if (leaseLossFenceConfirmed) return Promise.resolve(true)
+    if (leaseLossFencePromise) return leaseLossFencePromise
+    leaseLossFencePromise = fenceDatabase('WITNESS_LEASE_LOST').then((confirmed) => {
+      leaseLossFenceConfirmed = confirmed
+      leaseLossFencePromise = null
+      return confirmed
+    })
+    return leaseLossFencePromise
   }
 
   async function primaryCycle(): Promise<FailoverDecision> {
@@ -465,7 +644,7 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       // No lease has been granted yet: stay closed and retry. If a lease was
       // already held, keep renewing until the deadline, then fence.
       if (leaseDeadlineMono !== null && monoNow() >= leaseDeadlineMono) {
-        await fenceDatabase('WITNESS_LEASE_LOST')
+        leaseLossFenceConfirmed = await fenceExpiredLease()
         recordFailure('FAILOVER_LEASE_LOST', 'The witness could not be reached before the lease deadline; this primary fenced itself.', 'LEASE_LOST')
         return { decision: 'LEASE_LOST', blockers: ['witness_unreachable', 'lease_expired'] }
       }
@@ -474,14 +653,20 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'WITNESS_UNREACHABLE', blockers: ['witness_unreachable'], retry_after_ms: settings.renewIntervalMs }
     }
 
-    if (observed.leased && observed.holder_id !== null && observed.holder_id !== settings.instanceId) {
+    if (observed.leased && observed.holder_id !== null
+      && (observed.holder_id !== settings.instanceId || observed.holder_process_id !== processId)) {
+      if (observed.holder_id === settings.instanceId && observed.holder_process_id !== processId) {
+        await fenceDatabase('PROCESS_REJOIN_REJECTED')
+        recordFailure('FAILOVER_PROCESS_REJOIN_REJECTED', 'A different process session holds this host lease. This process fenced the local database and will not reuse that lease.', 'FENCED')
+        return { decision: 'FENCED', blockers: ['process_session_mismatch'] }
+      }
       await fenceDatabase('LEASE_HELD_BY_OTHER')
       recordFailure('FAILOVER_LEASE_HELD', 'Another host holds the live witness lease; this primary fenced itself.', 'LEASE_HELD_BY_OTHER')
       return { decision: 'LEASE_HELD_BY_OTHER', blockers: ['lease_held_by_other'] }
     }
 
     let position: { in_recovery: boolean | null; lsn: string | null }
-    let durability: { synchronous_commit: string | null; synchronous_standby_names: string | null }
+    let durability: Awaited<ReturnType<typeof readDurability>>
     try {
       position = await readPosition()
       durability = await readDurability()
@@ -493,16 +678,34 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'ROLE_MISMATCH', blockers: ['database_in_recovery'] }
     }
     reportedDurability = classifyDurability(durability)
+    const barrierReached = position.lsn !== null
+      && reportedDurability === 'candidate_remote_apply'
+      && durability.candidate_replay_lsn !== null
+      && compareLsn(durability.candidate_replay_lsn, position.lsn) >= 0
+      ? true
+      : position.lsn !== null && await waitForCandidateWalBarrier(position.lsn)
+    if (reportedDurability !== 'candidate_remote_apply' || !barrierReached) {
+      setGate(false, 'DURABILITY_NOT_VERIFIED')
+      recordFailure(
+        'FAILOVER_DURABILITY_NOT_VERIFIED',
+        'The configured promotion candidate is not the verified synchronous remote-apply standby. Trading remains stopped.',
+        'DURABILITY_NOT_VERIFIED'
+      )
+      return { decision: 'DURABILITY_NOT_VERIFIED', blockers: ['candidate_remote_apply_not_verified'], retry_after_ms: settings.renewIntervalMs }
+    }
 
     let grant: WitnessLeaseGrant
+    const acquireStartedMono = monoNow()
     try {
       grant = await witness.acquire({
         holderId: settings.instanceId as string,
+        processId,
         role: 'primary',
         expectedEpoch: observed.epoch,
         ttlMs: settings.leaseTtlMs,
         lsn: position.lsn,
         durability: reportedDurability,
+        syncCandidateId: settings.candidateInstanceId,
         authorityUrl: settings.authorityUrl
       })
     } catch (error) {
@@ -511,8 +714,28 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
         recordFailure('FAILOVER_LEASE_HELD', 'Another host acquired the witness lease first; this primary fenced itself.', 'LEASE_HELD_BY_OTHER')
         return { decision: 'LEASE_HELD_BY_OTHER', blockers: ['lease_held_by_other'] }
       }
+      if (error instanceof WitnessError && error.code === 'WITNESS_LSN_REGRESSION') {
+        const fenced = await fenceDatabase('WITNESS_LSN_REGRESSION')
+        if (fenced) await releaseLease()
+        recordFailure('FAILOVER_LSN_REGRESSION', 'The witness rejected a WAL position behind its last accepted barrier. This authority copy is fenced pending re-enrolment.', 'FENCED')
+        return { decision: 'FENCED', blockers: [fenced ? 'witness_lsn_regression' : 'witness_lsn_regression_local_fence_failed'] }
+      }
+      if (error instanceof WitnessError && error.code === 'WITNESS_LEASE_LOST') {
+        leaseLossFenceConfirmed = await fenceExpiredLease()
+        recordFailure('FAILOVER_LEASE_LOST', 'The witness rejected a stale or lost lease. This process is fenced and cannot reacquire the expired epoch.', 'LEASE_LOST')
+        return { decision: 'LEASE_LOST', blockers: [leaseLossFenceConfirmed ? 'stale_lease_fenced' : 'stale_lease_local_fence_failed'] }
+      }
+      if (error instanceof WitnessError && (error.code === 'WITNESS_EPOCH_MISMATCH' || error.code === 'WITNESS_FENCE_PROOF_REQUIRED')) {
+        const fenced = await fenceDatabase('STALE_AUTHORITY_EPOCH')
+        recordFailure(
+          'FAILOVER_OLD_PRIMARY_REJOIN_REJECTED',
+          'The witness has advanced beyond this database. This old authority copy was fenced and must be re-enrolled as a standby.',
+          'WITNESS_EPOCH_AHEAD'
+        )
+        return { decision: 'WITNESS_EPOCH_AHEAD', blockers: [fenced ? 'old_primary_rejoin_fenced' : 'old_primary_local_fence_failed'] }
+      }
       if (leaseDeadlineMono !== null && monoNow() >= leaseDeadlineMono) {
-        await fenceDatabase('WITNESS_LEASE_LOST')
+        leaseLossFenceConfirmed = await fenceExpiredLease()
         recordFailure('FAILOVER_LEASE_LOST', 'The witness lease could not be renewed before the deadline; this primary fenced itself.', 'LEASE_LOST')
         return { decision: 'LEASE_LOST', blockers: ['witness_unreachable', 'lease_expired'] }
       }
@@ -522,22 +745,16 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     }
 
     leaseEpoch = grant.epoch
-    leaseDeadlineMono = deadlineFrom(grant)
+    leaseDeadlineMono = deadlineFrom(grant, acquireStartedMono)
     witnessSnapshot = observed
 
     if (grant.epoch !== local.authority_epoch) {
       // The witness and this database disagree about which epoch may write.
       // Never "fix" this by bumping the database: a stale primary must not be
-      // legitimised. Fence and release the lease so a current host can serve.
+      // legitimised. Release only after this copy is durably fenced.
       const ahead = grant.epoch > local.authority_epoch
-      await fenceDatabase(ahead ? 'STALE_AUTHORITY_EPOCH' : 'WITNESS_EPOCH_BEHIND')
-      try {
-        await witness.release({ holderId: settings.instanceId as string, epoch: grant.epoch })
-      } catch {
-        // The lease expires naturally.
-      }
-      leaseEpoch = null
-      leaseDeadlineMono = null
+      const fenced = await fenceDatabase(ahead ? 'STALE_AUTHORITY_EPOCH' : 'WITNESS_EPOCH_BEHIND')
+      if (fenced) await releaseLease()
       recordFailure(
         ahead ? 'FAILOVER_STALE_EPOCH' : 'FAILOVER_WITNESS_BEHIND',
         ahead
@@ -548,6 +765,12 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: ahead ? 'WITNESS_EPOCH_AHEAD' : 'WITNESS_EPOCH_BEHIND', blockers: [ahead ? 'stale_authority_epoch' : 'witness_epoch_behind'] }
     }
 
+    if (leaseDeadlineMono === null || monoNow() >= leaseDeadlineMono) {
+      leaseLossFenceConfirmed = await fenceExpiredLease()
+      recordFailure('FAILOVER_LEASE_LOST', 'The witness response arrived too late to leave a safe lease window; this primary remains fenced.', 'LEASE_LOST')
+      return { decision: 'LEASE_LOST', blockers: ['lease_response_too_late'] }
+    }
+
     setGate(true, null)
     recordSuccess('HEALTHY_PRIMARY')
     return { decision: 'HEALTHY_PRIMARY', blockers: [] }
@@ -556,6 +779,7 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
   async function standbyBlockers(local: LocalAuthorityState, observed: WitnessSnapshot, position: { in_recovery: boolean | null; lsn: string | null }): Promise<string[]> {
     const blockers: string[] = []
     if (local.authority_epoch === null) blockers.push('authority_not_commissioned')
+    if (observed.holder_id === null) blockers.push('previous_primary_identity_unrecorded')
     if (observed.holder_lsn === null) blockers.push('primary_lsn_unrecorded')
     if (position.lsn === null) blockers.push('standby_lsn_unrecorded')
     if (local.authority_epoch !== null && observed.epoch !== local.authority_epoch) {
@@ -572,9 +796,38 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     // standby's own settings cannot prove how the primary acknowledged sales,
     // so the witness records the primary's last reported durability.
     if (observed.holder_durability === null) blockers.push('primary_durability_unrecorded')
-    else if (observed.holder_durability !== 'synchronous') blockers.push('primary_durability_not_synchronous')
+    else if (observed.holder_durability !== 'candidate_remote_apply') blockers.push('primary_durability_not_candidate_remote_apply')
+    if (observed.holder_sync_candidate_id !== settings.instanceId) blockers.push('promotion_candidate_identity_mismatch')
     return blockers
   }
+
+  function fenceRequestForProof(proof: OldPrimaryFenceProof): OldPrimaryFenceRequest {
+    return {
+      cluster_id: settings.clusterId ?? '',
+      old_instance_id: proof.old_instance_id,
+      old_process_id: proof.old_process_id,
+      candidate_instance_id: settings.instanceId ?? '',
+      candidate_process_id: proof.candidate_process_id,
+      previous_epoch: proof.previous_epoch,
+      promotion_epoch: proof.promotion_epoch,
+      authority_url: settings.authorityUrl
+    }
+  }
+
+  async function verifyOldPrimaryProof(proof: OldPrimaryFenceProof | null, request: OldPrimaryFenceRequest): Promise<boolean> {
+    if (!proof || !deps.oldPrimaryFencer) return false
+    const shapeValid = promotionFenceProofMatches(proof, {
+      clusterId: request.cluster_id,
+      oldHolderId: request.old_instance_id,
+      oldProcessId: request.old_process_id,
+      candidateId: request.candidate_instance_id,
+      candidateProcessId: request.candidate_process_id,
+      previousEpoch: request.previous_epoch,
+      promotionEpoch: request.promotion_epoch
+    })
+    return shapeValid && await deps.oldPrimaryFencer.verify(proof, request)
+  }
+
 
   async function promoteLocalCluster(): Promise<{ downgraded: boolean; detail: string | null }> {
     if (!config.replication.adminDatabaseUrl) {
@@ -608,10 +861,13 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       await client.end().catch(() => undefined)
     }
 
-    // With no standby attached, a synchronous commit would wait for a WAL
-    // sender that cannot exist until the old host is re-enrolled. Downgrading
-    // is deliberate, visible in status, and must succeed before the write gate
-    // opens.
+    return downgradePromotedDurability()
+  }
+
+  /** A promoted host has no standby until re-enrolment. Retry this after an
+   * interrupted promotion, but never advance the authority epoch or reopen
+   * writes until the single-host commit mode is authoritative and readable. */
+  async function downgradePromotedDurability(): Promise<{ downgraded: boolean; detail: string | null }> {
     try {
       if (deps.durability) {
         await deps.durability(config.replication)
@@ -633,10 +889,42 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       await deps.promote(epoch, evidence)
       return
     }
-    await callFunction(pool, 'bar_local.service_failover_promote', [
+    const functionName = evidence.method === 'automatic_witness'
+      ? 'bar_local.service_failover_promote_witness'
+      : 'bar_local.service_failover_promote'
+    await callFunction(pool, functionName, [
       { value: epoch, cast: 'bigint' },
       { value: JSON.stringify(evidence), cast: 'jsonb' }
     ])
+  }
+
+  async function renewPromotedLease(observed: WitnessSnapshot, position: { lsn: string | null }, proof: OldPrimaryFenceProof): Promise<boolean> {
+    if (!witness || !settings.instanceId) return false
+    const requestStartedMono = monoNow()
+    const grant = await witness.acquire({
+      holderId: settings.instanceId,
+      processId,
+      role: 'primary',
+      expectedEpoch: observed.epoch,
+      ttlMs: settings.leaseTtlMs,
+      lsn: position.lsn,
+      durability: 'single_host',
+      syncCandidateId: null,
+      promotionFenceProof: proof,
+      authorityUrl: settings.authorityUrl
+    })
+    if (grant.epoch !== observed.epoch) return false
+    leaseEpoch = grant.epoch
+    leaseDeadlineMono = deadlineFrom(grant, requestStartedMono)
+    if (leaseDeadlineMono === null || monoNow() >= leaseDeadlineMono) return false
+    const latest = await witness.state()
+    if (!latest.leased || latest.holder_id !== settings.instanceId || latest.holder_process_id !== processId || latest.epoch !== grant.epoch
+      || latest.holder_durability !== 'single_host' || latest.holder_sync_candidate_id !== null
+      || latest.holder_fence_proof?.proof_id !== proof.proof_id
+      || latest.holder_fence_proof?.signature !== proof.signature) return false
+    if (leaseDeadlineMono === null || monoNow() >= leaseDeadlineMono) return false
+    witnessSnapshot = latest
+    return true
   }
 
   async function standbyCycle(): Promise<FailoverDecision> {
@@ -669,27 +957,87 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'WITNESS_UNREACHABLE', blockers: ['witness_unreachable'], retry_after_ms: settings.pollIntervalMs }
     }
 
-    // A standby whose database is already writable but whose gate is closed is
-    // either mid-promotion or misconfigured. Finish a promotion whose epoch bump
-    // did not complete; never open the gate on a different epoch.
+    // A promoted host trusts only proof persisted by the exclusive witness
+    // before pg_promote. The local standby is read-only until PostgreSQL has
+    // promoted, so the witness is the durable pre-promotion record.
     if (position.in_recovery === false) {
-      const usable = await promotedDurabilityUsable()
+      if (observed.holder_id === settings.instanceId && observed.holder_process_id !== processId) {
+        await fenceDatabase('PROCESS_REJOIN_REJECTED')
+        recordFailure('FAILOVER_PROCESS_REJOIN_REJECTED', 'This database epoch belongs to a different process session. It has been fenced and cannot resume as writer.', 'FENCED')
+        return { decision: 'FENCED', blockers: ['process_session_mismatch'] }
+      }
+      let usable = await promotedDurabilityUsable()
+      if (!usable && observed.holder_id === settings.instanceId && observed.epoch >= local.authority_epoch) {
+        const downgrade = await downgradePromotedDurability()
+        usable = downgrade.downgraded && await promotedDurabilityUsable()
+      }
       if (observed.holder_id === settings.instanceId && observed.epoch === local.authority_epoch) {
-        if (!usable) {
-          setGate(false, 'DURABILITY_NOT_USABLE')
-          recordFailure('FAILOVER_DURABILITY_BLOCKED', 'This promoted host has synchronous commits configured without a caught-up standby, so trading would hang. Restore single_host durability or re-enrol a standby.', 'ALREADY_PRIMARY')
-          return { decision: 'ALREADY_PRIMARY', blockers: ['durability_not_usable'] }
+        const proof = isRecord(observed.holder_fence_proof)
+          ? observed.holder_fence_proof as unknown as OldPrimaryFenceProof
+          : null
+        const request = proof ? fenceRequestForProof(proof) : null
+        if (!request || proof?.promotion_epoch !== observed.epoch || proof.previous_epoch + 1 !== observed.epoch
+          || !(await verifyOldPrimaryProof(proof, request)) || !usable) {
+          setGate(false, !usable ? 'DURABILITY_NOT_USABLE' : 'PROMOTION_FENCE_PROOF_UNAVAILABLE')
+          recordFailure('OLD_PRIMARY_FENCE_PROOF_UNAVAILABLE', 'The promoted epoch lacks a valid persisted old-primary fence proof or usable commit durability. Trading remains stopped.', 'OLD_PRIMARY_FENCE_REJECTED')
+          return { decision: 'OLD_PRIMARY_FENCE_REJECTED', blockers: ['persisted_fence_proof_unavailable'] }
+        }
+        const replayLsn = await readLastReplayLsn()
+        if (!promotionFenceReplayBarrierReached(proof, replayLsn)) {
+          setGate(false, 'PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+          recordFailure('FAILOVER_FENCE_BARRIER_UNCONFIRMED', 'The promoted database cannot confirm replay through the signed final primary WAL barrier. Trading remains stopped.', 'PROMOTION_REFUSED')
+          return { decision: 'PROMOTION_REFUSED', blockers: ['final_primary_wal_barrier_unconfirmed'] }
+        }
+        try {
+          if (!(await renewPromotedLease(observed, position, proof as OldPrimaryFenceProof))) throw new Error('The promoted authority lease or single-host durability could not be verified.')
+        } catch (error) {
+          setGate(false, 'WITNESS_LEASE_LOST')
+          recordFailure(errorCode(error), errorMessage(error), 'LEASE_LOST')
+          return { decision: 'LEASE_LOST', blockers: ['promoted_lease_renewal_failed'] }
         }
         setGate(true, null)
         recordSuccess('ALREADY_PRIMARY')
         return { decision: 'ALREADY_PRIMARY', blockers: [] }
       }
       if (observed.holder_id === settings.instanceId && observed.epoch === local.authority_epoch + 1) {
+        const proof = isRecord(observed.holder_fence_proof)
+          ? observed.holder_fence_proof as unknown as OldPrimaryFenceProof
+          : null
+        const request = proof ? fenceRequestForProof(proof) : null
+        if (!request || proof?.promotion_epoch !== observed.epoch || proof.previous_epoch !== local.authority_epoch
+          || !(await verifyOldPrimaryProof(proof, request))) {
+          setGate(false, 'PROMOTION_FENCE_PROOF_UNAVAILABLE')
+          recordFailure('OLD_PRIMARY_FENCE_PROOF_UNAVAILABLE', 'The interrupted promotion lacks a valid persisted old-primary fence proof.', 'OLD_PRIMARY_FENCE_REJECTED')
+          return { decision: 'OLD_PRIMARY_FENCE_REJECTED', blockers: ['persisted_fence_proof_unavailable'] }
+        }
+        const replayLsn = await readLastReplayLsn()
+        if (!promotionFenceReplayBarrierReached(proof, replayLsn)) {
+          await fenceDatabase('PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+          setGate(false, 'PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+          recordFailure('FAILOVER_FENCE_BARRIER_UNCONFIRMED', 'The promoted database cannot confirm replay through the signed final primary WAL barrier. Trading remains stopped.', 'PROMOTION_REFUSED')
+          return { decision: 'PROMOTION_REFUSED', blockers: ['final_primary_wal_barrier_unconfirmed'] }
+        }
+        try {
+          if (!(await renewPromotedLease({ ...observed, holder_id: settings.instanceId, holder_process_id: processId, leased: true }, position, proof))) {
+            throw new Error('The promoted lease expired or changed before the authority epoch transition.')
+          }
+        } catch (error) {
+          await fenceDatabase('PROMOTION_LEASE_LOST')
+          setGate(false, 'PROMOTION_LEASE_LOST')
+          recordFailure(errorCode(error), errorMessage(error), 'LEASE_LOST')
+          return { decision: 'LEASE_LOST', blockers: ['promoted_lease_expired_before_epoch_commit'] }
+        }
         try {
           await promoteEpoch(observed.epoch, {
+            method: 'automatic_witness',
             witness_epoch: observed.epoch,
+            witness_cluster: settings.clusterId,
+            candidate_instance_id: settings.instanceId,
+            candidate_process_id: processId,
             previous_authority_epoch: local.authority_epoch,
-            retry: true,
+            replay_lsn: replayLsn,
+            primary_lsn: proof.final_primary_lsn,
+            old_primary_fence_proof: proof,
             promoted_at: now().toISOString()
           })
         } catch (error) {
@@ -698,9 +1046,17 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
           return { decision: 'PROMOTION_EPOCH_FAILED', blockers: ['epoch_bump_failed'] }
         }
         if (!usable) {
+          await fenceDatabase('DURABILITY_DOWNGRADE_FAILED')
           setGate(false, 'DURABILITY_NOT_USABLE')
-          recordFailure('FAILOVER_DURABILITY_BLOCKED', 'The interrupted promotion completed its epoch bump but synchronous commits have no caught-up standby.', 'PROMOTED')
+          recordFailure('FAILOVER_DURABILITY_BLOCKED', 'The interrupted promotion could not establish usable single-host commit durability. The authority remains fenced.', 'PROMOTED')
           return { decision: 'PROMOTED', blockers: ['durability_not_usable'] }
+        }
+        try {
+          if (!(await renewPromotedLease(observed, position, proof as OldPrimaryFenceProof))) throw new Error('The promoted authority lease or single-host durability could not be verified.')
+        } catch (error) {
+          setGate(false, 'WITNESS_LEASE_LOST')
+          recordFailure(errorCode(error), errorMessage(error), 'LEASE_LOST')
+          return { decision: 'LEASE_LOST', blockers: ['promoted_lease_renewal_failed'] }
         }
         setGate(true, null)
         recordSuccess('PROMOTED')
@@ -710,13 +1066,49 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'ROLE_MISMATCH', blockers: ['database_not_in_recovery'] }
     }
 
-    if (observed.leased && observed.holder_id !== null && observed.holder_id !== settings.instanceId) {
+    const interruptedPromotionFromPriorProcess = observed.holder_id === settings.instanceId
+      && observed.holder_process_id !== processId
+      && observed.epoch === local.authority_epoch + 1
+    if (interruptedPromotionFromPriorProcess) {
+      const leaseStillHeld = observed.leased
+      const decision = leaseStillHeld ? 'WAITING_FOR_LEASE' : 'PROMOTION_REFUSED'
+      const blockers = leaseStillHeld
+        ? ['promotion_attempt_owned_by_prior_process', 'wait_for_prior_lease_expiry']
+        : ['promotion_attempt_interrupted', 'owner_recovery_required']
+      setGate(false, leaseStillHeld ? 'PROMOTION_HELD_BY_PRIOR_PROCESS' : 'PROMOTION_RESUME_REQUIRES_RECOVERY')
+      recordFailure(
+        'FAILOVER_PROMOTION_PROCESS_REJOIN_REJECTED',
+        leaseStillHeld
+          ? 'A previous service process still holds this candidate promotion lease. This process will not take over its authority; promotion remains stopped.'
+          : 'The candidate promotion belongs to a previous service process and cannot safely resume or reacquire its epoch. Keep this database fenced and use proof-bound owner recovery.',
+        decision
+      )
+      return { decision, blockers, retry_after_ms: settings.pollIntervalMs }
+    }
+
+    if (observed.leased && observed.holder_id !== null
+      && (observed.holder_id !== settings.instanceId || observed.holder_process_id !== processId)) {
       setGate(false, 'PRIMARY_ACTIVE')
       recordSuccess('WAITING_FOR_PRIMARY')
       return { decision: 'WAITING_FOR_PRIMARY', blockers: [] }
     }
 
-    const blockers = await standbyBlockers(local, observed, position)
+    const resumingPromotion = observed.holder_id === settings.instanceId
+      && observed.holder_process_id === processId
+      && observed.epoch === local.authority_epoch + 1
+    const recoveredProof = resumingPromotion && isRecord(observed.holder_fence_proof)
+      ? observed.holder_fence_proof as unknown as OldPrimaryFenceProof
+      : null
+    const recoveredRequest = recoveredProof ? fenceRequestForProof(recoveredProof) : null
+    if (resumingPromotion && (!recoveredRequest || recoveredProof?.previous_epoch !== local.authority_epoch
+      || recoveredProof.promotion_epoch !== observed.epoch
+      || !(await verifyOldPrimaryProof(recoveredProof, recoveredRequest)))) {
+      setGate(false, 'PROMOTION_FENCE_PROOF_UNAVAILABLE')
+      recordFailure('OLD_PRIMARY_FENCE_PROOF_UNAVAILABLE', 'The witness lease has no valid persisted old-primary fence proof. Promotion is refused.', 'OLD_PRIMARY_FENCE_REJECTED')
+      return { decision: 'OLD_PRIMARY_FENCE_REJECTED', blockers: ['persisted_fence_proof_unavailable'] }
+    }
+
+    const blockers = resumingPromotion ? [] : await standbyBlockers(local, observed, position)
     if (blockers.length > 0) {
       lastBlockers = blockers
       setGate(false, 'WAITING_FOR_CATCHUP')
@@ -724,15 +1116,67 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'WAITING_FOR_CATCHUP', blockers, retry_after_ms: settings.pollIntervalMs }
     }
 
+    const oldInstanceId = resumingPromotion ? recoveredProof?.old_instance_id : observed.holder_id
+    const oldProcessId = resumingPromotion ? recoveredProof?.old_process_id : observed.holder_process_id
+    if (!oldInstanceId || !oldProcessId || !settings.clusterId || !settings.instanceId) {
+      setGate(false, 'OLD_PRIMARY_FENCE_UNAVAILABLE')
+      return { decision: 'OLD_PRIMARY_FENCE_UNAVAILABLE', blockers: ['old_primary_identity_unavailable'] }
+    }
+    const fenceRequest: OldPrimaryFenceRequest = resumingPromotion && recoveredRequest ? recoveredRequest : {
+      cluster_id: settings.clusterId,
+      old_instance_id: oldInstanceId,
+      old_process_id: oldProcessId,
+      candidate_instance_id: settings.instanceId,
+      candidate_process_id: processId,
+      previous_epoch: observed.epoch,
+      promotion_epoch: observed.epoch + 1,
+      authority_url: settings.authorityUrl
+    }
+    if (!resumingPromotion && !deps.oldPrimaryFencer) {
+      setGate(false, 'OLD_PRIMARY_FENCE_UNAVAILABLE')
+      recordFailure('OLD_PRIMARY_FENCE_UNAVAILABLE', 'No independently verifiable host, power, and storage fencer is configured. Promotion is refused.', 'OLD_PRIMARY_FENCE_UNAVAILABLE')
+      return { decision: 'OLD_PRIMARY_FENCE_UNAVAILABLE', blockers: ['external_fencer_not_configured'] }
+    }
+    let fenceProof: OldPrimaryFenceProof
+    try {
+      if (resumingPromotion) {
+        fenceProof = recoveredProof as OldPrimaryFenceProof
+      } else {
+        fenceProof = await deps.oldPrimaryFencer!.fence(fenceRequest)
+        if (!(await verifyOldPrimaryProof(fenceProof, fenceRequest))) {
+          throw new Error('The external fencer returned a missing, mismatched, or unverifiable proof.')
+        }
+      }
+    } catch (error) {
+      setGate(false, 'OLD_PRIMARY_FENCE_REJECTED')
+      recordFailure(errorCode(error), errorMessage(error), 'OLD_PRIMARY_FENCE_REJECTED')
+      return { decision: 'OLD_PRIMARY_FENCE_REJECTED', blockers: ['old_primary_fence_proof_rejected'] }
+    }
+
+    try {
+      // The earlier catch-up check only covered the primary's last reported
+      // barrier. The old host can still commit while the provider fences it.
+      // Wait for the signed post-fence final LSN before granting a new epoch.
+      position = { in_recovery: true, lsn: await waitForFenceReplayBarrier(fenceProof, observed.holder_lsn) }
+    } catch (error) {
+      setGate(false, 'WAITING_FOR_CATCHUP')
+      recordFailure(errorCode(error), errorMessage(error), 'WAITING_FOR_CATCHUP')
+      return { decision: 'WAITING_FOR_CATCHUP', blockers: ['final_primary_wal_barrier_not_replayed'], retry_after_ms: settings.pollIntervalMs }
+    }
+
     let grant: WitnessLeaseGrant
+    const acquireStartedMono = monoNow()
     try {
       grant = await witness.acquire({
         holderId: settings.instanceId as string,
+        processId,
         role: 'primary',
         expectedEpoch: observed.epoch,
         ttlMs: settings.leaseTtlMs,
         lsn: position.lsn,
         durability: observed.holder_durability ?? 'single_host',
+        syncCandidateId: settings.instanceId,
+        promotionFenceProof: fenceProof,
         authorityUrl: settings.authorityUrl
       })
     } catch (error) {
@@ -746,13 +1190,18 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'WAITING_FOR_LEASE', blockers: ['lease_not_granted'], retry_after_ms: settings.pollIntervalMs }
     }
     leaseEpoch = grant.epoch
-    leaseDeadlineMono = deadlineFrom(grant)
+    leaseDeadlineMono = deadlineFrom(grant, acquireStartedMono)
 
     if (grant.epoch !== local.authority_epoch + 1) {
       await fenceDatabase('PROMOTION_EPOCH_GAP')
-      await releaseLease()
       recordFailure('FAILOVER_EPOCH_GAP', 'The witness epoch does not advance this standby by exactly one; refusing to promote.', 'PROMOTION_REFUSED')
       return { decision: 'PROMOTION_REFUSED', blockers: ['epoch_gap'] }
+    }
+
+    if (leaseDeadlineMono === null || monoNow() >= leaseDeadlineMono) {
+      setGate(false, 'WITNESS_LEASE_LOST')
+      recordFailure('FAILOVER_LEASE_LOST', 'The witness response arrived too late to begin a safe promotion.', 'LEASE_LOST')
+      return { decision: 'LEASE_LOST', blockers: ['lease_response_too_late'] }
     }
 
     setGate(false, 'PROMOTION_IN_PROGRESS')
@@ -760,20 +1209,59 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     try {
       promotion = await promoteLocalCluster()
     } catch (error) {
-      await releaseLease()
+      setGate(false, 'PROMOTION_FAILED')
       recordFailure(errorCode(error), errorMessage(error), 'PROMOTION_FAILED')
       return { decision: 'PROMOTION_FAILED', blockers: ['promotion_failed'] }
     }
 
+    let promotedReplayLsn: string | null
+    try {
+      promotedReplayLsn = await readLastReplayLsn()
+    } catch (error) {
+      await fenceDatabase('PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+      setGate(false, 'PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+      recordFailure(errorCode(error), errorMessage(error), 'PROMOTION_REFUSED')
+      return { decision: 'PROMOTION_REFUSED', blockers: ['final_primary_wal_barrier_unconfirmed'] }
+    }
+    if (!promotionFenceReplayBarrierReached(fenceProof, promotedReplayLsn)) {
+      await fenceDatabase('PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+      setGate(false, 'PROMOTION_FENCE_BARRIER_UNCONFIRMED')
+      recordFailure('FAILOVER_FENCE_BARRIER_UNCONFIRMED', 'PostgreSQL promotion did not retain replay evidence through the signed final primary WAL barrier. Trading remains stopped.', 'PROMOTION_REFUSED')
+      return { decision: 'PROMOTION_REFUSED', blockers: ['final_primary_wal_barrier_unconfirmed'] }
+    }
+
+    if (!promotion.downgraded) {
+      setGate(false, 'DURABILITY_DOWNGRADE_FAILED')
+      recordFailure('FAILOVER_DURABILITY_DOWNGRADE_FAILED', promotion.detail ?? 'Durability could not be downgraded after promotion.', 'PROMOTED')
+      return { decision: 'PROMOTED', blockers: ['durability_downgrade_failed'], retry_after_ms: 1000 }
+    }
+
+    // PostgreSQL promotion may take most of a lease window. Renew and confirm
+    // the exact witness holder immediately before the authority-epoch commit.
+    try {
+      if (!(await renewPromotedLease({ ...observed, epoch: grant.epoch, holder_id: settings.instanceId, holder_process_id: processId, leased: true }, position, fenceProof))) {
+        throw new Error('The promoted lease expired or changed before the authority epoch transition.')
+      }
+    } catch (error) {
+      await fenceDatabase('PROMOTION_LEASE_LOST')
+      setGate(false, 'PROMOTION_LEASE_LOST')
+      recordFailure(errorCode(error), errorMessage(error), 'LEASE_LOST')
+      return { decision: 'LEASE_LOST', blockers: ['promoted_lease_expired_before_epoch_commit'] }
+    }
+
     try {
       await promoteEpoch(grant.epoch, {
+        method: 'automatic_witness',
         witness_epoch: grant.epoch,
         witness_cluster: settings.clusterId,
+        candidate_instance_id: settings.instanceId,
+        candidate_process_id: processId,
         previous_authority_epoch: local.authority_epoch,
-        replay_lsn: position.lsn,
-        primary_lsn: observed.holder_lsn,
+        replay_lsn: promotedReplayLsn,
+        primary_lsn: fenceProof.final_primary_lsn,
         durability_downgraded: promotion.downgraded,
         durability_detail: promotion.detail,
+        old_primary_fence_proof: fenceProof,
         promoted_at: now().toISOString()
       })
     } catch (error) {
@@ -785,10 +1273,14 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       return { decision: 'PROMOTION_EPOCH_FAILED', blockers: ['epoch_bump_failed'], retry_after_ms: 1000 }
     }
 
-    if (!promotion.downgraded) {
-      setGate(false, 'DURABILITY_DOWNGRADE_FAILED')
-      recordFailure('FAILOVER_DURABILITY_DOWNGRADE_FAILED', promotion.detail ?? 'Durability could not be downgraded after promotion.', 'PROMOTED')
-      return { decision: 'PROMOTED', blockers: ['durability_downgrade_failed'] }
+    try {
+      if (!(await renewPromotedLease({ ...observed, epoch: grant.epoch, holder_id: settings.instanceId, holder_process_id: processId, leased: true }, position, fenceProof))) {
+        throw new Error('The promoted authority lease or single-host durability could not be verified.')
+      }
+    } catch (error) {
+      setGate(false, 'WITNESS_LEASE_LOST')
+      recordFailure(errorCode(error), errorMessage(error), 'LEASE_LOST')
+      return { decision: 'LEASE_LOST', blockers: ['promoted_lease_renewal_failed'] }
     }
 
     setGate(true, null)
@@ -797,6 +1289,15 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
   }
 
   async function cycle(): Promise<FailoverDecision> {
+    if (leaseLost) {
+      leaseLossFenceConfirmed = await fenceExpiredLease()
+      recordFailure('FAILOVER_LEASE_LOST', 'This process lost its witness lease and remains fenced. Restart or re-enrol it only through the proof-bound authority recovery procedure.', 'LEASE_LOST')
+      return { decision: 'LEASE_LOST', blockers: [leaseLossFenceConfirmed ? 'lease_expired_fenced' : 'lease_expired_local_fence_failed'] }
+    }
+    if (manuallyFenced) {
+      setGate(false, 'OPERATOR_FENCE')
+      return { decision: 'FENCED', blockers: ['operator_fence'] }
+    }
     if (settings.mode === 'disabled') {
       setGate(true, null)
       recordSuccess('DISABLED')
@@ -861,14 +1362,13 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       }
     }
     const remaining = leaseDeadlineMono === null ? null : Math.max(0, Math.round(leaseDeadlineMono - monoNow()))
-    const leaseHeld = observed !== null && observed.leased && observed.holder_id === settings.instanceId
-    // Reachable witness evidence is not proof of safe automatic failover.
-    // Production startup rejects witness mode until the missing fencing and
-    // in-flight transaction guarantees are independently established.
+    const leaseHeld = observed !== null && observed.leased && observed.holder_id === settings.instanceId && observed.holder_process_id === processId
+    // Software evidence remains unqualified until an external host/storage
+    // fencer and physical failover qualification exist.
     const verified = false
     const automaticDetail = settings.mode === 'disabled'
       ? 'Witness failover is disabled; this host is a single authority.'
-      : 'Automatic failover is unavailable: witness reachability does not establish transaction fencing or safe promotion.'
+      : 'Automatic failover remains unavailable until an independently verifiable host, power and storage fencer is configured and physically qualified.'
     return {
       mode: settings.mode,
       role: settings.role,
@@ -882,13 +1382,25 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
         held: leaseHeld,
         epoch: leaseEpoch ?? observed?.epoch ?? null,
         holder_id: observed?.holder_id ?? null,
-        holder_matches: observed?.holder_id === settings.instanceId,
+        holder_matches: observed?.holder_id === settings.instanceId && observed?.holder_process_id === processId,
         expires_at: isoOrNull(observed?.lease_expires_at ?? null),
         remaining_ms: remaining
       },
       witness: observed,
-      local,
-      durability: { downgraded: durabilityDowngraded, detail: durabilityDetail, reported: reportedDurability },
+      local: local ? {
+        fenced: local.fenced,
+        fence_epoch: local.fence_epoch,
+        fence_reason: local.fence_reason,
+        authority_epoch: local.authority_epoch,
+        promoted_epoch: local.promoted_epoch,
+        in_recovery: local.in_recovery
+      } : null,
+      durability: {
+        downgraded: durabilityDowngraded,
+        detail: durabilityDetail,
+        reported: reportedDurability,
+        candidate_instance_id: settings.candidateInstanceId
+      },
       last_success_at: lastSuccessAt,
       last_error_code: lastErrorCode,
       last_error_message: lastErrorMessage,
@@ -905,6 +1417,11 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
     start(): void {
       if (started || stopped) return
       started = true
+      if (config.recovery?.replacementCandidateMode) {
+        setGate(false, 'OFFLINE_RECOVERY_CANDIDATE')
+        recordFailure('RECOVERY_REPLACEMENT_PENDING', 'This restored candidate remains fenced until an authenticated replacement transition is complete.', 'FENCED')
+        return
+      }
       if (settings.mode === 'disabled') {
         setGate(true, null)
         recordSuccess('DISABLED')
@@ -930,10 +1447,13 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
           // Shutdown is best effort; the release below still runs.
         }
       }
-      if (settings.role === 'primary') {
-        // A planned shutdown should hand over promptly rather than making the
-        // standby wait for the full lease TTL.
-        await releaseLease()
+      setGate(false, 'SERVICE_STOPPING')
+      await gate.drainWrites()
+      if (settings.mode === 'witness' && leaseEpoch !== null) {
+        // Release only after the local database has durably fenced and every
+        // admitted HTTP/background mutation has drained.
+        const fenced = await fenceDatabase('SERVICE_STOPPING')
+        if (fenced) await releaseLease()
       }
     },
     status,
@@ -947,7 +1467,20 @@ export function createFailoverController(options: FailoverControllerOptions): Fa
       if (!/^[A-Z][A-Z0-9_]{2,80}$/.test(reason)) {
         throw new Error('A stable upper-case fence reason code is required.')
       }
-      await fenceDatabase(reason)
+      manuallyFenced = true
+      setGate(false, reason)
+      if (inFlight) {
+        try {
+          await inFlight
+        } catch {
+          // The explicit fence below remains mandatory even if the cycle fails.
+        }
+      }
+      const fenced = await fenceDatabase(reason)
+      if (!fenced) {
+        recordFailure('FAILOVER_FENCE_FAILED', 'The in-process gate is closed, but the local database did not confirm its durable writer fence.', 'FENCED')
+        throw new Error('The in-process write gate is closed, but the local database fence could not be confirmed. Do not promote another host until the old database is independently fenced.')
+      }
       recordFailure(reason, 'The authority was fenced by an operator or by lease loss.', 'FENCED')
       return status()
     }

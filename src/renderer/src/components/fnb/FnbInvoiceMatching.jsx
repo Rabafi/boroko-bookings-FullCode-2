@@ -1,5 +1,12 @@
 // @ts-check
 import { useEffect, useMemo, useState } from 'react'
+/**
+ * SQL invoice rows are forwarded through fnbRead and IPC. The existing array guard
+ * checks only the invoice container; expected row fields below are unvalidated.
+ * @typedef {{id: string, status: string, supplier_name: string, invoice_number: string, invoice_date: string | null, expense_id: string | null, lines: FnbSupplierInvoiceLineExpectedView[]}} FnbSupplierInvoiceExpectedView
+ * @typedef {{item_name: string, ordered_qty: number | string, received_qty: number | string, invoiced_qty: number | string}} FnbSupplierInvoiceLineExpectedView
+ * @typedef {{success: true, invoices: FnbSupplierInvoiceExpectedView[], error?: never} | {success: false, error: string, invoices?: never}} FnbSupplierInvoicesResultExpectedView
+ */
 
 function newOperationId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
@@ -32,10 +39,11 @@ function lineCost(line) {
  * - Handoff posts exactly one canonical expense for the invoiced total, so
  *   spend reporting reconciles with the invoice.
  */
+/** @param {{outletId: string | null}} props */
 export default function FnbInvoiceMatching({ outletId }) {
   const [suppliers, setSuppliers] = useState([])
   const [purchaseOrders, setPurchaseOrders] = useState([])
-  const [invoices, setInvoices] = useState([])
+  const [invoices, setInvoices] = useState(/** @type {FnbSupplierInvoiceExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [supplierId, setSupplierId] = useState('')
   const [purchaseOrderId, setPurchaseOrderId] = useState('')
@@ -44,9 +52,10 @@ export default function FnbInvoiceMatching({ outletId }) {
   const [receivedByLine, setReceivedByLine] = useState({})
   const [invoicedByLine, setInvoicedByLine] = useState({})
   const [invoicedCostByLine, setInvoicedCostByLine] = useState({})
-  const [noteByInvoice, setNoteByInvoice] = useState({})
-  const [busy, setBusy] = useState(null)
-  const [message, setMessage] = useState({ text: '', tone: 'info' })
+  const [noteByInvoice, setNoteByInvoice] = useState(/** @type {Record<string, string>} */ ({}))
+  const [busy, setBusy] = useState(/** @type {string | null} */ (null))
+  const [message, setMessage] = useState(/** @type {{text: string, tone: 'info' | 'error' | 'warn' | 'ok'}} */ ({ text: '', tone: 'info' }))
+  /** @param {string} text @param {'info' | 'error' | 'warn' | 'ok'} [tone] */
   const say = (text, tone = 'info') => setMessage({ text, tone })
 
   const loadAll = async () => {
@@ -61,8 +70,8 @@ export default function FnbInvoiceMatching({ outletId }) {
       const poRows = Array.isArray(p) ? p : (Array.isArray(p?.orders) ? p.orders : [])
       setSuppliers(supplierRows)
       setPurchaseOrders(poRows)
-      setInvoices(Array.isArray(inv?.invoices) ? inv.invoices : [])
-      if (inv && inv.success === false) say(inv.error || 'Invoices are unavailable.', 'error')
+      setInvoices(Array.isArray((/** @type {FnbSupplierInvoicesResultExpectedView | null | undefined} */ (inv))?.invoices) ? /** @type {FnbSupplierInvoiceExpectedView[]} */ ((/** @type {FnbSupplierInvoicesResultExpectedView} */ (inv)).invoices) : [])
+      if (inv && (/** @type {FnbSupplierInvoicesResultExpectedView} */ (inv)).success === false) say((/** @type {FnbSupplierInvoicesResultExpectedView} */ (inv)).error || 'Invoices are unavailable.', 'error')
     } catch (err) {
       say(err?.message || 'Could not load matching data.', 'error')
     } finally {
@@ -85,6 +94,7 @@ export default function FnbInvoiceMatching({ outletId }) {
   )
   const selectedLines = useMemo(() => (selectedPO ? poLinesOf(selectedPO) : []), [selectedPO])
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const capture = async (e) => {
     e?.preventDefault?.()
     setBusy('capture')
@@ -123,6 +133,7 @@ export default function FnbInvoiceMatching({ outletId }) {
     }
   }
 
+  /** @param {FnbSupplierInvoiceExpectedView} invoice @param {boolean} approve */
   const decide = async (invoice, approve) => {
     setBusy(invoice.id)
     try {
@@ -137,6 +148,7 @@ export default function FnbInvoiceMatching({ outletId }) {
     }
   }
 
+  /** @param {FnbSupplierInvoiceExpectedView} invoice */
   const handoff = async (invoice) => {
     setBusy(invoice.id)
     try {

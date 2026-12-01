@@ -1,6 +1,6 @@
 import './stdioGuard.js';
 import dotenv from 'dotenv';
-import { app, BrowserWindow, ipcMain, session, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, safeStorage } from 'electron';
 import autoUpdaterPkg from 'electron-updater';
 import fetch, { Headers, Request, Response } from 'cross-fetch';
 import WebSocket from 'ws';
@@ -39,7 +39,7 @@ import {
 import { LOW_RESOURCE, getLowResourceConfig } from '../shared/lowResource.js';
 import { buildPosTotals, normalizeMoney } from '../shared/totals.js';
 import { isCommercialFeatureIncluded } from '../../../src/shared/commercialAccess.js';
-import { isBarOnlyMode } from '../../../src/shared/propertyTypes.js';
+import { isBarOnlyBusiness, isBarOnlyMode } from '../../../src/shared/propertyTypes.js';
 import {
   appendFinancialJournalEvent,
   rebuildFinancialQueueFromJournal
@@ -55,15 +55,24 @@ const { autoUpdater } = autoUpdaterPkg;
 const LEGACY_POS_PRODUCT_ID = 'hospitality-pos';
 
 // ── Offline Inventory Reservation Helpers ────────────────────────────────────
-function readInventoryCache() { return readArrayCacheForCurrentLodge('inventory-items'); }
-function readMenuCache() { return readArrayCacheForCurrentLodge('pos-menu-items'); }
+/** @returns {LegacyInventoryExpectedView[]} Expected inventory cache row reads; no validation is added. */
+function readInventoryCache() { return /** @type {LegacyInventoryExpectedView[]} */ (readArrayCacheForCurrentLodge('inventory-items')); }
+/** @returns {LegacyInventoryExpectedView[]} Expected menu cache row reads; no validation is added. */
+function readMenuCache() { return /** @type {LegacyInventoryExpectedView[]} */ (readArrayCacheForCurrentLodge('pos-menu-items')); }
+/** @param {unknown} rows */
 function writeInventoryCache(rows) { writeCache('inventory-items', rows); }
 
+/** @param {unknown} value */
 function normalizeInventoryStockValue(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
 }
 
+/** @typedef {{id: string, name?: unknown, price?: unknown, unit?: unknown, inventory_item_id?: unknown, menu_item_id?: unknown, depletion_qty?: unknown, current_stock?: unknown, synced_current_stock?: unknown, [key: string]: unknown}} LegacyInventoryExpectedView */
+/** @typedef {{inventory_item_id?: unknown, menu_item_id?: unknown, item_name?: unknown, depletion_qty?: unknown, quantity?: unknown, modifiers?: unknown, item_notes?: unknown}} LegacyInventoryOrderItemExpectedView */
+/** Fields read from menu cache when building a mesh-imported display row; cache JSON is not validated. */
+/** @typedef {{name?: unknown, price?: unknown, inventory_item_id?: unknown, depletion_qty?: unknown}} LegacyMeshMenuItemExpectedView */
+/** @param {LegacyInventoryOrderItemExpectedView} item @returns {(LegacyInventoryExpectedView & {depletion_qty: number})|null} */
 function resolveInventoryItemForOrderItem(item) {
   if (item.inventory_item_id) {
     const inv = readInventoryCache().find((i) => i.id === item.inventory_item_id);
@@ -80,6 +89,7 @@ function resolveInventoryItemForOrderItem(item) {
   return inv ? { ...inv, depletion_qty: Number(item.depletion_qty) || 1 } : null;
 }
 
+/** @param {LegacyInventoryOrderItemExpectedView[]} [items] @returns {Map<string, number>} */
 function buildOfflineInventoryUsage(items = []) {
   const usage = new Map();
   for (const item of items) {
@@ -93,6 +103,7 @@ function buildOfflineInventoryUsage(items = []) {
   return usage;
 }
 
+/** @param {LegacyInventoryOrderItemExpectedView[]} [items] @returns {{inventory_item_id: string, quantity: number}[]} */
 function applyOfflinePosInventoryReservation(items = []) {
   const usage = buildOfflineInventoryUsage(items);
   if (usage.size === 0) return [];
@@ -100,16 +111,18 @@ function applyOfflinePosInventoryReservation(items = []) {
   return [...usage.entries()].map(([inventory_item_id, quantity]) => ({ inventory_item_id, quantity }));
 }
 
+/** @param {LegacyInventoryOrderItemExpectedView[]} [items] @returns {[string, number][]} */
 function restoreOfflinePosInventoryReservation(items = []) {
   // Pending returns and voids are requests, not accepted stock movements.
   return [...buildOfflineInventoryUsage(items).entries()];
 }
 
+/** @param {LegacyInventoryExpectedView[]} [rows] @returns {(LegacyInventoryExpectedView & {synced_current_stock: number, current_stock: number, pending_pos_reservation: number, _pending_sync?: true, _sync_state?: 'pending'})[]} */
 function applyQueuedLegacyInventoryReservations(rows = []) {
   const usage = new Map();
   for (const item of readSyncQueue()) {
     if (item?.functionName !== 'create_pos_order_v3' || item?.status === 'synced') continue;
-    const payload = item?.payload?.payload || {};
+    const payload = /** @type {LegacyQueuePayloadExpectedView|null|undefined} */ (item?.payload)?.payload || {};
     const orderUsage = buildOfflineInventoryUsage(payload.items || []);
     for (const [inventoryItemId, quantity] of orderUsage.entries()) {
       usage.set(inventoryItemId, (usage.get(inventoryItemId) || 0) + quantity);
@@ -242,18 +255,22 @@ function computeCashupVariances(expectedByMethod = {}, countedByMethod = {}, exp
 }
 
 // ── Offline Session Helpers ─────────────────────────────────────────────────
+/** @typedef {{createdAt: string, email?: string|null, userId?: string|null, name?: string|null, role?: string, lodge_id: string, lodge_name?: string|null, allowed_outlet_ids?: string[], capability_overrides?: Record<string, unknown>|null, session_token?: unknown, session_access_token?: unknown, session_refresh_token?: unknown, session_expires_at?: string|number|null, boroko_session_token?: unknown, boroko_session_expires_at?: string|null, offline_password_hash: string, [key: string]: unknown}} LegacyTrustedSessionExpectedView */
 function getTrustedSessionsPath() {
   return path.join(app.getPath('userData'), 'trusted-sessions.json');
 }
 
+/** @returns {LegacyTrustedSessionExpectedView[]} Expected persisted record reads; JSON is not validated here. */
 function readTrustedSessions() {
   try { return JSON.parse(fs.readFileSync(getTrustedSessionsPath(), 'utf-8')); } catch { return []; }
 }
 
+/** @param {LegacyTrustedSessionExpectedView[]} sessions */
 function writeTrustedSessions(sessions) {
   try { fs.writeFileSync(getTrustedSessionsPath(), JSON.stringify(sessions, null, 2), 'utf-8'); } catch {}
 }
 
+/** @param {unknown} value */
 function protectSessionSecret(value) {
   if (!value) return null;
   try {
@@ -267,18 +284,20 @@ function protectSessionSecret(value) {
   }
 }
 
+/** @param {unknown} value */
 function resolveSessionSecret(value) {
   if (!value) return null;
   if (typeof value === 'string') return value; // Backward compatibility; rewritten after next online login.
   try {
-    if (value.encrypted !== true || !safeStorage.isEncryptionAvailable()) return null;
-    return safeStorage.decryptString(Buffer.from(value.value, 'base64'));
+    if ((/** @type {{encrypted?: unknown}} */ (value)).encrypted !== true || !safeStorage.isEncryptionAvailable()) return null;
+    return safeStorage.decryptString(Buffer.from((/** @type {{value: string}} */ (value)).value, 'base64'));
   } catch {
     return null;
   }
 }
 
-function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = null) {
+/** @param {LegacyCurrentUserExpectedView & {lodge_id: string}} user @param {LegacyAuthSessionExpectedView|null} session @param {string} passwordHash @param {LegacyBorokoSessionExpectedView|null} [borokoSession] @param {LegacyBusinessClassificationExpectedView|null} [businessClassification] */
+function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = null, businessClassification = null) {
   const appSession = normalizeBorokoSession(borokoSession);
   return {
     userId: user.id,
@@ -289,6 +308,7 @@ function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = 
     lodge_name: user.lodge_name || null,
     allowed_outlet_ids: user.allowed_outlet_ids || [],
     capability_overrides: user.capability_overrides || null,
+    business_classification: businessClassification,
     session_token: null,
     session_access_token: protectSessionSecret(session?.access_token),
     session_refresh_token: protectSessionSecret(session?.refresh_token),
@@ -300,6 +320,7 @@ function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = 
   };
 }
 
+/** @param {string} email @param {string} password @param {string|null} [lodgeId] */
 function restoreTrustedSession(email, password, lodgeId = null) {
   const sessions = readTrustedSessions();
   const now = Date.now();
@@ -310,12 +331,23 @@ function restoreTrustedSession(email, password, lodgeId = null) {
   });
   if (candidates.length === 0) return { user: null, code: 'no_session' };
   if (!password) return { user: null, code: 'password_required' };
+  /** The selector's `ok` branch is emitted only with the matching record. */
+  /** @type {LegacyTrustedSessionExpectedView} */
   let session;
   try {
     const bcrypt = require('bcryptjs');
-    const selection = selectTrustedCompany(candidates, email, password, lodgeId, (value, hash) => bcrypt.compareSync(value, hash));
+    // The producer returns `code: 'ok'` only when it also returns a matching
+    // session. It reads nullable lodge_name with `||`, so the persisted null
+    // form remains accepted by this existing consumer.
+    const selection = selectTrustedCompany(
+      /** @type {Parameters<typeof selectTrustedCompany>[0]} */ (candidates),
+      email,
+      password,
+      lodgeId,
+      (value, hash) => bcrypt.compareSync(value, hash)
+    );
     if (selection.code !== 'ok') return selection;
-    session = selection.session;
+    session = /** @type {LegacyTrustedSessionExpectedView} */ (selection.session);
   } catch { return { user: null, code: 'verify_failed' }; }
   const restoredUser = {
     id: session.userId,
@@ -341,15 +373,17 @@ function restoreTrustedSession(email, password, lodgeId = null) {
     session_token: resolveSessionSecret(session.boroko_session_token),
     session_expires_at: session.boroko_session_expires_at
   });
-  return { user: restoredUser, code: 'ok', authSession, borokoSession };
+  return { user: restoredUser, code: 'ok', authSession, borokoSession,
+    businessClassification: session.business_classification || null };
 }
 
-function saveTrustedSession(user, session, password, borokoSession = null) {
+/** @param {LegacyCurrentUserExpectedView & {lodge_id: string}} user @param {LegacyAuthSessionExpectedView|null} session @param {string} password @param {LegacyBorokoSessionExpectedView|null} [borokoSession] @param {LegacyBusinessClassificationExpectedView|null} [businessClassification] */
+function saveTrustedSession(user, session, password, borokoSession = null, businessClassification = null) {
   try {
     const bcrypt = require('bcryptjs');
     const hash = bcrypt.hashSync(password, 10);
     const sessions = readTrustedSessions().filter((s) => s.userId !== user.id);
-    sessions.push(buildTrustedSessionRecord(user, session, hash, borokoSession));
+    sessions.push(buildTrustedSessionRecord(user, session, hash, borokoSession, businessClassification));
     writeTrustedSessions(sessions);
   } catch {}
 }
@@ -362,6 +396,7 @@ const devWorkspaceRoot = path.resolve(devLegacyRoot, '..');
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const USER_SELECT = 'id, auth_user_id, name, email, role, status, lodge_id, allowed_outlet_ids, capability_overrides';
 
+/** @param {string} filePath */
 function readJsonFile(filePath) {
   try {
     if (!fs.existsSync(filePath)) return null;
@@ -403,10 +438,27 @@ function installFetchCompat() {
 
 installFetchCompat();
 
+/** @type {InstanceType<typeof BrowserWindow>|null} */
 let mainWindow = null;
+/** @type {InstanceType<typeof BrowserWindow>|null} */
 let customerDisplayWindow = null;
+/** @type {InstanceType<typeof BrowserWindow>|null} */
 let kitchenDisplayWindow = null;
 
+/**
+ * Values collected here are runtime state, including cache and RPC payloads.
+ * This declaration describes fields already read and written below; it does
+ * not validate external or persisted values.
+ * @typedef {{id?: string|null, email?: string|null}} LegacyAuthUserInputExpectedView
+ * @typedef {{access_token: string, refresh_token: string, expires_at?: string|number|null}} LegacyAuthSessionExpectedView
+ * @typedef {{token: string, expires_at: string|null, session_type: string}} LegacyBorokoSessionExpectedView
+ * @typedef {{token?: unknown, session_token?: unknown, expires_at?: string|null, session_expires_at?: string|null, session_type?: string}} LegacyBorokoSessionInputExpectedView
+ * @typedef {{id?: string|null, auth_user_id?: string|null, name?: string|null, email?: string|null, role?: string, status?: string, lodge_id?: string|null, lodge_name?: string|null, allowed_outlet_ids?: string[], capability_overrides?: Record<string, unknown>|null, [key: string]: unknown}} LegacyCurrentUserExpectedView
+ * @typedef {{url: string, key: string, source?: string, lowResource?: Partial<ReturnType<typeof getLowResourceConfig>> & Record<string, unknown>}} LegacySupabaseConfigExpectedView
+ * @typedef {{running: boolean, peerCount: number, lastMergeAt: string|null, lastError: string}} LegacyMeshStatusExpectedView
+ * @typedef {{supabase: import('@supabase/supabase-js').SupabaseClient|null, supabaseConfig: LegacySupabaseConfigExpectedView|null, authSession: LegacyAuthSessionExpectedView|null, borokoSession: LegacyBorokoSessionExpectedView|null, pendingBorokoSession: LegacyBorokoSessionExpectedView|null, isOnline: boolean, currentUser: LegacyCurrentUserExpectedView|null, lodgeId: string|null, cacheDir: string|null, syncInProgress: boolean, localConfig: LegacySupabaseConfigExpectedView|null, runtimeConfig: LegacySupabaseConfigExpectedView|null, lowResource: ReturnType<typeof getLowResourceConfig>, financialJournalHealthy: boolean, financialJournalError: string, meshStatus: LegacyMeshStatusExpectedView}} LegacyMainStateExpectedView
+ */
+/** @type {LegacyMainStateExpectedView} */
 const state = {
   supabase: null,
   supabaseConfig: null,
@@ -425,8 +477,17 @@ const state = {
   financialJournalError: '',
   meshStatus: { running: false, peerCount: 0, lastMergeAt: null, lastError: '' }
 };
+/** @type {ReturnType<typeof createLegacyMeshController>|null} */
 let legacyMeshController = null;
 
+/**
+ * These views describe fields read from order payloads and entitlement cache/RPC
+ * results. They do not validate values from those external sources.
+ * @typedef {{method?: unknown}} LegacyBarTenderExpectedView
+ * @typedef {{payment_breakdown?: unknown, payment_method?: unknown, tip_total?: unknown}} LegacyBarTenderBoundaryPayloadExpectedView
+ * @typedef {{product_id?: string, commercial_package_key?: string, enterprise_addons?: unknown}} LegacyCommercialEntitlementExpectedView
+ */
+/** @param {LegacyBarTenderBoundaryPayloadExpectedView} [payload] */
 async function enforceLegacyBarBaseTenderBoundary(payload = {}) {
   const settings = readObjectCacheForCurrentLodge('settings');
   if (!isBarOnlyMode(settings)) return;
@@ -436,11 +497,13 @@ async function enforceLegacyBarBaseTenderBoundary(payload = {}) {
   const tip = payload.tip_total === null || payload.tip_total === undefined || payload.tip_total === '' ? 0 : Number(payload.tip_total);
   if (!Number.isFinite(tip)) throw new Error('Tip tender is invalid and has been blocked.');
   if (!hasVoucher && tip === 0) return;
-  let entitlement = readObjectCacheForCurrentLodge('trial_status');
+  let entitlement = /** @type {LegacyCommercialEntitlementExpectedView|null} */ (readObjectCacheForCurrentLodge('trial_status'));
   if (state.isOnline && state.supabase && hasLodgeContext()) {
     try {
       const { data, error } = await state.supabase.rpc('get_lodge_entitlement', { p_lodge_id: requireLodgeContext() });
-      if (!error && data && typeof data === 'object') entitlement = data;
+      if (!error && data && typeof data === 'object') {
+        entitlement = /** @type {LegacyCommercialEntitlementExpectedView} */ (data);
+      }
     } catch {}
   }
   const productId = entitlement?.product_id || null;
@@ -465,6 +528,7 @@ function readLocalConfig() {
   } catch { return null; }
 }
 
+/** @param {LegacySupabaseConfigExpectedView|null} config */
 function writeLocalConfig(config) {
   try {
     fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), 'utf-8');
@@ -497,21 +561,25 @@ function readEnvConfig() {
   return url && key ? { url, key, source: 'env' } : null;
 }
 
+/** @param {{url?: string, key?: string, supabaseUrl?: string, supabaseAnonKey?: string, source?: string}|null} config @param {string} [source] */
 function normalizeSupabaseConfig(config, source = 'unknown') {
   const url = config?.url || config?.supabaseUrl || '';
   const key = config?.key || config?.supabaseAnonKey || '';
   return url && key ? { url, key, source: config?.source || source } : null;
 }
 
+/** @param {unknown} email */
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
+/** @param {unknown} value */
 function normalizeUuid(value) {
   const id = String(value || '').trim().toLowerCase();
   return UUID_PATTERN.test(id) ? id : null;
 }
 
+/** @param {LegacyBorokoSessionInputExpectedView|null} [session] @returns {LegacyBorokoSessionExpectedView|null} */
 function normalizeBorokoSession(session = null) {
   const token = String(session?.token || session?.session_token || '').trim();
   if (!token) return null;
@@ -522,6 +590,7 @@ function normalizeBorokoSession(session = null) {
   };
 }
 
+/** @param {LegacyBorokoSessionInputExpectedView|null} [session] */
 function borokoSessionIsUsable(session = null) {
   const normalized = normalizeBorokoSession(session);
   if (!normalized?.token) return false;
@@ -530,6 +599,7 @@ function borokoSessionIsUsable(session = null) {
   return Number.isFinite(expiresAt) && expiresAt > Date.now() + 60_000;
 }
 
+/** @param {LegacyCurrentUserExpectedView|null} user @param {LegacyAuthUserInputExpectedView|null} [authUser] @returns {LegacyCurrentUserExpectedView|null} */
 function normalizeUserProfile(user, authUser = null) {
   if (!user || typeof user !== 'object') return null;
   const {
@@ -568,22 +638,174 @@ function requireLodgeContext() {
   return state.lodgeId;
 }
 
+/** @typedef {{property_type?:unknown,business_type?:unknown,operating_profile?:unknown,commercial_package_key?:unknown,package_key?:unknown,product_family?:unknown,lodge_id?:unknown,product_id?:unknown,success?:unknown}} LegacyBusinessClassificationExpectedView */
+
+/** @returns {Error & {code: 'BAR_LOCAL_AUTHORITY_REQUIRED'}} */
+function legacyBarCloudAdmissionError() {
+  const error = new Error('This business is classified for Bar-only operation. Cloud Bar sign-in and queue replay are disabled; its identity and queued work are preserved for an approved local transition and reconciliation.');
+  error.code = 'BAR_LOCAL_AUTHORITY_REQUIRED';
+  return error;
+}
+
+/**
+ * Resolve Bar-only status from the trusted business profile before cloud login
+ * completes. The settings profile is business scoped and membership metadata is
+ * supplemental; an unavailable profile cannot authorize cloud Bar operation.
+ * @param {string} lodgeId
+ * @param {LegacyBusinessClassificationExpectedView|null} [membership]
+ */
+async function assertLegacyCloudBusinessAllowed(lodgeId, membership = null) {
+  if (!normalizeUuid(lodgeId)) throw new Error('The selected business could not be verified. Cloud POS sign-in was stopped.');
+  if (membership && isBarOnlyBusiness(membership)) throw legacyBarCloudAdmissionError();
+  if (!state.supabase) throw new Error('The selected business type could not be verified. Connect before signing in to this company.');
+  const { data, error } = await state.supabase.from('settings')
+    .select('lodge_id,property_type,business_type,operating_profile')
+    .eq('lodge_id', lodgeId)
+    .maybeSingle();
+  if (error || !data || typeof data !== 'object' || Array.isArray(data)
+    || normalizeUuid(data.lodge_id) !== lodgeId) {
+    throw new Error('The selected business operating profile could not be verified. Cloud POS sign-in and queue replay are paused; reconnect or contact support. No queued work was changed.');
+  }
+  const settingsClassification = {
+    property_type: data.property_type,
+    business_type: data.business_type,
+    operating_profile: data.operating_profile,
+    commercial_package_key: membership?.commercial_package_key,
+    package_key: membership?.package_key,
+    product_family: membership?.product_family,
+    lodge_id: lodgeId
+  };
+  if (isBarOnlyBusiness(settingsClassification)) throw legacyBarCloudAdmissionError();
+  if (![settingsClassification.property_type, settingsClassification.business_type].some((value) => typeof value === 'string' && value.trim())) {
+    throw new Error('The selected business type is missing. Cloud POS sign-in and queue replay are paused until its profile can be verified.');
+  }
+  // Older POS settings can remain Restaurant-shaped after a standalone Bar
+  // package was assigned. Check the authoritative entitlement for this exact
+  // Bar product before cloud login, saved-session restore, queue replay or mesh.
+  const { data: entitlementData, error: entitlementError } = await state.supabase.rpc('get_lodge_entitlement', {
+    p_lodge_id: lodgeId,
+    p_product_id: LEGACY_POS_PRODUCT_ID
+  });
+  if (entitlementError || !entitlementData || typeof entitlementData !== 'object' || Array.isArray(entitlementData)) {
+    throw new Error('The business POS package could not be verified. Cloud sign-in and queue replay are paused; existing work was preserved.');
+  }
+  const entitlement = /** @type {LegacyBusinessClassificationExpectedView} */ (entitlementData);
+  if (normalizeUuid(entitlement.lodge_id) !== lodgeId || entitlement.product_id !== LEGACY_POS_PRODUCT_ID || entitlement.success === false) {
+    throw new Error('The business POS package response did not match this company. Cloud sign-in and queue replay are paused; existing work was preserved.');
+  }
+  const classification = { ...settingsClassification, ...entitlement };
+  if (isBarOnlyBusiness(classification)) throw legacyBarCloudAdmissionError();
+  return classification;
+}
+
+/** @param {string} lodgeId */
+function readCompanySettingsForAdmission(lodgeId) {
+  const normalizedId = normalizeUuid(lodgeId);
+  if (!normalizedId || !state.cacheDir) return null;
+  const companySettingsPath = path.join(state.cacheDir, 'companies', normalizedId, 'settings.json');
+  let raw = readJsonFile(companySettingsPath, null);
+  if (!raw) {
+    const rootSettings = readJsonFile(path.join(state.cacheDir, 'settings.json'), null);
+    const owner = Array.isArray(rootSettings) ? rootSettings[0] : rootSettings;
+    if (normalizeUuid(owner?.lodge_id) !== normalizedId) return null;
+    raw = rootSettings;
+  }
+  const row = Array.isArray(raw) ? raw[0] : raw;
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const view = /** @type {LegacyBusinessClassificationExpectedView} */ (row);
+  if (view.lodge_id && normalizeUuid(view.lodge_id) !== normalizedId) return null;
+  return view;
+}
+
+/** @param {LegacyCurrentUserExpectedView|null} user @param {LegacyBusinessClassificationExpectedView|null} [savedClassification] */
+async function assertLegacyTrustedCloudBusinessAllowed(user, savedClassification = null) {
+  const lodgeId = normalizeUuid(user?.lodge_id);
+  // A password-unlocked trusted record is an offline recovery path. When the
+  // host can reach Supabase, recheck the current business and exact POS
+  // entitlement before admitting it; a fresh Bar-only denial must not fall
+  // through to an older Restaurant-shaped cache.
+  if (state.isOnline) {
+    if (!lodgeId) throw new Error('The saved company could not be verified. Cloud POS sign-in and queue replay are paused.');
+    await assertLegacyCloudBusinessAllowed(lodgeId);
+    return;
+  }
+  const candidate = savedClassification || /** @type {LegacyBusinessClassificationExpectedView|null|undefined} */ (user?.business_classification);
+  const sessionClassification = lodgeId && candidate && normalizeUuid(candidate.lodge_id) === lodgeId
+    ? candidate
+    : null;
+  const cachedClassification = lodgeId ? readCompanySettingsForAdmission(lodgeId) : null;
+  const cachedEntitlement = /** @type {LegacyBusinessClassificationExpectedView|null} */ (readCache('trial_status'));
+  const matchingCachedEntitlement = cachedEntitlement
+    && normalizeUuid(cachedEntitlement.lodge_id) === lodgeId
+    && cachedEntitlement.product_id === LEGACY_POS_PRODUCT_ID
+    ? cachedEntitlement
+    : null;
+  const classifications = [sessionClassification, cachedClassification, matchingCachedEntitlement]
+    .filter((classification) => classification !== null);
+  if (!classifications.length) {
+    throw new Error('The saved company type cannot be verified offline. Connect to the internet to review its profile before restoring this cloud POS session. Queued work is preserved.');
+  }
+  // Either same-business source may carry a newer or older Bar-only marker.
+  // Do not let one stale Restaurant-shaped copy mask a Bar identity in the
+  // other copy during offline restore.
+  const reportedTypes = classifications.flatMap((classification) => [classification.property_type, classification.business_type]);
+  if (classifications.some((classification) => isBarOnlyBusiness(classification))
+    || reportedTypes.some((value) => typeof value === 'string' && isBarOnlyBusiness({ property_type: value }))) {
+    throw legacyBarCloudAdmissionError();
+  }
+  const propertyTypes = classifications
+    .map((classification) => classification.property_type || classification.business_type)
+    .filter((value) => typeof value === 'string' && value.trim())
+    .map((value) => String(value).trim().toLowerCase().replace(/[\s-]+/g, '_'));
+  if (new Set(propertyTypes).size > 1) {
+    throw new Error('The saved company profile changed and its type copies do not agree. Connect to review the same company before restoring cloud operations. Queued work is preserved.');
+  }
+  const classification = sessionClassification || cachedClassification;
+  if (!classification) {
+    throw new Error('The saved company type cannot be verified offline. Connect to the internet to review its profile before restoring this cloud POS session. Queued work is preserved.');
+  }
+  if (![classification.property_type, classification.business_type].some((value) => typeof value === 'string' && value.trim())) {
+    throw new Error('The saved company type is missing. Connect before restoring this cloud POS session. Queued work is preserved.');
+  }
+}
+
+/**
+ * Reuse only the cached classification that was stored with this exact business session.
+ * @param {unknown} lodgeId
+ */
+function readCurrentCloudBusinessClassification(lodgeId) {
+  const normalizedLodgeId = normalizeUuid(lodgeId);
+  if (!normalizedLodgeId) return null;
+  const saved = readCache('current-session');
+  const classification = saved?.business_classification;
+  if (normalizeUuid(saved?.lodgeId) !== normalizedLodgeId
+    || normalizeUuid(classification?.lodge_id) !== normalizedLodgeId) return null;
+  return /** @type {LegacyBusinessClassificationExpectedView} */ (classification);
+}
+
+/** @param {'auth_user_id'|'id'|'email'} column @param {string|null} value @param {LegacyAuthUserInputExpectedView|null} authUser @param {string|null} lodgeId @returns {Promise<LegacyCurrentUserExpectedView|null>} */
 async function lookupUserProfileBy(column, value, authUser, lodgeId) {
   if (!value) return null;
   if (!normalizeUuid(lodgeId)) return null;
-  let query = state.supabase.from('users').select(USER_SELECT).eq('lodge_id', lodgeId).limit(2);
+  // The resolver checks this client before either private lookup runs; retain the existing dereference behavior.
+  const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase);
+  let query = supabase.from('users').select(USER_SELECT).eq('lodge_id', lodgeId).limit(2);
   query = column === 'email' ? query.ilike('email', value) : query.eq(column, value);
   const { data, error } = await query.maybeSingle();
   if (error) return null;
   return normalizeUserProfile(data, authUser);
 }
 
+/** @param {{message?: unknown}|null} error */
 function isMissingRpcError(error) {
   return /could not find the function|schema cache|function .* does not exist|pgrst202/i.test(String(error?.message || ''));
 }
 
+/** @param {LegacyAuthUserInputExpectedView|null} authUser @param {string|null} [lodgeId] @returns {Promise<LegacyCurrentUserExpectedView|null>} */
 async function resolveCurrentUserProfileViaRpc(authUser, lodgeId = null) {
-  const { data, error } = await state.supabase.rpc('resolve_legacy_pos_staff_profile', {
+  // The resolver checks this client before either private lookup runs; retain the existing dereference behavior.
+  const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase);
+  const { data, error } = await supabase.rpc('resolve_legacy_pos_staff_profile', {
     p_lodge_id: normalizeUuid(lodgeId)
   });
   if (error) {
@@ -598,6 +820,7 @@ async function resolveCurrentUserProfileViaRpc(authUser, lodgeId = null) {
   return profile;
 }
 
+/** @param {LegacyAuthUserInputExpectedView|null} authUser @param {string|null} [selectedLodgeId] */
 async function resolveCurrentUserProfile(authUser, selectedLodgeId = state.lodgeId) {
   if (!state.supabase || !authUser?.id) return null;
   state.pendingBorokoSession = null;
@@ -623,6 +846,7 @@ async function resolveCurrentUserProfile(authUser, selectedLodgeId = state.lodge
   return profile;
 }
 
+/** @param {LegacyCurrentUserExpectedView|null} profile @returns {Promise<LegacyBorokoSessionExpectedView|null>} */
 async function issueLegacyBorokoSession(profile) {
   const pending = normalizeBorokoSession(state.pendingBorokoSession);
   state.pendingBorokoSession = null;
@@ -646,6 +870,7 @@ async function issueLegacyBorokoSession(profile) {
   }
 }
 
+/** @param {LegacyBorokoSessionInputExpectedView|null} session @returns {LegacyBorokoSessionExpectedView} */
 function requireBorokoSession(session) {
   const normalized = normalizeBorokoSession(session);
   if (!normalized?.token) {
@@ -673,6 +898,7 @@ function buildSupabaseGlobalOptions() {
     : { fetch: globalThis.fetch };
 }
 
+/** @param {string} url @param {string} key */
 function initSupabase(url, key) {
   if (!url || !key) return false;
   installFetchCompat();
@@ -686,6 +912,7 @@ function initSupabase(url, key) {
   return true;
 }
 
+/** @param {{authSession?: LegacyAuthSessionExpectedView|null, borokoSession?: LegacyBorokoSessionInputExpectedView|null}} [context] */
 async function applySupabaseContext({ authSession = state.authSession, borokoSession = state.borokoSession } = {}) {
   const config = state.supabaseConfig || resolveSupabaseConfig();
   if (!config?.url || !config?.key) return false;
@@ -708,12 +935,14 @@ function getCacheDir() {
 
 const COMPANY_REFERENCE_CACHES = new Set(['settings', 'outlets', 'pos-staff', 'pos-menu-items', 'pos-catalog-snapshots', 'rooms', 'bookings', 'pos-tables', 'pos-modifier-groups', 'pos-promotions', 'pos-floor-layout']);
 const COMPANY_FINANCIAL_CACHES = new Set(['pos-orders', 'pos-cashups', 'pos-shifts', 'inventory-items', 'pos-tickets']);
+/** @param {string} name @param {unknown} data */
 function scopeCachedValue(name, data) {
   const companyId = normalizeUuid(state.lodgeId);
   if (!companyId || !COMPANY_FINANCIAL_CACHES.has(name)) return data;
   const owner = normalizeUuid(readJsonFile(path.join(state.cacheDir, 'settings.json'))?.lodge_id);
   return scopeCompanyRows(data, companyId, owner);
 }
+/** @param {string} name */
 function referenceCachePath(name) {
   const companyId = normalizeUuid(state.lodgeId);
   if (!companyId || !COMPANY_REFERENCE_CACHES.has(name)) return path.join(state.cacheDir, `${name}.json`);
@@ -726,14 +955,16 @@ function referenceCachePath(name) {
   return file;
 }
 
+/** @param {string} lodgeId */
 function assertCompanyQueueSafe(lodgeId) {
   const pending = readSyncQueue();
   if (!Array.isArray(pending)) throw new Error('The pending work store is invalid. Recover it before choosing a company.');
-  if (pending.some((item) => item.status !== 'synced' && normalizeUuid(item.lodge_id || item.payload?.lodge_id || item.payload?.p_lodge_id || item.payload?.payload?.lodge_id) !== lodgeId)) {
+  if (pending.some((item) => item.status !== 'synced' && normalizeUuid(item.lodge_id || (/** @type {LegacyQueuePayloadExpectedView} */ (item.payload))?.lodge_id || (/** @type {LegacyQueuePayloadExpectedView} */ (item.payload))?.p_lodge_id || (/** @type {LegacyQueuePayloadExpectedView} */ (item.payload))?.payload?.lodge_id) !== lodgeId)) {
     throw new Error('This terminal has unresolved work for another company. Sign in to that company and resolve Sync before switching.');
   }
 }
 
+/** @param {string} name */
 function readCache(name) {
   const filePath = referenceCachePath(name);
   const tmpPath = filePath + '.tmp';
@@ -749,6 +980,7 @@ function readCache(name) {
   } catch { return []; }
 }
 
+/** @param {{lodge_id?: unknown}|null|undefined} row @param {string|null} lodgeId @param {boolean} [strict] */
 function cacheRowBelongsToLodge(row, lodgeId, strict = false) {
   if (!lodgeId) return true;
   const rowLodgeId = normalizeUuid(row?.lodge_id);
@@ -756,23 +988,30 @@ function cacheRowBelongsToLodge(row, lodgeId, strict = false) {
   return rowLodgeId === lodgeId;
 }
 
+/** @param {string} name @param {{strict?: boolean}} [options] @returns {Record<string, unknown>[]} Expected cache row reads; cache JSON is not validated. */
 function readArrayCacheForCurrentLodge(name, { strict = true } = {}) {
   const rows = readCache(name);
   if (!Array.isArray(rows)) return [];
   const lodgeId = normalizeUuid(state.lodgeId);
   if (!lodgeId) return rows;
-  return rows.filter((row) => cacheRowBelongsToLodge(row, lodgeId, strict));
+  return rows.filter((/** @type {Record<string, unknown>} */ row) => cacheRowBelongsToLodge(row, lodgeId, strict));
 }
 
+/** @param {string} name @param {{strict?: boolean}} [options] @returns {Record<string, unknown>|null} Expected object read; cache JSON is not validated. */
 function readObjectCacheForCurrentLodge(name, { strict = true } = {}) {
   const cached = readCache(name);
   if (!cached || Array.isArray(cached) || typeof cached !== 'object') return null;
   const lodgeId = normalizeUuid(state.lodgeId);
-  return cacheRowBelongsToLodge(cached, lodgeId, strict) ? cached : null;
+  // readCache parses JSON; the checks above retain the existing object-only
+  // behavior and leave the stored object otherwise unvalidated.
+  return cacheRowBelongsToLodge(/** @type {Record<string, unknown>} */ (cached), lodgeId, strict)
+    ? /** @type {Record<string, unknown>} */ (cached)
+    : null;
 }
 
 function getLegacyTabScope() {
-  const settings = readObjectCacheForCurrentLodge('settings');
+  /** @typedef {{operating_profile?: {commercial_package_key?: unknown}|null, [key: string]: unknown}} LegacyTabSettingsExpectedView */
+  const settings = /** @type {LegacyTabSettingsExpectedView|null} */ (readObjectCacheForCurrentLodge('settings'));
   if (!settings) return { known: false, isBar: false };
   return {
     known: true,
@@ -780,6 +1019,7 @@ function getLegacyTabScope() {
   };
 }
 
+/** @param {string} name @param {unknown} data */
 function writeCache(name, data) {
   const filePath = referenceCachePath(name);
   if (normalizeUuid(state.lodgeId) && COMPANY_FINANCIAL_CACHES.has(name) && Array.isArray(data)) {
@@ -806,13 +1046,19 @@ function writeCache(name, data) {
   }
 }
 
+/** Existing JSONL/JSON queue producer shape. Persisted queue JSON remains unvalidated. */
+/** @typedef {{lodge_id?: string|null, p_lodge_id?: string|null, payload?: {items?: LegacyInventoryOrderItemExpectedView[], [key: string]: unknown}, [key: string]: unknown}} LegacyQueuePayloadExpectedView */
+/** @typedef {ReturnType<typeof createQueueItem> & {syncedAt?: string, lodge_id?: string|null, _mesh_imported?: boolean, _mesh_source_node_id?: unknown, _mesh_imported_at?: string}} LegacyQueueItemExpectedView */
+/** @returns {LegacyQueueItemExpectedView[]} */
 function readSyncQueue() { return readCache('sync-queue'); }
+/** @param {LegacyQueueItemExpectedView[]} queue */
 function writeSyncQueue(queue) { writeCache('sync-queue', queue); }
 
 const FINANCIAL_QUEUE_TYPES = new Set([
   'pos_order', 'pos_return', 'pos_void', 'pos_cashup', 'pos_shift_open', 'pos_shift_close'
 ]);
 
+/** @param {LegacyQueueItemExpectedView|null|undefined} item */
 function isFinancialQueueItem(item) {
   return FINANCIAL_QUEUE_TYPES.has(item?.entityType);
 }
@@ -823,6 +1069,7 @@ function ensureFinancialJournalReady() {
   }
 }
 
+/** @param {LegacyQueueItemExpectedView} queueItem */
 function enqueueLegacyQueueItem(queueItem) {
   const financial = isFinancialQueueItem(queueItem);
   if (financial) ensureFinancialJournalReady();
@@ -843,6 +1090,7 @@ function enqueueLegacyQueueItem(queueItem) {
   return protectedItem;
 }
 
+/** @param {LegacyQueueItemExpectedView} item @param {Partial<LegacyQueueItemExpectedView>} patch */
 function journalQueueState(item, patch) {
   if (!isFinancialQueueItem(item)) return;
   appendFinancialJournalEvent(state.cacheDir, {
@@ -873,10 +1121,13 @@ function recoverFinancialQueue() {
 
 function getLegacyMeshSecret() {
   const settings = readCache('settings');
-  const row = Array.isArray(settings) ? settings[0] : settings;
+  /** @typedef {{lodge_mesh_secret?: unknown}} LegacyMeshSettingsExpectedView */
+  const row = /** @type {LegacyMeshSettingsExpectedView|null|undefined} */ (Array.isArray(settings) ? settings[0] : settings);
   return String(row?.lodge_mesh_secret || '').trim();
 }
 
+/** @typedef {{id?: string, _queue_id?: string, _depends_on?: string|null, _legacy_entity_type?: string|null, _legacy_entity_id?: string|null, _mesh_source_node_id?: unknown, _mesh_imported_at?: string, table?: string, timestamp?: string, data?: {payload?: {id?: string, cashup_id?: string, items?: LegacyInventoryOrderItemExpectedView[], client_created_at?: string, total?: unknown, gross_total?: unknown, discount_total?: unknown, tax_rate?: unknown, tax_total?: unknown, tip_total?: unknown, [key: string]: unknown}, p_tab_id?: string, [key: string]: unknown}}} LegacyCanonicalMeshItemExpectedView */
+/** @param {LegacyCanonicalMeshItemExpectedView} item */
 function getLegacyMeshEntity(item = {}) {
   const payload = item.data?.payload || {};
   if (item.table === 'create_pos_order_v3') return { entityType: 'pos_order', entityId: payload.id };
@@ -893,14 +1144,15 @@ function getLegacyMeshEntity(item = {}) {
   };
 }
 
+/** @param {LegacyCanonicalMeshItemExpectedView} item */
 function cacheImportedLegacyMeshOperation(item = {}) {
   const payload = item.data?.payload || {};
   if (item.table === 'create_pos_order_v3' && payload.id) {
-    const orders = readCache('pos-orders');
+    const orders = /** @type {LegacyPosOrderExpectedView[]} */ (readCache('pos-orders'));
     if (!orders.some((row) => row?.id === payload.id)) {
       const menu = readMenuCache();
       const displayItems = (payload.items || []).map((line) => {
-        const menuItem = menu.find((row) => row?.id === line.menu_item_id) || {};
+        const menuItem = /** @type {LegacyMeshMenuItemExpectedView} */ (menu.find((row) => row?.id === line.menu_item_id) || {});
         return {
           id: randomUUID(),
           order_id: payload.id,
@@ -933,6 +1185,7 @@ function cacheImportedLegacyMeshOperation(item = {}) {
   }
 }
 
+/** @param {LegacyCanonicalMeshItemExpectedView[]} [items] */
 function importLegacyMeshItems(items = []) {
   const existing = readSyncQueue();
   const existingIds = new Set(existing.map((item) => item.id));
@@ -972,6 +1225,18 @@ function startLegacyMesh() {
     cacheDir: state.cacheDir,
     getLodgeId: () => state.lodgeId,
     getMeshSecret: getLegacyMeshSecret,
+    isCloudBusinessAdmitted: async () => {
+      const runtime = legacyBarLocalRuntime;
+      if (!runtime || runtime.cloudStartupDeferred || runtime.status().authority_mode === 'bar_local') return false;
+      const lodgeId = normalizeUuid(state.lodgeId);
+      if (!lodgeId || normalizeUuid(state.currentUser?.lodge_id) !== lodgeId || !state.supabase) return false;
+      try {
+        await assertLegacyCloudBusinessAllowed(lodgeId, readCurrentCloudBusinessClassification(lodgeId));
+        return true;
+      } catch {
+        return false;
+      }
+    },
     readQueue: readSyncQueue,
     importCanonicalItems: importLegacyMeshItems,
     onStatus: (status) => {
@@ -1007,26 +1272,29 @@ const updateState = {
   error: ''
 };
 
+/** @typedef {{note?: unknown, text?: unknown, name?: unknown}} LegacyReleaseNoteExpectedView */
+/** @param {unknown} notes */
 function normalizeReleaseNotes(notes) {
   if (!notes) return '';
   if (typeof notes === 'string') return notes.trim();
   if (Array.isArray(notes)) {
     return notes
-      .map((entry) => {
+      .map((/** @type {unknown} */ entry) => {
         if (typeof entry === 'string') return entry.trim();
         if (!entry || typeof entry !== 'object') return '';
-        return String(entry.note || entry.text || entry.name || '').trim();
+        return String((/** @type {LegacyReleaseNoteExpectedView} */ (entry)).note || (/** @type {LegacyReleaseNoteExpectedView} */ (entry)).text || (/** @type {LegacyReleaseNoteExpectedView} */ (entry)).name || '').trim();
       })
       .filter(Boolean)
       .join('\n\n')
       .trim();
   }
-  if (typeof notes === 'object') return String(notes.note || notes.text || notes.name || '').trim();
+  if (typeof notes === 'object') return String((/** @type {LegacyReleaseNoteExpectedView} */ (notes)).note || (/** @type {LegacyReleaseNoteExpectedView} */ (notes)).text || (/** @type {LegacyReleaseNoteExpectedView} */ (notes)).name || '').trim();
   return String(notes).trim();
 }
 
+/** @param {unknown} error */
 function formatUpdateError(error) {
-  const message = String(error?.message || error || '').trim();
+  const message = String((/** @type {{message?: unknown}|null|undefined} */ (error))?.message || error || '').trim();
   const lower = message.toLowerCase();
   if (
     lower.includes('err_cert_authority_invalid') ||
@@ -1053,16 +1321,17 @@ function broadcastUpdate(channel, payload) {
   }
 }
 
+/** @typedef {{id?: string, status?: unknown, _pending_sync?: unknown, shift_id?: string}} LegacyUpdateSafetyRecordExpectedView */
 function getUpdateInstallSafety() {
   const queue = Array.isArray(readSyncQueue()) ? readSyncQueue() : [];
-  const pendingItems = queue.filter((item) => ['pending', 'syncing'].includes(item.status));
-  const failedItems = queue.filter((item) => ['failed', 'manual_review_required'].includes(item.status));
+  const pendingItems = queue.filter((/** @type {LegacyQueueItemExpectedView} */ item) => ['pending', 'syncing'].includes(item.status));
+  const failedItems = queue.filter((/** @type {LegacyQueueItemExpectedView} */ item) => ['failed', 'manual_review_required'].includes(item.status));
   const openShifts = (Array.isArray(readCache('pos-shifts')) ? readCache('pos-shifts') : [])
-    .filter((shift) => String(shift?.status || '').toLowerCase() === 'open');
+    .filter((/** @type {LegacyUpdateSafetyRecordExpectedView} */ shift) => String(shift?.status || '').toLowerCase() === 'open');
   const openTabs = (Array.isArray(readCache('pos-tabs')) ? readCache('pos-tabs') : [])
-    .filter((tab) => ['open', 'running', 'ready', 'delivered'].includes(String(tab?.status || '').toLowerCase()));
+    .filter((/** @type {LegacyUpdateSafetyRecordExpectedView} */ tab) => ['open', 'running', 'ready', 'delivered'].includes(String(tab?.status || '').toLowerCase()));
   const unfinalizedCashups = openShifts.filter((shift) =>
-    !(readCache('pos-cashups') || []).some((cashup) =>
+    !(readCache('pos-cashups') || []).some((/** @type {LegacyUpdateSafetyRecordExpectedView} */ cashup) =>
       cashup?.shift_id === shift.id && !cashup?._pending_sync
     )
   );
@@ -1244,6 +1513,7 @@ async function checkForPosUpdates() {
       return { success: true, updateAvailable: false, gated: true, state: { ...updateState } };
     }
     const result = await autoUpdater.checkForUpdates();
+    /** @type {Partial<import('builder-util-runtime').UpdateInfo>} */
     const info = result?.updateInfo || {};
     const latestVersion = info.version || null;
     const updateAvailable = Boolean(latestVersion && latestVersion !== app.getVersion());
@@ -1270,7 +1540,7 @@ function setupAutoUpdater() {
   if (autoUpdaterStarted) return;
   autoUpdaterStarted = true;
 
-  autoUpdater.on('update-available', (info) => {
+  autoUpdater.on('update-available', (/** @type {import('builder-util-runtime').UpdateInfo} */ info) => {
     const payload = setUpdateState({
       phase: 'available',
       version: info.version,
@@ -1283,7 +1553,7 @@ function setupAutoUpdater() {
     broadcastUpdate('pos:update-available', payload);
   });
 
-  autoUpdater.on('update-not-available', (info) => {
+  autoUpdater.on('update-not-available', (/** @type {import('builder-util-runtime').UpdateInfo} */ info) => {
     const payload = setUpdateState({
       phase: 'uptodate',
       version: info?.version || app.getVersion(),
@@ -1296,7 +1566,7 @@ function setupAutoUpdater() {
     broadcastUpdate('pos:update-not-available', payload);
   });
 
-  autoUpdater.on('download-progress', (progress) => {
+  autoUpdater.on('download-progress', (/** @type {import('builder-util-runtime').ProgressInfo} */ progress) => {
     const progressPayload = {
       percent: Math.round(progress.percent || 0),
       transferred: progress.transferred,
@@ -1394,8 +1664,13 @@ function createDisplayWindow(route, title) {
   return win;
 }
 
+/** Expected row reads from the existing cache and RPC producers; no validation is added. */
+/** @typedef {{id?: string, status?: unknown, _pending_sync?: unknown, _sync_state?: unknown, outlet_id?: string|null, total?: unknown, payment_method?: unknown, payment_breakdown?: unknown, items?: LegacyInventoryOrderItemExpectedView[], [key: string]: unknown}} LegacyPosOrderExpectedView */
+/** @typedef {{id?: string, _pending_sync?: unknown, _sync_state?: unknown, [key: string]: unknown}} LegacyPosCashupExpectedView */
+/** @typedef {{id?: string, _pending_sync?: unknown, _sync_state?: unknown, [key: string]: unknown}} LegacyPosTicketExpectedView */
+/** @param {string} orderId @param {Record<string, unknown>} patch */
 function patchLocalOrderState(orderId, patch) {
-  const cached = readCache('pos-orders');
+  const cached = /** @type {LegacyPosOrderExpectedView[]} */ (readCache('pos-orders'));
   const idx = cached.findIndex((o) => o.id === orderId);
   if (idx < 0) return false;
   cached[idx] = { ...cached[idx], ...patch };
@@ -1403,8 +1678,9 @@ function patchLocalOrderState(orderId, patch) {
   return true;
 }
 
+/** @param {string} cashupId @param {Record<string, unknown>} patch */
 function patchLocalCashupState(cashupId, patch) {
-  const cached = readCache('pos-cashups');
+  const cached = /** @type {LegacyPosCashupExpectedView[]} */ (readCache('pos-cashups'));
   const idx = cached.findIndex((c) => c.id === cashupId);
   if (idx < 0) return false;
   cached[idx] = { ...cached[idx], ...patch };
@@ -1412,8 +1688,9 @@ function patchLocalCashupState(cashupId, patch) {
   return true;
 }
 
+/** @param {string} ticketId @param {Record<string, unknown>} patch */
 function patchLocalTicketState(ticketId, patch) {
-  const cached = readCache('pos-tickets');
+  const cached = /** @type {LegacyPosTicketExpectedView[]} */ (readCache('pos-tickets'));
   const idx = cached.findIndex((t) => t.id === ticketId);
   if (idx < 0) return false;
   cached[idx] = { ...cached[idx], ...patch };
@@ -1421,6 +1698,7 @@ function patchLocalTicketState(ticketId, patch) {
   return true;
 }
 
+/** @param {LegacyPosOrderExpectedView[]} [remoteRows] @param {LegacyPosOrderExpectedView[]} [localRows] @returns {LegacyPosOrderExpectedView[]} */
 function mergeOrders(remoteRows = [], localRows = []) {
   const remoteIds = new Set((remoteRows || []).map((r) => r?.id).filter(Boolean));
   const pendingLocal = (localRows || []).filter(
@@ -1429,6 +1707,7 @@ function mergeOrders(remoteRows = [], localRows = []) {
   return [...pendingLocal, ...(remoteRows || [])];
 }
 
+/** @param {LegacyPosOrderExpectedView[]} rows @param {string[]|null} outletFilter */
 function applyOutletFilter(rows, outletFilter) {
   if (outletFilter === null) return rows;
   if (!Array.isArray(outletFilter) || outletFilter.length === 0) return [];
@@ -1456,6 +1735,7 @@ async function refreshRemoteOrders() {
   } catch {}
 }
 
+/** @param {LegacyPosOrderExpectedView} order @param {LegacyInventoryOrderItemExpectedView[]} [items] */
 function appendPrepTickets(order, items = []) {
   const positiveItems = (items || []).filter((item) => (Number(item.quantity) || 0) > 0);
   if (positiveItems.length === 0) return;
@@ -1481,84 +1761,127 @@ function appendPrepTickets(order, items = []) {
   writeCache('pos-tickets', tickets);
 }
 
+/** @param {LegacyPosOrderExpectedView} [order] */
 function isCashOrder(order = {}) {
   if (String(order.payment_method || '').toLowerCase() === 'cash') return true;
   const payments = Array.isArray(order.payment_breakdown) ? order.payment_breakdown : [];
   return payments.some((p) => String(p.method || '').toLowerCase() === 'cash' && Number(p.amount || 0) > 0);
 }
 
+/** @param {unknown} error */
 function formatAuthLoginError(error) {
-  const message = String(error?.message || 'Login failed.');
+  const message = String((/** @type {{message?: unknown}|null|undefined} */ (error))?.message || 'Login failed.');
   if (/email not confirmed/i.test(message)) {
     return 'This staff email is not confirmed in Supabase Auth. Reset this staff member password in Tsa Bonno desktop or Command Central, then try again.';
   }
   return message;
 }
 
+/** @type {LegacyBarLocalRuntime|null} */
 let legacyBarLocalRuntime = null;
+
+/**
+ * IPC handlers use the current runtime only after registration initializes it.
+ * The later startup replacement also assigns a runtime instance, never null.
+ * @returns {LegacyBarLocalRuntime}
+ */
+function currentLegacyBarLocalRuntime() {
+  return /** @type {LegacyBarLocalRuntime} */ (legacyBarLocalRuntime);
+}
 
 function registerIpcHandlers() {
   legacyBarLocalRuntime ||= new LegacyBarLocalRuntime({ userDataPath: app.getPath('userData'), safeStorage });
   installLegacyBarLocalIpcFence(ipcMain, legacyBarLocalRuntime);
-  ipcMain.handle('pos:bar-local:get-status', () => legacyBarLocalRuntime.status());
+  ipcMain.handle('pos:bar-local:get-status', () => currentLegacyBarLocalRuntime().status());
   ipcMain.handle('pos:bar-local:reconnect-server', async (_event, request) => {
-    const result = await legacyBarLocalRuntime.reconnectServer(request);
+    const result = await currentLegacyBarLocalRuntime().reconnectServer(request);
     try { app.relaunch(); app.exit(0); } catch (error) { console.error('Replacement connection saved; restart required:', error.message); }
     return result;
   });
   ipcMain.handle('pos:bar-local:select-cloud-workspace', () => {
-    const result = legacyBarLocalRuntime.selectCloudWorkspace();
+    const result = currentLegacyBarLocalRuntime().selectCloudWorkspace();
     if (result.restart_required) { try { app.relaunch(); app.exit(0); } catch (error) { console.error('Workspace restart required:', error.message); } }
     return result;
   });
   ipcMain.handle('pos:bar-local:pair-device', async (_event, request) => {
-    try { return await legacyBarLocalRuntime.pairDevice(request); }
+    try { return await currentLegacyBarLocalRuntime().pairDevice(request); }
     finally {
-      if (legacyBarLocalRuntime.status().authority_mode === 'bar_local') {
-        legacyBarLocalRuntime.restartRequired = true;
+      if (currentLegacyBarLocalRuntime().status().authority_mode === 'bar_local') {
+        currentLegacyBarLocalRuntime().restartRequired = true;
         try { app.relaunch(); app.exit(0); } catch (error) { console.error('Local pairing committed; restart required:', error.message); }
       }
     }
   });
   ipcMain.handle('pos:bar-local:resume-provisioning', async () => {
-    try { return await legacyBarLocalRuntime.resumeProvisioning(); }
+    try { return await currentLegacyBarLocalRuntime().resumeProvisioning(); }
     finally {
-      if (legacyBarLocalRuntime.status().authority_mode === 'bar_local') {
-        legacyBarLocalRuntime.restartRequired = true;
+      if (currentLegacyBarLocalRuntime().status().authority_mode === 'bar_local') {
+        currentLegacyBarLocalRuntime().restartRequired = true;
         try { app.relaunch(); app.exit(0); } catch (error) { console.error('Workspace restart required:', error.message); }
       }
     }
   });
-  ipcMain.handle('pos:bar-local:login', (_event, staffId, pin) => legacyBarLocalRuntime.login(staffId, pin));
-  ipcMain.handle('pos:bar-local:logout', () => legacyBarLocalRuntime.logout());
-  ipcMain.handle('pos:bar-local:start-pairing', (_event, request) => legacyBarLocalRuntime.startPairing(request));
-  ipcMain.handle('pos:bar-local:admin-status', () => legacyBarLocalRuntime.adminStatus());
-  ipcMain.handle('pos:bar-local:admin-backups', () => legacyBarLocalRuntime.adminBackups());
-  ipcMain.handle('pos:bar-local:admin-run-backup', (_event, request) => legacyBarLocalRuntime.adminRunBackup(request));
-  ipcMain.handle('pos:bar-local:admin-verify-backup', (_event, request) => legacyBarLocalRuntime.adminVerifyBackup(request));
-  ipcMain.handle('pos:bar-local:admin-restore-drill', (_event, request) => legacyBarLocalRuntime.adminRestoreDrill(request));
-  ipcMain.handle('pos:bar-local:admin-replication-status', () => legacyBarLocalRuntime.adminReplicationStatus());
-  ipcMain.handle('pos:bar-local:admin-set-durability', (_event, request) => legacyBarLocalRuntime.adminSetDurability(request));
-  ipcMain.handle('pos:bar-local:admin-switchover', (_event, request) => legacyBarLocalRuntime.adminSwitchover(request));
-  ipcMain.handle('pos:bar-local:admin-update-status', () => legacyBarLocalRuntime.adminUpdateStatus());
-  ipcMain.handle('pos:bar-local:admin-cloud-sync-status', () => legacyBarLocalRuntime.adminCloudSyncStatus());
-  ipcMain.handle('pos:bar-local:admin-cloud-sync-config', (_event, request) => legacyBarLocalRuntime.adminCloudSyncConfig(request));
-  ipcMain.handle('pos:bar-local:admin-cloud-sync-run', (_event, request) => legacyBarLocalRuntime.adminCloudSyncRun(request));
-  ipcMain.handle('pos:bar-local:query', (_event, name, filters) => legacyBarLocalRuntime.query(name, filters));
-  ipcMain.handle('pos:bar-local:events', (_event, after, limit) => legacyBarLocalRuntime.events(after, limit));
-  ipcMain.handle('pos:bar-local:request-approval', (_event, command, payload, pin, options) => legacyBarLocalRuntime.requestApproval(command, payload, pin, options));
-  ipcMain.handle('pos:bar-local:command', (_event, command, payload, options) => legacyBarLocalRuntime.command(command, payload, options));
-  ipcMain.handle('pos:bar-local:retry', (_event, operationId) => legacyBarLocalRuntime.retry(operationId));
-    ipcMain.handle('pos:bar-local:get-open-intents', () => legacyBarLocalRuntime.getOpenIntents());
-  ipcMain.handle('pos:bar-local:get-operation', (_event, operationId) => legacyBarLocalRuntime.getOperation(operationId));
-  ipcMain.handle('pos:bar-local:resolve-operation', (_event, operationId) => legacyBarLocalRuntime.resolve(operationId));
-  ipcMain.handle('pos:bar-local:refresh-readiness', () => legacyBarLocalRuntime.refreshReadiness());
+  ipcMain.handle('pos:bar-local:login', (_event, staffId, pin) => currentLegacyBarLocalRuntime().login(staffId, pin));
+  ipcMain.handle('pos:bar-local:logout', () => currentLegacyBarLocalRuntime().logout());
+  ipcMain.handle('pos:bar-local:start-pairing', (_event, request) => currentLegacyBarLocalRuntime().startPairing(request));
+  ipcMain.handle('pos:bar-local:admin-status', () => currentLegacyBarLocalRuntime().adminStatus());
+  ipcMain.handle('pos:bar-local:admin-export-device-journal', async (event, request = {}) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const selection = await dialog.showSaveDialog(window, {
+      title: 'Save signed Bar till journal',
+      defaultPath: 'bar-till-journal.json',
+      filters: [{ name: 'Signed Bar till journal', extensions: ['json'] }]
+    });
+    if (selection.canceled || !selection.filePath) return { canceled: true };
+    return currentLegacyBarLocalRuntime().saveSignedDeviceJournalBundle(request?.reason, selection.filePath);
+  });
+  ipcMain.handle('pos:bar-local:admin-export-recovery-operations', async (event, request = {}) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const selection = await dialog.showSaveDialog(window, {
+      title: 'Save encrypted Bar recovery operations to the recovery kit',
+      defaultPath: 'bar-recovery-operations-v2.json',
+      filters: [{ name: 'Encrypted Bar recovery operations', extensions: ['json'] }]
+    });
+    if (selection.canceled || !selection.filePath) return { canceled: true };
+    return currentLegacyBarLocalRuntime().saveEncryptedRecoveryOperationsBundle(request?.reason, selection.filePath, {
+      candidate_id: request?.candidate_id,
+      recovery_key_bundle: request?.recovery_key_bundle,
+      recovery_key_passphrase: request?.recovery_key_passphrase
+    });
+  });
+  ipcMain.handle('pos:bar-local:admin-backups', () => currentLegacyBarLocalRuntime().adminBackups());
+  ipcMain.handle('pos:bar-local:admin-run-backup', (_event, request) => currentLegacyBarLocalRuntime().adminRunBackup(request));
+  ipcMain.handle('pos:bar-local:admin-verify-backup', (_event, request) => currentLegacyBarLocalRuntime().adminVerifyBackup(request));
+  ipcMain.handle('pos:bar-local:admin-restore-drill', (_event, request) => currentLegacyBarLocalRuntime().adminRestoreDrill(request));
+  ipcMain.handle('pos:bar-local:admin-replication-status', () => currentLegacyBarLocalRuntime().adminReplicationStatus());
+  ipcMain.handle('pos:bar-local:admin-set-durability', (_event, request) => currentLegacyBarLocalRuntime().adminSetDurability(request));
+  ipcMain.handle('pos:bar-local:admin-switchover', (_event, request) => currentLegacyBarLocalRuntime().adminSwitchover(request));
+  ipcMain.handle('pos:bar-local:admin-update-status', () => currentLegacyBarLocalRuntime().adminUpdateStatus());
+  ipcMain.handle('pos:bar-local:admin-cloud-sync-status', () => currentLegacyBarLocalRuntime().adminCloudSyncStatus());
+  ipcMain.handle('pos:bar-local:admin-cloud-sync-config', (_event, request) => currentLegacyBarLocalRuntime().adminCloudSyncConfig(request));
+  ipcMain.handle('pos:bar-local:admin-cloud-sync-run', (_event, request) => currentLegacyBarLocalRuntime().adminCloudSyncRun(request));
+  ipcMain.handle('pos:bar-local:query', (_event, name, filters) => currentLegacyBarLocalRuntime().query(name, filters));
+  ipcMain.handle('pos:bar-local:display-write', async (_event, snapshot) => {
+    const result = await currentLegacyBarLocalRuntime().writeCustomerDisplay(snapshot);
+    if (result?.success === true && customerDisplayWindow && !customerDisplayWindow.isDestroyed()) {
+      // Invalidate the renderer's view. The local display re-reads the
+      // authenticated authority rather than trusting the IPC preview payload.
+      customerDisplayWindow.webContents.send('display:update', null);
+    }
+    return result;
+  });
+  ipcMain.handle('pos:bar-local:events', (_event, after, limit) => currentLegacyBarLocalRuntime().events(after, limit));
+  ipcMain.handle('pos:bar-local:request-approval', (_event, command, payload, pin, options) => currentLegacyBarLocalRuntime().requestApproval(command, payload, pin, options));
+  ipcMain.handle('pos:bar-local:command', (_event, command, payload, options) => currentLegacyBarLocalRuntime().command(command, payload, options));
+  ipcMain.handle('pos:bar-local:retry', (_event, operationId) => currentLegacyBarLocalRuntime().retry(operationId));
+    ipcMain.handle('pos:bar-local:get-open-intents', () => currentLegacyBarLocalRuntime().getOpenIntents());
+  ipcMain.handle('pos:bar-local:get-operation', (_event, operationId) => currentLegacyBarLocalRuntime().getOperation(operationId));
+  ipcMain.handle('pos:bar-local:resolve-operation', (_event, operationId) => currentLegacyBarLocalRuntime().resolve(operationId));
+  ipcMain.handle('pos:bar-local:refresh-readiness', () => currentLegacyBarLocalRuntime().refreshReadiness());
   ipcMain.handle('pos:bar-local:print-receipt', async (_event, saleId) => {
-    const hardware = normalizePosHardwareSettings(readCache('pos-hardware-settings')?.[0] || {});
     return printVerifiedLocalBarReceipt({
-      runtime: legacyBarLocalRuntime,
+      runtime: currentLegacyBarLocalRuntime(),
       saleId,
-      settings: hardware,
       printer: printEscPosReceipt
     });
   });
@@ -1576,13 +1899,23 @@ function registerIpcHandlers() {
     const selection = selectLegacyCompany(companies, lodgeId, normalizeUuid);
     if (selection.code === 'company_selection_required') return selection;
     assertCompanyQueueSafe(selection.lodgeId);
+    let businessClassification;
+    try {
+      const membership = companies.find((company) => company.lodge_id === selection.lodgeId) || null;
+      businessClassification = await assertLegacyCloudBusinessAllowed(selection.lodgeId, membership);
+    } catch (error) {
+      await state.supabase.auth.signOut().catch(() => {});
+      throw error;
+    }
     const userData = await resolveCurrentUserProfile(data.user, selection.lodgeId);
     const borokoSession = requireBorokoSession(await issueLegacyBorokoSession(userData));
     await applySupabaseContext({ authSession: data.session, borokoSession });
     state.currentUser = userData;
     state.lodgeId = userData.lodge_id;
-    writeCache('current-session', { user: state.currentUser, lodgeId: state.lodgeId, session: data.session, borokoSession: state.borokoSession, savedAt: new Date().toISOString() });
-    saveTrustedSession(userData, data.session, password, state.borokoSession);
+    writeCache('current-session', { user: state.currentUser, lodgeId: state.lodgeId, session: data.session,
+      borokoSession: state.borokoSession, business_classification: businessClassification, savedAt: new Date().toISOString() });
+    // Profile resolution rejects a missing lodge ID; the earlier state assignment also preserves its existing throw behavior.
+    saveTrustedSession(/** @type {LegacyCurrentUserExpectedView & {lodge_id: string}} */ (userData), data.session, password, state.borokoSession, businessClassification);
     publishLegacyPosDeviceHealth().catch(() => {});
     return { user: state.currentUser, lodgeId: state.lodgeId };
   });
@@ -1597,16 +1930,24 @@ function registerIpcHandlers() {
           const { data: authData } = await state.supabase.auth.getUser().catch(() => ({ data: null }));
           const authUser = authData?.user || saved.session?.user || saved.user;
           const userData = await resolveCurrentUserProfile(authUser, saved.lodgeId || saved.user?.lodge_id);
+          const businessClassification = await assertLegacyCloudBusinessAllowed(
+            userData.lodge_id,
+            readCurrentCloudBusinessClassification(userData.lodge_id));
           assertCompanyQueueSafe(userData.lodge_id);
           const borokoSession = requireBorokoSession(await issueLegacyBorokoSession(userData) || state.borokoSession);
           await applySupabaseContext({ authSession: saved.session, borokoSession });
           state.currentUser = userData;
           state.lodgeId = userData.lodge_id;
-          writeCache('current-session', { user: state.currentUser, lodgeId: state.lodgeId, session: saved.session, borokoSession: state.borokoSession, savedAt: new Date().toISOString() });
+          writeCache('current-session', { user: state.currentUser, lodgeId: state.lodgeId, session: saved.session,
+            borokoSession: state.borokoSession, business_classification: businessClassification, savedAt: new Date().toISOString() });
           publishLegacyPosDeviceHealth().catch(() => {});
           return { user: state.currentUser, lodgeId: state.lodgeId };
         }
-      } catch {}
+      } catch (error) {
+        if (error?.code === 'BAR_LOCAL_AUTHORITY_REQUIRED' || /business operating profile could not be verified|business type is missing/i.test(String(error?.message || ''))) {
+          await state.supabase.auth.signOut().catch(() => {});
+        }
+      }
     }
     if (credentials?.email && credentials?.password) {
       const selectedLodgeId = credentials.lodgeId == null ? null : normalizeUuid(credentials.lodgeId);
@@ -1614,13 +1955,16 @@ function registerIpcHandlers() {
       const result = restoreTrustedSession(credentials.email, credentials.password, selectedLodgeId);
       if (result.code === 'company_selection_required') return result;
       if (result.code === 'ok' && result.user) {
+        await assertLegacyTrustedCloudBusinessAllowed(result.user, result.businessClassification || null);
         assertCompanyQueueSafe(result.user.lodge_id);
         state.currentUser = result.user;
         state.lodgeId = result.user.lodge_id;
         if (result.authSession || result.borokoSession) {
           await applySupabaseContext({ authSession: result.authSession, borokoSession: result.borokoSession }).catch(() => {});
         }
-        writeCache('current-session', { user: state.currentUser, lodgeId: state.lodgeId, session: result.authSession || null, borokoSession: state.borokoSession, savedAt: new Date().toISOString() });
+        writeCache('current-session', { user: state.currentUser, lodgeId: state.lodgeId,
+          session: result.authSession || null, borokoSession: state.borokoSession,
+          business_classification: result.businessClassification || null, savedAt: new Date().toISOString() });
         publishLegacyPosDeviceHealth().catch(() => {});
         return { user: state.currentUser, lodgeId: state.lodgeId };
       }
@@ -1821,6 +2165,7 @@ function registerIpcHandlers() {
     return queueOfflineRpcMutation('set_bar_pos_pack_template', { payload }, 'pos_menu_item', 'bar-pack');
   });
 
+  /** @param {string} functionName @param {Record<string, unknown>} rpcArgs @param {string} entityType @param {string} entityId @param {{dependsOn?: string|null, localPatch?: Record<string, unknown>|null, cacheName?: string|null}} [options] */
   function queueOfflineRpcMutation(functionName, rpcArgs, entityType, entityId, { dependsOn = null, localPatch = null, cacheName = null } = {}) {
     const queueItem = createQueueItem({ functionName, payload: rpcArgs, entityType, entityId, dependsOn });
     enqueueLegacyQueueItem(queueItem);
@@ -2063,6 +2408,19 @@ function registerIpcHandlers() {
     return queueOfflineReturn(rpcPayload, lines, lodgeId, order_id, isParentPending, parentOrder);
   });
 
+  /** Expected line items from the existing `pos_orders.pos_order_items(*)` query/cache projection; this view does not validate parsed cache JSON. */
+  /** @typedef {{pos_order_items?: Record<string, unknown>[], walk_in_name?: unknown, room_id?: unknown, booking_id?: unknown}} LegacyPartialReturnParentOrderExpectedView */
+  /** @typedef {{menu_item_id: unknown, inventory_item_id: unknown, depletion_qty: unknown, item_name: string, quantity: number, unit_price: number, category: unknown, modifiers: unknown, item_notes: string}} LegacyPartialReturnItemExpectedView */
+  /**
+   * The offline helper receives only the builder output created above. The
+   * builder returns the generated return ID and idempotency key unchanged;
+   * its ReturnType utility is `never` because of the separate no-argument
+   * overload, so this view records the fields this helper consumes. The view
+   * models the existing fallback read of `outlet_id` as undefined because
+   * the builder omits that property; it does not claim the field is emitted.
+   * @typedef {{return_order_id: string, return_idempotency_key: string, shift_id: unknown, reason: string, outlet_id?: undefined}} LegacyPartialReturnBuiltPayloadExpectedView
+   */
+  /** @param {LegacyPartialReturnBuiltPayloadExpectedView} rpcPayload @param {Record<string, unknown>[]} lines @param {string|null} lodgeId @param {unknown} parentOrderId @param {unknown} isParentPending @param {LegacyPartialReturnParentOrderExpectedView} parentOrder */
   function queueOfflineReturn(rpcPayload, lines, lodgeId, parentOrderId, isParentPending, parentOrder) {
     const returnId = rpcPayload.return_order_id;
     const queueItem = createQueueItem({
@@ -2074,7 +2432,9 @@ function registerIpcHandlers() {
     });
     enqueueLegacyQueueItem(queueItem);
 
-    const returnItems = lines.map((line) => {
+    // The map constructs only this shape or null; Boolean removes those null rows.
+    // This narrows locally created rows and does not validate the cached parent items.
+    const returnItems = /** @type {LegacyPartialReturnItemExpectedView[]} */ (lines.map((line) => {
       const parentItem = (parentOrder.pos_order_items || []).find((pi) => pi.id === line.line_id || pi.menu_item_id === line.menu_item_id);
       if (!parentItem) return null;
       const qty = Math.abs(Number(line.quantity) || 0);
@@ -2090,7 +2450,7 @@ function registerIpcHandlers() {
         modifiers: parentItem.modifiers || [],
         item_notes: `Return for ${parentItem.item_name} (order ${parentOrderId})`
       };
-    }).filter(Boolean);
+    }).filter(Boolean));
 
     const returnTotal = normalizeMoney(returnItems.reduce((sum, i) => sum + i.quantity * i.unit_price, 0));
     const returnItemsCached = returnItems.map((item) => ({
@@ -3036,6 +3396,9 @@ function registerIpcHandlers() {
     });
   });
 
+  /** Existing POS cache rows read for local sync updates; cache JSON remains unvalidated. */
+  /** @typedef {{id: string, [key: string]: unknown}} LegacyLocalCacheEntityExpectedView */
+  /** @param {'pos_order'|'pos_return'|'pos_cashup'|'pos_ticket'|'pos_menu_item'|'pos_table'|'pos_tab'|'pos_shift_open'|'pos_shift_close'} entityType @param {string} entityId @param {Record<string, unknown>} patch */
   function patchLocalCacheState(entityType, entityId, patch) {
     if (entityType === 'pos_order' || entityType === 'pos_return') {
       patchLocalOrderState(entityId, patch);
@@ -3044,19 +3407,19 @@ function registerIpcHandlers() {
     } else if (entityType === 'pos_ticket') {
       patchLocalTicketState(entityId, patch);
     } else if (entityType === 'pos_menu_item') {
-      const cached = readCache('pos-menu-items');
+      const cached = /** @type {LegacyLocalCacheEntityExpectedView[]} */ (readCache('pos-menu-items'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-menu-items', cached); }
     } else if (entityType === 'pos_table') {
-      const cached = readCache('pos-tables');
+      const cached = /** @type {LegacyLocalCacheEntityExpectedView[]} */ (readCache('pos-tables'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-tables', cached); }
     } else if (entityType === 'pos_tab') {
-      const cached = readCache('pos-tabs');
+      const cached = /** @type {LegacyLocalCacheEntityExpectedView[]} */ (readCache('pos-tabs'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-tabs', cached); }
     } else if (entityType === 'pos_shift_open' || entityType === 'pos_shift_close') {
-      const cached = readCache('pos-shifts');
+      const cached = /** @type {LegacyLocalCacheEntityExpectedView[]} */ (readCache('pos-shifts'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-shifts', cached); }
     }
@@ -3065,6 +3428,15 @@ function registerIpcHandlers() {
   ipcMain.handle('pos:sync-retry', async () => {
     if (state.syncInProgress) return { skipped: true };
     if (!state.isOnline || !state.supabase) return { skipped: true, reason: 'offline' };
+    const syncLodgeId = normalizeUuid(state.currentUser?.lodge_id);
+    if (!syncLodgeId || syncLodgeId !== normalizeUuid(state.lodgeId)) {
+      return { skipped: true, reason: 'verified_business_login_required' };
+    }
+    try {
+      await assertLegacyCloudBusinessAllowed(syncLodgeId, readCurrentCloudBusinessClassification(syncLodgeId));
+    } catch (error) {
+      return { skipped: true, reason: 'business_admission_blocked', message: error?.message || 'The business could not be verified for cloud queue replay.' };
+    }
     state.syncInProgress = true;
     try {
       const queue = readSyncQueue();
@@ -3074,6 +3446,18 @@ function registerIpcHandlers() {
         const item = queue[i];
         if (item.status !== 'pending' && item.status !== 'failed') continue;
         if (!isQueueItemReady(item, queue)) continue;
+
+        // Recheck the same-business commercial identity immediately before
+        // each cloud RPC. If admission changes, leave this item and every
+        // dependent row untouched for an approved reconciliation.
+        try {
+          if (normalizeUuid(state.currentUser?.lodge_id) !== syncLodgeId || normalizeUuid(state.lodgeId) !== syncLodgeId) {
+            return { synced, failed, skipped: true, reason: 'verified_business_login_required' };
+          }
+          await assertLegacyCloudBusinessAllowed(syncLodgeId, readCurrentCloudBusinessClassification(syncLodgeId));
+        } catch (error) {
+          return { synced, failed, skipped: true, reason: 'business_admission_blocked', message: error?.message || 'The business could not be verified for cloud queue replay.' };
+        }
 
         queue[i] = markItemSyncing(item);
         journalQueueState(item, { status: 'syncing', updatedAt: queue[i].updatedAt });
@@ -3136,11 +3520,13 @@ function registerIpcHandlers() {
   ipcMain.handle('pos:get-settings', async () => {
     const withCommercialContext = async (settings) => {
       if (!settings || typeof settings !== 'object') return settings;
-      let entitlement = readObjectCacheForCurrentLodge('trial_status');
+      let entitlement = /** @type {LegacyCommercialEntitlementExpectedView|null} */ (readObjectCacheForCurrentLodge('trial_status'));
       if (state.isOnline && state.supabase && hasLodgeContext()) {
         try {
           const { data, error } = await state.supabase.rpc('get_lodge_entitlement', { p_lodge_id: requireLodgeContext() });
-          if (!error && data && typeof data === 'object') entitlement = data;
+          if (!error && data && typeof data === 'object') {
+            entitlement = /** @type {LegacyCommercialEntitlementExpectedView} */ (data);
+          }
         } catch {}
       }
       return { ...settings, commercial_entitlement: entitlement || null };
@@ -3231,6 +3617,7 @@ function registerIpcHandlers() {
     const cachedInventory = readInventoryCache();
     const cachedOutlets = readArrayCacheForCurrentLodge('outlets');
     const cachedMenuItems = readMenuCache();
+    /** @type {{lodge_id: string, outlet_filter: unknown, cached_count: number, remote_count: number|null, bar_outlet_count: number|null, bar_outlet_ids: unknown[], bar_outlet_names: unknown[], linked_menu_inventory_count: number, unlinked_bar_inventory_count: number|null, error: unknown}} */
     const result = {
       lodge_id: lodgeId,
       outlet_filter: getUserOutletFilter(),
@@ -3260,13 +3647,13 @@ function registerIpcHandlers() {
           result.remote_count = inventoryRows.length;
         }
         if (!outletResult.error && outletResult.data) {
-          outletRows = outletResult.data.filter((outlet) => outlet?.is_active !== false);
+          outletRows = outletResult.data.filter((/** @type {Record<string, unknown>} */ outlet) => outlet?.is_active !== false);
         }
       } catch (e) {
-        result.error = e?.message || 'Query failed';
+        result.error = (/** @type {{message?: unknown}|null|undefined} */ (e))?.message || 'Query failed';
       }
     }
-    const isBarOutlet = (outlet) => {
+    const isBarOutlet = (/** @type {Record<string, unknown>} */ outlet) => {
       const text = `${outlet?.name || ''} ${outlet?.type || ''}`.toLowerCase();
       return text.includes('bar') || text.includes('beverage') || text.includes('drink');
     };
@@ -3301,6 +3688,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('pos:bootstrap-reference-data', async () => {
+    /** The existing handler result preserves the current no-context and caught-error fields. */
+    /** @type {{menu: boolean, inventory: boolean, settings: boolean, error: unknown, settingsData?: unknown}} */
     const results = { menu: false, inventory: false, settings: false, error: null };
     try {
       const lodgeId = hasLodgeContext() ? requireLodgeContext() : null;
@@ -3325,7 +3714,7 @@ function registerIpcHandlers() {
           if (cached && cached.length > 0) results.menu = true;
         }
         if (inventoryResult.status === 'fulfilled' && !inventoryResult.value.error && inventoryResult.value.data?.length > 0) {
-          const rows = inventoryResult.value.data.map((item) => ({ ...item, unit_cost: item.latest_unit_cost || 0 }));
+          const rows = inventoryResult.value.data.map((/** @type {LegacyInventoryExpectedView} */ item) => ({ ...item, unit_cost: item.latest_unit_cost || 0 }));
           writeCache('inventory-items', rows);
           results.inventory = true;
         } else if (inventoryResult.status === 'fulfilled' && !inventoryResult.value.error && (!inventoryResult.value.data || inventoryResult.value.data.length === 0)) {
@@ -3335,7 +3724,7 @@ function registerIpcHandlers() {
           const { data: fallbackData, error: fallbackError } = await state.supabase.from('inventory_items')
             .select(INVENTORY_ITEM_LEGACY_SELECT).eq('lodge_id', lodgeId);
           if (!fallbackError && fallbackData?.length > 0) {
-            const rows = fallbackData.map((item) => ({ ...item, unit_cost: item.latest_unit_cost || 0 }));
+            const rows = fallbackData.map((/** @type {LegacyInventoryExpectedView} */ item) => ({ ...item, unit_cost: item.latest_unit_cost || 0 }));
             writeCache('inventory-items', rows);
             results.inventory = true;
           } else {
@@ -3356,14 +3745,15 @@ function registerIpcHandlers() {
         }
       }
     } catch (e) {
-      results.error = e?.message || 'Bootstrap failed';
+      results.error = (/** @type {{message?: unknown}|null|undefined} */ (e))?.message || 'Bootstrap failed';
     }
     return results;
   });
 }
 
+/** @param {unknown} error */
 function isMissingInventoryCompatibilityColumnError(error) {
-  const msg = String(error?.message || error || '').toLowerCase();
+  const msg = String((/** @type {{message?: unknown}|null|undefined} */ (error))?.message || error || '').toLowerCase();
   return msg.includes('column') && (msg.includes('sku') || msg.includes('barcode') || msg.includes('is_active') || msg.includes('updated_at'));
 }
 

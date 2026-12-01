@@ -1,3 +1,4 @@
+// @ts-check
 import { join } from 'node:path'
 import { LOCAL_BAR_WORKSPACE_DIR } from './barLocalWorkspace.js'
 
@@ -19,7 +20,7 @@ export function parseBarWorkspaceSelection(value) {
 
 /** @param {unknown} workspace */
 export function makeBarWorkspaceSelection(workspace) {
-  if (!BAR_WORKSPACE_CHOICES.includes(workspace)) throw new TypeError('A supported workspace must be selected.')
+  if (typeof workspace !== 'string' || !BAR_WORKSPACE_CHOICES.includes(workspace)) throw new TypeError('A supported workspace must be selected.')
   return JSON.stringify({ version: 1, workspace })
 }
 

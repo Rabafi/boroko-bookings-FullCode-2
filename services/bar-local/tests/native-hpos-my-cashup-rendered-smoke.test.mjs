@@ -24,13 +24,18 @@ import { createRoot } from 'react-dom/client'
 import { AuthContext, SettingsContext } from './src/renderer/src/app-context.jsx'
 import HposMyCashup from './src/renderer/src/components/hospitality-pos/HposMyCashup.jsx'
 
-window.__handoverFixture = { submitted: false, commands: [] }
+window.__handoverFixture = { submitted: false, returned: false, oldSubmitted: false, commands: [] }
 const scope = { business_id: 'business-1', outlet_id: 'outlet-1', actor_staff_id: 'cashier-1', role: 'cashier', device_id: 'device-1' }
 const bridge = {
   async getOpenIntents() { return [] },
-  async query(name) {
+  async query(name, filters) {
+    if (name === 'cashup.returned_mine') return { complete: true, unavailable: [], pagination: { has_more: false, next_cursor: null }, scope,
+      snapshot_watermark: 5, data: window.__handoverFixture.returned ? [{ shift_id: 'old-shift', business_date: '2026-11-01', review_notes: 'Recount old shift' }] : [] }
     if (name !== 'cashup.mine') throw new Error('Unexpected query ' + name)
     const submitted = window.__handoverFixture.submitted
+    if (filters.shift_id === 'old-shift') return { complete: true, unavailable: [], pagination: { has_more: false, next_cursor: null }, scope,
+      snapshot_watermark: 5, data: { shift: { id: 'old-shift', staff_id: 'cashier-1', version: 2, status: 'closed', opening_float: '10.00' },
+        submission: { id: 'old-cashup', status: window.__handoverFixture.oldSubmitted ? 'submitted' : 'rejected', counted_by_method: { cash: '5.00' }, review_notes: 'Recount old shift' } } }
     return { complete: true, unavailable: [], pagination: { has_more: false, next_cursor: null }, scope,
       snapshot_watermark: submitted ? 5 : 4, as_of: '2026-11-05T10:00:00.000Z', data: {
         shift: { id: 'shift-1', staff_id: 'cashier-1', version: submitted ? 4 : 3, status: submitted ? 'closed' : 'open', opening_float: '100.00' },
@@ -39,6 +44,7 @@ const bridge = {
   },
   async command(request) {
     window.__handoverFixture.commands.push(request)
+    if (request.payload.shift_id === 'old-shift') { window.__handoverFixture.returned = false; window.__handoverFixture.oldSubmitted = true; return { outcome: 'committed_local' } }
     window.__handoverFixture.submitted = true
     return { outcome: 'committed_local', result: { cashup_id: 'cashup-1', status: 'submitted' } }
   },
@@ -80,5 +86,17 @@ test('rendered original My Cash-up submits an exact blind count through one atom
   assert.equal(commands[0].command, 'cashup.handover')
   assert.deepEqual(commands[0].payload, { shift_id: 'shift-1', expected_shift_version: 3, counted_cash: '105.10', notes: 'Physical count' })
   assert.match(commands[0].operation_id, /^[0-9a-f-]{36}$/i)
+  await page.evaluate(() => { window.__handoverFixture.returned = true })
+  await page.getByRole('banner').getByRole('button', { name: 'Refresh' }).click()
+  await page.getByRole('button', { name: 'Open returned count' }).click()
+  await page.getByText('Cash-up returned for correction', { exact: true }).waitFor()
+  await page.getByRole('spinbutton', { name: 'Physical cash counted (P)' }).fill('8.00')
+  await page.getByRole('button', { name: 'Resubmit cash-up for review' }).click()
+  await page.getByText('Cash-up submitted for review', { exact: true }).waitFor()
+  const corrected = await page.evaluate(() => window.__handoverFixture.commands)
+  assert.equal(corrected.length, 2)
+  assert.equal(corrected[1].payload.shift_id, 'old-shift')
+  assert.equal(corrected[1].payload.expected_shift_version, 2)
+  assert.equal(corrected[1].payload.counted_cash, '8.00')
   assert.deepEqual(errors, [])
 })

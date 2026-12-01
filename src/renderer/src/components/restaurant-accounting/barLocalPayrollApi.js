@@ -1,19 +1,34 @@
-// @ts-check
+// Local adapter for the original Accounting Pro Payroll page. Every mutation
+// keeps one operation ID and payload until the authority confirms its result.
+// Payout details are returned only by the audited payment export command.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DATE = /^\d{4}-\d{2}-\d{2}$/
-const AMOUNT = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/
+const AMOUNT = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,4})?$/
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-const centsText = (value) => {
+const C = Object.freeze({
+  termsSave: 'accounting.payroll.terms.upsert', termsApprove: 'accounting.payroll.terms.approve',
+  configSave: 'accounting.payroll.config.upsert', configApprove: 'accounting.payroll.config.approve',
+  timeSave: 'accounting.payroll.time.upsert', timeApprove: 'accounting.payroll.time.approve',
+  rosterSave: 'accounting.payroll.roster.upsert', rosterApprove: 'accounting.payroll.roster.approve',
+  calculate: 'accounting.payroll.run.calculate', finalise: 'accounting.payroll_run.finalise',
+  export: 'accounting.payroll.export'
+})
+const approvalCommands = new Set([C.termsApprove, C.configApprove, C.timeApprove, C.rosterApprove, C.finalise])
+const knownCommands = new Set([...Object.values(C), 'accounting.payroll_run.create', 'accounting.payroll_run.prepare'])
+
+const centsText = (value, label = 'amount') => {
   const text = String(value ?? '').trim()
-  if (!AMOUNT.test(text)) throw new Error('Enter amounts with no more than two decimal places and no negative values.')
-  const [whole, fraction = ''] = text.split('.')
-  return `${whole}.${fraction.padEnd(2, '0')}`
+  if (!AMOUNT.test(text)) throw new Error(`Enter a valid ${label} with no negative value.`)
+  return text
 }
-const exactCents = (value) => {
-  const [whole, fraction] = centsText(value).split('.')
-  return BigInt(whole) * 100n + BigInt(fraction)
+const decimalText = (value, places, label) => {
+  const text = centsText(value, label)
+  const fraction = text.split('.')[1] || ''
+  if (fraction.length > places) throw new Error(`Enter ${label} with no more than ${places} decimal places.`)
+  return text
 }
+const validPeriod = (start, end) => DATE.test(String(start || '')) && DATE.test(String(end || '')) && end >= start
 
 /** Local adapter for the original Accounting Pro payroll page. */
 export function createBarLocalPayrollApi(bridge, expectedScope) {
@@ -27,7 +42,16 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     throw new Error('Local payroll needs a verified Bar, outlet and staff session. Sign in again before continuing.')
   }
   const prefix = `bar-local:payroll:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:`
-
+  // Full payroll payloads (salary rates and bank details included) stay only
+  // in memory here. Durable command payload recovery belongs to the protected
+  // main-process operation journal; localStorage stores only an ID and hash.
+  const inMemoryPayloads = new Map()
+  const payloadHash = async (payload) => {
+    if (typeof globalThis.crypto?.subtle?.digest !== 'function') throw new Error('Secure payroll recovery is unavailable. Nothing was submitted.')
+    const bytes = new TextEncoder().encode(JSON.stringify(payload))
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+    return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('')
+  }
   const assertScope = (result) => {
     if (!isRecord(result?.scope) || result.scope.business_id !== scope.business_id
       || result.scope.outlet_id !== scope.outlet_id || result.scope.actor_staff_id !== scope.actor_staff_id) {
@@ -42,11 +66,12 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
   const validRun = (row) => isRecord(row) && UUID.test(String(row.id || ''))
     && ['draft', 'prepared', 'finalised'].includes(row.status)
     && Number.isSafeInteger(row.version) && row.version >= 1
-    && DATE.test(String(row.period_start || '')) && DATE.test(String(row.period_end || ''))
-    && DATE.test(String(row.pay_date || '')) && row.period_end >= row.period_start && row.pay_date >= row.period_end
+    && validPeriod(String(row.period_start || ''), String(row.period_end || ''))
+    && DATE.test(String(row.pay_date || '')) && row.pay_date >= row.period_end
     && ['gross_total', 'deductions_total', 'net_total'].every((key) => /^\d+(?:\.\d{1,2})$/.test(String(row[key])))
     && row.payment_status === 'external_required' && row.filing_status === 'external_required'
     && (row.snapshot_hash === null || /^[a-f0-9]{64}$/.test(String(row.snapshot_hash)))
+    && (row.calculation_version === null || row.calculation_version === 'local-payroll-v1')
     && (row.journal_entry_id === null || UUID.test(String(row.journal_entry_id)))
   const pages = async (query, filters) => {
     const rows = [], ids = new Set(), cursors = new Set()
@@ -68,13 +93,14 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     }
     throw new Error('The local payroll snapshot exceeds the safe loading limit.')
   }
-  const storageKey = (operationKey) => `${prefix}${operationKey}`
+  const storageKey = (key) => `${prefix}${key}`
   const readSaved = (storage, key) => {
     try {
       const value = JSON.parse(storage?.getItem(key) || 'null')
       if (value === null) return null
-      if (!isRecord(value) || !UUID.test(String(value.operation_id || '')) || typeof value.command !== 'string'
-        || !isRecord(value.payload) || typeof value.operation_key !== 'string') throw new Error()
+      if (!isRecord(value) || !UUID.test(String(value.operation_id || '')) || !knownCommands.has(value.command)
+        || typeof value.operation_key !== 'string'
+        || (typeof value.payload_hash !== 'string' && (!isRecord(value.payload) || !isRecord(value.base_payload)))) throw new Error()
       return value
     } catch {
       throw new Error('Saved payroll recovery data is unreadable. Stop and contact support before starting another payroll operation.')
@@ -85,7 +111,8 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)
       if (typeof key === 'string' && key.startsWith(prefix)) {
-        return readSaved(storage, key) ? { key, ...readSaved(storage, key) } : null
+        const saved = readSaved(storage, key)
+        return saved ? { key, ...saved } : null
       }
     }
     return null
@@ -97,19 +124,19 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     const open = await bridge.getOpenIntents()
     if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No payroll change was submitted.')
     const same = open.find((item) => item?.operation_id === operationId)
-    if (same) {
-      if (same.command !== expectedCommand) throw new Error('The saved local operation does not match this payroll action. Contact support before continuing.')
-    } else if (open.length) {
-      throw new Error('Resolve the existing local operation before starting another payroll change.')
-    }
+    if (same && same.command !== expectedCommand) throw new Error('The saved local operation does not match this payroll action. Contact support before continuing.')
+    if (!same && open.length) throw new Error('Resolve the existing local operation before starting another payroll change.')
     return Boolean(same)
   }
-  const dispatch = async (storage, operationKey, command, payload, pin = '') => {
-    if (!/^[a-z0-9][a-z0-9:_-]{0,160}$/i.test(operationKey)) throw new Error('The local payroll operation key is invalid.')
+  const dispatch = async (storage, operationKey, command, payload, managerPin = '') => {
+    if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') throw new Error('Local payroll recovery storage is unavailable.')
+    if (!knownCommands.has(command) || !/^[a-z0-9][a-z0-9:_-]{0,160}$/i.test(operationKey)) throw new Error('The local payroll operation is invalid.')
     const key = storageKey(operationKey)
+    const digest = await payloadHash(payload)
     let saved = readSaved(storage, key)
     if (saved && (saved.command !== command || saved.operation_key !== operationKey
-      || JSON.stringify(saved.base_payload) !== JSON.stringify(payload))) {
+      || (saved.payload_hash && saved.payload_hash !== digest)
+      || (saved.base_payload && JSON.stringify(saved.base_payload) !== JSON.stringify(payload)))) {
       throw new Error('A saved payroll operation has different details. Retry the original operation before changing anything.')
     }
     const other = pending(storage)
@@ -117,100 +144,239 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     if (!saved) {
       const operation_id = globalThis.crypto?.randomUUID?.()
       if (!UUID.test(String(operation_id || ''))) throw new Error('A stable local operation ID could not be created. No payroll change was submitted.')
-      saved = { command, operation_id, operation_key: operationKey, base_payload: payload, payload }
+      saved = { command, operation_id, operation_key: operationKey, payload_hash: digest }
       try { storage.setItem(key, JSON.stringify(saved)) } catch { throw new Error('Payroll could not be saved for safe retry. Nothing was submitted.') }
     }
+    inMemoryPayloads.set(saved.operation_id, { command, payload })
     const alreadyOpen = await checkOpen(saved.operation_id, command)
     if (alreadyOpen) {
       const result = await bridge.retryOperation(saved.operation_id)
       if (['committed_local', 'refused'].includes(result?.outcome)) storage.removeItem(key)
+      if (['committed_local', 'refused'].includes(result?.outcome)) inMemoryPayloads.delete(saved.operation_id)
       if (result?.outcome === 'committed_local' || result?.outcome === 'refused') return result
       throw new Error('The payroll result remains unresolved. Retry this same saved operation before continuing.')
     }
-    if (command === 'accounting.payroll_run.finalise') {
-      if (!saved.approval_id) {
-        if (!/^\d{4,12}$/.test(String(pin || ''))) throw new Error('Enter an authorized different manager PIN. No payroll run was finalised.')
-        if (typeof bridge.requestApprovalForCommand !== 'function') throw new Error('Manager approval is unavailable. No payroll run was finalised.')
-        const approval = await bridge.requestApprovalForCommand({ command, payload, pin: String(pin), operation_id: saved.operation_id })
-        if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('Manager approval was not confirmed. The saved finalisation remains available for retry.')
-        saved = { ...saved, approval_id: approval.approval_id, payload: { ...payload, approval_id: approval.approval_id } }
-        try { storage.setItem(key, JSON.stringify(saved)) } catch { throw new Error('The approval could not be saved for safe recovery. The payroll command was not submitted.') }
+    // The renderer marker can survive after the protected journal has already
+    // reached a terminal outcome. Ask the journal for that exact operation
+    // before trying to create another intent with its ID.
+    try {
+      const result = await bridge.retryOperation(saved.operation_id)
+      if (['committed_local', 'refused'].includes(result?.outcome)) {
+        storage.removeItem(key)
+        inMemoryPayloads.delete(saved.operation_id)
+        return result
       }
+      throw new Error('The saved payroll operation exists in the protected journal but is not terminal. Retry it before continuing.')
+    } catch (error) {
+      if (error?.code !== 'OPERATION_NOT_FOUND') throw error
     }
-    const commandPayload = command === 'accounting.payroll_run.finalise' ? saved.payload : payload
+    if (approvalCommands.has(command) && !saved.approval_id) {
+      if (!/^\d{4,12}$/.test(String(managerPin || ''))) throw new Error('Enter an authorized different manager PIN. No payroll approval or posting was submitted.')
+      if (typeof bridge.requestApprovalForCommand !== 'function') throw new Error('Manager approval is unavailable. No payroll change was submitted.')
+      const approval = await bridge.requestApprovalForCommand({ command, payload, pin: String(managerPin), operation_id: saved.operation_id })
+      if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('Manager approval was not confirmed. The saved payroll operation remains available for retry.')
+      saved = { ...saved, approval_id: approval.approval_id }
+      try { storage.setItem(key, JSON.stringify(saved)) } catch { throw new Error('The approval could not be saved for safe recovery. The payroll command was not submitted.') }
+    }
+    const commandPayload = approvalCommands.has(command) && saved.approval_id ? { ...payload, approval_id: saved.approval_id } : payload
     const result = await bridge.command({ command, payload: commandPayload, operation_id: saved.operation_id })
     if (['committed_local', 'refused'].includes(result?.outcome)) storage.removeItem(key)
+    if (['committed_local', 'refused'].includes(result?.outcome)) inMemoryPayloads.delete(saved.operation_id)
     if (result?.outcome === 'committed_local' || result?.outcome === 'refused') return result
     throw new Error('The local payroll result is unresolved. Retry the same saved operation before starting another.')
   }
 
   return {
     async load() {
-      const [runs, accounts] = await Promise.all([
-        pages('accounting.records', { kind: 'payroll_runs' }),
+      const [workspace, accounts] = await Promise.all([
+        bridge.query('accounting.payroll.workspace', { limit: 1 }),
         pages('accounting.accounts.list', { include_inactive: false })
       ])
-      if (runs.watermark !== accounts.watermark) throw new Error('Local accounting changed while payroll was loading. Refresh before relying on the snapshot.')
-      if (runs.rows.some((row) => !validRun(row))) throw new Error('The local payroll list contains an invalid or unsupported run.')
-      if (accounts.rows.some((row) => typeof row.account_code !== 'string' || !row.account_code
-        || typeof row.name !== 'string' || !['asset', 'liability', 'equity', 'revenue', 'expense'].includes(row.type)
-        || row.active !== true || !Number.isSafeInteger(row.version))) throw new Error('The local chart of accounts is invalid for payroll.')
-      return { runs: runs.rows, accounts: accounts.rows, snapshot_watermark: runs.watermark }
+      assertScope(workspace)
+      if (workspace.snapshot_watermark !== accounts.watermark || workspace.data.length !== 1) {
+        throw new Error('The local payroll workspace changed while it was loading. Refresh before relying on it.')
+      }
+      const data = workspace.data[0]
+      if (!isRecord(data) || !Array.isArray(data.employees) || !Array.isArray(data.terms)
+        || !/^[A-Z]{3}$/.test(String(data.business_currency || ''))
+        || !Array.isArray(data.configurations) || !Array.isArray(data.time_inputs) || !Array.isArray(data.runs)) {
+        throw new Error('The local payroll workspace is incomplete. No changes were made.')
+      }
+      if (data.employees.some((row) => !UUID.test(String(row?.id || '')) || typeof row?.name !== 'string')
+        || data.runs.some((row) => !validRun(row))
+        || accounts.rows.some((row) => typeof row.account_code !== 'string' || !row.account_code
+          || typeof row.name !== 'string' || !['asset', 'liability', 'equity', 'revenue', 'expense'].includes(row.type)
+          || row.active !== true || !Number.isSafeInteger(row.version))) {
+        throw new Error('The local payroll workspace contains an invalid employee, run or account row.')
+      }
+      return { ...data, accounts: accounts.rows, snapshot_watermark: workspace.snapshot_watermark }
+    },
+    async getRoster(periodStart, periodEnd) {
+      if (!validPeriod(String(periodStart || ''), String(periodEnd || ''))) throw new Error('Choose a valid payroll period before checking roster coverage.')
+      const { rows, watermark } = await pages('accounting.payroll.roster', { period_start: String(periodStart), period_end: String(periodEnd) })
+      if (rows.some((row) => !isRecord(row) || !UUID.test(String(row.id || '')) || !UUID.test(String(row.staff_id || ''))
+        || row.period_start !== periodStart || row.period_end !== periodEnd || !Number.isSafeInteger(row.version) || row.version < 1
+        || !['included', 'excluded'].includes(row.disposition) || !['pending', 'approved', 'superseded'].includes(row.status)
+        || typeof row.reason !== 'string' || !UUID.test(String(row.created_by || ''))
+        || (row.approved_by != null && !UUID.test(String(row.approved_by)))
+        || (row.status === 'approved' && (!UUID.test(String(row.approved_by || '')) || typeof row.approved_at !== 'string')))) {
+        throw new Error('The payroll roster is incomplete or invalid. Refresh before relying on it.')
+      }
+      return { rows, snapshot_watermark: watermark }
     },
     async getRun(runId, expectedWatermark) {
       if (!UUID.test(String(runId || ''))) throw new Error('Select a valid local payroll run.')
-      const result = await bridge.query('accounting.records', { kind: 'payroll_runs', record_id: runId, limit: 1 })
-      assertScope(result)
-      if (result.snapshot_watermark !== expectedWatermark || result.data.length !== 1
-        || result.data[0]?.id !== runId || !validRun(result.data[0]) || !Array.isArray(result.data[0].lines)) {
-        throw new Error('The payroll detail changed or is incomplete. Refresh before reviewing the run.')
+      const [result, rosterResult] = await Promise.all([
+        bridge.query('accounting.payroll.detail', { record_id: runId, limit: 1 }),
+        bridge.query('accounting.payroll.roster.snapshot', { record_id: runId, limit: 1 })
+      ])
+      assertScope(result); assertScope(rosterResult)
+      const run = result.data[0]
+      const legacy = run?.calculation_version == null
+      if (result.snapshot_watermark !== expectedWatermark || rosterResult.snapshot_watermark !== expectedWatermark || result.data.length !== 1
+        || run?.id !== runId || !validRun(run) || !Array.isArray(run.lines)
+        || run.lines.some((line) => !isRecord(line) || (line.staff_id != null && !UUID.test(String(line.staff_id)))
+          || (!legacy && !UUID.test(String(line.staff_id || ''))) || typeof line.staff_name !== 'string'
+          || !/^\d+(?:\.\d{1,2})$/.test(String(line.gross))
+          || !/^\d+(?:\.\d{1,2})$/.test(String(line.deductions)) || !/^\d+(?:\.\d{1,2})$/.test(String(line.net)))) {
+        throw new Error('The payroll detail changed or failed its snapshot integrity check. Refresh before reviewing it.')
       }
-      const lines = result.data[0].lines
-      if (lines.some((line) => !isRecord(line) || typeof line.employee_ref !== 'string'
-        || !line.employee_ref || !/^\d+(?:\.\d{1,2})$/.test(String(line.gross))
-        || !/^\d+(?:\.\d{1,2})$/.test(String(line.deductions))
-        || !/^\d+(?:\.\d{1,2})$/.test(String(line.net)))) {
-        throw new Error('The local payroll detail contains an invalid line. Do not prepare or finalise it.')
+      const rosterSnapshot = rosterResult.data[0]
+      if (!isRecord(rosterSnapshot) || rosterSnapshot.payroll_run_id !== runId
+        || (rosterSnapshot.roster !== null && !Array.isArray(rosterSnapshot.roster))
+        || (!legacy && rosterSnapshot.roster !== null && rosterSnapshot.snapshot_hash !== run.snapshot_hash)) {
+        throw new Error('The payroll roster snapshot does not match this run. Refresh before reviewing it.')
       }
-      return result.data[0]
+      const roster = Array.isArray(rosterSnapshot.roster) ? rosterSnapshot.roster : []
+      const rosterRowsValid = roster.length > 0 && roster.some((row) => isRecord(row) && row.disposition === 'included')
+        && roster.every((row) => isRecord(row) && UUID.test(String(row.staff_id || ''))
+          && UUID.test(String(row.disposition_id || '')) && Number.isSafeInteger(row.disposition_version)
+          && ['included', 'excluded'].includes(row.disposition) && typeof row.reason === 'string'
+          && UUID.test(String(row.approved_by || '')) && typeof row.approved_at === 'string'
+          && (row.disposition === 'excluded' || (UUID.test(String(row.terms_id || '')) && Number.isSafeInteger(row.terms_version)
+            && UUID.test(String(row.time_input_id || '')) && Number.isSafeInteger(row.time_input_version))))
+      const rosterComplete = !legacy && Array.isArray(rosterSnapshot.roster) && rosterRowsValid
+      if (Array.isArray(rosterSnapshot.roster) && !rosterComplete) {
+        throw new Error('The payroll roster snapshot contains an incomplete employee disposition. Do not post or export this run.')
+      }
+      if (rosterComplete && new Set(roster.map((row) => row.staff_id)).size !== roster.length) throw new Error('The payroll roster snapshot has duplicate employees. Do not post or export this run.')
+      return { ...run, roster, roster_complete: rosterComplete }
     },
-    create(storage, input) {
-      const start = String(input?.period_start || ''), end = String(input?.period_end || ''), payDate = String(input?.pay_date || '')
-      if (!DATE.test(start) || !DATE.test(end) || !DATE.test(payDate) || end < start || payDate < end) throw new Error('Choose payroll dates in order: start, period end, then pay date.')
-      const lines = Array.isArray(input?.lines) ? input.lines.map((line) => ({
-        employee_ref: String(line?.employee_ref || '').trim(), gross: centsText(line?.gross), deductions: centsText(line?.deductions)
-      })) : []
-      if (!lines.length || lines.length > 500 || lines.some((line) => !line.employee_ref || line.employee_ref.length > 64
-        || exactCents(line.gross) <= 0n || exactCents(line.deductions) > exactCents(line.gross)) || new Set(lines.map((line) => line.employee_ref)).size !== lines.length) {
-        throw new Error('Add unique opaque employee references with positive gross amounts and deductions no greater than gross.')
-      }
+    saveTerms(storage, input) {
+      if (!UUID.test(String(input?.staff_id || '')) || !validPeriod(String(input?.effective_from || ''), String(input?.effective_to || input?.effective_from || ''))) throw new Error('Choose an employee and valid effective dates for these pay terms.')
       const payload = {
-        period_start: start, period_end: end, pay_date: payDate,
-        expense_account_code: String(input?.expense_account_code || ''),
-        payable_account_code: String(input?.payable_account_code || ''),
-        deductions_account_code: String(input?.deductions_account_code || '') || null,
-        lines
+        staff_id: String(input.staff_id), effective_from: String(input.effective_from), effective_to: String(input.effective_to || ''),
+        pay_type: String(input.pay_type), hourly_rate: decimalText(input.hourly_rate || '0', 4, 'hourly rate'),
+        monthly_salary: decimalText(input.monthly_salary || '0', 2, 'monthly salary'),
+        overtime_multiplier: decimalText(input.overtime_multiplier, 4, 'overtime multiplier'),
+        standard_monthly_hours: decimalText(input.standard_monthly_hours, 2, 'standard monthly hours'),
+        payment_reference: String(input.payment_reference || '').trim(), bank_account_name: String(input.bank_account_name || '').trim(),
+        bank_account_number: String(input.bank_account_number || '').trim(), bank_branch_code: String(input.bank_branch_code || '').trim()
+      }
+      return dispatch(storage, `terms:${payload.staff_id}:${payload.effective_from}`, C.termsSave, payload)
+    },
+    approveTerms(storage, row, pin) { return dispatch(storage, `terms-approve:${row.id}:v${row.version}`, C.termsApprove, { record_id: row.id }, pin) },
+    saveConfig(storage, input) {
+      let tax_brackets
+      try { tax_brackets = JSON.parse(String(input.tax_brackets || '')) } catch { throw new Error('Tax bands must be valid JSON supplied from your approved payroll policy.') }
+      const payload = {
+        jurisdiction_code: String(input.jurisdiction_code || '').trim(), rule_version: String(input.rule_version || '').trim(),
+        effective_from: String(input.effective_from || ''), effective_to: String(input.effective_to || ''),
+        currency: String(input.currency || '').toUpperCase(), tax_brackets,
+        social_security_rate_percent: decimalText(input.social_security_rate_percent, 4, 'contribution rate'),
+        pension_rate_percent: decimalText(input.pension_rate_percent, 4, 'contribution rate'),
+        health_fixed_amount: decimalText(input.health_fixed_amount, 2, 'fixed deduction'),
+        source_reference: String(input.source_reference || '').trim(), source_document_hash: String(input.source_document_hash || '').trim().toLowerCase()
+      }
+      if (!payload.jurisdiction_code || !payload.rule_version || !payload.currency || !payload.source_reference
+        || !/^[a-f0-9]{64}$/.test(payload.source_document_hash)) throw new Error('Provide the policy source, document hash, rule version and currency. No default payroll rates are supplied.')
+      return dispatch(storage, `config:${payload.effective_from}:${payload.rule_version}`, C.configSave, payload)
+    },
+    approveConfig(storage, row, pin) { return dispatch(storage, `config-approve:${row.id}:v${row.version}`, C.configApprove, { record_id: row.id }, pin) },
+    saveTime(storage, input) {
+      if (!UUID.test(String(input?.staff_id || '')) || !validPeriod(String(input?.period_start || ''), String(input?.period_end || ''))) throw new Error('Choose an employee and valid dates for the approved-hours input.')
+      const payload = {
+        staff_id: String(input.staff_id), period_start: String(input.period_start), period_end: String(input.period_end),
+        regular_hours: decimalText(input.regular_hours, 2, 'regular hours'), overtime_hours: decimalText(input.overtime_hours, 2, 'overtime hours'),
+        source_reference: String(input.source_reference || '').trim()
+      }
+      if (!payload.source_reference) throw new Error('Add a source such as an approved rota or timesheet.')
+      return dispatch(storage, `time:${payload.staff_id}:${payload.period_start}:${payload.period_end}`, C.timeSave, payload)
+    },
+    approveTime(storage, row, pin) { return dispatch(storage, `time-approve:${row.id}:v${row.version}`, C.timeApprove, { record_id: row.id }, pin) },
+    async saveRoster(storage, input) {
+      if (!UUID.test(String(input?.staff_id || '')) || !validPeriod(String(input?.period_start || ''), String(input?.period_end || ''))
+        || !['included', 'excluded'].includes(String(input?.disposition || ''))) throw new Error('Choose an employee, valid payroll period and included or excluded disposition.')
+      const reason = String(input.reason || '').trim()
+      if (reason.length < (input.disposition === 'excluded' ? 8 : 3)) throw new Error(input.disposition === 'excluded'
+        ? 'Explain why this employee is excluded using at least eight characters.'
+        : 'Add a source reference for this inclusion.')
+      const payload = { staff_id: String(input.staff_id), period_start: String(input.period_start), period_end: String(input.period_end), disposition: String(input.disposition), reason }
+      const digest = await payloadHash(payload)
+      return dispatch(storage, `roster:${payload.staff_id}:${payload.period_start}:${payload.period_end}:${digest}`, C.rosterSave, payload)
+    },
+    approveRoster(storage, row, pin) { return dispatch(storage, `roster-approve:${row.id}:v${row.version}`, C.rosterApprove, { record_id: row.id }, pin) },
+    calculate(storage, input) {
+      if (!validPeriod(String(input?.period_start || ''), String(input?.period_end || ''))
+        || !DATE.test(String(input?.pay_date || '')) || input.pay_date < input.period_end) throw new Error('Choose valid payroll period and pay dates.')
+      const payload = {
+        period_start: String(input.period_start), period_end: String(input.period_end), pay_date: String(input.pay_date),
+        expense_account_code: String(input.expense_account_code || ''), payable_account_code: String(input.payable_account_code || ''),
+        deductions_account_code: String(input.deductions_account_code || '')
       }
       if (!payload.expense_account_code || !payload.payable_account_code || payload.expense_account_code === payload.payable_account_code) throw new Error('Choose separate active expense and payable accounts.')
-      return dispatch(storage, 'create', 'accounting.payroll_run.create', payload)
-    },
-    prepare(storage, run) {
-      if (!validRun(run) || run.status !== 'draft') throw new Error('Refresh and select a current draft before preparing payroll.')
-      return dispatch(storage, `prepare:${run.id}:v${run.version}`, 'accounting.payroll_run.prepare', {
-        payroll_run_id: run.id, expected_version: run.version
-      })
+      return dispatch(storage, `calculate:${payload.period_start}:${payload.period_end}`, C.calculate, payload)
     },
     finalise(storage, run, pin) {
-      if (!validRun(run) || run.status !== 'prepared' || !run.snapshot_hash) throw new Error('Refresh and select a prepared snapshot before finalising payroll.')
-      return dispatch(storage, `finalise:${run.id}:v${run.version}`, 'accounting.payroll_run.finalise', {
-        payroll_run_id: run.id, expected_version: run.version
-      }, pin)
+      if (!validRun(run) || run.roster_complete !== true || run.status !== 'prepared' || run.calculation_version !== 'local-payroll-v1' || !run.snapshot_hash) throw new Error('Review a verified complete employee roster before posting this payroll snapshot.')
+      return dispatch(storage, `finalise:${run.id}:v${run.version}`, C.finalise, { payroll_run_id: run.id, expected_version: run.version }, pin)
+    },
+    export(storage, run, kind, reason) {
+      if (!validRun(run) || run.roster_complete !== true || !['payment', 'register'].includes(kind) || String(reason || '').trim().length < 8) throw new Error('Review a verified complete employee roster and enter an audit reason before exporting payroll.')
+      return dispatch(storage, `export:${kind}:${run.id}:${run.version}`, C.export,
+        { payroll_run_id: run.id, export_kind: kind, reason: String(reason).trim() })
     },
     pending(storage) { return pending(storage) },
+    canResume(storage, operationKey, command) {
+      try {
+        const saved = pending(storage)
+        return saved === null || (saved.operation_key === operationKey && saved.command === command)
+      } catch {
+        return false
+      }
+    },
     async retry(storage, pin) {
       const saved = pending(storage)
       if (!saved) throw new Error('There is no saved payroll operation to retry.')
-      return dispatch(storage, saved.operation_key, saved.command, saved.base_payload, pin)
+      const open = await bridge.getOpenIntents()
+      if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No payroll retry was submitted.')
+      const same = open.find((item) => item?.operation_id === saved.operation_id)
+      if (same) {
+        if (same.command !== saved.command) throw new Error('The saved payroll operation does not match the local journal. Contact support before continuing.')
+        const result = await bridge.retryOperation(saved.operation_id)
+        if (['committed_local', 'refused'].includes(result?.outcome)) storage.removeItem(saved.key)
+        if (['committed_local', 'refused'].includes(result?.outcome)) inMemoryPayloads.delete(saved.operation_id)
+        if (result?.outcome === 'committed_local' || result?.outcome === 'refused') return result
+        throw new Error('The payroll result remains unresolved. Retry the same saved operation before continuing.')
+      }
+      if (open.length) throw new Error('Resolve the other local operation before retrying payroll.')
+      try {
+        const result = await bridge.retryOperation(saved.operation_id)
+        if (['committed_local', 'refused'].includes(result?.outcome)) {
+          storage.removeItem(saved.key)
+          inMemoryPayloads.delete(saved.operation_id)
+          return result
+        }
+        throw new Error('The saved payroll operation exists in the protected journal but is not terminal. Retry it before continuing.')
+      } catch (error) {
+        if (error?.code !== 'OPERATION_NOT_FOUND') throw error
+      }
+      const memory = inMemoryPayloads.get(saved.operation_id)
+      const legacyPayload = isRecord(saved.base_payload) ? saved.base_payload : null
+      if ((!memory || memory.command !== saved.command) && !legacyPayload) {
+        throw new Error('The protected local journal has no pending payroll request. Re-enter the exact same details in its Payroll form to resume this operation; do not change the details or start a different payroll action.')
+      }
+      return dispatch(storage, saved.operation_key, saved.command, memory?.payload || legacyPayload, pin)
     }
   }
 }

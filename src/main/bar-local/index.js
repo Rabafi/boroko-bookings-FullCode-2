@@ -29,10 +29,56 @@ import {
   createMemoryDeviceCredentialStore
 } from './client.js'
 
-export * from './authority.js'
-export * from './intents.js'
-export * from './catalogue.js'
-export * from './client.js'
+// Re-export the complete runtime surface explicitly. The source modules also
+// export JSDoc-only names that overlap across their type views; wildcard
+// exports make those type-only names ambiguous to TypeScript even though they
+// are not JavaScript exports. This list preserves every runtime export.
+export {
+  AUTHORITY_MODES,
+  AUTHORITY_CONTRACT_VERSION,
+  LOCAL_AUTHORITY_PRODUCT,
+  BarLocalAdapterError,
+  authorityError,
+  requireUuid,
+  requireInteger,
+  requireString,
+  isLoopbackHostname,
+  validateServiceEndpoint,
+  normalizeFingerprint,
+  validateAuthorityConfig,
+  createAuthorityRouter,
+  createIdentityMapping
+} from './authority.js'
+export {
+  INTENT_JOURNAL_VERSION,
+  INTENT_STATES,
+  canonicalJson,
+  hashCanonical,
+  payloadHashForEnvelope,
+  approvalHashForEnvelope,
+  assertCommandEnvelope,
+  IntentJournal,
+  openIntentJournal,
+  newOperationId
+} from './intents.js'
+export {
+  buildCatalogueSnapshot,
+  loadCatalogueSnapshot,
+  checkCartAgainstSnapshot
+} from './catalogue.js'
+export {
+  ALLOWED_COMMANDS,
+  ALLOWED_QUERIES,
+  CATALOGUE_QUERY,
+  CATALOGUE_EVENT_PREFIXES,
+  MAX_CATALOGUE_REFRESH_PAGES,
+  isCatalogueEventType,
+  normalizeErrorEnvelope,
+  createHttpTransport,
+  createMemoryDeviceCredentialStore,
+  BarLocalClient,
+  createBarLocalClient
+} from './client.js'
 
 export const MODERN_BAR_LOCAL_ADAPTER_VERSION = 1
 
@@ -47,7 +93,7 @@ export const MODERN_BAR_LOCAL_ADAPTER_VERSION = 1
  * @property {ReturnType<typeof createMemoryDeviceCredentialStore>} [device_store]
  * @property {ReturnType<typeof createMemoryDeviceCredentialStore>} [deviceStore]
  * @property {{ device_id: string, device_token: string, label?: string|null }} [device_credential]
- * @property {ReturnType<typeof createHttpTransport>} [transport]
+ * @property {NonNullable<ConstructorParameters<typeof BarLocalClient>[0]['transport']>|undefined} [transport]
  * @property {{ info?: (record: Record<string, unknown>) => void, warn?: (record: Record<string, unknown>) => void, error?: (record: Record<string, unknown>) => void }|null} [logger]
  * @property {() => Date} [clock]
  * @property {number} [request_timeout_ms]
@@ -65,7 +111,11 @@ export function createModernBarLocalAdapter(options = {}) {
     throw new BarLocalAdapterError('VALIDATION_FAILED', 'Modern Bar-local adapter options must be an object.')
   }
   const clock = options.clock ?? (() => new Date())
-  const router = options.router ?? createAuthorityRouter(options.authority_config ?? options.authority)
+  // createAuthorityRouter retains the existing runtime validation/failure when
+  // neither an injected router nor authority configuration is supplied.
+  const router = options.router ?? createAuthorityRouter(
+    /** @type {NonNullable<ModernBarLocalAdapterOptions['authority']>} */ (options.authority_config ?? options.authority)
+  )
   const journal = options.journal ?? openIntentJournal({
     ...(options.journal_options ?? {}),
     clock

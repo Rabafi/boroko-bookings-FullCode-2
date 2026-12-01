@@ -52,6 +52,9 @@ export type ReplicationErrorCode =
   | 'REPLICATION_START_FAILED'
   | 'REPLICATION_STREAMING_TIMEOUT'
   | 'REPLICATION_COMMAND_TIMEOUT'
+  | 'FAILOVER_FENCE_BARRIER_INVALID'
+  | 'FAILOVER_STANDBY_ROLE_CHANGED'
+  | 'FAILOVER_FENCE_BARRIER_NOT_REPLAYED'
 
 export class ReplicationError extends Error {
   readonly code: ReplicationErrorCode
@@ -116,7 +119,8 @@ export type RunCommand = (command: string, args: readonly string[], options?: Ru
 
 export interface DurabilityReport {
   ok: true
-  profile: 'single_host' | 'synchronous_one_standby'
+  profile: 'single_host' | 'synchronous_one_standby' | 'candidate_remote_apply'
+  candidate_instance_id: string | null
   synchronous_commit: string | null
   synchronous_standby_names: string | null
   caught_up_standbys: number
@@ -450,7 +454,20 @@ async function inspectWithClient(client: ReplicationClient, settings: Replicatio
   return inspectReplication({ query: client.query.bind(client) }, settings, deps)
 }
 
-function durabilityApplied(report: ReplicationReport, profile: 'single_host' | 'synchronous_one_standby'): boolean {
+function durabilityApplied(
+  report: ReplicationReport,
+  profile: 'single_host' | 'synchronous_one_standby' | 'candidate_remote_apply',
+  candidateInstanceId: string | null
+): boolean {
+  if (profile === 'candidate_remote_apply') {
+    const candidate = report.streaming_standbys.find((standby) => standby.application_name === candidateInstanceId)
+    return candidateInstanceId !== null
+      && report.synchronous_commit === 'remote_apply'
+      && report.synchronous_standby_names === `FIRST 1 ("${candidateInstanceId}")`
+      && candidate?.state === 'streaming'
+      && candidate.sync_state === 'sync'
+      && candidate.replay_lsn !== null
+  }
   if (report.synchronous_commit !== 'on') return false
   if (profile === 'synchronous_one_standby') {
     return report.synchronous_standby_names === 'ANY 1 (*)' && report.caught_up_standbys >= 1
@@ -460,11 +477,15 @@ function durabilityApplied(report: ReplicationReport, profile: 'single_host' | '
 
 export async function setDurability(
   settings: ReplicationSettings,
-  profile: 'single_host' | 'synchronous_one_standby',
-  deps: ReplicationDependencies = {}
+  profile: 'single_host' | 'synchronous_one_standby' | 'candidate_remote_apply',
+  deps: ReplicationDependencies = {},
+  candidateInstanceId: string | null = null
 ): Promise<DurabilityReport> {
-  if (profile !== 'single_host' && profile !== 'synchronous_one_standby') {
+  if (profile !== 'single_host' && profile !== 'synchronous_one_standby' && profile !== 'candidate_remote_apply') {
     throw new ReplicationError('REPLICATION_DURABILITY_FAILED', 'Unsupported durability profile.')
+  }
+  if (profile === 'candidate_remote_apply' && (!candidateInstanceId || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$/.test(candidateInstanceId))) {
+    throw new ReplicationError('REPLICATION_IDENTIFIER_INVALID', 'candidate_remote_apply requires a PostgreSQL replication application name of 1 to 63 safe characters.')
   }
   const url = requireAdminUrl(settings)
   return withClient(url, 'bar-local-admin-durability', deps, async (client) => {
@@ -473,7 +494,14 @@ export async function setDurability(
       throw new ReplicationError('REPLICATION_PRIMARY_NOT_PRIMARY', 'The administrative target is not a writable primary.')
     }
 
-    if (profile === 'synchronous_one_standby') {
+    if (profile === 'candidate_remote_apply') {
+      const candidate = report.streaming_standbys.find((standby) => standby.application_name === candidateInstanceId)
+      if (!candidate || candidate.state !== 'streaming' || candidate.replay_lsn === null) {
+        throw new ReplicationError('REPLICATION_STANDBY_REQUIRED', 'The exact configured promotion candidate must be streaming before candidate_remote_apply durability can be enabled.', { candidate_instance_id: candidateInstanceId })
+      }
+      await runSql(client, `ALTER SYSTEM SET synchronous_commit = 'remote_apply'`)
+      await runSql(client, `ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 ("${candidateInstanceId}")'`)
+    } else if (profile === 'synchronous_one_standby') {
       if (report.caught_up_standbys < 1) {
         throw new ReplicationError('REPLICATION_STANDBY_REQUIRED', 'synchronous_one_standby requires at least one caught-up streaming standby.')
       }
@@ -488,11 +516,19 @@ export async function setDurability(
     const sleep = deps.sleep ?? sleepDefault
     const reloadDeadline = Date.now() + 5000
     let verified = await inspectWithClient(client, settings, deps)
-    while (!durabilityApplied(verified, profile) && Date.now() <= reloadDeadline) {
+    while (!durabilityApplied(verified, profile, candidateInstanceId) && Date.now() <= reloadDeadline) {
       await sleep(250)
       verified = await inspectWithClient(client, settings, deps)
     }
-    if (!durabilityApplied(verified, profile)) {
+    if (!durabilityApplied(verified, profile, candidateInstanceId)) {
+      if (profile === 'candidate_remote_apply') {
+        throw new ReplicationError('REPLICATION_DURABILITY_FAILED', 'The exact promotion candidate is not verified as a streaming synchronous remote-apply standby.', {
+          candidate_instance_id: candidateInstanceId,
+          synchronous_commit: verified.synchronous_commit,
+          synchronous_standby_names: verified.synchronous_standby_names,
+          streaming_standbys: verified.streaming_standbys
+        })
+      }
       if (verified.synchronous_commit !== 'on') {
         throw new ReplicationError('REPLICATION_DURABILITY_FAILED', 'PostgreSQL did not apply synchronous_commit=on.', { observed: verified.synchronous_commit })
       }
@@ -510,6 +546,7 @@ export async function setDurability(
     return {
       ok: true,
       profile,
+      candidate_instance_id: profile === 'candidate_remote_apply' ? candidateInstanceId : null,
       synchronous_commit: verified.synchronous_commit,
       synchronous_standby_names: verified.synchronous_standby_names,
       caught_up_standbys: verified.caught_up_standbys,
@@ -752,7 +789,7 @@ export async function switchover(settings: ReplicationSettings, deps: Replicatio
       let finalLsn: string | null = null
       let finalCaughtUp = false
       while (Date.now() <= finalDeadline) {
-        const finalRows = await runSql(primary, 'SELECT pg_current_wal_lsn()::text AS lsn')
+        const finalRows = await runSql(primary, 'SELECT pg_current_wal_flush_lsn()::text AS lsn')
         const observedFinal = stringValue(finalRows[0]?.lsn)
         const currentStandby = await inspectWithClient(standby, settings, deps)
         let lag: number | null = null

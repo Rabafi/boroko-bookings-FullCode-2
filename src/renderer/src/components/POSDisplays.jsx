@@ -1,15 +1,41 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ArrowLeft, Check, Clock, Monitor, RefreshCw, Utensils, X } from 'lucide-react'
-import { useSettings } from '../app-context'
+import { useSettings, useAuth } from '../app-context'
 import { isRestaurantOnly } from '../../../shared/propertyTypes'
+import { createLocalHposDisplaysApi } from './hospitality-pos/bar-local/hposDisplaysApi.js'
 
 const DISPLAY_REFRESH_MS = 5000
+const LOCAL_DISPLAY_STALE_MS = 45000
 const currencyFallback = 'P'
 
+/** @typedef {import('react').ReactNode} POSDisplayReactNode */
+/** @typedef {{item_name?: string|null, quantity?: number|string|null, unit_price?: number|string|null, modifiers?: Array<{name?: string|null}>, item_notes?: string|null}} POSDisplayItemExpectedView */
+/**
+ * `pos:getTickets` forwards `getPosTickets` rows selected by `POS_TICKET_SELECT`
+ * or rows from the local ticket cache. The array check below validates only
+ * the outer container; ticket JSON and nested `items` remain expected data.
+ * @typedef {{id: string, status: string, station: string, created_at: string, table_name?: POSDisplayReactNode, tab_name?: POSDisplayReactNode, waiter_name?: POSDisplayReactNode, notes?: POSDisplayReactNode, version?: number|null, items: POSDisplayItemExpectedView[]}} POSDisplayPrepTicketExpectedView
+ */
+/**
+ * `pos:getCustomerDisplay` returns the cached snapshot after a top-level object
+ * check only. These field views follow the `POS.jsx` snapshot producer and the
+ * local display adapter; nested values are not validated by this declaration.
+ * The local adapter checks Date.parse(String(created_at)); its SQLite timestamp
+ * is expected string data, not a runtime-validated Date value.
+ * @typedef {Record<string, unknown> & {table_name: POSDisplayReactNode, staff_name: POSDisplayReactNode, items: unknown, created_at: unknown, source: unknown, estimated: unknown, subtotal: unknown, discount_total: unknown, tax_total: unknown, tip_total: unknown, total: unknown, change_due: unknown, message: POSDisplayReactNode}} POSDisplayCustomerExpectedView
+ */
+/** This IPC result is an expected view of local/cloud producer envelopes; the renderer does not validate the result. */
+/** @typedef {{success?: unknown, error?: string|null|undefined}} POSDisplayTicketStatusExpectedView */
+/** @typedef {{message?: string|null|undefined}} POSDisplayRejectedErrorExpectedView */
+/** @typedef {'preparing'|'ready'|'served'} POSDisplayNextTicketStatus */
+/** @typedef {'new'|'preparing'|'ready'} POSDisplayTicketLane */
+
+/** @param {unknown} value */
 const fmt = (value) => Number(value || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
+/** @param {string|number|null|undefined} value @param {number} [now] */
 function formatElapsed(value, now = Date.now()) {
   const started = new Date(value || now).getTime()
   if (!Number.isFinite(started)) return '0m'
@@ -19,12 +45,14 @@ function formatElapsed(value, now = Date.now()) {
   return `${hours}h ${minutes % 60}m`
 }
 
+/** @param {string} status */
 function statusTone(status) {
   if (status === 'ready') return 'border-emerald-400 bg-emerald-500 text-white'
   if (status === 'preparing') return 'border-blue-400 bg-blue-500 text-white'
   return 'border-amber-400 bg-amber-400 text-slate-950'
 }
 
+/** @param {POSDisplayPrepTicketExpectedView[]} [tickets] @returns {POSDisplayPrepTicketExpectedView[]} */
 function filterActiveTickets(tickets = []) {
   return tickets.filter((ticket) => !['served', 'cancelled'].includes(String(ticket.status || '').toLowerCase()))
 }
@@ -36,6 +64,7 @@ function useDisplayExitPath() {
   return isRestaurantOnly(propertyType) ? '/hpos/pos' : '/pos'
 }
 
+/** @param {{title: string, subtitle?: POSDisplayReactNode, children: POSDisplayReactNode, right?: POSDisplayReactNode, exitLabel?: string, onExit?: (() => void)|undefined}} props */
 function DisplayShell({ title, subtitle, children, right, exitLabel = 'Exit display', onExit }) {
   const { settings } = useSettings()
   const navigate = useNavigate()
@@ -52,6 +81,7 @@ function DisplayShell({ title, subtitle, children, right, exitLabel = 'Exit disp
   }, [defaultExit, navigate, onExit])
 
   useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const onKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -117,20 +147,48 @@ export function CustomerDisplay() {
   const navigate = useNavigate()
   const exitPath = useDisplayExitPath()
   const { settings } = useSettings()
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localDisplaysApi = useMemo(() => localAuthority ? createLocalHposDisplaysApi(window.api.barLocal, {
+    outletId: settings?.outlet_id,
+    deviceId: settings?.device_id
+  }) : null, [localAuthority, settings?.outlet_id, settings?.device_id])
   const currency = settings?.currency || currencyFallback
-  const [display, setDisplay] = useState(null)
+  const [display, setDisplay] = useState(/** @type {POSDisplayCustomerExpectedView|null} */ (null))
   const [loading, setLoading] = useState(true)
+  const [displayError, setDisplayError] = useState('')
   const [now, setNow] = useState(Date.now())
   const [welcomeMessage, setWelcomeMessage] = useState('')
+  const displayReadSequence = useRef(0)
 
   const load = useCallback(async () => {
+    const requestId = ++displayReadSequence.current
     try {
-      const row = await window.api?.pos?.getCustomerDisplay?.()
-      setDisplay(row || null)
+      /** @type {unknown} */
+      let row
+      if (localAuthority) {
+        // The memo factory uses the same authority predicate as this branch.
+        row = await (/** @type {NonNullable<typeof localDisplaysApi>} */ (localDisplaysApi)).readCustomerDisplay()
+      } else {
+        if (typeof window.api?.pos?.getCustomerDisplay !== 'function') {
+          throw new Error('The cloud customer-display service is unavailable in this app build.')
+        }
+        row = await window.api.pos.getCustomerDisplay()
+      }
+      if (requestId !== displayReadSequence.current) return
+      if (row !== null && (!row || typeof row !== 'object' || Array.isArray(row))) {
+        throw new Error('The customer-display service returned an invalid response; no empty-display state was assumed.')
+      }
+      // The guard above checks only null/object/array shape. Keep nested
+      // cache/IPC values as an expected display view, not validated data.
+      setDisplay(/** @type {POSDisplayCustomerExpectedView|null} */ (row))
+      setDisplayError('')
+    } catch (error) {
+      if (requestId === displayReadSequence.current) setDisplayError((/** @type {POSDisplayRejectedErrorExpectedView|null|undefined} */ (error))?.message || 'The customer display could not be refreshed.')
     } finally {
-      setLoading(false)
+      if (requestId === displayReadSequence.current) setLoading(false)
     }
-  }, [])
+  }, [localAuthority, localDisplaysApi])
 
   useEffect(() => {
     Promise.resolve(window.api?.pos?.getHardwareSettings?.()).then((hardware) => {
@@ -145,25 +203,43 @@ export function CustomerDisplay() {
     const interval = window.setInterval(load, DISPLAY_REFRESH_MS)
     const clock = window.setInterval(() => setNow(Date.now()), 1000)
     return () => {
+      displayReadSequence.current += 1
       window.clearInterval(interval)
       window.clearInterval(clock)
     }
   }, [load])
 
-  const items = Array.isArray(display?.items) ? display.items : []
-  const hasOrder = items.length > 0
+  /** The cache/local array guard checks the container only; nested item values remain expected POS snapshot data. */
+  const items = /** @type {POSDisplayItemExpectedView[]} */ (Array.isArray(display?.items) ? display.items : [])
+  const displayAgeMs = display?.created_at ? now - Date.parse(String(display.created_at)) : 0
+  const localDisplayStale = localAuthority && Boolean(display) && (!Number.isFinite(displayAgeMs) || displayAgeMs > LOCAL_DISPLAY_STALE_MS)
+  const hasOrder = items.length > 0 && !localDisplayStale
 
   return (
     <DisplayShell
       title="Customer Display"
-      subtitle={hasOrder ? (display?.table_name ? `Table ${display.table_name}` : 'Current order') : 'Ready for the next customer'}
+      subtitle={localDisplayStale ? 'Standby — waiting for a current Till update' : hasOrder ? (display?.table_name ? `Table ${display.table_name}` : 'Current order') : 'Ready for the next customer'}
       exitLabel="Back to POS"
       onExit={() => navigate(exitPath, { replace: true })}
       right={<div className="text-right text-sm text-slate-300">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
     >
-      {loading ? (
+      {displayError ? (
+        <div role="alert" className="mx-auto flex min-h-[70vh] max-w-3xl flex-col items-center justify-center rounded-3xl border border-amber-300/40 bg-amber-500/10 p-8 text-center text-amber-100">
+          <p className="text-xl font-bold">The customer display could not be verified.</p>
+          <p className="mt-3 text-base">{displayError}</p>
+          <button type="button" onClick={load} className="mt-5 rounded-xl bg-white px-5 py-3 font-bold text-slate-950">Retry refresh</button>
+        </div>
+      ) : loading ? (
         <div className="flex min-h-[70vh] items-center justify-center text-slate-300">
           <RefreshCw className="mr-3 animate-spin" /> Loading display
+        </div>
+      ) : localDisplayStale ? (
+        <div className="flex min-h-[70vh] flex-col items-center justify-center rounded-3xl border border-amber-300/30 bg-amber-500/10 text-center">
+          <Monitor size={58} className="text-amber-200" />
+          <h2 className="mt-5 text-4xl font-bold">Standby</h2>
+          <p className="mt-3 max-w-xl text-xl text-slate-200">This display has not received a current update from the Till. It is hiding the old order until the Till sends fresh information.</p>
+          <p className="mt-2 text-base text-slate-300">Last update: {/** `localDisplayStale` requires a truthy display; the SQL timestamp remains expected, unvalidated data. */ new Date(/** @type {string|number|undefined} */ (display?.created_at)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+          <button type="button" onClick={load} className="mt-5 rounded-xl bg-white px-5 py-3 font-bold text-slate-950">Refresh display</button>
         </div>
       ) : hasOrder ? (
         <div className="grid min-h-[70vh] gap-6 lg:grid-cols-[1fr_26rem]">
@@ -178,7 +254,7 @@ export function CustomerDisplay() {
                   <div className="flex items-start justify-between gap-6">
                     <div className="min-w-0">
                       <p className="truncate text-2xl font-bold">{item.item_name}</p>
-                      {(item.modifiers?.length > 0 || item.item_notes) ? (
+              {(item.modifiers && item.modifiers.length > 0 || item.item_notes) ? (
                         <p className="mt-2 text-base font-semibold text-amber-200">
                           {[...(item.modifiers || []).map((mod) => mod.name), item.item_notes].filter(Boolean).join(' - ')}
                         </p>
@@ -196,13 +272,16 @@ export function CustomerDisplay() {
           <aside className="flex flex-col justify-end rounded-3xl border border-emerald-400/30 bg-emerald-500/10 p-6">
             <div className="space-y-4 text-xl">
               <div className="flex justify-between text-slate-200"><span>Subtotal</span><strong>{currency} {fmt(display?.subtotal)}</strong></div>
-              {Number(display?.discount_total || 0) > 0 ? <div className="flex justify-between text-amber-200"><span>Discount</span><strong>-{currency} {fmt(display.discount_total)}</strong></div> : null}
-              {Number(display?.tax_total || 0) > 0 ? <div className="flex justify-between text-slate-200"><span>Tax</span><strong>{currency} {fmt(display.tax_total)}</strong></div> : null}
-              {Number(display?.tip_total || 0) > 0 ? <div className="flex justify-between text-slate-200"><span>Tip</span><strong>{currency} {fmt(display.tip_total)}</strong></div> : null}
+              {Number(display?.discount_total || 0) > 0 ? <div className="flex justify-between text-amber-200"><span>Discount</span><strong>-{currency} {fmt(display?.discount_total)}</strong></div> : null}
+              {Number(display?.tax_total || 0) > 0 ? <div className="flex justify-between text-slate-200"><span>Tax</span><strong>{currency} {fmt(display?.tax_total)}</strong></div> : null}
+              {Number(display?.tip_total || 0) > 0 ? <div className="flex justify-between text-slate-200"><span>Tip</span><strong>{currency} {fmt(display?.tip_total)}</strong></div> : null}
             </div>
             <div className="mt-8 border-t border-white/10 pt-6">
-              <p className="text-lg font-bold uppercase tracking-[0.18em] text-emerald-200">Total Due</p>
-              <p className="mt-2 text-6xl font-black">{currency} {fmt(display?.total)}</p>
+              {display?.estimated ? (
+                <p className="mb-2 text-base font-bold text-amber-200">Order preview — confirmed total appears after payment</p>
+              ) : null}
+              <p className="text-lg font-bold uppercase tracking-[0.18em] text-emerald-200">{display?.estimated ? 'Estimated total' : 'Total Due'}</p>
+              <p className="mt-2 text-6xl font-black">{display?.estimated ? '—' : `${currency} ${fmt(display?.total)}`}</p>
             </div>
             {display?.change_due != null && Number.isFinite(Number(display.change_due)) ? (
               <div className="mt-6 rounded-2xl border border-amber-300/40 bg-amber-400/10 p-5 text-center">
@@ -227,6 +306,7 @@ export function CustomerDisplay() {
   )
 }
 
+/** @param {{ticket: POSDisplayPrepTicketExpectedView, now: number, onStatus: (ticket: POSDisplayPrepTicketExpectedView, status: POSDisplayNextTicketStatus) => void|Promise<void>}} props */
 function TicketCard({ ticket, now, onStatus }) {
   const status = String(ticket.status || 'new').toLowerCase()
   return (
@@ -248,7 +328,7 @@ function TicketCard({ ticket, now, onStatus }) {
               <span className="text-2xl font-black">{item.item_name}</span>
               <span className="text-2xl font-black">x{item.quantity}</span>
             </div>
-            {(item.modifiers?.length > 0 || item.item_notes) ? (
+            {(item.modifiers && item.modifiers.length > 0 || item.item_notes) ? (
               <p className="mt-2 text-lg font-black text-white">
                 {[...(item.modifiers || []).map((mod) => mod.name), item.item_notes].filter(Boolean).join(' - ')}
               </p>
@@ -276,25 +356,53 @@ function TicketCard({ ticket, now, onStatus }) {
   )
 }
 
+/** @param {{station?: string}} props */
 export function PrepDisplay({ station = 'kitchen' }) {
   const navigate = useNavigate()
   const exitPath = useDisplayExitPath()
-  const [tickets, setTickets] = useState([])
+  const { settings } = useSettings()
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localDisplaysApi = useMemo(() => localAuthority ? createLocalHposDisplaysApi(window.api.barLocal, {
+    outletId: settings?.outlet_id,
+    deviceId: settings?.device_id
+  }) : null, [localAuthority, settings?.outlet_id, settings?.device_id])
+  const [tickets, setTickets] = useState(/** @type {POSDisplayPrepTicketExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
+  const [boardError, setBoardError] = useState('')
   const [now, setNow] = useState(Date.now())
   const [busyId, setBusyId] = useState('')
+  const ticketReadSequence = useRef(0)
   const isBar = station === 'bar'
   const title = isBar ? 'Bar board' : 'Kitchen board'
   const exitLabel = isBar ? 'Back to sell' : 'Back to POS'
 
   const load = useCallback(async () => {
+    const requestId = ++ticketReadSequence.current
     try {
-      const rows = await window.api?.pos?.getTickets?.({ station, status: 'active' })
-      setTickets(filterActiveTickets(rows || []))
+      /** @type {unknown} */
+      let rows
+      if (localAuthority) {
+        // The memo factory uses the same authority predicate as this branch.
+        rows = await (/** @type {NonNullable<typeof localDisplaysApi>} */ (localDisplaysApi)).listTickets({ station, status: 'active' })
+      } else {
+        if (typeof window.api?.pos?.getTickets !== 'function') {
+          throw new Error('The cloud prep-board service is unavailable in this app build.')
+        }
+        rows = await window.api.pos.getTickets({ station, status: 'active' })
+      }
+      if (requestId !== ticketReadSequence.current) return
+      if (!Array.isArray(rows)) throw new Error('The prep-board service returned an invalid response; no empty-board state was assumed.')
+      // The service returns POS ticket row views; nested cached/RPC JSON remains
+      // unvalidated by this outer-array check.
+      setTickets(filterActiveTickets(/** @type {POSDisplayPrepTicketExpectedView[]} */ (rows)))
+      setBoardError('')
+    } catch (error) {
+      if (requestId === ticketReadSequence.current) setBoardError((/** @type {POSDisplayRejectedErrorExpectedView|null|undefined} */ (error))?.message || 'The prep board could not be refreshed.')
     } finally {
-      setLoading(false)
+      if (requestId === ticketReadSequence.current) setLoading(false)
     }
-  }, [station])
+  }, [station, localAuthority, localDisplaysApi])
 
   useEffect(() => {
     load()
@@ -307,6 +415,7 @@ export function PrepDisplay({ station = 'kitchen' }) {
     }
     document.addEventListener('visibilitychange', handleVisible)
     return () => {
+      ticketReadSequence.current += 1
       window.clearInterval(interval)
       window.clearInterval(clock)
       document.removeEventListener('visibilitychange', handleVisible)
@@ -314,6 +423,7 @@ export function PrepDisplay({ station = 'kitchen' }) {
   }, [load])
 
   const grouped = useMemo(() => {
+    /** @type {Record<POSDisplayTicketLane, POSDisplayPrepTicketExpectedView[]>} */
     const buckets = { new: [], preparing: [], ready: [] }
     tickets.forEach((ticket) => {
       const status = String(ticket.status || 'new').toLowerCase()
@@ -324,12 +434,26 @@ export function PrepDisplay({ station = 'kitchen' }) {
     return buckets
   }, [tickets])
 
+  /** @param {POSDisplayPrepTicketExpectedView} ticket @param {POSDisplayNextTicketStatus} status */
   const updateStatus = async (ticket, status) => {
     if (busyId) return
     setBusyId(ticket.id)
+    setBoardError('')
     try {
-      const result = await window.api?.pos?.updateTicketStatus?.(ticket.id, status)
-      if (result?.success !== false) await load()
+      let result
+      if (localAuthority) {
+        // The memo factory uses the same authority predicate as this branch.
+        result = await (/** @type {NonNullable<typeof localDisplaysApi>} */ (localDisplaysApi)).setTicketStatus({ ticketId: ticket.id, status, version: ticket.version })
+      } else {
+        if (typeof window.api?.pos?.updateTicketStatus !== 'function') {
+          throw new Error('The cloud prep-board update service is unavailable in this app build.')
+        }
+        result = await window.api.pos.updateTicketStatus(ticket.id, status)
+      }
+      if ((/** @type {POSDisplayTicketStatusExpectedView|null|undefined} */ (result))?.success === false) throw new Error((/** @type {POSDisplayTicketStatusExpectedView} */ (result)).error || 'The ticket change was refused.')
+      if ((/** @type {POSDisplayTicketStatusExpectedView|null|undefined} */ (result))?.success !== false) await load()
+    } catch (error) {
+      setBoardError((/** @type {POSDisplayRejectedErrorExpectedView|null|undefined} */ (error))?.message || 'The ticket change could not be confirmed. Refresh and retry the same action.')
     } finally {
       setBusyId('')
     }
@@ -343,7 +467,13 @@ export function PrepDisplay({ station = 'kitchen' }) {
       onExit={() => navigate(exitPath, { replace: true })}
       right={<button type="button" onClick={load} className="inline-flex items-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black text-white hover:bg-white/20 sm:px-5"><RefreshCw size={16} /> Refresh</button>}
     >
-      {loading ? (
+      {boardError ? (
+        <div role="alert" className="mx-auto flex min-h-[70vh] max-w-3xl flex-col items-center justify-center rounded-3xl border border-amber-300/40 bg-amber-500/10 p-8 text-center text-amber-100">
+          <p className="text-xl font-bold">The prep board could not be verified.</p>
+          <p className="mt-3 text-base">{boardError}</p>
+          <button type="button" onClick={load} className="mt-5 rounded-xl bg-white px-5 py-3 font-bold text-slate-950">Retry refresh</button>
+        </div>
+      ) : loading ? (
         <div className="flex min-h-[70vh] items-center justify-center text-slate-300">
           <RefreshCw className="mr-3 animate-spin" /> Loading tickets
         </div>
@@ -355,11 +485,11 @@ export function PrepDisplay({ station = 'kitchen' }) {
         </div>
       ) : (
         <div className="grid gap-5 xl:grid-cols-3">
-          {[
+          {/** @type {Array<[POSDisplayTicketLane, string]>} */ ([
             ['new', 'New'],
             ['preparing', 'Preparing'],
             ['ready', 'Ready']
-          ].map(([key, label]) => (
+          ]).map(([key, label]) => (
             <section key={key} className="min-h-[70vh] rounded-3xl border border-white/10 bg-white/[0.03] p-4">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-2xl font-black">{label}</h2>

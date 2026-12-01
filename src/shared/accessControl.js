@@ -2,7 +2,7 @@
 import { getCommercialFeatureOverride, isCommercialFeatureIncluded } from './commercialAccess.js'
 
 /** @typedef {{label: string, description: string, accent: string, highlights: string[]}} RoleDefinition */
-/** @typedef {{role: string, roleLabel: string, capabilities: Record<string, boolean>, allowedByRole: Record<string, boolean>, effectiveCapabilities: Record<string, boolean>, blockedByFeature: Record<string, string>, capabilityOverrides: Record<string, boolean>, features: Record<string, unknown>, enabledCount: number, productId?: unknown, commercialPackageKey?: unknown, commercialAddonKeys?: unknown[]}} CapabilitySnapshot */
+/** @typedef {{role: string, roleLabel: string, capabilities: Record<string, boolean>, allowedByRole: Record<string, boolean>, effectiveCapabilities: Record<string, boolean>, blockedByFeature: Record<string, string>, capabilityOverrides: Record<string, boolean>, features: Record<string, unknown>, enabledCount: number, productId?: unknown, commercialPackageKey?: string | null, commercialAddonKeys?: unknown[]}} CapabilitySnapshot */
 
 export const APP_FEATURES = [
   'basic_reports',

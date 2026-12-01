@@ -173,6 +173,7 @@ function LodgingReports() {
   const [loading, setLoading] = useState(true)
   const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
   const [loadError, setLoadError] = useState('')
+  const [usageComplete, setUsageComplete] = useState(false)
   const [usage, setUsage] = useState({ monthlyBookings: 0, rooms: 0, users: 0, plan: 'Starter' })
   // Server product_family on the session is authoritative.
   const restaurantMode = isRestaurantProductFamily(user?.product_family)
@@ -189,14 +190,15 @@ function LodgingReports() {
           forceFresh: true
         }),
         getDashboardSnapshot(user.lodge_id).catch(() => null),
-        listBookings(user.lodge_id).catch(() => []),
-        listRooms(user.lodge_id).catch(() => []),
-        listStaff(user.lodge_id).catch(() => [])
+        listBookings(user.lodge_id).catch(() => null),
+        listRooms(user.lodge_id).catch(() => null),
+        listStaff(user.lodge_id).catch(() => null)
       ])
       // Expected API result projection; RPC/cache content is not validated here.
       setData(/** @type {ManagerReportsSnapshotExpectedView|null} */ (snapshot))
       const dashboardView = /** @type {ManagerReportsDashboardExpectedView|null} */ (dashboard)
       const plan = dashboardView?.entitlement?.plan || user?.plan || 'Starter'
+      setUsageComplete([bookings, rooms, staff].every(Array.isArray))
       setUsage({
         monthlyBookings: countMonthlyUsageBookings(/** @type {ManagerReportsBookingUsageExpectedView[]} */ (bookings || []), new Date()),
         rooms: Array.isArray(rooms) ? rooms.length : 0,
@@ -266,11 +268,14 @@ function LodgingReports() {
             </div>
           )}
           <Section title={`Subscription Usage · ${usage.plan}`}>
+            {!usageComplete && <p role="status" className="text-xs text-amber-300">Usage counts are unavailable. Refresh to retry.</p>}
+            {usageComplete && <>
             <StatRow label={restaurantMode ? 'Orders this month' : 'Bookings this month'} value={`${usage.monthlyBookings}/${usageLimits.monthlyBookings ?? 'unlimited'}`} sub={usageLimits.monthlyBookingsGrace ? `Grace +${usageLimits.monthlyBookingsGrace}` : ''} color={usageStatus.state === 'blocked' ? 'text-rose-300' : usageStatus.state === 'critical' || usageStatus.state === 'grace' ? 'text-amber-300' : 'text-white'} />
             {!restaurantMode && <StatRow label="Rooms" value={`${usage.rooms}/${usageLimits.rooms ?? 'unlimited'}`} />}
             <StatRow label="Users" value={`${usage.users}/${usageLimits.users ?? 'unlimited'}`} />
             <p className="mt-2 text-[11px] text-gray-500">{MONTHLY_USAGE_RESET_COPY}</p>
             <p className="mt-1 text-[11px] text-blue-300">{usageRecommendation.label}</p>
+            </>}
           </Section>
           {!data ? (
             <div className="rounded-2xl bg-gray-800 px-4 py-6 text-sm text-gray-400">

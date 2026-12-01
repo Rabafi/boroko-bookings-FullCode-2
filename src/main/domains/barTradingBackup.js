@@ -48,13 +48,13 @@ const SCRYPT_PARAMS = { N: 32768, r: 8, p: 1 }
 /** @typedef {{count: number, digest: string, identities: string[], by_store: Record<string, {count: number, identities_sha256: string}>}} UnresolvedSummary */
 /** @typedef {{schema: string, lodge_id: string, captured_at: string, app_version: string, capture: {protocol: string, attempts: number, cache_dir_name: string, same_volume_copy_risk: null}, complete: boolean, warnings: string[], missing: string[], drift: string[], unresolved: UnresolvedSummary, withheld: Record<string, WithheldStoreRecord>, stores: Record<string, SnapshotStore>, renderer_state: {captured: boolean, expected: boolean, store: string|null}, recovery_limits: string[]}} BarTradingSnapshot */
 /** @typedef {{cacheDir?: string|undefined, lodgeId?: string, now?: string|Date, appVersion?: string|undefined, rendererState?: unknown, expectRendererState?: boolean}} SnapshotOptions */
-/** @typedef {{passphrase?: string|undefined, expectedLodgeId?: string|undefined}} VerifyOptions */
+/** @typedef {{passphrase?: string|undefined, expectedLodgeId?: string|null|undefined}} VerifyOptions */
 /** @typedef {{passphrase?: string, allowIncomplete?: boolean}} WritePackageOptions */
-/** @typedef {{operationId?: string, targetRoot?: string, liveCacheDir?: string|null, passphrase?: string, expectedLodgeId?: string, replaceExisting?: boolean, cacheDir?: string}} StageRestoreOptions */
-/** @typedef {{authorized?: boolean, targetRoot?: string, liveCacheDir?: string, confirmLodgeId?: string, lodgeId?: string, cacheDir?: string}} ActivateRestoreOptions */
+/** @typedef {{operationId?: string, targetRoot?: string, liveCacheDir?: string|null|undefined, passphrase?: string, expectedLodgeId?: string|null, replaceExisting?: boolean, cacheDir?: string}} StageRestoreOptions */
+/** @typedef {{authorized?: boolean, targetRoot?: string, liveCacheDir?: string|undefined, confirmLodgeId?: string, lodgeId?: string, cacheDir?: string}} ActivateRestoreOptions */
 /** @typedef {{now?: string|Date, hourly?: number, daily?: number, weekly?: number, diskBudgetBytes?: number}} RetentionOptions */
 /** @typedef {{fileName?: string, name?: string, path?: string, bytes?: number, createdAt: string, verified?: boolean, unresolvedIds?: string[]}} RetentionEntry */
-/** @typedef {{targetDir?: string, lodgeId?: string, now?: string|Date}} PackageListOptions */
+/** @typedef {{targetDir?: string, lodgeId?: string|null, now?: string|Date}} PackageListOptions */
 /** @typedef {{targetDir?: string, lodgeId?: string, cacheDir?: string, now?: string|Date}} HealthOptions */
 /** @typedef {{configDir?: string, targetDir?: string, cacheDir?: string, allowSameVolume?: boolean}} ConfigureOptions */
 /** @typedef {{configDir?: string}} ReadTargetOptions */

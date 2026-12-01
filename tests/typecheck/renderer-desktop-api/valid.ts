@@ -30,6 +30,29 @@ const droppedFilePath: string = api.import.getDroppedFilePath(new File([], 'repo
 const unsubscribe: () => unknown = api.sync.onStatusChanged((value) => value);
 const accountingCall = api.restaurantAccountingV2.invoke('getAccounts');
 const accounts: Promise<unknown> = accountingCall;
+const tablesDefault: Promise<unknown> = api.pos.getTablesWithStatus();
+const tablesNullOutlet: Promise<unknown> = api.pos.getTablesWithStatus(null);
+const tablesForOutlet: Promise<unknown> = api.pos.getTablesWithStatus('outlet-1');
+const reservationsDefault: Promise<unknown> = api.pos.getRestaurantReservations();
+const reservationsNullFilters: Promise<unknown> = api.pos.getRestaurantReservations(null, null, null);
+const reservationsForRange: Promise<unknown> = api.pos.getRestaurantReservations(
+  '2026-11-01',
+  '2026-11-30',
+  'outlet-1',
+);
+const waitlistDefault: Promise<unknown> = api.pos.getRestaurantWaitlist();
+const waitlistWithReservations: Promise<unknown> = api.pos.getRestaurantWaitlist(undefined, true);
+const waitlistForOutlet: Promise<unknown> = api.pos.getRestaurantWaitlist('outlet-1', false);
+const seatSingleTable: Promise<unknown> = api.pos.seatRestaurantReservation(
+  'reservation-1',
+  'table-1',
+);
+const seatMultipleTables: Promise<unknown> = api.pos.seatRestaurantReservation(
+  'reservation-1',
+  ['table-1', 'table-2'],
+);
+const channelSyncQueue: Promise<unknown> = api.channelManager.processSyncQueue();
+const channelSyncQueueForKey: Promise<unknown> = api.channelManager.processSyncQueue('booking-dotcom');
 
 void login;
 void loginDefaultLodge;
@@ -55,3 +78,16 @@ void updateNotice;
 void droppedFilePath;
 void unsubscribe;
 void accounts;
+void tablesDefault;
+void tablesNullOutlet;
+void tablesForOutlet;
+void reservationsDefault;
+void reservationsNullFilters;
+void reservationsForRange;
+void waitlistDefault;
+void waitlistWithReservations;
+void waitlistForOutlet;
+void seatSingleTable;
+void seatMultipleTables;
+void channelSyncQueue;
+void channelSyncQueueForKey;

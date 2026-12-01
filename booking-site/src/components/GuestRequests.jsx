@@ -39,14 +39,14 @@ export default function GuestRequests() {
   const { token } = useGuestPortal()
   const [requests, setRequests] = useState(/** @type {GuestRequestViewData[]} */ ([]))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {unknown} */ (null))
   const [showForm, setShowForm] = useState(false)
 
   const [requestType, setRequestType] = useState('')
   const [priority, setPriority] = useState('normal')
   const [description, setDescription] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [formError, setFormError] = useState(/** @type {string|null} */ (null))
+  const [formError, setFormError] = useState(/** @type {unknown} */ (null))
 
   useEffect(() => {
     loadRequests()
@@ -182,8 +182,8 @@ export default function GuestRequests() {
             />
           </div>
 
-          {formError && (
-            <p className="text-xs font-semibold text-[var(--danger)]">{formError}</p>
+          {/** @type {string} */ (formError) && (
+            <p className="text-xs font-semibold text-[var(--danger)]">{/* Expected display text only; this does not validate unknown error data. */}{/** @type {string} */ (formError)}</p>
           )}
 
           <div className="flex gap-3">
@@ -213,9 +213,9 @@ export default function GuestRequests() {
         </form>
       )}
 
-      {error && (
+      {/** @type {string} */ (error) && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-center">
-          <p className="text-sm text-red-700">{error}</p>
+          <p className="text-sm text-red-700">{/* Expected display text only; this does not validate unknown error data. */}{/** @type {string} */ (error)}</p>
           <button
             type="button"
             onClick={loadRequests}
@@ -234,7 +234,7 @@ export default function GuestRequests() {
       ) : requests.length > 0 ? (
         <div className="space-y-3">
           {requests.map((req, i) => {
-            const cfg = STATUS_CONFIG[req.status] || STATUS_CONFIG.new
+            const cfg = STATUS_CONFIG[/** @type {string} */ (req.status)] || STATUS_CONFIG.new
             const Icon = cfg.icon
             const typeLabel = REQUEST_TYPES.find((rt) => rt.value === req.request_type)?.label || req.request_type
             return (

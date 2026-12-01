@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, lazy, Suspense, createContext, useContext, useMemo } from 'react'
+import { Component, useEffect, useRef, useState, lazy, Suspense, createContext, useContext, useMemo } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { Bell, Download, Moon, RefreshCw, Sun, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
@@ -404,7 +404,7 @@ function SyncBanner() {
     </div>
   }
 
-  if (online && queueCount === 0 && !syncing) return null
+  if (online && queueCount === 0 && unresolvedCount === 0 && !syncing) return null
 
   return (
     <div className={`mx-3 mt-2 rounded-2xl px-4 py-3 text-sm ${online ? 'bg-blue-950/40 border border-blue-900 text-blue-200' : 'bg-amber-950/40 border border-amber-900 text-amber-200'}`}>
@@ -415,7 +415,7 @@ function SyncBanner() {
             {online
               ? `${syncing ? 'Pushing' : 'Ready to push'} ${queueCount} queued change${queueCount === 1 ? '' : 's'}`
               : `${queueCount} change${queueCount === 1 ? '' : 's'} waiting to sync when the internet returns`}
-            {unresolvedCount > 0 ? ` · ${unresolvedCount} need${unresolvedCount === 1 ? 's' : ''} review in Support inbox` : ''}
+            {unresolvedCount > 0 && <a className="ml-1 underline" href="#/control">{unresolvedCount} need review in Support inbox</a>}
           </p>
         </div>
         {online && queueCount > 0 && (
@@ -1148,7 +1148,7 @@ function AuthenticatedApp({ alertCount, dark, setAlertCount, notificationCount, 
             <img src={logoSrc} alt={shell.brandTitle} className="max-h-full max-w-full object-contain" draggable="false" />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-white">{/** @type {import('react').ReactNode} */ (user.lodge_display_name || 'Manager')}</p>
+            <a href="#/more" className="block truncate text-xs font-semibold text-white" aria-label="Open business settings">{/** @type {import('react').ReactNode} */ (user.lodge_display_name || 'Manager')}</a>
             <p className="truncate text-[10px] text-gray-400">
               {/** @type {import('react').ReactNode} */ (shell.productFamilyLabel || user.product_family_label)}
               {user.package_label ? ` · ${user.package_label}` : ''}
@@ -1294,12 +1294,32 @@ function DeviceHealthHeartbeat({ lodgeId }) {
   return null
 }
 
+/** @extends {Component<{children: import('react').ReactNode}, {failed: boolean}>} */
+class ManagerRouteRecovery extends Component {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <main role="alert" className="mx-auto max-w-xl space-y-3 p-6">
+        <h1 className="text-lg font-bold">Manager could not load this page</h1>
+        <button type="button" className="rounded-lg bg-emerald-700 px-4 py-2 text-white" onClick={() => window.location.reload()}>Retry</button>
+        <button type="button" className="ml-2 rounded-lg px-4 py-2" onClick={() => { void checkForAppUpdate().finally(() => window.location.reload()) }}>Check for update</button>
+      </main>
+    )
+  }
+}
+
 export default function App() {
   return (
     <HashRouter>
       <Routes>
         <Route path="/bar-owner" element={<BarOwnerProjection />} />
-        <Route path="*" element={<AuthProvider><ToastProvider><AppShell /></ToastProvider></AuthProvider>} />
+        <Route path="*" element={<ManagerRouteRecovery><AuthProvider><ToastProvider><AppShell /></ToastProvider></AuthProvider></ManagerRouteRecovery>} />
       </Routes>
     </HashRouter>
   )

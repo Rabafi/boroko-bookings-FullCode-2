@@ -10,9 +10,9 @@ import { useGuestPortal } from './GuestPortalSession.jsx'
 
 export default function GuestBookingView() {
   const { token } = useGuestPortal()
-  const [booking, setBooking] = useState(/** @type {GuestBookingViewData|null} */ (null))
+  const [booking, setBooking] = useState(/** @type {GuestBookingViewData|null|undefined} */ (null))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [error, setError] = useState(/** @type {unknown} */ (null))
 
   useEffect(() => {
     let cancelled = false
@@ -50,7 +50,7 @@ export default function GuestBookingView() {
   if (error) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
@@ -72,7 +72,7 @@ export default function GuestBookingView() {
     completed: 'bg-sky-50 text-sky-700 border-sky-200',
     'in-house': 'bg-indigo-50 text-indigo-700 border-indigo-200'
   }
-  const statusClass = statusColors[booking.status] || 'bg-gray-50 text-gray-700 border-gray-200'
+  const statusClass = statusColors[booking.status ?? ''] || 'bg-gray-50 text-gray-700 border-gray-200'
 
   return (
     <div className="space-y-5">

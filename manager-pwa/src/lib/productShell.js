@@ -156,7 +156,7 @@ export function getPwaShellConfig(productFamily) {
   return SHELL[family] || SHELL[PRODUCT_FAMILY_IDS.LODGE_CAMP]
 }
 
-/** @param {string|null|undefined} productFamily @param {string|null|undefined} hospitalityMode */
+/** @param {string|null|undefined} productFamily @param {unknown} hospitalityMode */
 export function getPwaAuthenticatedShellConfig(productFamily, hospitalityMode) {
   const shell = getPwaShellConfig(productFamily)
   if (!isBarHospitalityMode(hospitalityMode) || shell.productFamily !== PRODUCT_FAMILY_IDS.HOSPITALITY_POS) return shell

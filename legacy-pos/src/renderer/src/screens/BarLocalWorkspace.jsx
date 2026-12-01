@@ -1,7 +1,7 @@
 import BarLocalDrawerHandover from '../../../../../src/renderer/src/components/hospitality-pos/BarLocalDrawerHandover.jsx';
 import BarReplacementConnection from '../../../../../src/renderer/src/components/hospitality-pos/BarReplacementConnection.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { estimateBarCashSale, exceedsDiscountMaximum, formatBarLocalMoney, isDiscountApprovalRequired, validateBarPromotionSnapshot } from '../../../../../src/shared/barLocalCashEstimate.js';
+import { formatBarLocalMoney, validateBarPromotionSnapshot } from '../../../../../src/shared/barLocalCashEstimate.js';
 import BarLocalDiscountPolicy from '../../../../../src/renderer/src/components/hospitality-pos/BarLocalDiscountPolicy.jsx';
 import BarLocalModifierManager from '../../../../../src/renderer/src/components/hospitality-pos/BarLocalModifierManager.jsx';
 import BarLocalStaffStatus from '../../../../../src/renderer/src/components/hospitality-pos/BarLocalStaffStatus.jsx';
@@ -18,19 +18,20 @@ import { barLocalOperatorError, barLocalReadinessMessage, canVoidRemainingBarSal
 /** @typedef {{ready: boolean, blockers: unknown[], checkedAt?: number, unavailableAt: number | null}} BarLocalReadinessView */
 /** @typedef {{staff_id?: string, display_name: string, role: string, capabilities: string[], expiresAt?: number}} BarLocalStaffExpectedView */
 /** @typedef {{shift_id: string, business_date?: string, opening_float?: string | number}} BarLocalShiftExpectedView */
-/** @typedef {{operation_id: string, command: string, payload: unknown, state?: string, attempts?: number, recovered?: boolean}} BarLocalPendingOperationView */
+/** @typedef {{operation_id: string, command: string, payload: Record<string, unknown>, state?: string, attempts?: number, recovered?: boolean}} BarLocalPendingOperationView */
 /** @typedef {{operation_id: string, command: string, state: string, attempts: number, created_at?: string, updated_at?: string}} BarLocalOpenIntentExpectedView */
-/** @typedef {{approval_threshold_percent: string, maximum_percent: string}} BarLocalDiscountPolicyReadView */
+/** @typedef {{approval_threshold_percent: string}} BarLocalDiscountPolicyReadView */
 /** @typedef {{promotion_id: string, code: string, discount_type: 'percent' | 'amount', percent: string, amount: string, minimum_subtotal: string, scope: 'all' | 'product' | 'category', product_id?: string, category?: string}} BarLocalPromotionReadView */
-/** @typedef {{option_id?: string, modifier_option_id?: string, name: string, price_delta: string | number}} BarLocalModifierOptionExpectedView */
-/** @typedef {{modifier_group_id?: string, group_id?: string, name: string, required?: boolean, min_selections?: number, max_selections?: number, options?: BarLocalModifierOptionExpectedView[]}} BarLocalModifierGroupExpectedView */
+/** @typedef {{option_id?: string, modifier_option_id?: string, code?: string, name: string, price_delta: string | number, sort_order?: number, active?: boolean, version?: number}} BarLocalModifierOptionExpectedView */
+/** @typedef {{modifier_group_id?: string, group_id?: string, code?: string, name: string, required?: boolean, min_selections?: number, max_selections?: number, active?: boolean, version?: number, options?: BarLocalModifierOptionExpectedView[]}} BarLocalModifierGroupExpectedView */
 /** @typedef {{product_id: string, sku: string, name: string, category?: string | null, price: string | number, tax_rate: string | number, track_stock?: boolean, product_active?: boolean, available?: boolean, modifier_groups?: BarLocalModifierGroupExpectedView[]}} BarLocalProductExpectedView */
 /** @typedef {{product_id: string, sku: string, name: string, category?: string | null, price: string | number, tax_rate: string | number, track_stock: boolean, product_active: boolean, available: boolean, availability_version: number}} BarLocalMenuEditRowExpectedView */
 /** @typedef {{customer_id: string, name: string, outstanding?: string | number, credit_limit?: string | number}} BarLocalCustomerExpectedView */
 /** @typedef {{product_id: string, sku: string, name: string, quantity?: string | number, available_quantity?: string | number, reorder_level?: string | number, track_stock?: boolean}} BarLocalStockExpectedView */
 /** @typedef {{movement_id: string, name: string, sku?: string, lot_code?: string | null, received_quantity: string | number, expires_on?: string | null, supplier_reference?: string | null, expiry_status: string}} BarLocalStockLotExpectedView */
-/** @typedef {{lot_id: string, product_id: string, name: string, sku: string, lot_code?: string | null, received_quantity: string | number, allocated_quantity: string | number, remaining_quantity: string | number, expires_on?: string | null, expiry_status: string, source_kind: string, provenance: string}} BarLocalStockLotBalanceExpectedView */
+/** @typedef {{lot_id: string, product_id: string, name: string, sku: string, lot_code?: string | null, received_quantity: string | number, allocated_quantity: string | number, remaining_quantity: string | number, expires_on?: string | null, expiry_status: string, source_kind: string, provenance: string, sale_eligible: unknown, version: unknown}} BarLocalStockLotBalanceExpectedView */
 /** @typedef {{cartId: string, product: BarLocalProductExpectedView, quantity: number, modifiers: string[]}} BarLocalCartLineView */
+/** @typedef {{schema: 1, authority_id: string, authority_epoch: number, business_id: string, outlet_id: string, actor_staff_id: string, device_id: string, operation_id: string, shift_id: string, cart_id: string, product_id: string, quantity: string, reason: string, quote_hash: string, menu_value_cents: number, tax_mode: string, approval_id: string|null, stage: 'awaiting_approval'|'approved'|'committing'|'unknown', line: BarLocalCartLineView, cart_snapshot: BarLocalCartLineView[], payload: Record<string, unknown>}} BarLocalCompWorkflowExpectedView */
 /** @typedef {{tab_id: string, status: string, version: number, gross_total: string | number, table_label?: string | null, owner_name: string, line_count: string | number}} BarLocalOpenTabExpectedView */
 /** @typedef {{tab_line_id: string, status: string, name: string, quantity: string | number, line_total: string | number}} BarLocalTabLineExpectedView */
 /** @typedef {BarLocalOpenTabExpectedView & {lines: BarLocalTabLineExpectedView[]}} BarLocalSelectedTabExpectedView */
@@ -45,66 +46,162 @@ import { barLocalOperatorError, barLocalReadinessMessage, canVoidRemainingBarSal
 /** @typedef {{period?: {from?: string, to?: string}, low_stock_threshold?: string | number, complete?: boolean, unavailable?: string[], valuation_totals?: {valued_amount?: string | number}, low_stock?: Array<{product_id: string, name: string, sku: string, quantity: string | number}>, movements?: unknown[]}} BarLocalStockReportExpectedView */
 /** @typedef {{period?: {from?: string, to?: string}, complete?: boolean, unavailable?: string[], card_settlement_status?: string, totals?: {expected_cash?: string | number, counted_cash?: string | number, cash_variance?: string | number}, shifts?: Array<{shift_id: string, business_date: string, cashup_status: string, shift_status: string, expected_cash: string | number, counted_cash: string | number}>}} BarLocalCashupReportExpectedView */
 /** @typedef {{sale_line_id: string, name: string, quantity: string | number, line_total: string | number, modifiers?: unknown[]}} BarLocalReceiptLineExpectedView */
-/** @typedef {{sale_id: string, receipt_number: string | number, total: string | number, lines: BarLocalReceiptLineExpectedView[]}} BarLocalReceiptExpectedView */
+/** @typedef {{sale_id: string, receipt_number: string | number, display_receipt_number?: string, total: string | number, subtotal?: string | number, discount?: string | number, tax?: string | number, tip?: string | number, gross_subtotal?: string | number, gross_discount?: string | number, tax_mode?: string, created_at?: string, receipt_currency?: string, receipt_footer_snapshot?: string | null, lines: BarLocalReceiptLineExpectedView[], comp?: {comp_id: string, sale_line_id: string, product_id: string, reason: string, menu_value_discount: string | number, tax_removed: boolean, stock_movements: unknown[]}, business_identity?: {name?: string, company_name?: string, address?: string, phone?: string, email?: string, website?: string, vat_number?: string, logo_data_url?: string, receipt_footer?: string | null}}} BarLocalReceiptExpectedView */
 /** @typedef {{shift_id: string, expected_cash?: string | number, counted_cash?: string | number, variance?: string | number}} BarLocalClosedShiftView */
 /** @typedef {{code: string, expiresAt: number, fingerprint: string, addresses: string[]}} BarLocalPairingCodeView */
+/** @typedef {{gap_detected: boolean, retention_floor_sequence?: number, next_cursor: number, events: Array<{event_type: string}>, scope: Record<string, unknown>}} BarLocalEventFeedExpectedView */
 /** @typedef {{staff_id: string, display_name: string, role: string, status: string}} BarLocalStaffListExpectedView */
 /** @typedef {{id?: string | number, operation_id?: string, action?: string, created_at?: string, actor_staff_id?: string, before?: unknown, after?: unknown}} BarLocalAuditRowExpectedView */
+/** @typedef {{code: string, message: string, retry_same_operation?: false, requires_manager?: boolean}} BarLocalCommandErrorExpectedView */
+/** @typedef {{outcome?: string, operation_id?: string, receipt?: unknown, result?: (Record<string, unknown> & {tab_id?: unknown, version?: unknown, batch_id?: unknown})|null, error?: BarLocalCommandErrorExpectedView}} BarLocalCommandResultExpectedView */
+/** @typedef {{product_id: string, sku: string, name: string, version: number, stock_linked?: boolean, recipe_version?: number, recipe_lines?: Array<{ingredient_product_id: string, quantity: string | number, unit_cost: string | number}>, groups: Array<{modifier_group_id: string, sort_order: number}>}} BarLocalModifierProductExpectedView */
+/** @typedef {Record<string, unknown> & {groups: BarLocalModifierGroupExpectedView[], products: BarLocalModifierProductExpectedView[]}} BarLocalModifierConfigExpectedView */
+/** @typedef {Record<string, unknown> & {data: unknown, complete?: boolean, scope?: Record<string, unknown>, snapshot_watermark?: number, pagination?: {has_more?: boolean, next_cursor?: string | null}, unavailable?: unknown}} BarLocalCompleteQueryExpectedView */
+
+/**
+ * The LegacyBarLocalClient.query producer checks that successful bodies are
+ * plain objects with ok === true. Query-specific nested fields remain unknown.
+ * @param {string} name
+ * @param {Record<string, unknown>} filters
+ * @returns {Promise<Record<string, unknown>>}
+ */
+function queryBarLocalExpectedEnvelope(name, filters) {
+  return /** @type {Promise<Record<string, unknown>>} */ (window.api.pos.barLocal.query(name, filters));
+}
+
+/** @param {string} name @param {Record<string, unknown>} filters */
+function queryBarLocalCompleteListExpected(name, filters) {
+  // loadCompleteBarList checks completeness, scope, watermark, pagination and object rows.
+  return /** @type {Promise<BarLocalCompleteQueryExpectedView>} */ (queryBarLocalExpectedEnvelope(name, filters));
+}
+
+/** Expected object projection for fields consumed before their nested schema is checked.
+ * @param {unknown} value
+ * @returns {Record<string, unknown> | null | undefined}
+ */
+function expectedBarLocalRecord(value) {
+  return /** @type {Record<string, unknown> | null | undefined} */ (value);
+}
+
+/** The LegacyBarLocalClient.events producer validates the feed and event_type before returning it. */
+/** @param {number} after @param {number} limit */
+function getBarLocalEventsExpected(after, limit) {
+  return /** @type {Promise<BarLocalEventFeedExpectedView>} */ (window.api.pos.barLocal.events(after, limit));
+}
+
+/** LegacyBarLocalClient.refreshReadiness validates the readiness flag and blocker array before return. */
+function refreshBarLocalReadinessExpected() {
+  return /** @type {Promise<{ready: boolean, blockers: unknown[]}>} */ (window.api.pos.barLocal.refreshReadiness());
+}
+
+/** The LegacyBarLocalClient.requestApproval producer checks UUID and operation-hash binding. */
+/** @param {string} command @param {Record<string, unknown>} payload @param {string} pin @param {{operationId: string}} options */
+function requestBarLocalApprovalExpected(command, payload, pin, options) {
+  return /** @type {Promise<{approval_id: string, operation_id: string, expires_in: unknown}>} */ (
+    window.api.pos.barLocal.requestApproval(command, payload, pin, options)
+  );
+}
+
+/** The LegacyBarLocalClient command/retry producer returns only recorded terminal results or throws. */
+/** @param {string} command @param {Record<string, unknown>} payload @param {string} operationId */
+function runBarLocalCommandExpected(command, payload, operationId) {
+  return /** @type {Promise<BarLocalCommandResultExpectedView>} */ (
+    window.api.pos.barLocal.command(command, payload, { operationId })
+  );
+}
+
+/** @param {string} operationId */
+function retryBarLocalCommandExpected(operationId) {
+  return /** @type {Promise<BarLocalCommandResultExpectedView>} */ (window.api.pos.barLocal.retry(operationId));
+}
+
+/** The LegacyBarLocalClient.startPairing producer validates the code, expiry and filters addresses to HTTPS strings. */
+function startBarLocalPairingExpected() {
+  return /** @type {Promise<{ok: true, pairing_code: string, expires_in: number, server_certificate_fingerprint: string | null, server_addresses: string[]}>} */ (
+    window.api.pos.barLocal.startPairing({ ttl_seconds: 300 })
+  );
+}
+
+/** printVerifiedLocalBarReceipt validates the saved receipt before producing this view. @param {string} saleId */
+function printBarLocalReceiptExpected(saleId) {
+  return /** @type {Promise<Record<string, unknown>>} */ (window.api.pos.barLocal.printReceipt(saleId));
+}
+
+/** LegacyBarLocalClient.login verifies the response envelope, staff object and staff UUID; other staff fields are expected data. */
+/** @param {string | {email: string, password: string}} staffId @param {string} [pin] */
+function loginBarLocalExpected(staffId, pin) {
+  const response = pin === undefined
+    ? window.api.pos.barLocal.login(staffId)
+    : window.api.pos.barLocal.login(staffId, pin);
+  return /** @type {Promise<{staff: BarLocalStaffExpectedView}>} */ (response);
+}
 
 // MENU_EDIT_SNAPSHOT_BEGIN
-/** @param {(name: string, filters: Record<string, unknown>) => Promise<any>} query */
+/** @param {(name: string, filters: Record<string, unknown>) => Promise<Record<string, unknown>>} query */
 async function loadVerifiedMenuEditSnapshot(query) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    /** @type {Array<Record<string, any>>} */
+    /** @type {Array<Record<string, unknown>>} */
     const rows = []
     /** @type {Record<string, number>} */
     const versions = {}
     const ids = new Set()
     const cursors = new Set()
+    /** @type {string | null} */
     let cursor = null
+    /** @type {number | null} */
     let watermark = null
+    /** @type {string | null} */
     let scope = null
     let changed = false
     for (let page = 0; page < 100; page += 1) {
       const filters = { include_inactive: true, limit: 200, ...(cursor ? { cursor } : {}) }
       const [availability, products] = await Promise.all([query('menu.availability', filters), query('menu.list', filters)])
       for (const result of [availability, products]) {
+        const resultScope = /** @type {Record<string, unknown> | null | undefined} */ (result.scope);
+        const resultPagination = /** @type {{has_more?: unknown, next_cursor?: unknown} | null | undefined} */ (result.pagination);
         if (result?.complete !== true || !Array.isArray(result.data) || !Array.isArray(result.unavailable) || result.unavailable.length ||
-            !Number.isSafeInteger(result.snapshot_watermark) || result.snapshot_watermark < 0 ||
-            !result.scope?.business_id || !result.scope?.outlet_id || !result.scope?.device_id || !result.scope?.actor_staff_id ||
-            typeof result.pagination?.has_more !== 'boolean') {
+            !Number.isSafeInteger(result.snapshot_watermark) || (/** @type {number} */ (result.snapshot_watermark)) < 0 ||
+            !resultScope?.business_id || !resultScope?.outlet_id || !resultScope?.device_id || !resultScope?.actor_staff_id ||
+            typeof resultPagination?.has_more !== 'boolean') {
           throw new Error('The local menu snapshot is incomplete. Refresh before editing a product.')
         }
-        const currentScope = JSON.stringify([result.scope.business_id, result.scope.outlet_id, result.scope.device_id, result.scope.actor_staff_id])
+        const currentScope = JSON.stringify([resultScope.business_id, resultScope.outlet_id, resultScope.device_id, resultScope.actor_staff_id])
         if (scope !== null && currentScope !== scope) throw new Error('The local menu scope changed. Sign in again before editing.')
-        if (watermark !== null && result.snapshot_watermark !== watermark) { changed = true; break }
+        if (watermark !== null && (/** @type {number} */ (result.snapshot_watermark)) !== watermark) { changed = true; break }
         scope = currentScope
-        watermark = result.snapshot_watermark
+        watermark = /** @type {number} */ (result.snapshot_watermark)
       }
       if (changed) break
-      if (availability.pagination.has_more !== products.pagination.has_more ||
-          availability.pagination.next_cursor !== products.pagination.next_cursor ||
-          availability.data.length !== products.data.length) throw new Error('The local menu pages do not match. Refresh before editing.')
+      const availabilityPagination = /** @type {{has_more?: unknown, next_cursor?: unknown} | null | undefined} */ (availability.pagination);
+      const productsPagination = /** @type {{has_more?: unknown, next_cursor?: unknown} | null | undefined} */ (products.pagination);
+      const availabilityRows = /** @type {Record<string, unknown>[]} */ (availability.data);
+      const productRows = /** @type {Record<string, unknown>[]} */ (products.data);
+      if (availabilityPagination?.has_more !== productsPagination?.has_more ||
+          availabilityPagination?.next_cursor !== productsPagination?.next_cursor ||
+          availabilityRows.length !== productRows.length) throw new Error('The local menu pages do not match. Refresh before editing.')
+      /** @type {Map<unknown, Record<string, unknown>>} */
       const pageProducts = new Map()
-      for (const product of products.data) {
+      for (const rawProduct of productRows) {
+        const product = /** @type {Record<string, unknown> | null | undefined} */ (rawProduct);
         if (!product || typeof product.product_id !== 'string' || !product.product_id || typeof product.sku !== 'string' ||
-            !Number.isSafeInteger(product.version) || product.version < 1 || pageProducts.has(product.product_id)) {
+            !Number.isSafeInteger(product.version) || (/** @type {number} */ (product.version)) < 1 || pageProducts.has(product.product_id)) {
           throw new Error('The local product versions are incomplete. Refresh before editing.')
         }
         pageProducts.set(product.product_id, product)
       }
-      for (const row of availability.data) {
-        const product = row && pageProducts.get(row.product_id)
+      for (const rawRow of availabilityRows) {
+        const row = /** @type {Record<string, unknown> | null | undefined} */ (rawRow);
+        const product = row && pageProducts.get(row.product_id);
         if (!product || ids.has(row.product_id) || product.sku !== row.sku) {
           throw new Error('The local menu products do not match. Refresh before editing.')
         }
         ids.add(row.product_id)
-        versions[row.product_id] = product.version
+        versions[/** @type {string} */ (row.product_id)] = /** @type {number} */ (product.version)
         rows.push(row)
       }
-      if (!availability.pagination.has_more) return { rows, versions }
-      const next = availability.pagination.next_cursor
-      if (typeof next !== 'string' || !next || cursors.has(next) || availability.data.length === 0) {
+      if (!availabilityPagination?.has_more) return { rows, versions }
+      const next = availabilityPagination.next_cursor
+      if (typeof next !== 'string' || !next || cursors.has(next) || availabilityRows.length === 0) {
         throw new Error('The local menu returned an invalid cursor. Refresh before editing.')
       }
       cursors.add(next)
@@ -116,10 +213,158 @@ async function loadVerifiedMenuEditSnapshot(query) {
 }
 // MENU_EDIT_SNAPSHOT_END
 
+/** Load every page while binding the result to the authenticated Legacy Bar session. */
+/** @param {(name: string, filters: Record<string, unknown>) => Promise<BarLocalCompleteQueryExpectedView>} query @param {{businessId: unknown, outletId: unknown, actorStaffId: unknown}} expectedScope @param {string} name @param {Record<string, unknown>} [filters] */
+async function loadScopedBarList(query, expectedScope, name, filters = {}) {
+  return loadCompleteBarList(async (queryName, queryFilters) => {
+    const result = await query(queryName, queryFilters);
+    const scope = expectedBarLocalRecord(result?.scope);
+    if (scope?.business_id !== expectedScope.businessId || scope?.outlet_id !== expectedScope.outletId ||
+        scope?.actor_staff_id !== expectedScope.actorStaffId) {
+      throw new Error(`The local ${name} list belongs to a different Bar business, outlet or operator. Sign in again before continuing.`);
+    }
+    if (!Array.isArray(result?.unavailable) || result.unavailable.length !== 0) {
+      throw new Error(`The local ${name} list has unavailable records. Refresh before relying on its contents.`);
+    }
+    return result;
+  }, name, filters);
+}
+
 const MONEY_TWO = /^\d+(?:\.\d{1,2})?$/;
 const QUANTITY_SIX = /^\d+(?:\.\d{1,6})?$/;
 const COST_FOUR = /^\d+(?:\.\d{1,4})?$/;
+const LOCAL_BAR_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const READINESS_MAX_AGE_MS = 45000;
+
+/** @param {unknown} value */
+function isPlainRecord(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+
+/** @param {unknown} line */
+function isValidCompCartLine(line) {
+  return isPlainRecord(line) && typeof line.cartId === 'string' && LOCAL_BAR_UUID.test(line.cartId)
+    && isPlainRecord(line.product) && typeof line.product.product_id === 'string' && LOCAL_BAR_UUID.test(line.product.product_id)
+    && Number.isFinite(line.quantity) && line.quantity > 0 && Array.isArray(line.modifiers)
+    && line.modifiers.every((modifier) => typeof modifier === 'string' && LOCAL_BAR_UUID.test(modifier));
+}
+
+/** @param {Record<string, unknown>} scope */
+function compWorkflowStorageKey(scope) {
+  return `legacy:bar-local:sale-comp:v1:${scope.authority_id}:${scope.authority_epoch}:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:${scope.device_id}`;
+}
+
+/** @param {string} key @param {Record<string, unknown>} scope */
+function readCompWorkflow(key, scope) {
+  let raw;
+  try { raw = globalThis.localStorage?.getItem(key); }
+  catch { throw new Error('The saved comp recovery record could not be read. Keep the sale unchanged and check local storage.'); }
+  if (!raw) return null;
+  let value;
+  try { value = JSON.parse(raw); }
+  catch { throw new Error('The saved comp recovery record is damaged. Preserve it and ask a manager to reconcile the operation.'); }
+  if (!isPlainRecord(value) || value.schema !== 1 || value.authority_id !== scope.authority_id
+      || value.authority_epoch !== scope.authority_epoch || value.business_id !== scope.business_id
+      || value.outlet_id !== scope.outlet_id || value.actor_staff_id !== scope.actor_staff_id
+      || value.device_id !== scope.device_id || !LOCAL_BAR_UUID.test(String(value.operation_id || ''))
+      || !LOCAL_BAR_UUID.test(String(value.shift_id || '')) || !LOCAL_BAR_UUID.test(String(value.cart_id || ''))
+      || !LOCAL_BAR_UUID.test(String(value.product_id || '')) || !QUANTITY_SIX.test(String(value.quantity || ''))
+      || Number(value.quantity) <= 0 || typeof value.reason !== 'string' || !value.reason.trim() || value.reason.length > 500
+      || !/^[0-9a-f]{64}$/.test(String(value.quote_hash || ''))
+      || !Number.isSafeInteger(value.menu_value_cents) || Number(value.menu_value_cents) <= 0
+      || !['exclusive', 'inclusive'].includes(String(value.tax_mode || ''))
+      || !['awaiting_approval', 'approved', 'committing', 'unknown'].includes(String(value.stage || ''))
+      || (value.approval_id !== null && !LOCAL_BAR_UUID.test(String(value.approval_id || '')))
+      || !isValidCompCartLine(value.line) || value.line.cartId !== value.cart_id
+      || value.line.product.product_id !== value.product_id || String(value.line.quantity) !== value.quantity
+      || !Array.isArray(value.cart_snapshot) || !value.cart_snapshot.every(isValidCompCartLine)
+      || !value.cart_snapshot.some((line) => line.cartId === value.cart_id
+        && line.product.product_id === value.product_id && String(line.quantity) === value.quantity)
+      || !isPlainRecord(value.payload) || value.payload.shift_id !== value.shift_id
+      || value.payload.quote_hash !== value.quote_hash || value.payload.reason !== value.reason
+      || !Array.isArray(value.payload.items) || value.payload.items.length !== 1
+      || !isPlainRecord(value.payload.items[0])
+      || value.payload.items[0].product_id !== value.product_id
+      || String(value.payload.items[0].quantity) !== value.quantity
+      || !Array.isArray(value.payload.tenders) || value.payload.tenders.length !== 0
+      || moneyToCents(value.payload.tip_amount) !== 0 || moneyToCents(value.payload.discount_amount) !== 0
+      || value.payload.promotion_code !== null || value.payload.tab_id !== null
+      || (value.approval_id ? value.payload.approval_id !== value.approval_id : value.payload.approval_id !== undefined)) {
+    throw new Error('The saved comp does not match this Bar, outlet, operator, device, quote and basket. Preserve it and reconcile the original operation before continuing.');
+  }
+  return /** @type {BarLocalCompWorkflowExpectedView} */ (value);
+}
+
+/** @param {string} key @param {BarLocalCompWorkflowExpectedView} workflow */
+function writeCompWorkflow(key, workflow) {
+  try { globalThis.localStorage?.setItem(key, JSON.stringify(workflow)); }
+  catch { throw new Error('The exact comp could not be saved locally, so it was not dispatched. Free local storage and try again.'); }
+}
+
+/** @param {string} key */
+function clearCompWorkflow(key) {
+  try { globalThis.localStorage?.removeItem(key); }
+  catch { throw new Error('The comp result is confirmed, but its recovery record could not be cleared. Refresh the Till before starting another sale.'); }
+}
+
+/** Keep a discount sale's exact basket and quote safe while an independent approval is pending. */
+function saleDiscountWorkflowStorageKey(scope) {
+  // Deliberately omit authority_epoch from the key. readSaleDiscountWorkflow
+  // compares the saved epoch so an old attempt remains visible and cannot be
+  // silently retried after failover or authority replacement.
+  return `legacy:bar-local:sale-discount:v1:${scope.authority_id}:${scope.business_id}:${scope.outlet_id}:${scope.actor_staff_id}:${scope.device_id}`;
+}
+
+function readSaleDiscountWorkflow(key, scope) {
+  let raw;
+  try { raw = globalThis.localStorage?.getItem(key); }
+  catch { throw new Error('The saved discount-sale recovery record could not be read. Keep the basket unchanged and check local storage.'); }
+  if (!raw) return null;
+  let value;
+  try { value = JSON.parse(raw); }
+  catch { throw new Error('The saved discount-sale record is damaged. Preserve it and ask a manager to reconcile the operation.'); }
+  const payload = isPlainRecord(value) ? value.payload : null;
+  const validSnapshot = Array.isArray(value?.cart_snapshot) && value.cart_snapshot.length > 0 && value.cart_snapshot.every(isValidCompCartLine);
+  const items = isPlainRecord(payload) && Array.isArray(payload.items) ? payload.items : [];
+  const expectedItems = validSnapshot ? value.cart_snapshot.map((line) => ({
+    product_id: line.product.product_id, quantity: String(line.quantity), modifiers: line.modifiers
+  })) : [];
+  if (!isPlainRecord(value) || value.schema !== 1 || value.authority_id !== scope.authority_id
+      || value.authority_epoch !== scope.authority_epoch || value.business_id !== scope.business_id
+      || value.outlet_id !== scope.outlet_id || value.actor_staff_id !== scope.actor_staff_id
+      || value.device_id !== scope.device_id || !LOCAL_BAR_UUID.test(String(value.operation_id || ''))
+      || !LOCAL_BAR_UUID.test(String(value.shift_id || '')) || !/^[0-9a-f]{64}$/.test(String(value.quote_hash || ''))
+      || !Number.isSafeInteger(value.authority_epoch) || value.authority_epoch < 1
+      || !Number.isSafeInteger(value.total_cents) || value.total_cents < 0
+      || !Number.isSafeInteger(value.discount_cents) || value.discount_cents < 0
+      || typeof value.approval_required !== 'boolean'
+      || !['awaiting_approval', 'approved', 'committing', 'unknown'].includes(String(value.stage || ''))
+      || (value.approval_id !== null && !LOCAL_BAR_UUID.test(String(value.approval_id || '')))
+      || !validSnapshot
+      || !isPlainRecord(payload) || payload.shift_id !== value.shift_id || payload.quote_hash !== value.quote_hash
+      || !Array.isArray(payload.tenders) || !Array.isArray(payload.items) || JSON.stringify(items) !== JSON.stringify(expectedItems)
+      || !isPlainRecord(value.quote_filters) || value.quote_filters.shift_id !== value.shift_id
+      || !Array.isArray(value.quote_filters.items) || JSON.stringify(value.quote_filters.items) !== JSON.stringify(expectedItems)
+      || moneyToCents(payload.discount_amount) !== value.discount_cents
+      || (payload.discount_percent !== undefined && (typeof payload.discount_percent !== 'string'
+        || typeof payload.discount_reason !== 'string' || !payload.discount_reason.trim() || payload.discount_reason.length > 300
+        || !/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(payload.discount_percent)
+        || Number(value.quote_filters.discount_percent) !== Number(payload.discount_percent)
+        || String(value.quote_filters.discount_reason) !== payload.discount_reason))
+      || (payload.discount_percent === undefined && payload.discount_reason !== undefined)
+      || (value.approval_id ? payload.approval_id !== value.approval_id : payload.approval_id !== undefined)) {
+    throw new Error('The saved discount sale does not match this Bar authority, outlet, operator, device, quote and basket. Preserve it and reconcile before continuing.');
+  }
+  return value;
+}
+
+function writeSaleDiscountWorkflow(key, workflow) {
+  try { globalThis.localStorage?.setItem(key, JSON.stringify(workflow)); }
+  catch { throw new Error('The exact discount sale could not be saved locally, so it was not dispatched. Free local storage and try again.'); }
+}
+
+function clearSaleDiscountWorkflow(key) {
+  try { globalThis.localStorage?.removeItem(key); }
+  catch { throw new Error('The sale outcome is confirmed, but its recovery record could not be cleared. Refresh the Till before continuing.'); }
+}
 
 /** @param {BarLocalReadinessView | null} readiness @param {number} [now] */
 function getReadinessState(readiness, now = Date.now()) {
@@ -140,21 +385,24 @@ function getMessage(error) {
   return barLocalOperatorError(error);
 }
 
+/** @param {unknown} value */
 function displayMoney(value) {
   if (value === null || value === undefined || value === '') return '—';
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(2) : String(value);
 }
 
+/** @param {unknown} value */
 function displayQuantity(value) {
   if (value === null || value === undefined || value === '') return '—';
   const number = Number(value);
   return Number.isFinite(number) ? String(number) : String(value);
 }
 
+/** @param {unknown} value */
 function displayModifierNames(value) {
   if (!Array.isArray(value)) return '';
-  return value.map((modifier) => modifier && typeof modifier.option_name === 'string' ? modifier.option_name : '').filter(Boolean).join(', ');
+  return /** @type {Array<{option_name?: unknown}>} */ (value).map((modifier) => modifier && typeof modifier.option_name === 'string' ? modifier.option_name : '').filter(Boolean).join(', ');
 }
 
 /** @param {string} command */
@@ -187,25 +435,30 @@ function commandNotice(command) {
 
 /** @param {BarLocalAuthorityExpectedView} authority @returns {Promise<{products: BarLocalProductExpectedView[], snapshot_watermark: number}>} */
 async function loadCompleteCatalogue(authority) {
+  /** @type {BarLocalProductExpectedView[]} */
   const products = [];
   let cursor = null;
   let snapshotWatermark = null;
   for (let page = 0; page < 100; page += 1) {
     const filters = { available_only: true, limit: 200, ...(cursor ? { cursor } : {}) };
-    const result = await window.api.pos.barLocal.query('menu.availability', filters);
+    const result = await queryBarLocalExpectedEnvelope('menu.availability', filters);
+    const scope = expectedBarLocalRecord(result.scope);
+    const pagination = /** @type {{has_more?: unknown, next_cursor?: unknown} | null | undefined} */ (result.pagination);
     if (!result || result.complete !== true || !Array.isArray(result.data) || (Array.isArray(result.unavailable) && result.unavailable.length)
-      || !Number.isSafeInteger(result.snapshot_watermark) || result.snapshot_watermark < 0
-      || result.scope?.business_id !== authority.business_id || result.scope?.outlet_id !== authority.outlet_id) {
+      || !Number.isSafeInteger(result.snapshot_watermark) || (/** @type {number} */ (result.snapshot_watermark)) < 0
+      || scope?.business_id !== authority.business_id || scope?.outlet_id !== authority.outlet_id) {
       throw new Error('The local catalogue snapshot is incomplete. Ask a manager to refresh the published menu.');
     }
-    if (snapshotWatermark !== null && result.snapshot_watermark !== snapshotWatermark) throw new Error('The local menu changed while pages were loading. Refresh before trading.');
-    snapshotWatermark = result.snapshot_watermark;
-    products.push(...result.data.filter((product) => product.product_active === true && product.available === true));
-    if (result.pagination?.has_more !== true) return { products, snapshot_watermark: snapshotWatermark };
-    if (typeof result.pagination.next_cursor !== 'string' || result.pagination.next_cursor === cursor) {
+    if (snapshotWatermark !== null && (/** @type {number} */ (result.snapshot_watermark)) !== snapshotWatermark) throw new Error('The local menu changed while pages were loading. Refresh before trading.');
+    snapshotWatermark = /** @type {number} */ (result.snapshot_watermark);
+    // The query container is checked here; product row fields remain expected service data.
+    const productRows = /** @type {BarLocalProductExpectedView[]} */ (result.data);
+    products.push(...productRows.filter((product) => product.product_active === true && product.available === true));
+    if (pagination?.has_more !== true) return { products, snapshot_watermark: snapshotWatermark };
+    if (typeof pagination.next_cursor !== 'string' || pagination.next_cursor === cursor) {
       throw new Error('The local catalogue pagination is invalid. Trading is paused until it is repaired.');
     }
-    cursor = result.pagination.next_cursor;
+    cursor = pagination.next_cursor;
   }
   throw new Error('The local catalogue exceeds the supported safe page limit. Ask a manager to investigate.');
 }
@@ -223,13 +476,115 @@ export default function BarLocalWorkspace({ authority }) {
   const [catalogueSyncError, setCatalogueSyncError] = useState('');
   const catalogueEventCursor = useRef(0);
   const [menuRows, setMenuRows] = useState(/** @type {BarLocalMenuEditRowExpectedView[]} */ ([]));
-  const [menuProductVersions, setMenuProductVersions] = useState({});
-  const [modifierConfig, setModifierConfig] = useState(null);
+  const [menuProductVersions, setMenuProductVersions] = useState(/** @type {Record<string, number>} */ ({}));
+  const [modifierConfig, setModifierConfig] = useState(/** @type {BarLocalModifierConfigExpectedView | null} */ (null));
   const [cashierPromotions, setCashierPromotions] = useState(/** @type {BarLocalPromotionReadView[]} */ ([]));
   const [discountPolicy, setDiscountPolicy] = useState(/** @type {BarLocalDiscountPolicyReadView | null} */ (null));
   const [promotionCode, setPromotionCode] = useState('');
+  const [manualDiscountPercent, setManualDiscountPercent] = useState('');
+  const [manualDiscountReason, setManualDiscountReason] = useState('');
+  const [saleQuote, setSaleQuote] = useState(/** @type {{request_key: string, quote_hash: string, total_cents: number, subtotal_cents: number, tax_cents: number, discount_cents: number, promotion_discount_cents: number, discount_amount: string, discount_percent: string, approval_required: boolean, approval_threshold_percent: string, tax_mode: string, shift_id: string}|null} */ (null));
+  const [saleQuoteBusy, setSaleQuoteBusy] = useState(false);
+  const [saleQuoteError, setSaleQuoteError] = useState('');
+  const [savedSaleWorkflow, setSavedSaleWorkflow] = useState(/** @type {Record<string, unknown>|null} */ (null));
+  const [saleWorkflowBusy, setSaleWorkflowBusy] = useState(false);
+  const [saleWorkflowRecoveryChecked, setSaleWorkflowRecoveryChecked] = useState(false);
+  const localDiscountCapability = Array.isArray(staff?.capabilities) && staff.capabilities.includes('pos.discount');
+  const saleQuoteRequest = useMemo(() => {
+    if (!shift || !cart.length || !discountPolicy) return null;
+    const code = promotionCode.trim().toUpperCase();
+    const promotion = code ? cashierPromotions.find((row) => String(row.code).toUpperCase() === code) : null;
+    if (code && !promotion) return null;
+    const percentText = manualDiscountPercent.trim();
+    const manual = Boolean(percentText) && Number(percentText) > 0;
+    if (percentText && (!/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(percentText)
+      || !Number.isFinite(Number(percentText)) || Number(percentText) < 0 || Number(percentText) > 100)) return null;
+    if (manual && (!manualDiscountReason.trim() || manualDiscountReason.trim().length > 300 || code || !localDiscountCapability)) return null;
+    const filters = {
+      shift_id: shift.shift_id,
+      items: cart.map((line) => ({ product_id: line.product.product_id, quantity: String(line.quantity), modifiers: line.modifiers || [] })),
+      promotion_id: promotion?.promotion_id || null,
+      tip_amount: '0.00',
+      ...(manual ? { discount_percent: percentText, discount_reason: manualDiscountReason.trim() } : {})
+    };
+    return { filters, request_key: JSON.stringify(filters), manual };
+  }, [shift, cart, discountPolicy, promotionCode, cashierPromotions, manualDiscountPercent, manualDiscountReason, localDiscountCapability]);
+  const saleQuoteSequence = useRef(0);
+  useEffect(() => {
+    const sequence = ++saleQuoteSequence.current;
+    if (!staff || !saleQuoteRequest) {
+      setSaleQuote(null);
+      setSaleQuoteBusy(false);
+      const requestedPercent = manualDiscountPercent.trim();
+      const requestedCode = promotionCode.trim().toUpperCase();
+      let blockedMessage = '';
+      if (requestedPercent && (!/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(requestedPercent)
+        || Number(requestedPercent) < 0 || Number(requestedPercent) > 100)) blockedMessage = 'Enter a discount from 0 to 100 percent.';
+      else if (requestedPercent && requestedCode) blockedMessage = 'Use either a promotion or a manual discount, not both.';
+      else if (Number(requestedPercent) > 0 && !manualDiscountReason.trim()) blockedMessage = 'Enter a reason before requesting a manual-discount quote.';
+      else if (Number(requestedPercent) > 0 && manualDiscountReason.trim().length > 300) blockedMessage = 'Keep the discount reason to 300 characters or fewer.';
+      else if (Number(requestedPercent) > 0 && !localDiscountCapability) blockedMessage = 'Your role cannot apply a manual discount.';
+      else if (requestedCode && !cashierPromotions.some((row) => String(row.code).toUpperCase() === requestedCode)) blockedMessage = 'That promotion code was not found in the verified local list.';
+      setSaleQuoteError(blockedMessage);
+      return undefined;
+    }
+    let cancelled = false;
+    setSaleQuote(null);
+    setSaleQuoteBusy(true);
+    setSaleQuoteError('');
+    const timer = window.setTimeout(() => {
+      void queryBarLocalExpectedEnvelope('sales.quote', saleQuoteRequest.filters).then((result) => {
+        if (cancelled || sequence !== saleQuoteSequence.current) return;
+        const data = expectedBarLocalRecord(result?.data);
+        const scope = expectedBarLocalRecord(result?.scope);
+        const pagination = expectedBarLocalRecord(result?.pagination);
+        const values = ['total_cents', 'subtotal_cents', 'tax_cents', 'tip_cents', 'promotion_discount_cents'].map((key) => data?.[key]);
+        const discountPercent = String(data?.discount_percent ?? '');
+        const threshold = String(data?.discount_approval_threshold_percent ?? '');
+        const discountAmount = String(data?.discount_amount ?? '');
+        const discountCents = moneyToCents(discountAmount);
+        if (result?.complete !== true || pagination?.has_more !== false || !Array.isArray(result?.unavailable) || result.unavailable.length
+          || !Number.isSafeInteger(result?.snapshot_watermark) || result.snapshot_watermark < 0
+          || scope?.business_id !== authority.business_id || scope.outlet_id !== authority.outlet_id
+          || scope?.actor_staff_id !== staff.staff_id || typeof scope?.role !== 'string'
+          || typeof scope?.device_id !== 'string' || !LOCAL_BAR_UUID.test(scope.device_id)
+          || data?.shift_id !== shift?.shift_id || !/^[0-9a-f]{64}$/.test(String(data?.quote_hash || ''))
+          || !['exclusive', 'inclusive'].includes(String(data?.tax_mode || ''))
+          || values.some((value) => !Number.isSafeInteger(value) || Number(value) < 0)
+          || !/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(discountPercent)
+          || Number(discountPercent) < 0 || Number(discountPercent) > 100
+          || !/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(threshold)
+          || Number(threshold) < 0 || Number(threshold) > 100
+          || discountCents === null || typeof data?.discount_approval_required !== 'boolean'
+          || Number(data.subtotal_cents) + Number(data.tax_cents) + Number(data.tip_cents) !== Number(data.total_cents)
+          || (!saleQuoteRequest.manual && Number(discountPercent) !== 0)) {
+          throw new Error('The local authority did not return a complete, scoped sale quote. Refresh before taking payment.');
+        }
+        setSaleQuote({
+          request_key: saleQuoteRequest.request_key,
+          quote_hash: String(data.quote_hash), total_cents: Number(data.total_cents),
+          subtotal_cents: Number(data.subtotal_cents), tax_cents: Number(data.tax_cents),
+          discount_cents: discountCents, promotion_discount_cents: Number(data.promotion_discount_cents), discount_amount: discountAmount,
+          discount_percent: discountPercent, approval_required: data.discount_approval_required,
+          approval_threshold_percent: threshold, tax_mode: String(data.tax_mode), shift_id: String(data.shift_id)
+        });
+      }).catch((cause) => {
+        if (!cancelled && sequence === saleQuoteSequence.current) {
+          setSaleQuote(null);
+          setSaleQuoteError(getMessage(cause));
+        }
+      }).finally(() => {
+        if (!cancelled && sequence === saleQuoteSequence.current) setSaleQuoteBusy(false);
+      });
+    }, 180);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [staff, saleQuoteRequest, manualDiscountPercent, manualDiscountReason, promotionCode, cashierPromotions, localDiscountCapability, authority.business_id, authority.outlet_id, shift?.shift_id]);
   const [discountApprovalPin, setDiscountApprovalPin] = useState('');
   const [discountApprovalBusy, setDiscountApprovalBusy] = useState(false);
+  const [compDraft, setCompDraft] = useState({ cartId: '', reason: '', pin: '' });
+  const [compBusy, setCompBusy] = useState(false);
+  const [pendingComp, setPendingComp] = useState(/** @type {(BarLocalCompWorkflowExpectedView & {state?: 'approval_required'|'pending'|'committed'|'refused'|'unknown', error?: string}) | {operation_id: string, state: 'orphan', line: null, reason: null, error?: string} | null} */ (null));
+  const [compRecoveryError, setCompRecoveryError] = useState('');
   const [shift, setShift] = useState(/** @type {BarLocalShiftExpectedView | null} */ (null));
   const [cart, setCart] = useState(/** @type {BarLocalCartLineView[]} */ ([]));
   const [openingFloat, setOpeningFloat] = useState('0.00');
@@ -244,12 +599,12 @@ export default function BarLocalWorkspace({ authority }) {
   const [selectedTabId, setSelectedTabId] = useState('');
   const [selectedTab, setSelectedTab] = useState(/** @type {BarLocalSelectedTabExpectedView | null} */ (null));
   const [tabDraft, setTabDraft] = useState({ table_label: '', note: '' });
-  const [saleTenderRows, setSaleTenderRows] = useState(() => [makeTenderRow()]);
-  const [tabSettleRows, setTabSettleRows] = useState(() => [makeTenderRow()]);
+  const [saleTenderRows, setSaleTenderRows] = useState(/** @type {Array<Record<string, unknown>>} */ ([makeTenderRow()]));
+  const [tabSettleRows, setTabSettleRows] = useState(/** @type {Array<Record<string, unknown>>} */ ([makeTenderRow()]));
   const [customers, setCustomers] = useState(/** @type {BarLocalCustomerExpectedView[]} */ ([]));
   const [tabActionBusy, setTabActionBusy] = useState(false);
   const [tabTransferDraft, setTabTransferDraft] = useState({ target_staff_id: '', reason: '', pin: '' });
-  const [tabSplitSelection, setTabSplitSelection] = useState([]);
+  const [tabSplitSelection, setTabSplitSelection] = useState(/** @type {string[]} */ ([]));
   const [tabSplitDraft, setTabSplitDraft] = useState({ target_owner_staff_id: '', table_label: '', note: '', reason: '', pin: '' });
   const [tabMergeTargetId, setTabMergeTargetId] = useState('');
   const [tabMergeDraft, setTabMergeDraft] = useState({ reason: '', pin: '' });
@@ -259,7 +614,7 @@ export default function BarLocalWorkspace({ authority }) {
   const [sales, setSales] = useState(/** @type {BarLocalSaleListExpectedView[]} */ ([]));
   const [selectedSaleId, setSelectedSaleId] = useState('');
   const [selectedSale, setSelectedSale] = useState(/** @type {BarLocalSelectedSaleExpectedView | null} */ (null));
-  const [returnDraft, setReturnDraft] = useState({ lineQuantities: {}, reason: '', disposition: 'restock' });
+  const [returnDraft, setReturnDraft] = useState({ lineQuantities: /** @type {Record<string, string>} */ ({}), reason: '', disposition: 'restock' });
   const [returnApprovalPin, setReturnApprovalPin] = useState('');
   const [cashupSummary, setCashupSummary] = useState(/** @type {BarLocalCashupSummaryExpectedView | null} */ (null));
   const [cashupRows, setCashupRows] = useState(/** @type {BarLocalCashupRowExpectedView[]} */ ([]));
@@ -291,19 +646,15 @@ export default function BarLocalWorkspace({ authority }) {
   const [staffDraft, setStaffDraft] = useState({ display_name: '', role: 'cashier', pin: '' });
   const [pairingCode, setPairingCode] = useState(/** @type {BarLocalPairingCodeView | null} */ (null));
   const [pairingBusy, setPairingBusy] = useState(false);
-  const saleEstimate = useMemo(() => {
-    try {
-      const code = promotionCode.trim().toUpperCase();
-      const promotion = code ? cashierPromotions.find((row) => String(row.code).toUpperCase() === code) : null;
-      if (code && !promotion) return null;
-      if (!discountPolicy) return null;
-      return estimateBarCashSale(cart, promotion);
-    } catch { return null; }
-  }, [cart, cashierPromotions, discountPolicy, promotionCode]);
-  const total = saleEstimate && discountPolicy && !exceedsDiscountMaximum(saleEstimate.promotionDiscountCents, saleEstimate.subtotalCents, discountPolicy.maximum_percent) ? saleEstimate.totalCents : null;
+  const currentSaleQuote = saleQuoteRequest && saleQuote?.request_key === saleQuoteRequest.request_key ? saleQuote : null;
+  const total = currentSaleQuote ? currentSaleQuote.total_cents : null;
   const saleTotalCents = total === null ? null : moneyToCents(formatBarLocalMoney(total));
-  const saleTenderEvaluation = useMemo(() => evaluateTenders({ totalCents: saleTotalCents ?? 0, rows: saleTenderRows }), [saleTotalCents, saleTenderRows]);
-  const promotionApprovalRequired = Boolean(saleEstimate && discountPolicy && isDiscountApprovalRequired(saleEstimate.promotionDiscountCents, saleEstimate.subtotalCents, discountPolicy.approval_threshold_percent));
+  const zeroDueDiscountMaySkipTender = Boolean(currentSaleQuote && currentSaleQuote.total_cents === 0
+    && Number(currentSaleQuote.discount_percent) === 100 && Number(manualDiscountPercent) === 100 && !promotionCode.trim());
+  const saleTenderEvaluation = useMemo(() => saleTotalCents === 0
+    ? { error: '', tenders: [], sumCents: 0, remainingCents: 0, changeCents: 0 }
+    : evaluateTenders({ totalCents: saleTotalCents ?? 0, rows: saleTenderRows }), [saleTotalCents, saleTenderRows]);
+  const promotionApprovalRequired = Boolean(currentSaleQuote?.approval_required);
 
   useEffect(() => {
     // Unresolved work must be visible before any operator can start trading,
@@ -312,7 +663,9 @@ export default function BarLocalWorkspace({ authority }) {
     let mounted = true;
     void window.api.pos.barLocal.getOpenIntents().then((open) => {
       if (!mounted || !Array.isArray(open) || open.length === 0) return;
-      const intent = open[0];
+      const openIntentRows = /** @type {unknown[]} */ (open);
+      // Persisted intent contents are not validated by the renderer here.
+      const intent = /** @type {BarLocalOpenIntentExpectedView} */ (openIntentRows[0]);
       setPending({ operation_id: intent.operation_id, command: intent.command, state: intent.state, attempts: intent.attempts, payload: {}, recovered: true });
       setError('A saved local operation has not been resolved. Sign in with a local staff account and check its status before starting another operation.');
     }).catch((cause) => { if (mounted) setError(getMessage(cause)); });
@@ -324,14 +677,16 @@ export default function BarLocalWorkspace({ authority }) {
     let mounted = true;
     const check = async () => {
       try {
-        const result = await window.api.pos.barLocal.refreshReadiness();
+        const result = await refreshBarLocalReadinessExpected();
         if (mounted) setReadiness({ ready: result.ready === true, blockers: result.blockers, checkedAt: Date.now(), unavailableAt: null });
       } catch { if (mounted) setReadiness((current) => ({ ...(current || {}), ready: false, blockers: current?.blockers || [], unavailableAt: Date.now() })); }
     };
     void check();
     void window.api.pos.barLocal.getOpenIntents().then((open) => {
       if (!mounted || !Array.isArray(open) || open.length === 0) return;
-      const intent = open[0];
+      const openIntentRows = /** @type {unknown[]} */ (open);
+      // Persisted intent contents are not validated by the renderer here.
+      const intent = /** @type {BarLocalOpenIntentExpectedView} */ (openIntentRows[0]);
       setPending({ operation_id: intent.operation_id, command: intent.command, state: intent.state, attempts: intent.attempts, payload: {}, recovered: true });
       setError('A saved local operation has not been resolved. Retry its original operation ID before starting another operation.');
     }).catch((cause) => { if (mounted) setError(getMessage(cause)); });
@@ -347,7 +702,7 @@ export default function BarLocalWorkspace({ authority }) {
     setMenuDraft((draft) => draft.productId ? { ...draft, expectedVersion: '' } : draft);
     void (async () => {
       try {
-        const { rows, versions } = await loadVerifiedMenuEditSnapshot((name, filters) => window.api.pos.barLocal.query(name, filters));
+        const { rows, versions } = await loadVerifiedMenuEditSnapshot((name, filters) => queryBarLocalExpectedEnvelope(name, filters));
         if (!cancelled) {
           // The checked menu query validates snapshot identity and versions; row fields remain expected data.
           setMenuRows(/** @type {BarLocalMenuEditRowExpectedView[]} */ (rows));
@@ -363,24 +718,27 @@ export default function BarLocalWorkspace({ authority }) {
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('tabs.list', { status: 'open', limit: 100 });
+        const rows = await loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), {
+          businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id
+        }, 'tabs.list', { status: 'open' });
         if (cancelled) return;
-        if (result?.complete !== true || !Array.isArray(result.data)) throw new Error('The open tab list is incomplete. Refresh before using tabs.');
-        setOpenTabs(result.data);
+      // The complete-list helper verifies row containers; field views remain expected data.
+      setOpenTabs(/** @type {BarLocalOpenTabExpectedView[]} */ (rows));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
-  }, [staff, activeTab, panelVersion]);
+  }, [staff, authority.business_id, authority.outlet_id, activeTab, panelVersion]);
 
   useEffect(() => {
     if (!staff || activeTab !== 'tabs' || !selectedTabId) { setSelectedTab(null); return undefined; }
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('tab.get', { tab_id: selectedTabId });
+        const result = await queryBarLocalExpectedEnvelope('tab.get', { tab_id: selectedTabId });
         if (cancelled) return;
         if (result?.complete !== true || !result.data) throw new Error('The selected tab could not be read completely. Refresh before settling it.');
-        setSelectedTab(result.data);
+        // Completeness is checked; the selected tab fields remain expected query data.
+        setSelectedTab(/** @type {BarLocalSelectedTabExpectedView} */ (result.data));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
@@ -392,43 +750,46 @@ export default function BarLocalWorkspace({ authority }) {
     void (async () => {
       try {
         const [stockRows, lotRows, lotBalanceRows] = await Promise.all([
-          loadCompleteBarList((name, filters) => window.api.pos.barLocal.query(name, filters), 'stock.list'),
-          loadCompleteBarList((name, filters) => window.api.pos.barLocal.query(name, filters), 'stock.lot_expiry'),
-          loadCompleteBarList((name, filters) => window.api.pos.barLocal.query(name, filters), 'stock.lot_balances')
+          loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), { businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id }, 'stock.list'),
+          loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), { businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id }, 'stock.lot_expiry'),
+          loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), { businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id }, 'stock.lot_balances')
         ]);
         if (cancelled) return;
         // Pagination verifies scope and completeness but does not validate row fields.
+        // The pagination helper proves row objects and completeness; endpoint fields remain expected data.
         setStock(/** @type {BarLocalStockExpectedView[]} */ (stockRows));
         setStockLotRows(/** @type {BarLocalStockLotExpectedView[]} */ (lotRows));
         setStockLotBalanceRows(/** @type {BarLocalStockLotBalanceExpectedView[]} */ (lotBalanceRows));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
-  }, [staff, activeTab, panelVersion]);
+  }, [staff, authority.business_id, authority.outlet_id, activeTab, panelVersion]);
 
   useEffect(() => {
     if (!staff || activeTab !== 'returns') return undefined;
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('sales.list', { limit: 100 });
+        const rows = await loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), {
+          businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id
+        }, 'sales.list');
         if (cancelled) return;
-        if (result?.complete !== true || !Array.isArray(result.data)) throw new Error('The local sales list is incomplete. Refresh before starting a return.');
-        setSales(result.data);
+        // The loader checked scope and row object shape; sale fields remain expected data.
+        setSales(/** @type {BarLocalSaleListExpectedView[]} */ (rows));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
-  }, [staff, activeTab, panelVersion]);
+  }, [staff, authority.business_id, authority.outlet_id, activeTab, panelVersion]);
 
   useEffect(() => {
     if (!staff || activeTab !== 'returns' || !selectedSaleId) { setSelectedSale(null); return undefined; }
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('sale.get', { sale_id: selectedSaleId });
+        const result = await queryBarLocalExpectedEnvelope('sale.get', { sale_id: selectedSaleId });
         if (cancelled) return;
         if (result?.complete !== true || !result.data) throw new Error('The selected sale could not be read completely.');
-        setSelectedSale(result.data);
+        setSelectedSale(/** @type {BarLocalSelectedSaleExpectedView} */ (result.data));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
@@ -443,10 +804,10 @@ export default function BarLocalWorkspace({ authority }) {
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('cashup.summary', { shift_id: targetShiftId });
+        const result = await queryBarLocalExpectedEnvelope('cashup.summary', { shift_id: targetShiftId });
         if (cancelled) return;
         if (result?.complete !== true || !result.data) throw new Error('The shift drawer summary is incomplete. Refresh before relying on it.');
-        setCashupSummary(result.data);
+        setCashupSummary(/** @type {BarLocalCashupSummaryExpectedView} */ (result.data));
       } catch (cause) { if (!cancelled) { setCashupSummary(null); setError(getMessage(cause)); } }
     })();
     return () => { cancelled = true; };
@@ -457,11 +818,12 @@ export default function BarLocalWorkspace({ authority }) {
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('reports.cashup', {});
+        const result = await queryBarLocalExpectedEnvelope('reports.cashup', {});
         if (cancelled) return;
-        const rows = result?.data && Array.isArray(result.data.shifts) ? result.data.shifts : null;
+        const reportData = expectedBarLocalRecord(result?.data);
+        const rows = reportData && Array.isArray(reportData.shifts) ? reportData.shifts : null;
         if (!rows) throw new Error('The local cash-up review list is unavailable. Refresh before reviewing a cash-up.');
-        setCashupRows(rows);
+        setCashupRows(/** @type {BarLocalCashupRowExpectedView[]} */ (rows));
         setCashupReportComplete(result.complete === true);
       } catch (cause) {
         if (!cancelled) { setCashupRows([]); setCashupReportComplete(false); setError(getMessage(cause)); }
@@ -476,17 +838,19 @@ export default function BarLocalWorkspace({ authority }) {
     void (async () => {
       try {
         const [result, stockResult, cashupResult] = await Promise.all([
-          window.api.pos.barLocal.query('reports.sales_summary', {}),
-          window.api.pos.barLocal.query('reports.stock', {}),
-          window.api.pos.barLocal.query('reports.cashup', {})
+          queryBarLocalExpectedEnvelope('reports.sales_summary', {}),
+          queryBarLocalExpectedEnvelope('reports.stock', {}),
+          queryBarLocalExpectedEnvelope('reports.cashup', {})
         ]);
         if (cancelled) return;
         if (result?.complete !== true || !result.data) throw new Error('The local sales summary is incomplete. Refresh the report.');
-        if (!stockResult?.data || !stockResult.scope?.business_id || !stockResult.scope?.outlet_id) throw new Error('The local stock report is incomplete or unscoped. Refresh before relying on it.');
-        if (!cashupResult?.data || !cashupResult.scope?.business_id || !cashupResult.scope?.outlet_id) throw new Error('The local cash-up report is incomplete or unscoped. Refresh before relying on it.');
-        setReport(result.data);
-        setStockReport({ ...stockResult.data, complete: stockResult.complete === true, unavailable: stockResult.unavailable || [] });
-        setCashupReport({ ...cashupResult.data, complete: cashupResult.complete === true, unavailable: cashupResult.unavailable || [] });
+        const stockScope = expectedBarLocalRecord(stockResult?.scope);
+        const cashupScope = expectedBarLocalRecord(cashupResult?.scope);
+        if (!stockResult?.data || !stockScope?.business_id || !stockScope?.outlet_id) throw new Error('The local stock report is incomplete or unscoped. Refresh before relying on it.');
+        if (!cashupResult?.data || !cashupScope?.business_id || !cashupScope?.outlet_id) throw new Error('The local cash-up report is incomplete or unscoped. Refresh before relying on it.');
+        setReport(/** @type {BarLocalSalesReportExpectedView} */ (result.data));
+        setStockReport({ ...expectedBarLocalRecord(stockResult.data), complete: stockResult.complete === true, unavailable: /** @type {unknown[]} */ (stockResult.unavailable || []) });
+        setCashupReport({ ...expectedBarLocalRecord(cashupResult.data), complete: cashupResult.complete === true, unavailable: /** @type {unknown[]} */ (cashupResult.unavailable || []) });
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
@@ -498,14 +862,15 @@ export default function BarLocalWorkspace({ authority }) {
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('staff.list', { include_suspended: true, limit: 100 });
+        const rows = await loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), {
+          businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id
+        }, 'staff.list', { include_suspended: true });
         if (cancelled) return;
-        if (result?.complete !== true || !Array.isArray(result.data)) throw new Error('The staff list is incomplete. Refresh before changing local access.');
-        setStaffRows(result.data);
+        setStaffRows(/** @type {BarLocalStaffListExpectedView[]} */ (rows));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
-  }, [staff, activeTab, panelVersion]);
+  }, [staff, authority.business_id, authority.outlet_id, activeTab, panelVersion]);
 
   useEffect(() => {
     const mayManageCustomers = Array.isArray(staff?.capabilities) && staff.capabilities.includes('customers.manage');
@@ -513,12 +878,11 @@ export default function BarLocalWorkspace({ authority }) {
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.api.pos.barLocal.query('customers.list', { limit: 200 });
+        const rows = await loadScopedBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), {
+          businessId: authority.business_id, outletId: authority.outlet_id, actorStaffId: staff.staff_id
+        }, 'customers.list');
         if (cancelled) return;
-        if (result?.complete !== true || !Array.isArray(result.data) || result.scope?.business_id !== authority.business_id || result.scope?.outlet_id !== authority.outlet_id) {
-          throw new Error('The local customer list is incomplete or outside this outlet. Customer credit is unavailable until it is refreshed.');
-        }
-        setCustomers(result.data);
+        setCustomers(/** @type {BarLocalCustomerExpectedView[]} */ (rows));
       } catch (cause) { if (!cancelled) setError(getMessage(cause)); }
     })();
     return () => { cancelled = true; };
@@ -577,31 +941,37 @@ export default function BarLocalWorkspace({ authority }) {
   useEffect(() => {
     if (!staff || activeTab !== 'menu' || !canManageMenu) return undefined;
     let cancelled = false;
-    void window.api.pos.barLocal.query('menu.modifiers', {}).then((result) => {
+    void queryBarLocalExpectedEnvelope('menu.modifiers', {}).then((result) => {
       if (cancelled) return;
-      if (result?.complete !== true || !result.data || result.scope?.outlet_id !== authority.outlet_id) {
+      if (result?.complete !== true || !result.data || expectedBarLocalRecord(result.scope)?.outlet_id !== authority.outlet_id) {
         throw new Error('The local modifier configuration could not be verified for this outlet.');
       }
-      setModifierConfig(result.data);
+      // The query's checked completeness and outlet scope come from its service contract; nested rows remain expected data.
+      setModifierConfig(/** @type {BarLocalModifierConfigExpectedView} */ (result.data));
     }).catch((cause) => { if (!cancelled) setError(getMessage(cause)); });
     return () => { cancelled = true; };
   }, [staff, activeTab, canManageMenu, panelVersion, authority.outlet_id]);
 
+  /** @param {boolean} [append] */
   const searchAudit = async (append = false) => {
     setAuditLoading(true); setError('');
     try {
       const cursor = append ? auditCursor : '';
-      const result = await window.api.pos.barLocal.query('audit.search', {
+      const result = await queryBarLocalExpectedEnvelope('audit.search', {
         limit: 50,
         ...(auditSearch.trim() ? { search: auditSearch.trim() } : {}),
         ...(auditAction.trim() ? { action: auditAction.trim() } : {}),
         ...(cursor ? { cursor } : {})
       });
-      if (!Array.isArray(result?.data) || result.unavailable?.length || !result.scope?.business_id || !result.scope?.outlet_id) throw new Error('The local audit result is incomplete or unscoped. Refresh before relying on it.');
-      setAuditRows((current) => append ? [...current, ...result.data] : result.data);
-      const next = result.pagination?.next_cursor;
+      const scope = expectedBarLocalRecord(result.scope);
+      const pagination = /** @type {{next_cursor?: unknown, has_more?: unknown} | null | undefined} */ (result.pagination);
+      if (!Array.isArray(result?.data) || (Array.isArray(result.unavailable) && result.unavailable.length) || !scope?.business_id || !scope?.outlet_id) throw new Error('The local audit result is incomplete or unscoped. Refresh before relying on it.');
+      // The query validates the array container and scope; row fields remain expected data.
+      const auditData = /** @type {BarLocalAuditRowExpectedView[]} */ (result.data);
+      setAuditRows((current) => append ? [...current, ...auditData] : auditData);
+      const next = pagination?.next_cursor;
       setAuditCursor(next === null || next === undefined ? '' : String(next));
-      setAuditHasMore(result.pagination?.has_more === true);
+      setAuditHasMore(pagination?.has_more === true);
     } catch (cause) { setError(getMessage(cause)); }
     finally { setAuditLoading(false); }
   };
@@ -615,7 +985,7 @@ export default function BarLocalWorkspace({ authority }) {
   const loadSupportReports = async () => {
     setSupportReportsLoading(true); setSupportReportsError('');
     try {
-      const rows = await loadCompleteBarList((name, filters) => window.api.pos.barLocal.query(name, filters), 'support.reports.list', { limit: 50 });
+      const rows = await loadCompleteBarList((name, filters) => queryBarLocalCompleteListExpected(name, filters), 'support.reports.list', { limit: 50 });
       setSupportReports(rows.map((row) => row && typeof row === 'object' ? row : {}));
     } catch (cause) { setSupportReports([]); setSupportReportsError(getMessage(cause)); }
     finally { setSupportReportsLoading(false); }
@@ -630,14 +1000,15 @@ export default function BarLocalWorkspace({ authority }) {
   const refresh = async () => {
     const [menu, current, promotionResult] = await Promise.all([
       loadCompleteCatalogue(authority),
-      window.api.pos.barLocal.query('shift.current', {}),
-      window.api.pos.barLocal.query('menu.promotions', {})
+      queryBarLocalExpectedEnvelope('shift.current', {}),
+      queryBarLocalExpectedEnvelope('menu.promotions', {})
     ]);
     const promotionSnapshot = validateBarPromotionSnapshot(promotionResult, authority.business_id, authority.outlet_id);
     setProducts(menu.products);
     catalogueEventCursor.current = menu.snapshot_watermark;
     setCatalogueSyncError('');
-    setShift(current?.data?.status === 'open' ? current.data : null);
+      const currentShift = expectedBarLocalRecord(current?.data);
+      setShift(currentShift?.status === 'open' ? /** @type {BarLocalShiftExpectedView} */ (currentShift) : null);
     setCashierPromotions(promotionSnapshot.promotions);
     setDiscountPolicy(promotionSnapshot.discountPolicy);
   };
@@ -650,7 +1021,7 @@ export default function BarLocalWorkspace({ authority }) {
       if (inFlight) return;
       inFlight = true;
       try {
-        const feed = await window.api.pos.barLocal.events(catalogueEventCursor.current, 200);
+        const feed = await getBarLocalEventsExpected(catalogueEventCursor.current, 200);
         if (!mounted) return;
         const gap = feed.gap_detected === true;
         let replayCursor = catalogueEventCursor.current;
@@ -667,7 +1038,7 @@ export default function BarLocalWorkspace({ authority }) {
         if (!catalogueChanged) { catalogueEventCursor.current = replayCursor; setCatalogueSyncError(''); return; }
         const [menu, promotionResult] = await Promise.all([
           loadCompleteCatalogue(authority),
-          window.api.pos.barLocal.query('menu.promotions', {})
+          queryBarLocalExpectedEnvelope('menu.promotions', {})
         ]);
         if (!mounted) return;
         const promotionSnapshot = validateBarPromotionSnapshot(promotionResult, authority.business_id, authority.outlet_id);
@@ -690,20 +1061,31 @@ export default function BarLocalWorkspace({ authority }) {
     return () => { mounted = false; window.clearInterval(timer); };
   }, [staff, authority.business_id, authority.outlet_id]);
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const signIn = async (event) => {
     event.preventDefault(); setBusy(true); setError('');
     try {
       const result = loginMode === 'owner'
-        ? await window.api.pos.barLocal.login({ email: ownerEmail.trim(), password: ownerPassword })
-        : await window.api.pos.barLocal.login(staffId.trim(), pin);
+        ? await loginBarLocalExpected({ email: ownerEmail.trim(), password: ownerPassword })
+        : await loginBarLocalExpected(staffId.trim(), pin);
       setStaff(result.staff); setPin('');
       await refresh();
     } catch (cause) { setError(getMessage(cause)); }
     finally { setBusy(false); }
   };
 
+  /** @param {string} command @param {Record<string, unknown>} payload @param {BarLocalPendingOperationView|null} [prior] @param {((result: BarLocalCommandResultExpectedView) => void|Promise<void>)|null} [afterCommit] @param {string|null} [operationIdOverride] @param {boolean} [allowBusy] */
   const runCommand = async (command, payload, prior = null, afterCommit = null, operationIdOverride = null, allowBusy = false) => {
     if (busy && !allowBusy) return null;
+    if (pendingComp || compRecoveryError) {
+      setError('A saved comp is unresolved. Resolve that exact operation before running another local command.');
+      return null;
+    }
+    if (savedSaleWorkflow && (command !== 'sale.commit'
+      || (prior?.operation_id || operationIdOverride) !== savedSaleWorkflow.operation_id)) {
+      setError('A saved sale or manager approval is unresolved. Continue or check that exact operation before starting another local command.');
+      return null;
+    }
     if (pending && pending.operation_id !== (prior?.operation_id || operationIdOverride)) {
       setError(`Operation ${pending.operation_id} (${pending.command}) is still unresolved. Retry its original operation ID or check its status before running ${command}.`);
       return null;
@@ -714,8 +1096,8 @@ export default function BarLocalWorkspace({ authority }) {
     let result = null;
     try {
       result = prior
-        ? await window.api.pos.barLocal.retry(operationId)
-        : await window.api.pos.barLocal.command(command, payload, { operationId });
+        ? await retryBarLocalCommandExpected(operationId)
+        : await runBarLocalCommandExpected(command, payload, operationId);
       if (result?.outcome === 'committed_local') {
         setPending(null);
         setNotice(commandNotice(command));
@@ -725,22 +1107,23 @@ export default function BarLocalWorkspace({ authority }) {
         if (command === 'sale.commit') { setCart([]); setSaleTenderRows([makeTenderRow()]); setPromotionCode(''); setDiscountApprovalPin(''); }
         if (command === 'sale.commit' || command === 'tab.settle') {
           const receipt = result.result?.receipt || result.receipt;
-          if (receipt && typeof receipt === 'object') setLastReceipt(receipt);
+          if (receipt && typeof receipt === 'object') setLastReceipt(/** @type {BarLocalReceiptExpectedView} */ (receipt));
         }
         if (command === 'catalogue.upsert') setMenuDraft({ productId: '', expectedVersion: '', sku: '', name: '', category: '', price: '', taxRate: '0.00', trackStock: true, active: true });
         if (command === 'support.report.create') setSupportDraft({ category: 'operations', severity: 'normal', subject: '', message: '' });
         if (command === 'tab.settle') { setSelectedTabId(''); setSelectedTab(null); }
         if (command === 'shift.close') {
-          const closed = result.result || {};
+          // The client confirms the committed result envelope; close detail fields remain expected data.
+          const closed = /** @type {{shift_id?: string, expected_cash?: string | number, counted_cash?: string | number, variance?: string | number}} */ (result.result || {});
           setClosedShift({
-            shift_id: closed.shift_id || payload?.shift_id,
+            shift_id: closed.shift_id || /** @type {string} */ (payload?.shift_id),
             expected_cash: closed.expected_cash,
             counted_cash: closed.counted_cash,
             variance: closed.variance
           });
           setCashupResult(null);
         }
-        if (command === 'cashup.submit') setCashupResult(result.result || null);
+        if (command === 'cashup.submit') setCashupResult(/** @type {{status?: string} | null} */ (result.result || null));
         if (command === 'drawer.movement') setDrawerDraft((draft) => ({ ...draft, amount: '', reason: '' }));
       } else if (result?.outcome === 'refused') {
         setPending(null); setError(result.error?.message || 'The local authority refused this operation.');
@@ -757,7 +1140,9 @@ export default function BarLocalWorkspace({ authority }) {
         setPanelVersion((version) => version + 1);
         const open = await window.api.pos.barLocal.getOpenIntents();
         if (Array.isArray(open) && open.length > 0) {
-          const intent = open[0];
+          const openIntentRows = /** @type {unknown[]} */ (open);
+          // Persisted intent contents are not validated by the renderer here.
+          const intent = /** @type {BarLocalOpenIntentExpectedView} */ (openIntentRows[0]);
           setPending({ operation_id: intent.operation_id, command: intent.command, payload: {}, recovered: true });
           setError('A saved local operation has not been resolved. Retry its original operation ID before starting another operation.');
         }
@@ -770,7 +1155,510 @@ export default function BarLocalWorkspace({ authority }) {
     return result;
   };
 
+  const getCompScope = async () => {
+    const result = await queryBarLocalExpectedEnvelope('bootstrap', {});
+    const data = expectedBarLocalRecord(result?.data);
+    const authorityRow = expectedBarLocalRecord(data?.authority);
+    const scope = expectedBarLocalRecord(result?.scope);
+    const pagination = expectedBarLocalRecord(result?.pagination);
+    const unavailable = result?.unavailable;
+    if (result?.complete !== true || pagination?.has_more !== false || !Array.isArray(unavailable) || unavailable.length !== 0
+      || !Number.isSafeInteger(result?.snapshot_watermark) || result.snapshot_watermark < 0
+      || authorityRow?.authority_id !== authority.authority_id || authorityRow.business_id !== authority.business_id
+      || !Number.isSafeInteger(authorityRow.authority_epoch) || authorityRow.authority_epoch < 1
+      || scope?.business_id !== authority.business_id || scope.outlet_id !== authority.outlet_id
+      || scope.actor_staff_id !== staff?.staff_id || typeof scope.role !== 'string'
+      || typeof scope.device_id !== 'string' || !LOCAL_BAR_UUID.test(scope.device_id)) {
+      throw new Error('The authenticated Bar, outlet, operator and device could not be verified. No comp was requested.');
+    }
+    return {
+      authority_id: String(authorityRow.authority_id), authority_epoch: Number(authorityRow.authority_epoch),
+      business_id: String(scope.business_id), outlet_id: String(scope.outlet_id), actor_staff_id: String(scope.actor_staff_id),
+      device_id: String(scope.device_id), role: String(scope.role)
+    };
+  };
+
+  const getVerifiedSaleQuote = async (filters, expectedScope) => {
+    const result = await queryBarLocalExpectedEnvelope('sales.quote', filters);
+    const data = expectedBarLocalRecord(result?.data);
+    const scope = expectedBarLocalRecord(result?.scope);
+    const pagination = expectedBarLocalRecord(result?.pagination);
+    const cents = ['total_cents', 'subtotal_cents', 'tax_cents', 'tip_cents', 'promotion_discount_cents'].map((key) => data?.[key]);
+    const discountAmount = String(data?.discount_amount ?? '');
+    const discountCents = moneyToCents(discountAmount);
+    if (result?.complete !== true || pagination?.has_more !== false || !Array.isArray(result?.unavailable) || result.unavailable.length
+      || !Number.isSafeInteger(result?.snapshot_watermark) || result.snapshot_watermark < 0
+      || scope?.business_id !== expectedScope.business_id || scope.outlet_id !== expectedScope.outlet_id
+      || scope.actor_staff_id !== expectedScope.actor_staff_id || scope.device_id !== expectedScope.device_id
+      || scope.role !== expectedScope.role || data?.shift_id !== filters.shift_id
+      || !/^[0-9a-f]{64}$/.test(String(data?.quote_hash || ''))
+      || !['exclusive', 'inclusive'].includes(String(data?.tax_mode || ''))
+      || cents.some((value) => !Number.isSafeInteger(value) || Number(value) < 0)
+      || discountCents === null || typeof data?.discount_approval_required !== 'boolean'
+      || !/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(String(data?.discount_percent ?? ''))
+      || !/^(?:100(?:\.\d{1,4})?|(?:[0-9]|[1-9][0-9]?)(?:\.\d{1,4})?)$/.test(String(data?.discount_approval_threshold_percent ?? ''))
+      || Number(data.discount_percent) < 0 || Number(data.discount_percent) > 100
+      || Number(data.discount_approval_threshold_percent) < 0 || Number(data.discount_approval_threshold_percent) > 100
+      || Number(data.subtotal_cents) + Number(data.tax_cents) + Number(data.tip_cents) !== Number(data.total_cents)) {
+      throw new Error('The local authority did not return a complete verified quote for this exact sale. Refresh before taking payment.');
+    }
+    const requestedPercent = String(filters.discount_percent ?? '0');
+    if (Number(data.discount_percent) !== Number(requestedPercent)) {
+      throw new Error('The local authority returned a different discount percentage. Review the fresh quote before continuing.');
+    }
+    return {
+      quote_hash: String(data.quote_hash), total_cents: Number(data.total_cents),
+      discount_cents: discountCents, promotion_discount_cents: Number(data.promotion_discount_cents), discount_amount: discountAmount,
+      discount_percent: String(data.discount_percent), approval_required: data.discount_approval_required,
+      approval_threshold_percent: String(data.discount_approval_threshold_percent), tax_mode: String(data.tax_mode),
+      shift_id: String(data.shift_id)
+    };
+  };
+
+  const finalizeSaleWorkflow = async (result, workflow, storageKey) => {
+    if (result?.operation_id !== workflow.operation_id) throw new Error('The local authority returned a different sale operation. Keep the saved recovery record.');
+    if (result?.outcome === 'committed_local') {
+      const receipt = expectedBarLocalRecord(result?.result?.receipt) || expectedBarLocalRecord(result?.receipt);
+      const receiptTotal = moneyToCents(receipt?.total);
+      if (!receipt || receiptTotal !== workflow.total_cents) {
+        throw new Error('The sale committed, but its receipt did not match the saved quote total. Keep the exact operation and ask a manager to reconcile it.');
+      }
+      if (JSON.stringify(cart) !== JSON.stringify(workflow.cart_snapshot)) {
+        throw new Error('The sale committed, but the current basket differs from its saved basket. Keep the recovery record and reconcile before continuing.');
+      }
+      clearSaleDiscountWorkflow(storageKey);
+      setSavedSaleWorkflow(null);
+      setPending(null);
+      setSaleWorkflowBusy(false);
+      setSaleQuote(null);
+      setManualDiscountPercent('');
+      setManualDiscountReason('');
+      setPromotionCode('');
+      setDiscountApprovalPin('');
+      setNotice('The sale and receipt were confirmed by the local Bar authority.');
+      return;
+    }
+    if (result?.outcome === 'refused' && result.error?.retry_same_operation !== true) {
+      clearSaleDiscountWorkflow(storageKey);
+      setSavedSaleWorkflow(null);
+      setPending(null);
+      setSaleWorkflowBusy(false);
+      setError(result.error?.message || 'The local authority refused this sale. Review the basket and quote before trying again.');
+      return;
+    }
+    const updated = { ...workflow, stage: 'unknown' };
+    writeSaleDiscountWorkflow(storageKey, updated);
+    setSavedSaleWorkflow(updated);
+    setPending({ operation_id: workflow.operation_id, command: 'sale.commit', payload: workflow.payload, recovered: true });
+    setSaleWorkflowBusy(false);
+    setError('The exact sale outcome is unknown. Keep the basket unchanged and retry or check this same operation ID.');
+  };
+
+  const continueSaleWorkflow = async (workflow, pinValue = '') => {
+    if (saleWorkflowBusy || busy) return;
+    const scope = await getCompScope();
+    const storageKey = saleDiscountWorkflowStorageKey(scope);
+    const saved = readSaleDiscountWorkflow(storageKey, scope);
+    if (!saved || saved.operation_id !== workflow.operation_id) throw new Error('The exact saved sale could not be recovered for this Bar scope. Keep the basket unchanged.');
+    if (scope.authority_id !== workflow.authority_id || scope.authority_epoch !== workflow.authority_epoch
+      || scope.business_id !== workflow.business_id || scope.outlet_id !== workflow.outlet_id
+      || scope.actor_staff_id !== workflow.actor_staff_id || scope.device_id !== workflow.device_id) {
+      throw new Error('The saved sale belongs to a different local authority epoch or device. Preserve it for reconciliation; do not retry it here.');
+    }
+    const open = await window.api.pos.barLocal.getOpenIntents();
+    if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No sale was dispatched.');
+    const matching = open.find((intent) => intent?.operation_id === workflow.operation_id && intent?.command === 'sale.commit');
+    const other = open.find((intent) => intent?.operation_id !== workflow.operation_id);
+    if (other) throw new Error(`Resolve saved ${String(other.command)} operation ${String(other.operation_id)} before continuing this sale.`);
+    setSaleWorkflowBusy(true); setBusy(true); setError('');
+    try {
+      if (matching || workflow.stage === 'committing' || workflow.stage === 'unknown') {
+        // Re-submit only the same canonical payload and operation ID. The local
+        // operation journal and server idempotency record resolve a lost reply.
+        const prior = matching ? { operation_id: workflow.operation_id, command: 'sale.commit', payload: workflow.payload } : null;
+        const result = await runCommand('sale.commit', workflow.payload, prior, (value) => finalizeSaleWorkflow(value, workflow, storageKey), workflow.operation_id, true);
+        if (result?.outcome === 'refused') await finalizeSaleWorkflow(result, workflow, storageKey);
+        else if (result?.outcome !== 'committed_local') {
+          const updated = { ...workflow, stage: 'unknown' };
+          writeSaleDiscountWorkflow(storageKey, updated); setSavedSaleWorkflow(updated);
+        }
+        return;
+      }
+      const current = await queryBarLocalExpectedEnvelope('shift.current', {});
+      const currentShift = expectedBarLocalRecord(current?.data);
+      if (current?.complete !== true || currentShift?.status !== 'open' || currentShift.shift_id !== workflow.shift_id) {
+        throw new Error('The original shift is no longer confirmed open. Keep this saved sale and ask a manager to review it.');
+      }
+      const quote = await getVerifiedSaleQuote(workflow.quote_filters, scope);
+      if (quote.quote_hash !== workflow.quote_hash || quote.total_cents !== workflow.total_cents
+        || quote.discount_amount !== workflow.payload.discount_amount) {
+        throw new Error('The menu, stock, tax or discount quote changed. Keep the saved sale and review the new total before continuing.');
+      }
+      if (workflow.approval_required && !workflow.approval_id) {
+        if (!/^\d{4,12}$/.test(String(pinValue || ''))) throw new Error('A different authorized manager must enter a PIN to approve this exact discount. The PIN is never saved.');
+        const approval = await requestBarLocalApprovalExpected('sale.commit', workflow.payload, pinValue, { operationId: workflow.operation_id });
+        if (!approval?.approval_id || approval.operation_id !== workflow.operation_id) throw new Error('Manager approval was not confirmed for this exact sale. Keep its saved operation ID.');
+        workflow = { ...workflow, approval_id: approval.approval_id, stage: 'approved', payload: { ...workflow.payload, approval_id: approval.approval_id } };
+        writeSaleDiscountWorkflow(storageKey, workflow); setSavedSaleWorkflow(workflow);
+      }
+      workflow = { ...workflow, stage: 'committing' };
+      writeSaleDiscountWorkflow(storageKey, workflow); setSavedSaleWorkflow(workflow);
+      const result = await runCommand('sale.commit', workflow.payload, null, (value) => finalizeSaleWorkflow(value, workflow, storageKey), workflow.operation_id, true);
+      if (result?.outcome === 'refused') await finalizeSaleWorkflow(result, workflow, storageKey);
+      else if (result?.outcome !== 'committed_local') {
+        const updated = { ...workflow, stage: 'unknown' };
+        writeSaleDiscountWorkflow(storageKey, updated); setSavedSaleWorkflow(updated);
+      }
+    } catch (cause) {
+      let updated = workflow;
+      try { updated = readSaleDiscountWorkflow(storageKey, scope) || workflow; } catch { /* retain the in-memory exact payload for safe recovery */ }
+      setSavedSaleWorkflow(updated);
+      setError(`${getMessage(cause)} Keep the original basket and operation ID; do not start another sale.`);
+    } finally { setBusy(false); setSaleWorkflowBusy(false); }
+  };
+
+  const getVerifiedCompQuote = async (line, shiftId, scope) => {
+    const filters = {
+      shift_id: shiftId,
+      items: [{ product_id: line.product.product_id, quantity: String(line.quantity), modifiers: Array.isArray(line.modifiers) ? line.modifiers : [] }],
+      promotion_id: null, tip_amount: '0.00'
+    };
+    const result = await queryBarLocalExpectedEnvelope('sales.quote', filters);
+    const data = expectedBarLocalRecord(result?.data);
+    const resultScope = expectedBarLocalRecord(result?.scope);
+    const pagination = expectedBarLocalRecord(result?.pagination);
+    const lines = Array.isArray(data?.lines) ? data.lines : [];
+    const quotedLine = expectedBarLocalRecord(lines[0]);
+    const cents = ['gross_subtotal_cents', 'subtotal_cents', 'discount_cents', 'promotion_discount_cents', 'tax_cents', 'tip_cents', 'total_cents']
+      .map((key) => data?.[key]);
+    if (result?.complete !== true || pagination?.has_more !== false || !Array.isArray(result?.unavailable) || result.unavailable.length !== 0
+      || !Number.isSafeInteger(result?.snapshot_watermark) || result.snapshot_watermark < 0
+      || resultScope?.business_id !== scope.business_id || resultScope.outlet_id !== scope.outlet_id
+      || resultScope.actor_staff_id !== scope.actor_staff_id || resultScope.device_id !== scope.device_id
+      || resultScope.role !== scope.role || lines.length !== 1
+      || quotedLine?.product_id !== line.product.product_id || String(quotedLine.quantity) !== String(line.quantity)
+      || data?.shift_id !== shiftId || !['exclusive', 'inclusive'].includes(String(data?.tax_mode || ''))
+      || !/^[0-9a-f]{64}$/.test(String(data?.quote_hash || ''))
+      || cents.some((value) => !Number.isSafeInteger(value) || Number(value) < 0)
+      || Number(data.discount_cents) !== 0 || Number(data.promotion_discount_cents) !== 0 || Number(data.tip_cents) !== 0
+      || Number(data.gross_subtotal_cents) <= 0 || Number(data.total_cents) <= 0
+      || Number(data.subtotal_cents) + Number(data.tax_cents) + Number(data.tip_cents) !== Number(data.total_cents)) {
+      throw new Error('The local authority did not return a complete positive quote for this exact one-line comp. Refresh the Till before requesting approval.');
+    }
+    return { quote_hash: String(data.quote_hash), tax_mode: String(data.tax_mode), menu_value_cents: Number(data.gross_subtotal_cents) };
+  };
+
+  const verifyCompReceipt = (raw, workflow, operationId) => {
+    const envelope = expectedBarLocalRecord(raw);
+    const result = expectedBarLocalRecord(envelope?.result) || envelope;
+    const receipt = expectedBarLocalRecord(result?.receipt) || expectedBarLocalRecord(envelope?.receipt);
+    const comp = expectedBarLocalRecord(receipt?.comp);
+    const lines = Array.isArray(receipt?.lines) ? receipt.lines : [];
+    const line = expectedBarLocalRecord(lines[0]);
+    const saleLineId = String(result?.sale_line_id || '');
+    const productId = String(result?.product_id || comp?.product_id || '');
+    const opId = String(envelope?.operation_id || result?.operation_id || '');
+    let zeroDue = false;
+    let lineDiscount = null;
+    try {
+      zeroDue = moneyToCents(receipt?.total) === 0 && moneyToCents(receipt?.subtotal) === 0
+        && moneyToCents(receipt?.tax) === 0 && moneyToCents(receipt?.tip) === 0
+        && moneyToCents(line?.line_total) === 0 && moneyToCents(line?.line_tax) === 0
+        && Array.isArray(receipt?.tenders) && receipt.tenders.length === 0;
+      lineDiscount = moneyToCents(result?.menu_value_discount || comp?.menu_value_discount);
+    } catch { zeroDue = false; }
+    if (opId !== operationId || !LOCAL_BAR_UUID.test(saleLineId) || !LOCAL_BAR_UUID.test(String(comp?.comp_id || ''))
+      || comp?.sale_line_id !== saleLineId || !LOCAL_BAR_UUID.test(productId) || comp?.product_id !== productId
+      || !Array.isArray(comp?.stock_movements) || comp.tax_removed !== true
+      || typeof comp.reason !== 'string' || !comp.reason.trim() || lines.length !== 1
+      || !line || line.sale_line_id !== saleLineId || !zeroDue || lineDiscount === null || lineDiscount <= 0
+      || (workflow && (productId !== workflow.product_id || comp.reason !== workflow.reason
+        || String(line.quantity) !== workflow.quantity || line.name !== workflow.line.product.name
+        || lineDiscount !== workflow.menu_value_cents
+        || (result?.quote_hash && result.quote_hash !== workflow.quote_hash)))) {
+      throw new Error('The authority did not prove the saved comp’s exact product, line, reason, stock record and zero-due receipt. Preserve the operation and reconcile it before selling.');
+    }
+    const normalized = /** @type {BarLocalReceiptExpectedView} */ (receipt);
+    return normalized;
+  };
+
+  const restoreCompBasket = (workflow, committed) => {
+    const full = workflow.cart_snapshot;
+    const after = full.filter((line) => !committed || line.cartId !== workflow.cart_id);
+    const currentText = JSON.stringify(cart);
+    if (cart.length === 0) setCart(after);
+    else if (currentText !== JSON.stringify(full) && currentText !== JSON.stringify(after)) {
+      throw new Error('The saved comp basket differs from the current basket. Keep both unchanged and ask a manager to reconcile before trading.');
+    } else if (committed && currentText === JSON.stringify(full)) setCart(after);
+  };
+
+  const applyCompOutcome = async (result, workflow, key) => {
+    if (result?.operation_id !== workflow.operation_id) throw new Error('The local authority replied for a different operation. Keep the comp and basket unchanged.');
+    if (result?.outcome === 'committed_local') {
+      const receipt = verifyCompReceipt(result, workflow, workflow.operation_id);
+      restoreCompBasket(workflow, true);
+      clearCompWorkflow(key);
+      setPendingComp(null); setPending(null); setCompRecoveryError('');
+      setLastReceipt(receipt);
+      setNotice('The comp is confirmed by the local Bar. Its zero-due receipt is open; other basket lines were kept.');
+      await refresh();
+      setPanelVersion((version) => version + 1);
+      return;
+    }
+    if (result?.outcome === 'refused' && result.error && typeof result.error.code === 'string'
+      && typeof result.error.message === 'string' && result.error.retry_same_operation !== true) {
+      restoreCompBasket(workflow, false);
+      clearCompWorkflow(key);
+      setPendingComp(null); setPending(null); setCompRecoveryError('');
+      setError(`${result.error.message} The authority recorded a terminal refusal; review it before starting a new comp.`);
+      setPanelVersion((version) => version + 1);
+      return;
+    }
+    workflow = { ...workflow, stage: 'unknown' };
+    writeCompWorkflow(key, workflow);
+    setPendingComp({ ...workflow, state: 'unknown', error: 'The exact comp outcome is still unknown. Retry or check only this operation ID.' });
+    setPending({ operation_id: workflow.operation_id, command: 'sale.comp', payload: workflow.payload, recovered: true });
+    setCompRecoveryError('This comp is unresolved. Keep its original basket and operation ID; selling is paused until the authority confirms it.');
+    setError('The local authority has not confirmed this comp. Retry or check the same saved operation ID; do not create another comp or commit this basket.');
+  };
+
+  const dispatchCompWorkflow = async (workflow, pinValue = '') => {
+    const scope = await getCompScope();
+    const key = compWorkflowStorageKey(scope);
+    const stored = readCompWorkflow(key, scope);
+    if (!stored || stored.operation_id !== workflow.operation_id) throw new Error('The saved comp workflow changed. Preserve the original operation and refresh before continuing.');
+    if (scope.authority_id !== workflow.authority_id || scope.authority_epoch !== workflow.authority_epoch
+      || scope.business_id !== workflow.business_id || scope.outlet_id !== workflow.outlet_id
+      || scope.actor_staff_id !== workflow.actor_staff_id || scope.device_id !== workflow.device_id) {
+      throw new Error('The saved comp belongs to a different Bar session or device. Do not retry it from this scope.');
+    }
+    const open = await window.api.pos.barLocal.getOpenIntents();
+    if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No comp was dispatched.');
+    const matching = open.find((intent) => intent?.operation_id === workflow.operation_id && intent?.command === 'sale.comp');
+    const other = open.find((intent) => intent?.operation_id !== workflow.operation_id);
+    if (other) throw new Error(`Resolve saved ${String(other.command)} operation ${String(other.operation_id)} before continuing this comp.`);
+    if (matching) {
+      const result = await retryBarLocalCommandExpected(workflow.operation_id);
+      await applyCompOutcome(result, workflow, key);
+      return;
+    }
+    if (!workflow.approval_id) {
+      if (!/^\d{4,12}$/.test(pinValue)) throw new Error('Enter a different authorised manager’s PIN. The PIN is never saved.');
+      const current = await queryBarLocalExpectedEnvelope('shift.current', {});
+      const currentShift = expectedBarLocalRecord(current?.data);
+      if (current?.complete !== true || currentShift?.status !== 'open' || currentShift.shift_id !== workflow.shift_id) {
+        throw new Error('The saved comp’s original shift is no longer confirmed open. Keep the operation and ask a manager to review it.');
+      }
+      const fresh = await getVerifiedCompQuote(workflow.line, workflow.shift_id, scope);
+      if (fresh.quote_hash !== workflow.quote_hash || fresh.tax_mode !== workflow.tax_mode) {
+        throw new Error('The item price, tax setting or stock quote changed. Keep the saved operation and ask a manager to review it.');
+      }
+      const approval = await requestBarLocalApprovalExpected('sale.comp', workflow.payload, pinValue, { operationId: workflow.operation_id });
+      if (!approval?.approval_id || approval.operation_id !== workflow.operation_id) throw new Error('A different manager’s approval was not confirmed for this exact comp. Keep the saved operation ID.');
+      workflow = { ...workflow, approval_id: approval.approval_id,
+        payload: { ...workflow.payload, approval_id: approval.approval_id }, stage: 'approved' };
+      writeCompWorkflow(key, workflow);
+    }
+    const current = await queryBarLocalExpectedEnvelope('shift.current', {});
+    const currentShift = expectedBarLocalRecord(current?.data);
+    if (current?.complete !== true || currentShift?.status !== 'open' || currentShift.shift_id !== workflow.shift_id) {
+      throw new Error('The saved comp’s original shift is no longer confirmed open. Keep the operation and ask a manager to review it.');
+    }
+    const fresh = await getVerifiedCompQuote(workflow.line, workflow.shift_id, scope);
+    if (fresh.quote_hash !== workflow.quote_hash || fresh.tax_mode !== workflow.tax_mode) {
+      throw new Error('The item price, tax setting or stock quote changed. Keep the saved operation and ask a manager to review it.');
+    }
+    workflow = { ...workflow, stage: 'committing' };
+    writeCompWorkflow(key, workflow);
+    const result = await runBarLocalCommandExpected('sale.comp', workflow.payload, workflow.operation_id);
+    await applyCompOutcome(result, workflow, key);
+  };
+
+  const createComp = async (line, reason, pinValue) => {
+    if (busy || pending || pendingComp || compRecoveryError || compBusy || !canManageTill || !canApplyDiscount) throw new Error('Comp access is unavailable or another saved operation is unresolved.');
+    if (!shift || !LOCAL_BAR_UUID.test(shift.shift_id) || !isValidCompCartLine(line)
+      || (line.product.category || '').trim().toLowerCase() === 'pool' || (promotionCode.trim() || '')) {
+      throw new Error('Only one active, standalone, non-pool product line on an open shift can be comped. Remove any promotion first.');
+    }
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason || cleanReason.length > 500) throw new Error('Enter a reason for the comp (1–500 characters).');
+    if (!/^\d{4,12}$/.test(String(pinValue || ''))) throw new Error('Enter a different authorised manager’s PIN. The PIN is never saved.');
+    const scope = await getCompScope();
+    const key = compWorkflowStorageKey(scope);
+    if (readCompWorkflow(key, scope)) throw new Error('A comp operation is already saved. Resolve its exact operation ID before starting another.');
+    const open = await window.api.pos.barLocal.getOpenIntents();
+    if (!Array.isArray(open) || open.length) throw new Error('Resolve the saved local operation before requesting a comp.');
+    const menu = await loadCompleteCatalogue(authority);
+    const activeProduct = menu.products.find((product) => product.product_id === line.product.product_id);
+    if (!activeProduct || activeProduct.available !== true || activeProduct.product_active !== true) throw new Error('The product is no longer active and available in the verified Bar menu. Refresh the Till.');
+    const quote = await getVerifiedCompQuote(line, shift.shift_id, scope);
+    const operationId = crypto.randomUUID();
+    const quantity = String(line.quantity);
+    const payload = {
+      shift_id: shift.shift_id,
+      items: [{ product_id: line.product.product_id, quantity, modifiers: Array.isArray(line.modifiers) ? [...line.modifiers] : [] }],
+      quote_hash: quote.quote_hash, reason: cleanReason, tenders: [], tip_amount: '0.00',
+      discount_amount: '0.00', promotion_code: null, tab_id: null
+    };
+    const workflow = {
+      schema: 1, authority_id: scope.authority_id, authority_epoch: scope.authority_epoch,
+      business_id: scope.business_id, outlet_id: scope.outlet_id, actor_staff_id: scope.actor_staff_id,
+      device_id: scope.device_id, operation_id: operationId, shift_id: shift.shift_id,
+      cart_id: line.cartId, product_id: line.product.product_id, quantity, reason: cleanReason,
+      quote_hash: quote.quote_hash, menu_value_cents: quote.menu_value_cents, tax_mode: quote.tax_mode, approval_id: null,
+      stage: 'awaiting_approval', line, cart_snapshot: cart, payload
+    };
+    const validWorkflow = /** @type {BarLocalCompWorkflowExpectedView} */ (workflow);
+    writeCompWorkflow(key, validWorkflow);
+    setPendingComp({ ...validWorkflow, state: 'approval_required' });
+    setCompRecoveryError('A comp is being approved. Keep this basket unchanged until its exact result is confirmed.');
+    setCompBusy(true); setBusy(true); setError('');
+    try { await dispatchCompWorkflow(validWorkflow, pinValue); }
+    catch (cause) {
+      let saved = validWorkflow;
+      try { saved = readCompWorkflow(key, scope) || validWorkflow; } catch { /* Keep the in-memory exact payload visible; the read error is shown below. */ }
+      setPendingComp({ ...saved, state: saved.stage === 'committing' ? 'unknown' : 'approval_required', error: getMessage(cause) });
+      if (saved.stage === 'committing') setPending({ operation_id: saved.operation_id, command: 'sale.comp', payload: saved.payload, recovered: true });
+      setCompRecoveryError(`The saved comp was not confirmed: ${getMessage(cause)} Keep its original operation and basket unchanged.`);
+      throw cause;
+    }
+    finally { setCompDraft({ cartId: '', reason: '', pin: '' }); setBusy(false); setCompBusy(false); }
+  };
+
+  const retrySavedComp = async (pinValue = '') => {
+    if (busy || compBusy || !pendingComp || pendingComp.state === 'orphan') return;
+    setCompDraft((draft) => ({ ...draft, pin: '' }));
+    const scope = await getCompScope();
+    const key = compWorkflowStorageKey(scope);
+    const workflow = readCompWorkflow(key, scope);
+    if (!workflow || workflow.operation_id !== pendingComp.operation_id) throw new Error('The original saved comp details could not be recovered for this session.');
+    restoreCompBasket(workflow, false);
+    setCompBusy(true); setBusy(true); setError('');
+    try { await dispatchCompWorkflow(workflow, pinValue); }
+    catch (cause) {
+      let saved = workflow;
+      try { saved = readCompWorkflow(key, scope) || workflow; } catch { /* Retain the in-memory operation for recovery. */ }
+      setPendingComp({ ...saved, state: saved.stage === 'committing' ? 'unknown' : 'approval_required', error: getMessage(cause) });
+      if (saved.stage === 'committing') setPending({ operation_id: saved.operation_id, command: 'sale.comp', payload: saved.payload, recovered: true });
+      setCompRecoveryError(`The saved comp was not confirmed: ${getMessage(cause)} Keep its original operation and basket unchanged.`);
+      throw cause;
+    }
+    finally { setCompDraft((draft) => ({ ...draft, pin: '' })); setBusy(false); setCompBusy(false); }
+  };
+
+  const retryOrphanComp = async () => {
+    if (!pendingComp || pendingComp.state !== 'orphan' || busy || compBusy) return;
+    setCompBusy(true); setBusy(true); setError('');
+    try {
+      const result = await retryBarLocalCommandExpected(pendingComp.operation_id);
+      if (result?.operation_id !== pendingComp.operation_id) throw new Error('The local authority returned a different comp operation.');
+      if (result?.outcome === 'committed_local') {
+        const receipt = verifyCompReceipt(result, null, pendingComp.operation_id);
+        setPending(null); setPendingComp(null); setCompRecoveryError(''); setLastReceipt(receipt);
+        setNotice('The saved comp was confirmed from the local authority record. Its original basket was unavailable and was not changed.');
+        await refresh(); setPanelVersion((version) => version + 1);
+      } else if (result?.outcome === 'refused' && result.error && result.error.retry_same_operation !== true) {
+        setPending(null); setPendingComp(null); setCompRecoveryError('');
+        setError(result.error.message || 'The saved comp was refused by the local authority.');
+      } else {
+        setError('The saved comp is still unresolved. Keep this operation ID and retry or check its status again.');
+      }
+    } catch (cause) { setError(`${getMessage(cause)} Keep the saved comp operation ID; do not create another comp.`); }
+    finally { setBusy(false); setCompBusy(false); }
+  };
+
+  const resolveSavedComp = async () => {
+    if (!pendingComp || busy || compBusy) return;
+    const scope = await getCompScope();
+    const key = compWorkflowStorageKey(scope);
+    const workflow = readCompWorkflow(key, scope);
+    const operationId = pendingComp.operation_id;
+    setCompBusy(true); setBusy(true); setError('');
+    try {
+      const result = await window.api.pos.barLocal.resolveOperation(operationId);
+      if (result?.operation_id !== operationId) throw new Error('The local authority returned status for a different operation.');
+      if (workflow && workflow.operation_id === operationId) await applyCompOutcome(result, workflow, key);
+      else if (result?.outcome === 'committed_local') {
+        const receipt = verifyCompReceipt(result, null, operationId);
+        setPending(null); setPendingComp(null); setLastReceipt(receipt);
+        setNotice('The saved comp was confirmed from the local authority record. Its basket details were unavailable, so no basket was changed.');
+        await refresh(); setPanelVersion((version) => version + 1);
+      } else if (result?.outcome === 'refused') {
+        setPending(null); setPendingComp(null); setError(result.error?.message || 'The saved comp was refused by the local authority.');
+      } else {
+        setError('The local authority still reports this exact comp as in progress. Keep the sale paused and check the same operation ID again.');
+      }
+    } catch (cause) { setError(`${getMessage(cause)} Keep the saved comp and do not start another sale.`); }
+    finally { setBusy(false); setCompBusy(false); }
+  };
+
+  useEffect(() => {
+    if (!staff) { setPendingComp(null); setCompRecoveryError(''); return undefined; }
+    let mounted = true;
+    void (async () => {
+      try {
+        const scope = await getCompScope();
+        const key = compWorkflowStorageKey(scope);
+        const workflow = readCompWorkflow(key, scope);
+        const open = await window.api.pos.barLocal.getOpenIntents();
+        if (!Array.isArray(open)) throw new Error('The local operation journal could not be verified.');
+        const compIntents = open.filter((intent) => intent?.command === 'sale.comp');
+        if (compIntents.length > 1) throw new Error('More than one comp operation is unresolved on this till. Preserve them and ask a manager to reconcile.');
+        const intent = compIntents[0];
+        if (intent && (!workflow || intent.operation_id !== workflow.operation_id)) {
+          if (mounted) {
+            setPendingComp({ operation_id: String(intent.operation_id), state: 'orphan', line: null, reason: null });
+            setPending({ operation_id: String(intent.operation_id), command: 'sale.comp', payload: {}, recovered: true });
+            setCompRecoveryError('A saved comp has no matching local basket record. Use Check status or retry this exact operation; do not create another comp.');
+          }
+          return;
+        }
+        if (!workflow) {
+          if (mounted) { setPendingComp(null); setCompRecoveryError(''); }
+          return;
+        }
+        if (mounted) setPendingComp({ ...workflow, state: workflow.stage === 'awaiting_approval' || workflow.stage === 'approved' ? 'approval_required' : 'unknown' });
+        if (cart.length === 0) setCart(workflow.cart_snapshot);
+        else if (JSON.stringify(cart) !== JSON.stringify(workflow.cart_snapshot)) {
+          throw new Error('The saved comp basket does not match the current basket. Preserve both and reconcile before trading.');
+        }
+        if (intent) {
+          if (mounted) {
+            setPendingComp({ ...workflow, state: 'unknown' });
+            setPending({ operation_id: workflow.operation_id, command: 'sale.comp', payload: workflow.payload, state: intent.state, recovered: true });
+            setCompRecoveryError('This comp is saved and unresolved. Retry or check this exact operation before taking payment.');
+          }
+          return;
+        }
+        if (workflow.stage === 'awaiting_approval' || workflow.stage === 'approved') {
+          if (mounted) { setPendingComp({ ...workflow, state: 'approval_required' }); setCompRecoveryError('A saved comp is waiting for approval or dispatch. Continue using its original operation ID.'); }
+          return;
+        }
+        const status = await window.api.pos.barLocal.getOperation(workflow.operation_id);
+        if (status?.operation_id !== workflow.operation_id) throw new Error('The local authority returned status for a different comp operation.');
+        if (status.status === 'committed') {
+          await applyCompOutcome({ operation_id: workflow.operation_id, outcome: 'committed_local', receipt: status.receipt, result: status.result }, workflow, key);
+          return;
+        }
+        if (status.status === 'refused') {
+          await applyCompOutcome({ operation_id: workflow.operation_id, outcome: 'refused', error: status.error }, workflow, key);
+          return;
+        }
+        if (mounted) {
+          setPendingComp({ ...workflow, state: 'unknown' });
+          setPending({ operation_id: workflow.operation_id, command: 'sale.comp', payload: workflow.payload, state: 'executing', recovered: true });
+          setCompRecoveryError('The local authority still reports this comp in progress. Keep the basket unchanged and check the same operation ID.');
+        }
+      } catch (cause) {
+        if (mounted) setCompRecoveryError(getMessage(cause));
+      }
+    })();
+    return () => { mounted = false; };
+  }, [staff, authority.authority_id, authority.business_id, authority.outlet_id, panelVersion]);
+
+  /** @param {string} command @param {Record<string, unknown>} payload @param {string} pin @param {((result: BarLocalCommandResultExpectedView) => void|Promise<void>)|null} [afterCommit] */
   const approveAndRunTabCommand = async (command, payload, pin, afterCommit) => {
+    if (pendingComp || compRecoveryError) { setError('Resolve the saved comp before running another local command.'); return null; }
     if (busy || pending || tabActionBusy) return null;
     if (!/^\d{4,12}$/.test(String(pin || ''))) {
       setError('A different authorised operator must enter a valid numeric PIN.');
@@ -779,7 +1667,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setTabActionBusy(true); setError(''); setNotice('');
     try {
-      const approval = await window.api.pos.barLocal.requestApproval(command, payload, pin, { operationId });
+      const approval = await requestBarLocalApprovalExpected(command, payload, pin, { operationId });
       if (!approval?.approval_id) throw new Error('Operator approval was not confirmed. Nothing was submitted.');
       return await runCommand(command, { ...payload, approval_id: approval.approval_id }, null, afterCommit, operationId, true);
     } catch (cause) {
@@ -797,6 +1685,13 @@ export default function BarLocalWorkspace({ authority }) {
     try {
       const result = await window.api.pos.barLocal.resolveOperation(pending.operation_id);
       if (result?.outcome === 'committed_local') {
+        if (command === 'sale.commit' && savedSaleWorkflow?.operation_id === pending.operation_id) {
+          const scope = await getCompScope();
+          const key = saleDiscountWorkflowStorageKey(scope);
+          const workflow = readSaleDiscountWorkflow(key, scope);
+          if (!workflow || workflow.operation_id !== pending.operation_id) throw new Error('The saved sale recovery record does not match this committed operation. Preserve it for reconciliation.');
+          await finalizeSaleWorkflow(result, workflow, key);
+        }
         setPending(null);
         setNotice(`${commandNotice(command)} Resolved from the local authority record; nothing was re-submitted.`);
         if (command === 'sale.commit') { setCart([]); setSaleTenderRows([makeTenderRow()]); setPromotionCode(''); setDiscountApprovalPin(''); }
@@ -807,6 +1702,13 @@ export default function BarLocalWorkspace({ authority }) {
         await refresh();
         setPanelVersion((version) => version + 1);
       } else if (result?.outcome === 'refused') {
+        if (command === 'sale.commit' && savedSaleWorkflow?.operation_id === pending.operation_id) {
+          const scope = await getCompScope();
+          const key = saleDiscountWorkflowStorageKey(scope);
+          const workflow = readSaleDiscountWorkflow(key, scope);
+          if (!workflow || workflow.operation_id !== pending.operation_id) throw new Error('The saved sale recovery record does not match this refusal. Preserve it for reconciliation.');
+          await finalizeSaleWorkflow(result, workflow, key);
+        }
         setPending(null);
         setError(result.error?.message || 'The local authority refused this operation.');
         setPanelVersion((version) => version + 1);
@@ -822,7 +1724,9 @@ export default function BarLocalWorkspace({ authority }) {
     try {
       const open = await window.api.pos.barLocal.getOpenIntents();
       if (Array.isArray(open) && open.length > 0) {
-        const intent = open[0];
+        const openIntentRows = /** @type {unknown[]} */ (open);
+        // Persisted intent contents are not validated by the renderer here.
+        const intent = /** @type {BarLocalOpenIntentExpectedView} */ (openIntentRows[0]);
         setPending({ operation_id: intent.operation_id, command: intent.command, state: intent.state, attempts: intent.attempts, payload: {}, recovered: true });
         setError('Another saved local operation remains unresolved. Resolve it before starting a new operation.');
       }
@@ -831,18 +1735,56 @@ export default function BarLocalWorkspace({ authority }) {
     }
   };
 
+  useEffect(() => {
+    setSaleWorkflowRecoveryChecked(false);
+    if (!staff) { setSavedSaleWorkflow(null); setSaleWorkflowRecoveryChecked(true); return undefined; }
+    let mounted = true;
+    void (async () => {
+      try {
+        const scope = await getCompScope();
+        const key = saleDiscountWorkflowStorageKey(scope);
+        const workflow = readSaleDiscountWorkflow(key, scope);
+        if (!workflow) { if (mounted) { setSavedSaleWorkflow(null); setSaleWorkflowRecoveryChecked(true); } return; }
+        const open = await window.api.pos.barLocal.getOpenIntents();
+        if (!Array.isArray(open)) throw new Error('The local operation journal could not be verified. Keep the saved sale unchanged.');
+        const match = open.find((intent) => intent?.operation_id === workflow.operation_id && intent?.command === 'sale.commit');
+        const other = open.find((intent) => intent?.operation_id !== workflow.operation_id);
+        if (other) throw new Error(`Resolve saved ${String(other.command)} operation ${String(other.operation_id)} before continuing the discount sale.`);
+        if (mounted) {
+          setSavedSaleWorkflow(workflow);
+          setSaleWorkflowRecoveryChecked(true);
+          if (cart.length === 0) setCart(workflow.cart_snapshot);
+          else if (JSON.stringify(cart) !== JSON.stringify(workflow.cart_snapshot)) {
+            throw new Error('The saved sale basket differs from the current basket. Keep both unchanged and ask a manager to reconcile.');
+          }
+          if (match) setPending({ operation_id: workflow.operation_id, command: 'sale.commit', payload: workflow.payload, state: match.state, recovered: true });
+        }
+      } catch (cause) {
+        if (mounted) {
+          setSavedSaleWorkflow({ operation_id: 'unverified', stage: 'unknown', recovery_error: getMessage(cause) });
+          setSaleWorkflowRecoveryChecked(true);
+          setError(`${getMessage(cause)} Trading is paused until the exact saved sale is reconciled.`);
+        }
+      }
+    })();
+    return () => { mounted = false; };
+  }, [staff, authority.authority_id, authority.business_id, authority.outlet_id, panelVersion]);
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const openShift = (event) => {
     event.preventDefault();
     if (!MONEY_TWO.test(openingFloat)) { setError('Opening float must be a non-negative amount with up to two decimal places.'); return; }
     void runCommand('shift.open', { opening_float: openingFloat });
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const saveProduct = (event) => {
     event.preventDefault(); setError('');
     if (!menuDraft.sku.trim() || !menuDraft.name.trim() || !MONEY_TWO.test(menuDraft.price)
       || !COST_FOUR.test(menuDraft.taxRate)) {
       setError('Enter a SKU, product name, price with up to two decimals and tax multiplier with up to four decimals.'); return;
     }
+    /** @type {Record<string, unknown>} */
     const payload = {
       sku: menuDraft.sku.trim(), name: menuDraft.name.trim(), category: menuDraft.category.trim() || undefined,
       price: menuDraft.price, tax_rate: menuDraft.taxRate, track_stock: menuDraft.trackStock, active: true
@@ -856,6 +1798,7 @@ export default function BarLocalWorkspace({ authority }) {
     void runCommand('catalogue.upsert', payload);
   };
 
+  /** @param {BarLocalMenuEditRowExpectedView} row */
   const editProduct = (row) => {
     const productId = String(row.product_id);
     const expectedVersion = menuProductVersions[productId];
@@ -866,6 +1809,7 @@ export default function BarLocalWorkspace({ authority }) {
     setNotice(`Editing ${String(row.name || 'product')} at version ${expectedVersion}. A concurrent change will be rejected; refresh and review it before retrying.`);
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const createSupportReport = (event) => {
     event.preventDefault();
     if (!supportDraft.subject.trim() || !supportDraft.message.trim()) { setError('Enter a subject and describe the support issue.'); return; }
@@ -879,35 +1823,95 @@ export default function BarLocalWorkspace({ authority }) {
   const commitSale = () => {
     if (catalogueSyncError) { setError('The shared menu is not verified. Refresh it before committing a sale.'); return; }
     if (busy) return;
+    if (pendingComp || compRecoveryError) { setError('Resolve the saved comp operation before taking payment or changing this basket.'); return; }
+    if (!saleWorkflowRecoveryChecked || savedSaleWorkflow) { setError('Check the saved sale recovery record before starting another sale.'); return; }
+    if (compDraft.cartId) { setError('Complete or cancel the complimentary-item form before checkout.'); return; }
     if (pending) { setError(`Operation ${pending.operation_id} (${pending.command}) is unresolved. Keep this sale unchanged and retry or check its original operation ID; do not submit a new sale.`); return; }
-    if (!shift || !cart.length || total === null) return;
-    if (saleTenderEvaluation.error || saleTenderEvaluation.tenders.length === 0) {
-      setError(saleTenderEvaluation.error || 'Prepare the split payment before committing the sale.');
-      return;
+    if (!shift || !cart.length) return;
+    if (!saleQuoteRequest || !currentSaleQuote || saleQuoteBusy || saleQuoteError) {
+      setError(saleQuoteError || 'Wait for a complete local authority quote before taking payment.'); return;
+    }
+    const manual = Number(manualDiscountPercent) > 0;
+    if (manual && (!canApplyDiscount || !manualDiscountReason.trim() || manualDiscountReason.trim().length > 300)) {
+      setError('Applying a manual discount requires the discount permission and a written reason.'); return;
     }
     const code = promotionCode.trim().toUpperCase();
-    if (code && !canApplyDiscount) { setError('Your role is not authorised to apply this promotion. Ask a manager for an authorised operator.'); return; }
-    const payload = {
-      shift_id: shift.shift_id,
-      items: cart.map((line) => ({ product_id: line.product.product_id, quantity: String(line.quantity), modifiers: line.modifiers || [] })),
-      tenders: saleTenderEvaluation.tenders,
-      discount_amount: '0.00', tip_amount: '0.00', ...(code ? { promotion_code: code } : {})
-    };
-    if (!code || !promotionApprovalRequired) { void runCommand('sale.commit', payload); return; }
-    if (!/^\d{4,12}$/.test(discountApprovalPin)) { setError('A different manager must enter a valid PIN to approve this promotion discount.'); return; }
+    if (code && !canApplyDiscount) { setError('Your role is not authorized to apply this promotion. Ask an authorized manager.'); return; }
     void (async () => {
-      const operationId = crypto.randomUUID();
       setDiscountApprovalBusy(true); setError('');
       try {
-        const approval = await window.api.pos.barLocal.requestApproval('sale.commit', payload, discountApprovalPin, { operationId });
-        if (!approval?.approval_id) throw new Error('Manager approval was not confirmed. No sale was submitted.');
+        const scope = await getCompScope();
+        const storageKey = saleDiscountWorkflowStorageKey(scope);
+        if (readSaleDiscountWorkflow(storageKey, scope)) throw new Error('A saved discount sale is already waiting for resolution. Continue its exact operation before starting another.');
+        const open = await window.api.pos.barLocal.getOpenIntents();
+        if (!Array.isArray(open) || open.length) throw new Error('Resolve the saved local operation before starting this sale.');
+        const fresh = await getVerifiedSaleQuote(saleQuoteRequest.filters, scope);
+        if (fresh.quote_hash !== currentSaleQuote.quote_hash || fresh.total_cents !== currentSaleQuote.total_cents
+          || fresh.discount_amount !== currentSaleQuote.discount_amount) {
+          setSaleQuote({ ...currentSaleQuote, quote_hash: fresh.quote_hash, total_cents: fresh.total_cents,
+            discount_cents: fresh.discount_cents, promotion_discount_cents: fresh.promotion_discount_cents, discount_amount: fresh.discount_amount,
+            discount_percent: fresh.discount_percent, approval_required: fresh.approval_required,
+            approval_threshold_percent: fresh.approval_threshold_percent, tax_mode: fresh.tax_mode });
+          setError('The price or discount changed. Review the refreshed total and tender amounts before committing.');
+          return;
+        }
+        const isZeroDue = fresh.total_cents === 0;
+        if (isZeroDue && !(manual && Number(fresh.discount_percent) === 100 && !code)) {
+          setError('A zero total without a 100% manual discount cannot skip tender. Review the quote or use the authorized comp workflow.'); return;
+        }
+        const tenderEvaluation = isZeroDue
+          ? { error: '', tenders: [], sumCents: 0, remainingCents: 0, changeCents: 0 }
+          : evaluateTenders({ totalCents: fresh.total_cents, rows: saleTenderRows });
+        if (tenderEvaluation.error || (!isZeroDue && tenderEvaluation.tenders.length === 0)) {
+          setError(tenderEvaluation.error || 'Prepare the exact split payment before committing the sale.'); return;
+        }
+        const payload = {
+          shift_id: shift.shift_id,
+          items: cart.map((line) => ({ product_id: line.product.product_id, quantity: String(line.quantity), modifiers: line.modifiers || [] })),
+          tenders: tenderEvaluation.tenders,
+          quote_hash: fresh.quote_hash,
+          discount_amount: manual ? fresh.discount_amount : '0.00',
+          tip_amount: '0.00',
+          ...(manual ? { discount_percent: fresh.discount_percent, discount_reason: manualDiscountReason.trim() } : {}),
+          ...(code ? { promotion_code: code } : {})
+        };
+        const operationId = crypto.randomUUID();
+        const workflow = {
+          schema: 1, authority_id: scope.authority_id, authority_epoch: scope.authority_epoch,
+          business_id: scope.business_id, outlet_id: scope.outlet_id, actor_staff_id: scope.actor_staff_id,
+          device_id: scope.device_id, operation_id: operationId, shift_id: shift.shift_id,
+          quote_hash: fresh.quote_hash, quote_filters: saleQuoteRequest.filters,
+          total_cents: fresh.total_cents, discount_cents: fresh.discount_cents,
+          approval_required: fresh.approval_required, approval_threshold_percent: fresh.approval_threshold_percent,
+          approval_id: null, stage: fresh.approval_required ? 'awaiting_approval' : 'approved',
+          cart_snapshot: cart, payload
+        };
+        writeSaleDiscountWorkflow(storageKey, workflow);
+        setSavedSaleWorkflow(workflow);
         setDiscountApprovalPin('');
-        await runCommand('sale.commit', { ...payload, approval_id: approval.approval_id }, null, null, operationId);
-      } catch (cause) { setError(getMessage(cause)); }
-      finally { setDiscountApprovalBusy(false); }
+        await continueSaleWorkflow(workflow, discountApprovalPin);
+      } catch (cause) {
+        setError(`${getMessage(cause)} The basket was not replaced with a new sale operation.`);
+      } finally { setDiscountApprovalBusy(false); }
     })();
   };
 
+  const beginCompDraft = (line) => {
+    if (busy || pending || pendingComp || compRecoveryError || !canManageTill || !canApplyDiscount) return;
+    setCompDraft({ cartId: line.cartId, reason: '', pin: '' });
+  };
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  const submitCompDraft = (event) => {
+    event.preventDefault();
+    const line = cart.find((item) => item.cartId === compDraft.cartId);
+    if (!line) { setError('The selected comp line is no longer in the basket. Review the current sale.'); return; }
+    const managerPin = compDraft.pin;
+    setCompDraft((draft) => ({ ...draft, pin: '' }));
+    void createComp(line, compDraft.reason, managerPin).catch((cause) => setError(getMessage(cause)));
+  };
+
+  /** @param {string} cartId @param {string} optionId @param {boolean} checked @param {BarLocalModifierGroupExpectedView} group */
   const toggleModifier = (cartId, optionId, checked, group) => setCart((current) => current.map((line) => {
     if (line.cartId !== cartId) return line;
     const ids = (Array.isArray(group.options) ? group.options : []).map((option) => String(option.option_id || option.modifier_option_id));
@@ -920,6 +1924,7 @@ export default function BarLocalWorkspace({ authority }) {
     return { ...line, modifiers: [...selected] };
   }));
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const openTab = (event) => {
     event.preventDefault(); setError('');
     if (!shift) { setError('Open your shift before opening a tab.'); return; }
@@ -928,11 +1933,14 @@ export default function BarLocalWorkspace({ authority }) {
       table_label: tabDraft.table_label.trim() || undefined,
       note: tabDraft.note.trim() || undefined
     }, null, (result) => {
-      if (result?.result?.tab_id) setSelectedTabId(result.result.tab_id);
+      // tab.open's SQL producer returns its generated UUID in result.tab_id; this remains expected query data.
+      const openedTab = /** @type {{tab_id?: string}|null|undefined} */ (result?.result);
+      if (openedTab?.tab_id) setSelectedTabId(openedTab.tab_id);
       setTabDraft({ table_label: '', note: '' });
     });
   };
 
+  /** @param {string} tabId */
   const selectTab = (tabId) => {
     setSelectedTabId(tabId);
     setSelectedTab(null);
@@ -949,7 +1957,7 @@ export default function BarLocalWorkspace({ authority }) {
     }, null, (result) => {
       setSelectedTabId(selectedTab.tab_id);
       const version = result?.result?.version;
-      if (Number.isSafeInteger(version)) setSelectedTab((current) => (current ? { ...current, version } : current));
+      if (typeof version === 'number' && Number.isSafeInteger(version)) setSelectedTab((current) => (current ? { ...current, version } : current));
       setCart([]);
     });
   };
@@ -958,8 +1966,8 @@ export default function BarLocalWorkspace({ authority }) {
     if (!selectedTab || !shift) return;
     if (selectedTab.status !== 'open') { setError('This tab is no longer open. Select an open tab before settling.'); return; }
     const totalCents = moneyToCents(selectedTab.gross_total);
-    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) { setError('This tab has no valid amount due to settle.'); return; }
-    const evaluation = evaluateTenders({ totalCents, rows: tabSettleRows });
+    if (!Number.isSafeInteger(totalCents) || (/** @type {number} */ (totalCents)) <= 0) { setError('This tab has no valid amount due to settle.'); return; }
+    const evaluation = evaluateTenders({ totalCents: /** @type {number} */ (totalCents), rows: tabSettleRows });
     if (evaluation.error || evaluation.tenders.length === 0) {
       setError(evaluation.error || 'Prepare the split payment before settling the tab.');
       return;
@@ -973,12 +1981,14 @@ export default function BarLocalWorkspace({ authority }) {
     }, null, () => setTabSettleRows([makeTenderRow()]));
   };
 
+  /** @param {string} lineId */
   const toggleTabSplitLine = (lineId) => {
     setTabSplitSelection((current) => current.includes(lineId)
       ? current.filter((id) => id !== lineId)
       : [...current, lineId]);
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const transferTab = (event) => {
     event.preventDefault(); setError(''); setNotice('');
     if (!selectedTab) return;
@@ -993,6 +2003,7 @@ export default function BarLocalWorkspace({ authority }) {
     }, tabTransferDraft.pin, () => setTabTransferDraft({ target_staff_id: '', reason: '', pin: '' }));
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const splitTab = (event) => {
     event.preventDefault(); setError(''); setNotice('');
     if (!selectedTab) return;
@@ -1013,6 +2024,7 @@ export default function BarLocalWorkspace({ authority }) {
     });
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const mergeTab = (event) => {
     event.preventDefault(); setError(''); setNotice('');
     const target = openTabs.find((tab) => String(tab.tab_id) === tabMergeTargetId);
@@ -1031,6 +2043,7 @@ export default function BarLocalWorkspace({ authority }) {
     });
   };
 
+  /** @param {string} saleId */
   const selectSale = (saleId) => {
     setSelectedSaleId(saleId);
     setSelectedSale(null);
@@ -1038,6 +2051,7 @@ export default function BarLocalWorkspace({ authority }) {
     setReturnApprovalPin('');
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitReturn = async (event) => {
     event.preventDefault(); setError(''); setNotice('');
     if (getReadinessState(readiness) !== 'ready') { setError('Trading is paused until the local Bar server readiness check succeeds. Keep this return and check readiness.'); return; }
@@ -1063,7 +2077,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setBusy(true);
     try {
-      const approval = await window.api.pos.barLocal.requestApproval('sale.return', payload, returnApprovalPin, { operationId });
+      const approval = await requestBarLocalApprovalExpected('sale.return', payload, returnApprovalPin, { operationId });
       setReturnApprovalPin('');
       await runCommand('sale.return', { ...payload, approval_id: approval.approval_id }, null, () => {
         setReturnDraft({ lineQuantities: {}, reason: '', disposition: 'restock' });
@@ -1088,7 +2102,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setBusy(true);
     try {
-      const approval = await window.api.pos.barLocal.requestApproval('sale.void', payload, returnApprovalPin, { operationId });
+      const approval = await requestBarLocalApprovalExpected('sale.void', payload, returnApprovalPin, { operationId });
       setReturnApprovalPin('');
       await runCommand('sale.void', { ...payload, approval_id: approval.approval_id }, null, null, operationId, true);
     } catch (cause) {
@@ -1097,6 +2111,7 @@ export default function BarLocalWorkspace({ authority }) {
     } finally { setBusy(false); }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitPostCloseReturn = async (event) => {
     event.preventDefault(); setError(''); setNotice('');
     if (getReadinessState(readiness) !== 'ready') { setError('Trading is paused until the local Bar server readiness check succeeds. Keep this correction and check readiness.'); return; }
@@ -1124,7 +2139,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setBusy(true);
     try {
-      const approval = await window.api.pos.barLocal.requestApproval('sale.correct_after_close', payload, returnApprovalPin, { operationId });
+      const approval = await requestBarLocalApprovalExpected('sale.correct_after_close', payload, returnApprovalPin, { operationId });
       if (!approval?.approval_id) throw new Error('Manager approval was not confirmed. Nothing was submitted.');
       setReturnApprovalPin('');
       await runCommand('sale.correct_after_close', { ...payload, approval_id: approval.approval_id }, null, () => {
@@ -1150,7 +2165,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setBusy(true);
     try {
-      const approval = await window.api.pos.barLocal.requestApproval('sale.correct_after_close', payload, returnApprovalPin, { operationId });
+      const approval = await requestBarLocalApprovalExpected('sale.correct_after_close', payload, returnApprovalPin, { operationId });
       if (!approval?.approval_id) throw new Error('Manager approval was not confirmed. Nothing was submitted.');
       setReturnApprovalPin('');
       await runCommand('sale.correct_after_close', { ...payload, approval_id: approval.approval_id }, null, () => {
@@ -1163,6 +2178,7 @@ export default function BarLocalWorkspace({ authority }) {
     } finally { setBusy(false); }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const closeShift = (event) => {
     event.preventDefault(); setError('');
     if (!shift) return;
@@ -1174,6 +2190,7 @@ export default function BarLocalWorkspace({ authority }) {
     });
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitCashup = (event) => {
     event.preventDefault(); setError('');
     if (!closedShift) { setError('Close the shift before submitting the cash-up.'); return; }
@@ -1188,6 +2205,7 @@ export default function BarLocalWorkspace({ authority }) {
     });
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitCashupReview = async (event) => {
     event.preventDefault(); setError(''); setNotice('');
     if (!review || review.status !== 'submitted') { setError('Refresh the cash-up summary; only a submitted cash-up can be reviewed.'); return; }
@@ -1199,7 +2217,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setCashupApprovalBusy(true);
     try {
-      const approval = await window.api.pos.barLocal.requestApproval('cashup.review', payload, cashupReviewDraft.pin, { operationId });
+      const approval = await requestBarLocalApprovalExpected('cashup.review', payload, cashupReviewDraft.pin, { operationId });
       setCashupReviewDraft((draft) => ({ ...draft, pin: '' }));
       await runCommand('cashup.review', { ...payload, approval_id: approval.approval_id }, null, null, operationId);
     } catch (cause) {
@@ -1208,6 +2226,7 @@ export default function BarLocalWorkspace({ authority }) {
     } finally { setCashupApprovalBusy(false); }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitCashupReopen = async (event) => {
     event.preventDefault(); setError(''); setNotice('');
     if (!review || !['approved', 'rejected'].includes(String(review.status))) { setError('Refresh the cash-up summary; only a reviewed cash-up can be reopened.'); return; }
@@ -1228,7 +2247,7 @@ export default function BarLocalWorkspace({ authority }) {
     const operationId = crypto.randomUUID();
     setCashupApprovalBusy(true);
     try {
-      const approval = await window.api.pos.barLocal.requestApproval('cashup.reopen', payload, cashupReopenDraft.pin, { operationId });
+      const approval = await requestBarLocalApprovalExpected('cashup.reopen', payload, cashupReopenDraft.pin, { operationId });
       setCashupReopenDraft((draft) => ({ ...draft, pin: '' }));
       await runCommand('cashup.reopen', { ...payload, approval_id: approval.approval_id }, null, null, operationId);
       setCashupReopenDraft({ counted_cash: '', counted_card: '0.00', notes: '', proof_ref: '', reason: '', pin: '' });
@@ -1238,6 +2257,7 @@ export default function BarLocalWorkspace({ authority }) {
     } finally { setCashupApprovalBusy(false); }
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const recordDrawerMovement = (event) => {
     event.preventDefault(); setError('');
     const counting = drawerDraft.type === 'count';
@@ -1252,6 +2272,7 @@ export default function BarLocalWorkspace({ authority }) {
     });
   };
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const createCashier = (event) => {
     event.preventDefault(); setError('');
     if (!staffDraft.display_name.trim()) { setError('Enter the staff member’s name.'); return; }
@@ -1265,7 +2286,7 @@ export default function BarLocalWorkspace({ authority }) {
     if (busy || pending || pairingBusy) return;
     setPairingBusy(true); setError(''); setNotice('');
     try {
-      const result = await window.api.pos.barLocal.startPairing({ ttl_seconds: 300 });
+      const result = await startBarLocalPairingExpected();
       if (result?.ok !== true || typeof result.pairing_code !== 'string' || !Number.isSafeInteger(result.expires_in)) {
         throw new Error('The local authority returned an invalid pairing response. No code was shown.');
       }
@@ -1283,17 +2304,21 @@ export default function BarLocalWorkspace({ authority }) {
     finally { setBusy(false); }
   };
 
+  /** @param {BarLocalReceiptExpectedView} receipt */
   const printReceipt = async (receipt) => {
     const saleId = receipt?.sale_id;
     if (typeof saleId !== 'string') { setError('This receipt has no verified sale ID. Retrieve it again before printing.'); return; }
     setError(''); setNotice('');
     try {
-      const result = await window.api.pos.barLocal.printReceipt(saleId);
+      const result = await printBarLocalReceiptExpected(saleId);
       if (result?.success !== true) throw new Error(result?.error || 'The configured receipt printer did not accept the receipt.');
       if (String(result.message || '').toLowerCase().includes('browser print')) {
-        setLastReceipt(receipt);
+        setLastReceipt(/** @type {BarLocalReceiptExpectedView} */ (result.receipt || receipt));
         window.setTimeout(() => window.print(), 0);
-      } else setNotice(result.message || 'The verified local receipt was sent to the configured printer.');
+      } else {
+        if (result.receipt) setLastReceipt(/** @type {BarLocalReceiptExpectedView} */ (result.receipt));
+        setNotice(result.message || 'The verified local receipt was sent to the configured printer.');
+      }
     } catch (cause) { setError(getMessage(cause)); }
   };
 
@@ -1354,9 +2379,21 @@ export default function BarLocalWorkspace({ authority }) {
           </div><label className="mt-3 inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={menuDraft.trackStock} onChange={(event) => setMenuDraft((draft) => ({ ...draft, trackStock: event.target.checked }))} />Track stock</label>{menuDraft.productId && <label className="ml-4 inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={menuDraft.active} onChange={(event) => setMenuDraft((draft) => ({ ...draft, active: event.target.checked }))} />Active on menu</label>}<button disabled={busy || Boolean(pending)} className="ml-4 rounded bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">{menuDraft.productId ? 'Save changes' : 'Save product'}</button>{menuDraft.productId && <button type="button" disabled={busy || Boolean(pending)} onClick={() => setMenuDraft({ productId: '', expectedVersion: '', sku: '', name: '', category: '', price: '', taxRate: '0.00', trackStock: true, active: true })} className="ml-2 rounded border border-slate-600 px-4 py-2 text-sm">Cancel edit</button>}</form>}
           <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_22rem]">
             <section>
-              {!shift ? <form onSubmit={openShift} className="rounded-xl border border-amber-800 bg-amber-950/30 p-5"><h2 className="font-semibold">Open your shift</h2><label className="mt-3 block text-sm">Opening cash float<input value={openingFloat} onChange={(event) => setOpeningFloat(event.target.value)} inputMode="decimal" className="mt-1 block w-48 rounded bg-slate-800 p-2" /></label><button disabled={busy || Boolean(pending) || !canManageTill || !localReady} className="mt-3 rounded bg-amber-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50">Open shift</button>{!localReady && <p className="mt-2 text-xs text-amber-200">Opening is paused until authenticated local readiness passes{readiness?.blockers?.length ? `: ${readiness.blockers.join(', ')}` : '.'}</p>}{!canManageTill && <p className="mt-2 text-xs text-amber-200">Your role cannot open a trading shift.</p>}</form> : <><h2 className="mb-3 font-semibold">Available products</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{products.map((product) => <button key={product.product_id} type="button" disabled={busy || Boolean(pending) || Boolean(catalogueSyncError)} onClick={() => setCart((lines) => { const existing = lines.find((line) => line.product.product_id === product.product_id && (line.modifiers || []).length === 0); return existing ? lines.map((line) => line.cartId === existing.cartId ? { ...line, quantity: line.quantity + 1 } : line) : [...lines, { cartId: crypto.randomUUID(), product, quantity: 1, modifiers: [] }]; })} className="rounded-xl border border-slate-700 bg-slate-900 p-4 text-left hover:border-amber-500"><span className="block font-semibold">{product.name}</span><span className="mt-1 block text-sm text-slate-300">{product.price} · {product.category || 'Bar'}</span></button>)}</div>{products.length === 0 && <p className="rounded border border-amber-800 p-4 text-sm">No available local products. Ask a manager to publish the menu before trading.</p>}</>}
+              {!shift ? <form onSubmit={openShift} className="rounded-xl border border-amber-800 bg-amber-950/30 p-5"><h2 className="font-semibold">Open your shift</h2><label className="mt-3 block text-sm">Opening cash float<input value={openingFloat} onChange={(event) => setOpeningFloat(event.target.value)} inputMode="decimal" className="mt-1 block w-48 rounded bg-slate-800 p-2" /></label><button disabled={busy || Boolean(pending) || !canManageTill || !localReady} className="mt-3 rounded bg-amber-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50">Open shift</button>{!localReady && <p className="mt-2 text-xs text-amber-200">Opening is paused until authenticated local readiness passes{readiness?.blockers?.length ? `: ${readiness.blockers.join(', ')}` : '.'}</p>}{!canManageTill && <p className="mt-2 text-xs text-amber-200">Your role cannot open a trading shift.</p>}</form> : <><h2 className="mb-3 font-semibold">Available products</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{products.map((product) => <button key={product.product_id} type="button" disabled={busy || Boolean(pending) || Boolean(savedSaleWorkflow) || Boolean(catalogueSyncError)} onClick={() => setCart((lines) => { const existing = lines.find((line) => line.product.product_id === product.product_id && (line.modifiers || []).length === 0); return existing ? lines.map((line) => line.cartId === existing.cartId ? { ...line, quantity: line.quantity + 1 } : line) : [...lines, { cartId: crypto.randomUUID(), product, quantity: 1, modifiers: [] }]; })} className="rounded-xl border border-slate-700 bg-slate-900 p-4 text-left hover:border-amber-500"><span className="block font-semibold">{product.name}</span><span className="mt-1 block text-sm text-slate-300">{product.price} · {product.category || 'Bar'}</span></button>)}</div>{products.length === 0 && <p className="rounded border border-amber-800 p-4 text-sm">No available local products. Ask a manager to publish the menu before trading.</p>}</>}
             </section>
-            <aside className="h-fit rounded-xl border border-slate-700 bg-slate-900 p-4"><h2 className="font-semibold">Current sale</h2><ul className="mt-3 space-y-3">{cart.map((line) => <li key={line.cartId} className="border-b border-slate-700 pb-3 text-sm"><div className="flex justify-between gap-3"><span>{line.product.name} × {line.quantity}</span><button type="button" disabled={Boolean(pending)} onClick={() => setCart((lines) => lines.filter((item) => item.cartId !== line.cartId))} className="text-amber-300">Remove</button></div>{(Array.isArray(line.product.modifier_groups) ? line.product.modifier_groups : []).map((group) => <fieldset key={group.modifier_group_id || group.group_id} className="mt-2 rounded border border-slate-700 p-2"><legend className="px-1 text-xs text-slate-300">{group.name}{group.required ? ' · required' : ''}</legend>{(Array.isArray(group.options) ? group.options : []).map((option) => { const id = String(option.option_id || option.modifier_option_id); return <label key={id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={(line.modifiers || []).includes(id)} disabled={busy || Boolean(pending)} onChange={(event) => toggleModifier(line.cartId, id, event.target.checked, group)} /><span>{option.name}{Number(option.price_delta) ? ` (+${Number(option.price_delta).toFixed(2)})` : ''}</span></label>; })}</fieldset>)}</li>)}</ul><label className="mt-4 block text-xs">Promotion code (optional)<input maxLength={32} autoComplete="off" value={promotionCode} onChange={(event) => setPromotionCode(event.target.value.toUpperCase())} disabled={busy || Boolean(pending) || !canApplyDiscount} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>{promotionApprovalRequired && <p className="mt-2 text-xs text-amber-200">A different manager must approve the exact sale because this promotion exceeds the local approval threshold.</p>}{promotionApprovalRequired && <label className="mt-3 block text-xs">Different manager PIN<input required type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={discountApprovalPin} onChange={(event) => setDiscountApprovalPin(event.target.value.replace(/\D/g, ""))} disabled={discountApprovalBusy || busy || Boolean(pending)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>}<div className="mt-4 border-t border-slate-700 pt-3"><p className="flex justify-between font-semibold"><span>Estimated amount</span><span>{total === null ? '—' : formatBarLocalMoney(total)}</span></p>{saleEstimate && discountPolicy && exceedsDiscountMaximum(saleEstimate.promotionDiscountCents, saleEstimate.subtotalCents, discountPolicy.maximum_percent) && <p role="alert" className="mt-2 text-xs text-red-200">This promotion exceeds the configured maximum discount and cannot be applied.</p>}{cart.length > 0 && total === null && !(saleEstimate && discountPolicy && exceedsDiscountMaximum(saleEstimate.promotionDiscountCents, saleEstimate.subtotalCents, discountPolicy.maximum_percent)) && <p role="alert" className="mt-2 text-xs text-amber-200">Check modifier choices and verify that the promotion is active and applies to this sale.</p>}<p className="mt-2 text-xs text-slate-400">Prices and promotion totals are estimates; the local authority rechecks the code, dates, scope, minimum, discount policy, tender evidence and stock atomically before commit.</p>{total !== null && cart.length > 0 && <BarLocalTenderEditor totalCents={saleTotalCents ?? 0} rows={saleTenderRows} onChange={setSaleTenderRows} disabled={busy || Boolean(pending) || Boolean(catalogueSyncError) || discountApprovalBusy || !localReady || !canManageTill || !shift} customers={customers} canUseStoreCredit={canManageCustomers} canUseVoucher={canManageVouchers} />}<button type="button" disabled={busy || Boolean(pending) || Boolean(catalogueSyncError) || discountApprovalBusy || Boolean(saleTenderEvaluation.error) || (promotionApprovalRequired && !/^\d{4,12}$/.test(discountApprovalPin)) || !localReady || !canManageTill || !shift || !cart.length || total === null} onClick={commitSale} className="mt-4 w-full rounded bg-emerald-600 p-3 font-semibold disabled:opacity-40">{promotionApprovalRequired ? 'Approve and commit sale' : 'Commit sale'}</button>{!canManageTill && <p className="mt-2 text-xs text-amber-200">Your role cannot commit sales.</p>}</div></aside>
+            <aside className="h-fit rounded-xl border border-slate-700 bg-slate-900 p-4"><h2 className="font-semibold">Current sale</h2>
+              {savedSaleWorkflow && <section role="status" className="mt-3 rounded border border-amber-700 bg-amber-950/40 p-3 text-sm"><strong>Saved sale recovery · {String(savedSaleWorkflow.operation_id || 'unverified')}</strong><p className="mt-1 text-xs text-amber-100">{String(savedSaleWorkflow.recovery_error || 'The basket and exact quote are saved. Resolve this sale before starting another.')}</p>{savedSaleWorkflow.operation_id !== 'unverified' && <>{savedSaleWorkflow.approval_required && !savedSaleWorkflow.approval_id && <label className="mt-2 block text-xs">Different manager PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={discountApprovalPin} onChange={(event) => setDiscountApprovalPin(event.target.value.replace(/\D/g, ''))} disabled={busy || saleWorkflowBusy} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>}<div className="mt-2 flex gap-2"><button type="button" disabled={busy || saleWorkflowBusy || (savedSaleWorkflow.approval_required && !savedSaleWorkflow.approval_id && !/^\d{4,12}$/.test(discountApprovalPin))} onClick={() => void continueSaleWorkflow(savedSaleWorkflow, discountApprovalPin).catch((cause) => setError(getMessage(cause)))} className="rounded border border-amber-500 px-3 py-2 text-xs">{savedSaleWorkflow.stage === 'awaiting_approval' ? 'Approve saved sale' : 'Retry exact sale'}</button>{pending?.operation_id === savedSaleWorkflow.operation_id && <button type="button" disabled={busy || saleWorkflowBusy} onClick={() => void resolvePending()} className="rounded border border-amber-500 px-3 py-2 text-xs">Check status</button>}</div></>}</section>}
+              {pendingComp && <section className="mt-3 rounded border border-amber-700 bg-amber-950/40 p-3 text-sm" aria-live="polite">
+                <strong>Saved complimentary sale · {pendingComp.operation_id}</strong>
+                {pendingComp.state === 'orphan' ? <p className="mt-1 text-xs text-amber-100">The saved operation has no matching basket record. Check or retry this exact operation; its basket cannot be reconstructed here.</p> : <><p className="mt-1 text-xs text-amber-100">Reason: {pendingComp.reason} · status: {pendingComp.state || 'saved'}. The original operation ID and basket are retained.</p>{!pendingComp.approval_id && <label className="mt-2 block text-xs">Different manager PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={compDraft.pin} onChange={(event) => setCompDraft((draft) => ({ ...draft, pin: event.target.value.replace(/\D/g, '') }))} disabled={busy || compBusy} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>}<button type="button" disabled={busy || compBusy} onClick={() => void retrySavedComp(compDraft.pin).catch((cause) => setError(getMessage(cause)))} className="mt-2 rounded border border-amber-500 px-3 py-2 text-xs">{pendingComp.approval_id ? 'Retry exact comp operation' : 'Approve and continue saved comp'}</button></>}
+                <button type="button" disabled={busy || compBusy} onClick={() => void resolveSavedComp().catch((cause) => setError(getMessage(cause)))} className="ml-2 mt-2 rounded border border-amber-500 px-3 py-2 text-xs">Check status</button>
+              </section>}
+              {compRecoveryError && !pendingComp && <p role="alert" className="mt-3 rounded border border-red-800 p-2 text-xs text-red-200">Comp recovery: {compRecoveryError}</p>}
+              <ul className="mt-3 space-y-3">{cart.map((line) => <li key={line.cartId} className="border-b border-slate-700 pb-3 text-sm"><div className="flex justify-between gap-3"><span>{line.product.name} × {line.quantity}</span><button type="button" disabled={busy || Boolean(pending) || Boolean(savedSaleWorkflow) || Boolean(pendingComp) || Boolean(compRecoveryError)} onClick={() => setCart((lines) => lines.filter((item) => item.cartId !== line.cartId))} className="text-amber-300">Remove</button></div>
+                {canManageTill && canApplyDiscount && !pendingComp && !compRecoveryError && !savedSaleWorkflow && <button type="button" disabled={busy || Boolean(pending)} onClick={() => beginCompDraft(line)} className="mt-2 rounded border border-amber-600 px-2 py-1 text-xs text-amber-200">Record complimentary item</button>}
+                {compDraft.cartId === line.cartId && !pendingComp && <form onSubmit={submitCompDraft} className="mt-2 rounded border border-amber-700 p-2"><label className="block text-xs">Reason for comp<textarea required maxLength={500} value={compDraft.reason} onChange={(event) => setCompDraft((draft) => ({ ...draft, reason: event.target.value }))} disabled={busy} className="mt-1 w-full rounded bg-slate-800 p-2" /></label><label className="mt-2 block text-xs">Different manager PIN<input required type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={compDraft.pin} onChange={(event) => setCompDraft((draft) => ({ ...draft, pin: event.target.value.replace(/\D/g, '') }))} disabled={busy} className="mt-1 w-full rounded bg-slate-800 p-2" /></label><p className="mt-2 text-xs text-slate-300">This records one exact item with a 100% discount, zero tax, zero due and no tender. The approving manager must differ from the cashier.</p><div className="mt-2 flex gap-2"><button type="submit" disabled={busy || Boolean(pending) || !compDraft.reason.trim() || !/^\d{4,12}$/.test(compDraft.pin)} className="rounded bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950">Approve comp</button><button type="button" disabled={busy} onClick={() => setCompDraft({ cartId: '', reason: '', pin: '' })} className="rounded border border-slate-600 px-3 py-2 text-xs">Cancel</button></div></form>}
+                {(Array.isArray(line.product.modifier_groups) ? line.product.modifier_groups : []).map((group) => <fieldset key={group.modifier_group_id || group.group_id} className="mt-2 rounded border border-slate-700 p-2"><legend className="px-1 text-xs text-slate-300">{group.name}{group.required ? ' · required' : ''}</legend>{(Array.isArray(group.options) ? group.options : []).map((option) => { const id = String(option.option_id || option.modifier_option_id); return <label key={id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={(line.modifiers || []).includes(id)} disabled={busy || Boolean(pending) || Boolean(savedSaleWorkflow) || Boolean(pendingComp) || Boolean(compRecoveryError)} onChange={(event) => toggleModifier(line.cartId, id, event.target.checked, group)} /><span>{option.name}{Number(option.price_delta) ? ` (+${Number(option.price_delta).toFixed(2)})` : ''}</span></label>; })}</fieldset>)}</li>)}</ul>
+              <label className="mt-4 block text-xs">Manual discount percentage (optional, 0–100)<input type="number" min="0" max="100" step="0.0001" inputMode="decimal" value={manualDiscountPercent} onChange={(event) => { setManualDiscountPercent(event.target.value); if (event.target.value.trim()) setPromotionCode(''); if (Number(event.target.value) === 0) setManualDiscountReason(''); }} disabled={busy || Boolean(pending) || Boolean(pendingComp) || Boolean(compRecoveryError) || Boolean(savedSaleWorkflow) || !canApplyDiscount} className="mt-1 w-full rounded bg-slate-800 p-2" aria-describedby="legacy-sale-discount-help" /></label><p id="legacy-sale-discount-help" className="mt-1 text-xs text-slate-400">The local Bar calculates the exact amount and tax. A different manager must approve percentages above the saved threshold. The manager controls the percentage up to the full menu value.</p>{Number(manualDiscountPercent) > 0 && <label className="mt-2 block text-xs">Discount reason (required)<textarea required maxLength={300} value={manualDiscountReason} onChange={(event) => setManualDiscountReason(event.target.value)} disabled={busy || Boolean(pending) || Boolean(savedSaleWorkflow)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>}<label className="mt-4 block text-xs">Promotion code (optional)<input maxLength={32} autoComplete="off" value={promotionCode} onChange={(event) => { setPromotionCode(event.target.value.toUpperCase()); if (event.target.value.trim()) { setManualDiscountPercent(''); setManualDiscountReason(''); } }} disabled={busy || Boolean(pending) || Boolean(pendingComp) || Boolean(compRecoveryError) || Boolean(savedSaleWorkflow) || Number(manualDiscountPercent) > 0 || !canApplyDiscount} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>{promotionApprovalRequired && <p className="mt-2 text-xs text-amber-200">A different manager must approve the exact sale because its discount exceeds the saved approval threshold.</p>}{promotionApprovalRequired && <label className="mt-3 block text-xs">Different manager PIN<input required type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={discountApprovalPin} onChange={(event) => setDiscountApprovalPin(event.target.value.replace(/\D/g, ""))} disabled={discountApprovalBusy || busy || Boolean(pending) || Boolean(pendingComp) || Boolean(compRecoveryError) || Boolean(savedSaleWorkflow)} className="mt-1 w-full rounded bg-slate-800 p-2" /></label>}<div className="mt-4 border-t border-slate-700 pt-3"><p className="flex justify-between font-semibold"><span>Verified amount due</span><span>{total === null ? '—' : formatBarLocalMoney(total)}</span></p>{saleQuoteBusy && <p role="status" className="mt-2 text-xs text-slate-300">Checking this exact basket and discount with the local authority…</p>}{saleQuoteError && <p role="alert" className="mt-2 text-xs text-amber-200">Quote unavailable: {saleQuoteError}</p>}{saleQuoteRequest && !currentSaleQuote && !saleQuoteBusy && !saleQuoteError && <p role="status" className="mt-2 text-xs text-amber-200">Waiting for a verified local quote before accepting payment.</p>}{currentSaleQuote && <p className="mt-2 text-xs text-slate-400">Authority quote · manual discount {currentSaleQuote.discount_percent}% ({formatBarLocalMoney(currentSaleQuote.discount_cents)}) · promotion {formatBarLocalMoney(currentSaleQuote.promotion_discount_cents)} · tax {formatBarLocalMoney(currentSaleQuote.tax_cents)} · {currentSaleQuote.tax_mode} tax</p>}{total === 0 && zeroDueDiscountMaySkipTender && <p className="mt-2 text-xs text-amber-100">The authority quote is a 100% discount with zero tax and zero due. No tender is needed; stock and approval are still rechecked by the local authority.</p>}{total === 0 && !zeroDueDiscountMaySkipTender && <p role="alert" className="mt-2 text-xs text-amber-200">A zero-total promotion is not a no-tender sale. Use the approved complimentary-item workflow or adjust the promotion.</p>}{total !== null && total > 0 && cart.length > 0 && <BarLocalTenderEditor totalCents={saleTotalCents ?? 0} rows={saleTenderRows} onChange={setSaleTenderRows} disabled={busy || Boolean(pending) || Boolean(pendingComp) || Boolean(compRecoveryError) || Boolean(savedSaleWorkflow) || Boolean(catalogueSyncError) || discountApprovalBusy || !localReady || !canManageTill || !shift} customers={customers} canUseStoreCredit={canManageCustomers} canUseVoucher={canManageVouchers} />}<button type="button" disabled={busy || Boolean(pending) || Boolean(pendingComp) || Boolean(compRecoveryError) || Boolean(savedSaleWorkflow) || Boolean(catalogueSyncError) || !saleWorkflowRecoveryChecked || saleQuoteBusy || discountApprovalBusy || Boolean(saleTenderEvaluation.error) || (total === 0 && !zeroDueDiscountMaySkipTender) || (promotionApprovalRequired && !/^\d{4,12}$/.test(discountApprovalPin)) || !localReady || !canManageTill || !shift || !cart.length || total === null || Boolean(saleQuoteError)} onClick={commitSale} className="mt-4 w-full rounded bg-emerald-600 p-3 font-semibold disabled:opacity-40">{promotionApprovalRequired ? 'Approve and commit sale' : 'Commit sale'}</button>{!canManageTill && <p className="mt-2 text-xs text-amber-200">Your role cannot commit sales.</p>}</div></aside>
           </div>
         </div>}
 
@@ -1465,7 +2502,7 @@ export default function BarLocalWorkspace({ authority }) {
 
         {activeTab === 'drawer' && <section className="mt-5 max-w-2xl rounded-xl border border-slate-700 bg-slate-900 p-4">
           <h2 className="font-semibold">Drawer movements and cash counts</h2>
-          {shift && canCashup && <BarLocalDrawerHandover query={(name,filters)=>window.api.pos.barLocal.query(name,filters)} shift={shift} blocked={busy||Boolean(pending)||tabActionBusy||!canCashup||!localReady} refreshKey={cashupSummary} onApproved={approveAndRunTabCommand}/>}
+          {shift && canCashup && <BarLocalDrawerHandover query={(name,filters)=>queryBarLocalCompleteListExpected(name,filters)} shift={shift} blocked={busy||Boolean(pending)||tabActionBusy||!canCashup||!localReady} refreshKey={cashupSummary} onApproved={approveAndRunTabCommand}/>}
           {!shift ? <p className="mt-3 text-sm text-amber-100">Open a shift before recording drawer cash or a count. Closed shifts cannot be changed.</p> : <form onSubmit={recordDrawerMovement} className="mt-3">
             <label className="block text-sm">Action<select value={drawerDraft.type} onChange={(event) => setDrawerDraft((draft) => ({ ...draft, type: event.target.value }))} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm"><option value="paid_in">Paid in</option><option value="paid_out">Paid out</option><option value="float">Add cash float</option><option value="count">Count till cash</option></select></label>
             <label className="mt-3 block text-sm">{drawerDraft.type === 'count' ? 'Physical cash counted' : 'Amount'}<input required inputMode="decimal" min="0" step="0.01" value={drawerDraft.amount} onChange={(event) => setDrawerDraft((draft) => ({ ...draft, amount: event.target.value }))} className="mt-1 w-full rounded bg-slate-800 p-2 text-sm" /></label>
@@ -1600,11 +2637,29 @@ export default function BarLocalWorkspace({ authority }) {
         </section>}
       </div>
       {lastReceipt && <section className="bar-local-receipt mx-auto mt-4 max-w-6xl rounded-xl border border-emerald-700 bg-emerald-950/30 p-4" aria-label="Last committed receipt">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-emerald-200">Committed local receipt</p><h2 className="mt-1 font-semibold">Receipt {lastReceipt.receipt_number || '—'} · {displayMoney(lastReceipt.total)}</h2><p className="mt-1 text-xs text-slate-300">This receipt was confirmed by the local authority. Printing does not submit another sale.</p></div><button type="button" disabled={busy || Boolean(pending)} onClick={() => void printReceipt(lastReceipt)} className="rounded border border-emerald-500 px-4 py-2 text-sm font-semibold">Print receipt</button></div>
+        {lastReceipt.business_identity && <header className="mb-3 border-b border-slate-700 pb-3 text-center">
+          {lastReceipt.business_identity.logo_data_url && <img src={lastReceipt.business_identity.logo_data_url} alt="Business logo" className="mx-auto mb-2 max-h-16 max-w-40 object-contain" />}
+          <h3 className="font-bold">{lastReceipt.business_identity.company_name || lastReceipt.business_identity.name || 'Local Bar'}</h3>
+          {lastReceipt.business_identity.company_name && lastReceipt.business_identity.name && lastReceipt.business_identity.company_name !== lastReceipt.business_identity.name && <p className="text-xs">{lastReceipt.business_identity.name}</p>}
+          {lastReceipt.business_identity.address && <p className="text-xs">{lastReceipt.business_identity.address}</p>}
+          {(lastReceipt.business_identity.phone || lastReceipt.business_identity.email) && <p className="text-xs">{[lastReceipt.business_identity.phone, lastReceipt.business_identity.email].filter(Boolean).join(' · ')}</p>}
+          {lastReceipt.business_identity.website && <p className="text-xs">{lastReceipt.business_identity.website}</p>}
+          {lastReceipt.business_identity.vat_number && <p className="text-xs">VAT No: {lastReceipt.business_identity.vat_number}</p>}
+        </header>}
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-emerald-200">Committed local receipt</p><h2 className="mt-1 font-semibold">Receipt {lastReceipt.display_receipt_number || lastReceipt.receipt_number || '—'} · {displayMoney(lastReceipt.total)}</h2><p className="mt-1 text-xs text-slate-300">This receipt was confirmed by the local authority. Printing does not submit another sale.</p>{lastReceipt.comp && <p className="mt-2 text-xs text-amber-200">Complimentary item · reason: {lastReceipt.comp.reason} · menu value discounted: {displayMoney(lastReceipt.comp.menu_value_discount)} · zero due; no payment was taken.</p>}</div><button type="button" disabled={busy || Boolean(pending)} onClick={() => void printReceipt(lastReceipt)} className="rounded border border-emerald-500 px-4 py-2 text-sm font-semibold">Print receipt</button></div>
         <ul className="mt-3 space-y-1 text-sm">{(Array.isArray(lastReceipt.lines) ? lastReceipt.lines : []).map((line) => <li key={line.sale_line_id} className="flex justify-between gap-3"><span>{line.name} × {line.quantity}{displayModifierNames(line.modifiers) && <small className="block text-xs text-slate-300">{displayModifierNames(line.modifiers)}</small>}</span><span>{displayMoney(line.line_total)}</span></li>)}</ul>
-        <style>{`@media print { body * { visibility: hidden !important; } .bar-local-receipt, .bar-local-receipt * { visibility: visible !important; } .bar-local-receipt { position: fixed !important; inset: 0 !important; width: 80mm !important; max-width: 80mm !important; margin: 0 !important; border: 0 !important; background: white !important; color: black !important; } .bar-local-receipt button { display: none !important; } }`}</style>
+        <div className="mt-3 border-t border-slate-700 pt-2 text-sm">
+          {lastReceipt.gross_subtotal != null && <p className="flex justify-between"><span>Items before discount</span><span>{displayMoney(lastReceipt.gross_subtotal)}</span></p>}
+          {(lastReceipt.tax_mode === 'inclusive' ? lastReceipt.gross_discount : lastReceipt.discount) != null && <p className="flex justify-between"><span>Discount</span><span>{displayMoney(lastReceipt.tax_mode === 'inclusive' ? lastReceipt.gross_discount : lastReceipt.discount)}</span></p>}
+          {lastReceipt.subtotal != null && <p className="flex justify-between"><span>{lastReceipt.tax_mode === 'inclusive' ? 'Subtotal before included tax' : 'Subtotal'}</span><span>{displayMoney(lastReceipt.subtotal)}</span></p>}
+          {lastReceipt.tax != null && Number(lastReceipt.tax) !== 0 && <p className="flex justify-between"><span>{lastReceipt.tax_mode === 'inclusive' ? 'Tax included' : lastReceipt.tax_mode === 'exclusive' ? 'Tax/VAT' : 'Recorded tax (mode unavailable)'}</span><span>{displayMoney(lastReceipt.tax)}</span></p>}
+          {lastReceipt.tip != null && Number(lastReceipt.tip) !== 0 && <p className="flex justify-between"><span>Tip</span><span>{displayMoney(lastReceipt.tip)}</span></p>}
+          <p className="mt-1 flex justify-between border-t border-slate-700 pt-1 font-bold"><span>Total</span><span>{displayMoney(lastReceipt.total)}</span></p>
+        </div>
+        {lastReceipt.business_identity?.receipt_footer && <p className="mt-3 border-t border-slate-700 pt-3 text-center text-xs">{lastReceipt.business_identity.receipt_footer}</p>}
+        <style>{`@media print { body * { visibility: hidden !important; } .bar-local-receipt, .bar-local-receipt * { visibility: visible !important; color: #000 !important; } .bar-local-receipt { position: fixed !important; inset: 0 !important; width: 80mm !important; max-width: 80mm !important; margin: 0 !important; border: 0 !important; background: white !important; color: black !important; } .bar-local-receipt button { display: none !important; } }`}</style>
       </section>}
-      {pending && <section className="mx-auto mt-4 max-w-6xl rounded border border-amber-700 bg-amber-950/40 p-4"><p className="text-sm">Saved operation {pending.operation_id} ({pending.command}{pending.state ? ` · ${pending.state}` : ''}{pending.attempts ? ` · attempt ${pending.attempts}` : ''}) may have reached the local service. New operations are paused until it is resolved.</p><p className="mt-1 text-xs text-amber-100">Keep the original sale, tab or correction unchanged. Retry the same operation ID, or check the authority&apos;s record without resubmitting it. Never start a replacement sale for the same basket.</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void runCommand(pending.command, pending.payload, pending)} className="rounded border border-amber-500 px-3 py-2 text-sm">Retry same operation</button><button type="button" disabled={busy} onClick={() => void resolvePending()} className="rounded border border-amber-500 px-3 py-2 text-sm">Check status</button></div></section>}
+      {pending && <section className="mx-auto mt-4 max-w-6xl rounded border border-amber-700 bg-amber-950/40 p-4"><p className="text-sm">Saved operation {pending.operation_id} ({pending.command}{pending.state ? ` · ${pending.state}` : ''}{pending.attempts ? ` · attempt ${pending.attempts}` : ''}) may have reached the local service. New operations are paused until it is resolved.</p><p className="mt-1 text-xs text-amber-100">Keep the original sale, tab or correction unchanged. Retry the same operation ID, or check the authority&apos;s record without resubmitting it. Never start a replacement sale for the same basket.</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => pending.command === 'sale.comp' ? (pendingComp?.state === 'orphan' ? void retryOrphanComp() : void retrySavedComp(compDraft.pin).catch((cause) => setError(getMessage(cause)))) : void runCommand(pending.command, pending.payload, pending)} className="rounded border border-amber-500 px-3 py-2 text-sm">Retry same operation</button><button type="button" disabled={busy} onClick={() => pending.command === 'sale.comp' ? void resolveSavedComp().catch((cause) => setError(getMessage(cause))) : void resolvePending()} className="rounded border border-amber-500 px-3 py-2 text-sm">Check status</button></div></section>}
       {error && <p role="alert" className="mx-auto mt-4 max-w-6xl rounded bg-red-950 p-3 text-sm text-red-200">{error}</p>}{notice && <p role="status" className="mx-auto mt-4 max-w-6xl rounded bg-emerald-950 p-3 text-sm text-emerald-200">{notice}</p>}
     </main>
   );

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import {
   approvalPayloadHash,
   BAR_LOCAL_ERROR_CODES,
@@ -17,6 +18,7 @@ import { hashPin } from './pin.js'
 
 export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze({
   'sale.commit': 'bar_local.cmd_sale_commit',
+  'sale.comp': 'bar_local.cmd_sale_comp',
   'sale.return': 'bar_local.cmd_sale_return',
   'sale.void': 'bar_local.cmd_sale_void',
   'sale.correct_after_close': 'bar_local.cmd_sale_correct_after_close',
@@ -31,21 +33,28 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'drawer.movement': 'bar_local.cmd_drawer_movement',
   'cashup.submit': 'bar_local.cmd_cashup_submit',
   'cashup.handover': 'bar_local.cmd_cashup_handover',
+  'cashup.delegated_handover': 'bar_local.cmd_cashup_delegated_handover',
   'cashup.review': 'bar_local.cmd_cashup_review',
   'cashup.reopen': 'bar_local.cmd_cashup_reopen',
+  'reports.close.approve': 'bar_local.cmd_close_report_approve',
   'stock.receive': 'bar_local.cmd_stock_receive',
   'stock.adjust': 'bar_local.cmd_stock_adjust',
   'stock.stocktake': 'bar_local.cmd_stock_stocktake',
   'stock.batch.record': 'bar_local.cmd_stock_batch_record',
   'stock.waste': 'bar_local.cmd_stock_waste',
   'stock.lot.waste': 'bar_local.cmd_stock_lot_waste',
+  'stock.liquor_count': 'bar_local.cmd_stock_liquor_count',
+  'stock.unit_conversion.update': 'bar_local.cmd_stock_unit_conversion_update',
+  'stock.case.receive': 'bar_local.cmd_stock_case_receive',
   'stock.lot.release': 'bar_local.cmd_stock_lot_release',
   'stock.transfer': 'bar_local.cmd_stock_transfer',
   'supplier.upsert': 'bar_local.cmd_supplier_upsert',
+  'supplier_item.set': 'bar_local.cmd_supplier_item_set',
   'purchase_order.create': 'bar_local.cmd_purchase_order_create',
   'purchase_order.cancel': 'bar_local.cmd_purchase_order_cancel',
   'purchase_order.receive': 'bar_local.cmd_purchase_order_receive',
   'customer.create': 'bar_local.cmd_customer_create',
+  'customer.profile.update': 'bar_local.cmd_customer_profile_update',
   'customer.credit.payment': 'bar_local.cmd_credit_payment',
   'voucher.issue': 'bar_local.cmd_voucher_issue',
   'catalogue.upsert': 'bar_local.cmd_catalogue_upsert',
@@ -63,11 +72,22 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'workforce.shift.cancel': 'bar_local.cmd_workforce_shift_cancel',
   'workforce.clock.in': 'bar_local.cmd_workforce_clock_in',
   'workforce.clock.out': 'bar_local.cmd_workforce_clock_out',
+  'workforce.attendance.self.clock.in': 'bar_local.cmd_workforce_attendance_self_clock_in',
+  'workforce.attendance.self.clock.out': 'bar_local.cmd_workforce_attendance_self_clock_out',
   'staff.create': 'bar_local.cmd_staff_create',
   'staff.status': 'bar_local.cmd_staff_status',
+  'staff.update': 'bar_local.cmd_staff_update',
+  'staff.pin.change_own': 'bar_local.cmd_staff_pin_change_own',
   'settings.update': 'bar_local.cmd_settings_update',
+  'outlet.cash_model.update': 'bar_local.cmd_outlet_cash_model_update',
+  'business.profile.update': 'bar_local.cmd_business_profile_update',
+  'accounting.manual.submit':'bar_local.cmd_manual_journal_action',
+  'accounting.manual.approve':'bar_local.cmd_manual_journal_action',
+  'accounting.manual.post':'bar_local.cmd_manual_journal_action',
   'accounting.journal.post': 'bar_local.cmd_journal_post',
-  'accounting.period.close': 'bar_local.cmd_period_close',
+  'accounting.period_close.prepare': 'bar_local.cmd_period_close_parity',
+  'accounting.period_close.close': 'bar_local.cmd_period_close_parity',
+  'accounting.period_close.reopen': 'bar_local.cmd_period_close_parity',
   'catalogue.modifier_group.upsert': 'bar_local.cmd_catalogue_modifier_group_upsert',
   'catalogue.modifier_option.upsert': 'bar_local.cmd_catalogue_modifier_option_upsert',
   'catalogue.product_modifier.set': 'bar_local.cmd_catalogue_product_modifier_set',
@@ -95,7 +115,57 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'accounting.payroll_run.create': 'bar_local.cmd_payroll_run_create',
   'accounting.payroll_run.prepare': 'bar_local.cmd_payroll_run_prepare',
   'accounting.payroll_run.finalise': 'bar_local.cmd_payroll_run_finalise',
-  'accounting.budget.upsert': 'bar_local.cmd_budget_upsert'
+  'accounting.payroll.terms.upsert': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.payroll.terms.approve': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.payroll.config.upsert': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.payroll.config.approve': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.payroll.time.upsert': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.payroll.time.approve': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.payroll.roster.upsert': 'bar_local.cmd_accounting_payroll_roster',
+  'accounting.payroll.roster.approve': 'bar_local.cmd_accounting_payroll_roster',
+  'accounting.payroll.run.calculate': 'bar_local.cmd_accounting_payroll_run_calculate',
+  'accounting.payroll.export': 'bar_local.cmd_accounting_payroll_parity',
+  'accounting.budget.upsert': 'bar_local.cmd_budget_upsert',
+  'drawer.period.open': 'bar_local.cmd_drawer_period_open',
+  'drawer.period.movement': 'bar_local.cmd_drawer_period_movement',
+  'drawer.period.count': 'bar_local.cmd_drawer_period_count',
+  'drawer.period.submit': 'bar_local.cmd_drawer_period_submit',
+  'drawer.period.review': 'bar_local.cmd_drawer_period_review',
+  'drawer.period.handover': 'bar_local.cmd_drawer_period_handover',
+  'catalogue.combo.save': 'bar_local.cmd_catalogue_combo_save',
+  'catalogue.combo.delete': 'bar_local.cmd_catalogue_combo_delete',
+  'catalogue.prep_item.save': 'bar_local.cmd_catalogue_prep_item_save',
+  'stock.prep_batch.create': 'bar_local.cmd_stock_prep_batch_create',
+  'stock.prep_batch.post': 'bar_local.cmd_stock_prep_batch_post',
+  // Additional authoritative local Bar workflows. Each SQL function uses the
+  // shared command signature and is granted only to bar_local_runtime.
+  'accounting.journal.reverse': 'bar_local.cmd_accounting_journal_reverse',
+  'accounting.pos_mapping.upsert': 'bar_local.cmd_accounting_pos_mapping_upsert',
+  'accounting.pos_order.post': 'bar_local.cmd_accounting_pos_order_post',
+  'accounting.ap.credit_note.upsert': 'bar_local.cmd_accounting_ap_credit_note_upsert',
+  'accounting.ap.credit_note.submit': 'bar_local.cmd_accounting_ap_credit_note_submit',
+  'accounting.ap.credit_note.approve': 'bar_local.cmd_accounting_ap_credit_note_approve',
+  'accounting.bank.reconciliation.create': 'bar_local.cmd_accounting_bank_reconciliation_create',
+  'accounting.bank.reconciliation.complete': 'bar_local.cmd_accounting_bank_reconciliation_complete',
+  'accounting.bank.transaction.except': 'bar_local.cmd_accounting_bank_transaction_except',
+  'accounting.bank.allocation.propose': 'bar_local.cmd_accounting_bank_allocation_propose',
+  'accounting.bank.allocation.review': 'bar_local.cmd_accounting_bank_allocation_review',
+  'outlet.upsert': 'bar_local.cmd_outlet_upsert',
+  'table.save': 'bar_local.cmd_table_save',
+  'reservation.create': 'bar_local.cmd_reservation_create',
+  'reservation.update': 'bar_local.cmd_reservation_update',
+  'reservation.action': 'bar_local.cmd_reservation_action',
+  'waitlist.create': 'bar_local.cmd_waitlist_create',
+  'waitlist.update': 'bar_local.cmd_waitlist_update',
+  'waitlist.seat': 'bar_local.cmd_waitlist_seat',
+  'waitlist.remove': 'bar_local.cmd_waitlist_remove',
+  'ticket.status': 'bar_local.cmd_ticket_status',
+  'station.save': 'bar_local.cmd_station_save',
+  'station.delete': 'bar_local.cmd_station_delete',
+  'customer_display.write': 'bar_local.cmd_customer_display_write',
+  'device.preferences.update': 'bar_local.cmd_device_preferences_update',
+  'lot.register': 'bar_local.cmd_lot_register',
+  'lot.expiry.correct': 'bar_local.cmd_lot_expiry_correct'
 })
 
 for (const command of Object.keys(COMMANDS)) {
@@ -118,6 +188,7 @@ export interface ExecuteCommandOptions {
   tokenHash: string
   deviceId: string
   envelope: Payload
+  staffPinVerifier?: { pin_hash: string; pin_salt: string; pin_iterations: number } | null
 }
 
 export async function executeCommand(options: ExecuteCommandOptions): Promise<CommandOutcome | null> {
@@ -130,14 +201,21 @@ export async function executeCommand(options: ExecuteCommandOptions): Promise<Co
   if (!functionName) {
     throw new BarLocalError(BAR_LOCAL_ERROR_CODES.COMMAND_NOT_REGISTERED, `Command ${validated.command} is not registered for local Bar authority.`)
   }
-  const payloadHash = operationPayloadHash(validated)
-  const approvalHash = approvalHashFor(validated)
+  const sensitivePinChange = validated.command === 'staff.pin.change_own'
+  if (sensitivePinChange && !config.setupSecret) {
+    throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The local service cannot protect this PIN change for exact recovery. No change was submitted.', { httpStatus: 503 })
+  }
+  const basePayloadHash = operationPayloadHash(validated)
+  const payloadHash = sensitivePinChange
+    ? createHmac('sha256', config.setupSecret as string).update(basePayloadHash, 'utf8').digest('hex')
+    : basePayloadHash
+  const approvalHash = sensitivePinChange ? payloadHash : approvalHashFor(validated)
   let dbEnvelope: unknown = validated
   let args: FunctionArgument[]
 
-  if (validated.command === 'staff.create') {
+  if (validated.command === 'staff.create' || validated.command === 'staff.update') {
     const payload = object(validated.payload, 'payload')
-    const secret = hashPin(payload.pin, config.security.pinIterations)
+    const secret = typeof payload.pin === 'string' ? hashPin(payload.pin, config.security.pinIterations) : null
     const redactedPayload = { ...payload }
     delete redactedPayload.pin
     dbEnvelope = { ...validated, payload: redactedPayload }
@@ -147,7 +225,27 @@ export async function executeCommand(options: ExecuteCommandOptions): Promise<Co
       { value: JSON.stringify(dbEnvelope), cast: 'jsonb' },
       { value: payloadHash },
       { value: approvalHash },
-      { value: JSON.stringify(secret), cast: 'jsonb' }
+      { value: secret ? JSON.stringify(secret) : null, cast: 'jsonb' }
+    ]
+  } else if (sensitivePinChange) {
+    const payload = object(validated.payload, 'payload')
+    const newVerifier = hashPin(payload.pin, config.security.pinIterations)
+    const secret = options.staffPinVerifier ? {
+      expected_pin_hash: options.staffPinVerifier.pin_hash,
+      expected_pin_salt: options.staffPinVerifier.pin_salt,
+      expected_pin_iterations: options.staffPinVerifier.pin_iterations,
+      new_pin_hash: newVerifier.pin_hash,
+      new_pin_salt: newVerifier.pin_salt,
+      new_pin_iterations: newVerifier.pin_iterations
+    } : null
+    dbEnvelope = { ...validated, payload: {} }
+    args = [
+      { value: tokenHash },
+      { value: deviceId, cast: 'uuid' },
+      { value: JSON.stringify(dbEnvelope), cast: 'jsonb' },
+      { value: payloadHash },
+      { value: approvalHash },
+      { value: secret ? JSON.stringify(secret) : null, cast: 'jsonb' }
     ]
   } else {
     args = [

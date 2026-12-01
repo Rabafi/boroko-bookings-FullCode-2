@@ -18,8 +18,8 @@ import {
 /** @typedef {'Starter' | 'Standard' | 'Pro' | 'Enterprise'} PlanName */
 /** @typedef {{productId: ProductId, commercialPackageKey: string, displayName: string, name: string, internalPlan: PlanName, billingBasis: string, priceBwp: number, salesCopy: string, includedFeatures: readonly string[], excludedFeatures: readonly string[], upgradeTarget: string | null, eligibleOperatingProfiles?: readonly string[] | null}} PackageOffer */
 /** @typedef {{annual: number | null, monthly: number | null, setup: number | null, pricingModel?: string}} PlanPrice */
-/** @typedef {{plan?: unknown, addons?: string[], roomCount?: unknown, userCount?: unknown, trialEligible?: unknown, trialAlreadyUsed?: unknown, productId?: ProductId}} LegacyPricingOptions */
-/** @typedef {{productId?: ProductId, commercialPackageKey?: string, addonKeys?: string[], operatingProfile?: string | null, propertyType?: string | null, trialAlreadyUsed?: unknown, trialEligible?: unknown}} CommercialSnapshotOptions */
+/** @typedef {{plan?: unknown, addons?: string[] | undefined, roomCount?: unknown, userCount?: unknown, trialEligible?: unknown, trialAlreadyUsed?: unknown, productId?: ProductId | undefined}} LegacyPricingOptions */
+/** @typedef {{productId?: ProductId | undefined, commercialPackageKey?: string | undefined, addonKeys?: string[] | undefined, operatingProfile?: string | null | undefined, propertyType?: string | null | undefined, trialAlreadyUsed?: unknown, trialEligible?: unknown}} CommercialSnapshotOptions */
 /** @typedef {{line_type: 'package' | 'addon', key: string, label: string, billing_basis: string, one_time_amount: number, recurring_amount: number, amount_due_now: number}} CommercialLine */
 /** @typedef {{product_id?: ProductId, pricing_snapshot?: unknown, canonical_pricing_snapshot?: unknown, requested_plan?: unknown, requested_addons?: string[], room_count?: unknown, user_count?: unknown, trial_eligible?: unknown, trial_already_used?: unknown, commercial_package_key?: unknown, operating_profile?: unknown, current_plan?: unknown, expected_monthly_bookings?: unknown, quote_number?: unknown, company_name?: unknown, property_name?: unknown, contact_name?: unknown, contact_email?: unknown, contact_phone?: unknown, country?: unknown}} SubscriptionQuoteRequest */
 /** @typedef {{pricing_snapshot?: unknown, document_number?: unknown, issued_at?: unknown, valid_until?: unknown, notes?: unknown, payment_instructions?: unknown}} CommercialDocumentInput */
@@ -109,7 +109,7 @@ export function getCommercialPackageLabel(plan, productId = getRuntimeProductId(
   return getCommercialPackageForPlan(internalPlan, productId)?.name || internalPlan
 }
 
-/** @param {{productId?: ProductId, commercialPackageKey?: unknown, plan?: unknown}} [options] */
+/** @param {{productId?: ProductId | undefined, commercialPackageKey?: unknown, plan?: unknown}} [options] */
 export function getCommercialPackageDisplayName({ productId = getRuntimeProductId(), commercialPackageKey, plan } = {}) {
   return getCommercialPackageForKey(commercialPackageKey, productId)?.displayName
     || (/** @type {{displayName?: string} | null | undefined} */ (getCommercialPackageForPlan(plan, productId)))?.displayName

@@ -1034,7 +1034,7 @@ export function stageStarterRecoveryPackage(operationId, sourcePath, options = {
   // The selected source may be anywhere the operator can read. The operation
   // record only ever points to the private, validated staging copy.
   op.staged_path = stagedPath
-  op.package_sha256 = probe.packageSha256 || probe.sha256 || null
+  op.package_sha256 = probe.packageSha256 || null
   op.package_size = stats.size
   op.manifest_summary = probe.manifest ? {
     format: probe.manifest.format,

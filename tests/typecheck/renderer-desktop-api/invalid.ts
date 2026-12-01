@@ -74,6 +74,25 @@ if (!barcodeScannerResult.success) {
 void numericHardwareResult;
 void stringHardwareResult;
 
+// @ts-expect-error -- reservation date filters accept only strings, null, or omission.
+api.pos.getRestaurantReservations(42);
+
+// @ts-expect-error -- outlet identifiers accept only strings, null, or omission.
+api.pos.getTablesWithStatus(42);
+
+// @ts-expect-error -- the waitlist inclusion option must be boolean when provided.
+api.pos.getRestaurantWaitlist(undefined, 'yes');
+
+// @ts-expect-error -- seating accepts a single table ID or an array of table IDs.
+api.pos.seatRestaurantReservation('reservation-1', 42);
+
+// @ts-expect-error -- processSyncQueue may omit the channel key, but provided keys stay strings.
+api.channelManager.processSyncQueue(42);
+
+// @ts-expect-error -- raw RPC/cache results remain unknown until a consumer validates them.
+const uncheckedReservationRows: Promise<Array<{ id: string }>> = api.pos.getRestaurantReservations();
+void uncheckedReservationRows;
+
 declare const syncDetailsResult: Awaited<ReturnType<typeof api.sync.getDetails>>;
 // @ts-expect-error -- queue rows remain unknown until the consumer validates them.
 const unvalidatedQueueRow: string = syncDetailsResult.pending[0];
