@@ -16,6 +16,13 @@ BEGIN
     'bar_local.cmd_sale_void(text,uuid,jsonb,text,text)'::regprocedure);
   v_definition := replace(v_definition, chr(13), '');
 
+  -- 0062 (edited 2026-12-15) already installs this guard with remaining-tip
+  -- semantics (tip + already-refunded child tips > 0). Skip rather than
+  -- anchor-fail or double-apply.
+  IF strpos(v_definition, 'COALESCE((SELECT sum(v2.tip) FROM bar_local.sales v2 WHERE v2.original_sale_id = s.id),0) > 0') > 0 THEN
+    RETURN;
+  END IF;
+
   v_old := $old$    IF jsonb_array_length(v_lines) = 0 THEN
       PERFORM bar_local.raise_business('SALE_ALREADY_VOIDED', 'This sale has no remaining lines to void.');
     END IF;$old$;

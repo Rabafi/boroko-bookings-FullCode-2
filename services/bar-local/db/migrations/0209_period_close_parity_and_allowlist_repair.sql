@@ -113,7 +113,11 @@ ALTER FUNCTION bar_local.service_staff_pin_verifiers(text, uuid) OWNER TO bar_lo
 REVOKE ALL ON FUNCTION bar_local.service_staff_pin_verifiers(text, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bar_local.service_staff_pin_verifiers(text, uuid) TO bar_local_runtime;
 
-CREATE FUNCTION bar_local.cmd_period_close_parity(
+-- CREATE OR REPLACE: 0129 (edited 2026-12-15) now also creates this function
+-- with an outlet-scoped design. This migration's business-wide implementation
+-- is the originally deployed semantics and must win on fresh bootstrap;
+-- reconcile the outlet-scoped redesign deliberately before enabling it.
+CREATE OR REPLACE FUNCTION bar_local.cmd_period_close_parity(
   p_token_hash text, p_device_id uuid, p_envelope jsonb, p_payload_hash text, p_approval_hash text DEFAULT NULL
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, bar_local AS $$
 DECLARE

@@ -17,6 +17,12 @@ BEGIN
     'bar_local.reverse_sale_before_shift_guard(bar_local.session_context,uuid,bigint,uuid,jsonb,text,text,boolean)'::regprocedure);
   v_definition := replace(v_definition, chr(13), '');
 
+  -- 0062 (edited 2026-12-15) already applies this exact change; skip rather
+  -- than anchor-fail or double-apply.
+  IF strpos(v_definition, '(jsonb_array_length(p_lines) = 0 AND NOT p_mark_void)') > 0 THEN
+    RETURN;
+  END IF;
+
   v_old := $old$  IF jsonb_typeof(p_lines) IS DISTINCT FROM 'array' OR jsonb_array_length(p_lines) = 0 THEN
     PERFORM bar_local.raise_business('VALIDATION_FAILED', 'At least one sale line is required for a return.');
   END IF;$old$;

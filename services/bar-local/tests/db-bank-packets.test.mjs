@@ -49,7 +49,7 @@ test('bank packets: create binds import+ledger difference; complete is maker-che
   const nonzeroPacket = nonzero.result.id
   const nonzeroApproveEnv = h.envelope('accounting.bank.reconciliation.complete', { packet_id: nonzeroPacket, expected_version: 1 })
   const nonzeroHash = await addApproval(h, nonzeroApproveEnv, h.managerStaffId)
-  const nonzeroComplete = await h.call('cmd_accounting_bank_reconciliation_complete', nonzeroApproveEnv, { tokenHash: h.managerTokenHash, approvalHash: nonzeroHash })
+  const nonzeroComplete = await h.call('cmd_accounting_bank_reconciliation_complete', nonzeroApproveEnv, { approvalHash: nonzeroHash })
   assert.equal(nonzeroComplete.ok, false)
   assert.equal(nonzeroComplete.error.code, 'BANK_PACKET_DIFFERENCE')
 
@@ -70,21 +70,21 @@ test('bank packets: create binds import+ledger difference; complete is maker-che
 
   const completeEnv = h.envelope('accounting.bank.reconciliation.complete', { packet_id: packetId, expected_version: 1 })
   const completeHash = await addApproval(h, completeEnv, h.managerStaffId)
-  const completed = await h.call('cmd_accounting_bank_reconciliation_complete', completeEnv, { tokenHash: h.managerTokenHash, approvalHash: completeHash })
+  const completed = await h.call('cmd_accounting_bank_reconciliation_complete', completeEnv, { approvalHash: completeHash })
   assert.equal(completed.ok, true, JSON.stringify(completed.error))
   assert.equal(completed.result.status, 'completed')
   assert.equal(completed.result.version, 2)
   assert.equal(completed.result.approved_by, h.managerStaffId)
 
   // Exact replay of the committed completion resolves without re-consuming approval.
-  const replay = await h.call('cmd_accounting_bank_reconciliation_complete', completeEnv, { tokenHash: h.managerTokenHash, approvalHash: completeHash })
+  const replay = await h.call('cmd_accounting_bank_reconciliation_complete', completeEnv, { approvalHash: completeHash })
   assert.equal(replay.ok, true, JSON.stringify(replay.error))
   assert.equal(replay.result.status, 'completed')
 
   // A fresh completion attempt on the completed packet refuses on state.
   const againEnv = h.envelope('accounting.bank.reconciliation.complete', { packet_id: packetId, expected_version: 2 })
   const againHash = await addApproval(h, againEnv, h.managerStaffId)
-  const again = await h.call('cmd_accounting_bank_reconciliation_complete', againEnv, { tokenHash: h.managerTokenHash, approvalHash: againHash })
+  const again = await h.call('cmd_accounting_bank_reconciliation_complete', againEnv, { approvalHash: againHash })
   assert.equal(again.ok, false)
   assert.equal(again.error.code, 'BANK_PACKET_STATE_CONFLICT')
 
@@ -96,7 +96,7 @@ test('bank packets: create binds import+ledger difference; complete is maker-che
   assert.equal(stale.ok, true, JSON.stringify(stale.error))
   const staleEnv = h.envelope('accounting.bank.reconciliation.complete', { packet_id: stale.result.id, expected_version: 99 })
   const staleHash = await addApproval(h, staleEnv, h.managerStaffId)
-  const staleComplete = await h.call('cmd_accounting_bank_reconciliation_complete', staleEnv, { tokenHash: h.managerTokenHash, approvalHash: staleHash })
+  const staleComplete = await h.call('cmd_accounting_bank_reconciliation_complete', staleEnv, { approvalHash: staleHash })
   assert.equal(staleComplete.ok, false)
   assert.equal(staleComplete.error.code, 'BANK_PACKET_VERSION_CONFLICT')
 
