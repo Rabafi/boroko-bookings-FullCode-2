@@ -47,10 +47,8 @@ import {
   HposPageHero,
   HposStatusBadge,
 } from './HposUi';
-import BarRecoveryPanel from './BarRecoveryPanel.tsx';
-import BarReplacementConnection from './BarReplacementConnection.jsx';
 import LocalCatalogueTransfer from './LocalCatalogueTransfer.jsx';
-import { createLocalHposDevicePreferencesApi } from './bar-local/hposDevicePreferencesApi.js';
+
 import { parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
 
 /** The mesh IPC handlers construct these outer results; the snapshot contract keeps runtime metadata leaves unknown. */
@@ -150,6 +148,7 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
   const [desktopSnapshot, setDesktopSnapshot] = useState(/** @type {unknown} */ (null));
   const [serviceSnapshot, setServiceSnapshot] = useState(/** @type {unknown} */ (null));
   const [cloudSnapshot, setCloudSnapshot] = useState(/** @type {unknown} */ (null));
+  const [supportSnapshot, setSupportSnapshot] = useState(/** @type {Record<string, unknown>|null} */ (null));
   const [readinessSnapshot, setReadinessSnapshot] = useState(/** @type {ReturnType<typeof parseBarLocalSetupReadiness>|null} */ (null));
   const [readStates, setReadStates] = useState({ backup: 'loading', recovery: 'loading', update: 'loading', desktop: 'loading', service: 'loading', cloud: 'loading', readiness: 'loading' });
   const [selectedBackup, setSelectedBackup] = useState('');
@@ -325,6 +324,33 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
     }
   }, [backupSnapshot, updateSnapshot, selectedBackup, selectedPackage]);
 
+  const loadSupportSnapshot = useCallback(/** @param {boolean} create */ async (create) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const api = window.api?.barLocal;
+      if (!api || typeof api.adminGetSupportSnapshot !== 'function' || typeof api.adminCreateSupportSnapshot !== 'function') {
+        throw new Error('Support snapshots are unavailable in this application build. Restart after updating the app.');
+      }
+      const envelope = unwrapLocalAdminRecord(create ? await api.adminCreateSupportSnapshot() : await api.adminGetSupportSnapshot());
+      const snapshot = localAdminRecord(envelope.snapshot);
+      if (!snapshot || !Number.isSafeInteger(snapshot.revision)) {
+        setSupportSnapshot(null);
+        setNotice('No support snapshot exists on this Bar yet. Create one when support asks for diagnostics.');
+        return;
+      }
+      setSupportSnapshot(snapshot);
+      setNotice(create
+        ? 'Support snapshot revision ' + String(snapshot.revision) + ' created and stored on this Bar.'
+        : 'Support snapshot revision ' + String(snapshot.revision) + ' loaded from this Bar.');
+    } catch (snapshotError) {
+      setError((/** @type {HposThrownMessageReadView} */ (snapshotError))?.message || 'The support snapshot could not be loaded. Refresh status before retrying.');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const runAction = useCallback(/** @param {string} label @param {() => unknown} action */ async (label, action) => {
     setBusy(true);
     setError('');
@@ -475,6 +501,21 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
           <HposButton tone="primary" onClick={() => void runAction('Isolated restore drill', () => window.api.barLocal.adminRestoreDrill({ file_name: selectedBackup, authorized_by: authorizedBy.trim(), reason: reason.trim(), confirm: 'RESTORE_DRILL' }))} disabled={busy || loading || !canManageBackup || !restoreReady}>Run isolated restore drill</HposButton>
         </div>
         </details>
+      </section>
+
+      <section className="hpos-device-panel" aria-label="Local Bar support snapshot">
+        <div className="hpos-section-heading">
+          <span><ClipboardCheck size={18} /></span>
+          <div>
+            <h3>Support snapshot</h3>
+            <p className="hpos-help-text">One canonical, hash-bound evidence pack for Command Central support (authority, licence, sync and recovery state). It is stored on this Bar; hosted submission activates when the Command Central receiver is deployed. Creating one never sends anything by itself.</p>
+          </div>
+        </div>
+        {supportSnapshot ? <p>Latest loaded snapshot: revision {String(supportSnapshot.revision)} · payload hash {String(supportSnapshot.payload_hash || '').slice(0, 12)}…</p> : <p className="hpos-help-text">No snapshot loaded yet. Create one when support asks for diagnostics.</p>}
+        <div className="hpos-device-actions">
+          <HposButton onClick={() => void loadSupportSnapshot(false)} disabled={busy || loading || !canManageUpdates}>Load latest snapshot</HposButton>
+          <HposButton tone="primary" onClick={() => void loadSupportSnapshot(true)} disabled={busy || loading || !canManageUpdates}>Create support snapshot</HposButton>
+        </div>
       </section>
 
       <BarRecoveryPanel

@@ -23,6 +23,8 @@ export interface LegacyBarLocalApi {
   adminRunBackup(request: unknown): Promise<unknown>;
   adminVerifyBackup(request: unknown): Promise<unknown>;
   adminRestoreDrill(request: unknown): Promise<unknown>;
+  adminCreateSupportSnapshot(): Promise<unknown>;
+  adminGetSupportSnapshot(): Promise<unknown>;
   adminReplicationStatus(): Promise<unknown>;
   adminSetDurability(request: unknown): Promise<unknown>;
   adminSwitchover(request: unknown): Promise<unknown>;

@@ -463,15 +463,15 @@ test('preload IPC exposes only the fixed local adapter operations', async () => 
       'barLocal:catalogueImportApply', 'barLocal:getOpenIntents', 'barLocal:getOperation', 'barLocal:staffRoster',
       'barLocal:adminStatus', 'barLocal:adminEntitlement', 'barLocal:adminActivateEntitlement', 'barLocal:adminImportGrant',
       'barLocal:adminBackups', 'barLocal:adminRunBackup', 'barLocal:adminVerifyBackup', 'barLocal:adminRestoreDrill',
-      'barLocal:adminReplicationStatus', 'barLocal:standbyEnroll', 'barLocal:adminSetDurability', 'barLocal:adminSwitchover',
-      'barLocal:adminUpdateStatus', 'barLocal:adminImportUpdatePackage', 'barLocal:adminStageUpdate', 'barLocal:adminApplyUpdate',
-      'barLocal:desktopUpdateStatus', 'barLocal:desktopUpdateSelectPackage', 'barLocal:desktopUpdateInstall', 'barLocal:adminCloudSyncStatus',
-      'barLocal:adminCloudRecoveryStatus', 'barLocal:adminCloudRecoveryStatusSavedSession', 'barLocal:adminCloudRecoveryRevokeSavedSession', 'barLocal:cloudRecoveryCheckpointSessionStatus',
-      'barLocal:cloudRecoveryEnableCheckpointSession', 'barLocal:cloudRecoveryDisableCheckpointSession', 'barLocal:cloudRecoveryLoadEscrowedKey', 'barLocal:licenseStatus',
-      'barLocal:forcePromoteStandby', 'barLocal:refreshEntitlement', 'barLocal:getEntitlementDeliveryStatus', 'barLocal:entitlementChangedPing',
-      'barLocal:failoverStatus', 'barLocal:adminCloudRecoveryLinkSavedSession', 'barLocal:adminCloudRecoveryUploadSavedSession', 'barLocal:adminCloudSyncConfig',
-      'barLocal:adminCloudSyncClaimOwnerLink', 'barLocal:adminCloudSyncRun', 'barLocal:refreshReadiness', 'barLocal:databaseRecoveryStatus',
-      'barLocal:getCatalogueSnapshot'
+      'barLocal:adminCreateSupportSnapshot', 'barLocal:adminGetSupportSnapshot', 'barLocal:adminReplicationStatus', 'barLocal:standbyEnroll',
+      'barLocal:adminSetDurability', 'barLocal:adminSwitchover', 'barLocal:adminUpdateStatus', 'barLocal:adminImportUpdatePackage',
+      'barLocal:adminStageUpdate', 'barLocal:adminApplyUpdate', 'barLocal:desktopUpdateStatus', 'barLocal:desktopUpdateSelectPackage',
+      'barLocal:desktopUpdateInstall', 'barLocal:adminCloudSyncStatus', 'barLocal:adminCloudRecoveryStatus', 'barLocal:adminCloudRecoveryStatusSavedSession',
+      'barLocal:adminCloudRecoveryRevokeSavedSession', 'barLocal:cloudRecoveryCheckpointSessionStatus', 'barLocal:cloudRecoveryEnableCheckpointSession', 'barLocal:cloudRecoveryDisableCheckpointSession',
+      'barLocal:cloudRecoveryLoadEscrowedKey', 'barLocal:licenseStatus', 'barLocal:forcePromoteStandby', 'barLocal:refreshEntitlement',
+      'barLocal:getEntitlementDeliveryStatus', 'barLocal:entitlementChangedPing', 'barLocal:failoverStatus', 'barLocal:adminCloudRecoveryLinkSavedSession',
+      'barLocal:adminCloudRecoveryUploadSavedSession', 'barLocal:adminCloudSyncConfig', 'barLocal:adminCloudSyncClaimOwnerLink', 'barLocal:adminCloudSyncRun',
+      'barLocal:refreshReadiness', 'barLocal:databaseRecoveryStatus', 'barLocal:getCatalogueSnapshot'
     ])
     assert.equal((await handlers.get('barLocal:getStatus')()).authority_mode, 'cloud')
     await assert.rejects(handlers.get('barLocal:command')({}, { command: 'sale.commit', payload: {} }), { code: 'WRONG_AUTHORITY' })

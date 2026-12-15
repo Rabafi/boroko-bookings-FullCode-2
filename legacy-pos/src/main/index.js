@@ -489,217 +489,14 @@ const state = {
 /** @type {ReturnType<typeof createLegacyMeshController>|null} */
 let legacyMeshController = null;
 
-// ── Offline Session Helpers ─────────────────────────────────────────────────
-/** @returns {string} */
-function getTrustedSessionsPath() {
-  return path.join(app.getPath('userData'), 'trusted-sessions.json');
-}
 
-/** @returns {LegacyTrustedSessionExpectedView[]} Persisted JSON remains unvalidated. */
-function readTrustedSessions() {
-  try { return JSON.parse(fs.readFileSync(getTrustedSessionsPath(), 'utf-8')); } catch { return []; }
-}
 
-/** @param {LegacyTrustedSessionExpectedView[]} sessions */
-function writeTrustedSessions(sessions) {
-  try { fs.writeFileSync(getTrustedSessionsPath(), JSON.stringify(sessions, null, 2), 'utf-8'); } catch {}
-}
 
-/** @param {unknown} value */
-function protectSessionSecret(value) {
-  if (!value) return null;
-  try {
-    if (!safeStorage.isEncryptionAvailable()) return null;
-    return {
-      encrypted: true,
-      value: safeStorage.encryptString(String(value)).toString('base64')
-    };
-  } catch {
-    return null;
-  }
-}
 
-/** @param {unknown} value */
-function resolveSessionSecret(value) {
-  if (!value) return null;
-  if (typeof value === 'string') return value; // Backward compatibility; rewritten after next online login.
-  try {
-    const view = /** @type {Record<string, unknown>} */ (value);
-    if (view.encrypted !== true || !safeStorage.isEncryptionAvailable()) return null;
-    return safeStorage.decryptString(Buffer.from(/** @type {string} */ (view.value), 'base64'));
-  } catch {
-    return null;
-  }
-}
 
-/** @param {LegacyUserProfileExpectedView} user @param {LegacyAuthSessionExpectedView | import('@supabase/supabase-js').Session | null} session @param {string} passwordHash @param {LegacyBorokoSessionExpectedView | null} [borokoSession] @returns {LegacyTrustedSessionExpectedView} */
-function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = null) {
-  const appSession = normalizeBorokoSession(borokoSession);
-  return {
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    lodge_id: user.lodge_id,
-    lodge_name: user.lodge_name || null,
-    business_classification: user.business_classification || null,
-    allowed_outlet_ids: user.allowed_outlet_ids || [],
-    capability_overrides: user.capability_overrides || null,
-    session_token: null,
-    session_access_token: protectSessionSecret(session?.access_token),
-    session_refresh_token: protectSessionSecret(session?.refresh_token),
-    session_expires_at: session?.expires_at || null,
-    boroko_session_token: protectSessionSecret(appSession?.token),
-    boroko_session_expires_at: appSession?.expires_at || null,
-    offline_password_hash: passwordHash,
-    createdAt: new Date().toISOString()
-  };
-}
 
-/** @param {string} email @param {string} password @returns {LegacyTrustedSessionRestoreResult} */
-function restoreTrustedSession(email, password) {
-  const sessions = readTrustedSessions();
-  const now = Date.now();
-  const maxAge = 14 * 24 * 60 * 60 * 1000;
-  const candidates = sessions.filter((s) => {
-    if (now - new Date(/** @type {string} */ (s.createdAt)).getTime() > maxAge) return false;
-    return String(s.email || '').toLowerCase() === String(email || '').toLowerCase();
-  });
-  if (candidates.length === 0) return { user: null, code: 'no_session' };
-  const session = candidates[0];
-  if (!password) return { user: null, code: 'password_required' };
-  try {
-    const bcrypt = require('bcryptjs');
-    if (!bcrypt.compareSync(password, /** @type {string} */ (session.offline_password_hash))) {
-      return { user: null, code: 'wrong_password' };
-    }
-  } catch { return { user: null, code: 'verify_failed' }; }
-  let businessClassification;
-  try {
-    businessClassification = assertLegacyCachedCloudBusinessAdmission(
-      { lodge_id: session.lodge_id },
-      session.business_classification || null
-    );
-  } catch (error) {
-    return { user: null, code: error?.code || 'business_classification_unavailable', error: error?.message || 'The saved business could not be verified.' };
-  }
-  // This is the existing trusted-cache data view; JSON fields are not validated here.
-  const restoredUser = /** @type {LegacyUserProfileExpectedView} */ ({
-    id: session.userId,
-    email: session.email,
-    name: session.name,
-    role: session.role,
-    status: 'active',
-    lodge_id: session.lodge_id,
-    lodge_name: session.lodge_name || null,
-    business_classification: businessClassification,
-    allowed_outlet_ids: /** @type {unknown[]} */ (session.allowed_outlet_ids || []),
-    capability_overrides: session.capability_overrides || null
-  });
-  const accessToken = resolveSessionSecret(session.session_access_token || session.session_token);
-  const refreshToken = resolveSessionSecret(session.session_refresh_token);
-  const authSession = accessToken || refreshToken
-    ? {
-        access_token: accessToken || '',
-        refresh_token: refreshToken || '',
-        expires_at: session.session_expires_at || null
-      }
-    : null;
-  const borokoSession = normalizeBorokoSession({
-    session_token: resolveSessionSecret(session.boroko_session_token),
-    session_expires_at: session.boroko_session_expires_at
-  });
-  return { user: restoredUser, code: 'ok', authSession, borokoSession };
-}
 
-/** @param {LegacyUserProfileExpectedView} user @param {LegacyAuthSessionExpectedView | import('@supabase/supabase-js').Session} session @param {string} password @param {LegacyBorokoSessionExpectedView | null} [borokoSession] */
-function saveTrustedSession(user, session, password, borokoSession = null) {
-  try {
-    const bcrypt = require('bcryptjs');
-    const hash = bcrypt.hashSync(password, 10);
-    const sessions = readTrustedSessions().filter((s) => s.userId !== user.id);
-    sessions.push(buildTrustedSessionRecord(user, session, hash, borokoSession));
-    writeTrustedSessions(sessions);
-  } catch {}
-}
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const devLegacyRoot = path.resolve(__dirname, '..', '..');
-const devWorkspaceRoot = path.resolve(devLegacyRoot, '..');
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const USER_SELECT = 'id, auth_user_id, name, email, role, status, lodge_id, allowed_outlet_ids, capability_overrides';
-
-function readJsonFile(filePath) {
-  try {
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-  } catch {
-    return null;
-  }
-}
-
-function loadEnvFiles() {
-  const files = app.isPackaged
-    ? [path.join(path.dirname(app.getPath('exe')), '.env')]
-    : [
-        path.join(devWorkspaceRoot, '.env'),
-        path.join(devWorkspaceRoot, '.env.local'),
-        path.join(devLegacyRoot, '.env'),
-        path.join(devLegacyRoot, '.env.local')
-      ];
-  const merged = {};
-  for (const filePath of files) {
-    try {
-      if (fs.existsSync(filePath)) Object.assign(merged, dotenv.parse(fs.readFileSync(filePath, 'utf-8')));
-    } catch {}
-  }
-  for (const [key, value] of Object.entries(merged)) {
-    if (process.env[key] === undefined) process.env[key] = value;
-  }
-}
-
-loadEnvFiles();
-
-function installFetchCompat() {
-  if (typeof globalThis.fetch === 'undefined') globalThis.fetch = fetch;
-  if (typeof globalThis.Headers === 'undefined') globalThis.Headers = Headers;
-  if (typeof globalThis.Request === 'undefined') globalThis.Request = Request;
-  if (typeof globalThis.Response === 'undefined') globalThis.Response = Response;
-  if (typeof globalThis.WebSocket === 'undefined') globalThis.WebSocket = WebSocket;
-}
-
-installFetchCompat();
-
-/** @type {import('electron').BrowserWindow | null} */
-let mainWindow = null;
-/** @type {import('electron').BrowserWindow | null} */
-let customerDisplayWindow = null;
-/** @type {import('electron').BrowserWindow | null} */
-let kitchenDisplayWindow = null;
-
-/** @type {LegacyMainState} */
-const state = {
-  supabase: null,
-  supabaseConfig: null,
-  authSession: null,
-  borokoSession: null,
-  pendingBorokoSession: null,
-  isOnline: false,
-  currentUser: null,
-  lodgeId: null,
-  cacheDir: null,
-  syncInProgress: false,
-  localConfig: null,
-  runtimeConfig: null,
-  lowResource: getLowResourceConfig(),
-  financialJournalHealthy: true,
-  financialJournalError: '',
-  meshStatus: { running: false, peerCount: 0, lastMergeAt: null, lastError: '' }
-};
-/** @type {ReturnType<typeof createLegacyMeshController> | null} */
-let legacyMeshController = null;
 
 async function enforceLegacyBarBaseTenderBoundary(payload = {}) {
   const settings = readObjectCacheForCurrentLodge('settings');
@@ -3952,6 +3749,8 @@ function registerLegacyBarLocalIpc() {
   ipcMain.handle('pos:bar-local:admin-run-backup', (_event, request) => runtime().adminRunBackup(request));
   ipcMain.handle('pos:bar-local:admin-verify-backup', (_event, request) => runtime().adminVerifyBackup(request));
   ipcMain.handle('pos:bar-local:admin-restore-drill', (_event, request) => runtime().adminRestoreDrill(request));
+  ipcMain.handle('pos:bar-local:admin-create-support-snapshot', () => runtime().adminCreateSupportSnapshot());
+  ipcMain.handle('pos:bar-local:admin-get-support-snapshot', () => runtime().adminGetSupportSnapshot());
   ipcMain.handle('pos:bar-local:admin-replication-status', () => runtime().adminReplicationStatus());
   ipcMain.handle('pos:bar-local:admin-set-durability', (_event, request) => runtime().adminSetDurability(request));
   ipcMain.handle('pos:bar-local:admin-switchover', (_event, request) => runtime().adminSwitchover(request));

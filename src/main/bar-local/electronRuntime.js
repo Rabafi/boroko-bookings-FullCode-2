@@ -2496,6 +2496,12 @@ export class BarLocalElectronRuntime {
   async adminRestoreDrill(request) {
     return this.#requireClient().adminRestoreDrill(request)
   }
+  async adminCreateSupportSnapshot() {
+    return this.#requireClient().adminCreateSupportSnapshot()
+  }
+  async adminGetSupportSnapshot() {
+    return this.#requireClient().adminGetSupportSnapshot()
+  }
 
   async adminReplicationStatus() {
     return this.#requireClient().adminReplicationStatus()
@@ -5656,6 +5662,8 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   ipcMain.handle('barLocal:adminRunBackup', (_event, request) => runtime.adminRunBackup(request))
   ipcMain.handle('barLocal:adminVerifyBackup', (_event, request) => runtime.adminVerifyBackup(request))
   ipcMain.handle('barLocal:adminRestoreDrill', (_event, request) => runtime.adminRestoreDrill(request))
+  ipcMain.handle('barLocal:adminCreateSupportSnapshot', () => runtime.adminCreateSupportSnapshot())
+  ipcMain.handle('barLocal:adminGetSupportSnapshot', () => runtime.adminGetSupportSnapshot())
   ipcMain.handle('barLocal:adminReplicationStatus', () => runtime.adminReplicationStatus())
   ipcMain.handle('barLocal:standbyEnroll', (_event, request) => runtime.standbyEnroll(request))
   ipcMain.handle('barLocal:adminSetDurability', (_event, request) => runtime.adminSetDurability(request))

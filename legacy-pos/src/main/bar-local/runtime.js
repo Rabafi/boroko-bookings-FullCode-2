@@ -705,6 +705,8 @@ export class LegacyBarLocalRuntime {
   async adminVerifyBackup(request) { return this.#requireClient().adminVerifyBackup(request); }
   /** @param {Parameters<LegacyBarLocalClient['adminRestoreDrill']>[0]} request */
   async adminRestoreDrill(request) { return this.#requireClient().adminRestoreDrill(request); }
+  async adminCreateSupportSnapshot() { return this.#requireClient().adminCreateSupportSnapshot(); }
+  async adminGetSupportSnapshot() { return this.#requireClient().adminGetSupportSnapshot(); }
   async adminReplicationStatus() { return this.#requireClient().adminReplicationStatus(); }
   /** @param {Parameters<LegacyBarLocalClient['adminSetDurability']>[0]} request */
   async adminSetDurability(request) { return this.#requireClient().adminSetDurability(request); }

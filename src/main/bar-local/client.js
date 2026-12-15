@@ -2249,6 +2249,16 @@ export class BarLocalClient {
    * @param {{ file_name?: string, authorized_by?: string, reason?: string, confirm?: string }} request
    * @returns {Promise<Record<string, unknown>>}
    */
+  /** @returns {Promise<Record<string, unknown>>} */
+  async adminCreateSupportSnapshot() {
+    return this.#adminRequest('POST', '/v1/admin/support-snapshot', {}, false)
+  }
+
+  /** @returns {Promise<Record<string, unknown>>} */
+  async adminGetSupportSnapshot() {
+    return this.#adminRequest('GET', '/v1/admin/support-snapshot')
+  }
+
   async adminRestoreDrill(request) {
     const payload = requirePayload(request, 'restore drill request')
     if (payload.confirm !== 'RESTORE_DRILL') {

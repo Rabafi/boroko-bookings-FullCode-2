@@ -804,6 +804,26 @@ export class LegacyBarLocalClient {
     return body;
   }
 
+  async adminCreateSupportSnapshot() {
+    const body = await this.#adminRequest('POST', '/v1/admin/support-snapshot', {});
+    const snapshot = body.snapshot;
+    if (!plainObject(snapshot) || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1
+      || typeof snapshot.payload_hash !== 'string' || !/^[0-9a-f]{64}$/.test(snapshot.payload_hash)) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local service did not return a verified support snapshot.');
+    }
+    return body;
+  }
+
+  async adminGetSupportSnapshot() {
+    const body = await this.#adminRequest('GET', '/v1/admin/support-snapshot');
+    const snapshot = body.snapshot;
+    if (snapshot !== null && (!plainObject(snapshot) || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1
+      || typeof snapshot.payload_hash !== 'string' || !/^[0-9a-f]{64}$/.test(snapshot.payload_hash))) {
+      throw new LegacyBarLocalError('INVALID_RESPONSE', 'The local service returned an unverified support snapshot.');
+    }
+    return body;
+  }
+
   async adminReplicationStatus() {
     const body = await this.#adminRequest('GET', '/v1/admin/replication');
     if (body.command !== 'replication-status'
