@@ -15,9 +15,10 @@ const TABS = [
   { key: 'payment', label: 'Payment', icon: CreditCard }
 ]
 
+/** @param {{activeTab: string, setActiveTab: import('react').Dispatch<import('react').SetStateAction<string>>, session: {customer_name?: string|null}}} props */
 function PortalHeader({ activeTab, setActiveTab, session }) {
   const [scrolled, setScrolled] = useState(false)
-  const tabsRef = useRef(null)
+  const tabsRef = useRef(/** @type {HTMLElement|null} */ (null))
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8)
@@ -25,6 +26,7 @@ function PortalHeader({ activeTab, setActiveTab, session }) {
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
 
+  /** @param {string} key */
   function handleTabChange(key) {
     setActiveTab(key)
     if (tabsRef.current) {

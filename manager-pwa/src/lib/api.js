@@ -2,6 +2,7 @@
 import { signInWithSupabaseAuth, supabase } from './supabase'
 import { assertCapability, getStoredEntitlement, normalizeSessionUser, storeEntitlement } from './access'
 import { normalizeSupportTickets } from '@shared/supportThreads'
+import { isDayUseRevenueProjectionEligible } from '@shared/dayUseReporting'
 import { titleCase } from './format'
 import {
   appendIssueLog,
@@ -17,6 +18,29 @@ import {
   removeOfflineOperation,
   setRuntimeMeta
 } from './runtime'
+
+/**
+ * Expected dashboard RPC/legacy consumer shape. The RPC object check and
+ * queryWithCache's persisted data are not runtime validation. Optional fields
+ * required keys are constructed by SQL/the legacy builder; arrays stay
+ * unknown until a concrete page consumer narrows their row shapes.
+ * @typedef {{totalRooms: number, occupied: number, occupancyPercent: number, openMaintenanceCount: number, urgentMaintenanceCount: number, lowStockCount: number, unpaidCount: number, outstandingTotal: number, monthExpenses: number, maintenanceCosts?: number, monthGrossCollected: number, monthRefunds: number, monthRevenue: number, monthNet: number, upcomingArrivals: unknown[], conferenceUpcoming: unknown[], quotationsOpenCount: number, dayUseRevenue: number, lowStock: unknown[], revenueTrend: {day: string, amount: number}[], occupancyTrend: {day: string, occupied: number, percent: number}[], topBalances: unknown[], source?: string, financial_truth?: string}} DashboardSnapshotExpectedData
+ * @typedef {Omit<DashboardSnapshotExpectedData, 'maintenanceCosts' | 'source' | 'financial_truth'>} DashboardRpcSnapshotExpectedData
+ */
+/**
+ * Expected reports RPC and legacy snapshot shape. SQL numeric aggregates and
+ * the legacy builder construct these numeric values. This is an expected-data
+ * assertion at the existing RPC/cache boundary, not validation of either.
+ * @typedef {{todayRev: number, weekRev: number, monthRev: number, lastMonthRev: number, monthRefunds: number, lastMonthRefunds: number, monthRetainedRevenue: number, lastMonthRetainedRevenue: number, monthRetainedCount: number, lastMonthRetainedCount: number, monthOcc: number, lastMonthOcc: number, currentOcc: number, totalRooms: number, unpaidTotal: number, unpaidCount: number, monthExpenses: number, posRevenue: number, conferenceRevenue: number, poolRevenue: number, maintenanceCosts: number, source: 'server' | 'fallback', financial_truth?: string}} ReportsSnapshotExpectedData
+ * @typedef {Omit<ReportsSnapshotExpectedData, 'maintenanceCosts' | 'source' | 'financial_truth'>} ReportsRpcSnapshotExpectedData
+ * @typedef {Omit<ReportsSnapshotExpectedData, 'maintenanceCosts' | 'source'> & {maintenanceCosts?: number, source: 'legacy_estimate', financial_truth: string}} LegacyReportsSnapshotExpectedData
+ */
+/**
+ * Expected Manager POS snapshot fields shared with report consumers. RPC and
+ * cached data stay unvalidated; API finality metadata is derived by existing
+ * checks below.
+ * @typedef {{as_of?: string | null, complete: boolean, unresolved_count: number | string | null, source_coverage_complete?: boolean, dataset_status: string, net_sales: number, sale_count: number, returns_total: number, open_count: number, by_payment: {method: string, amount: number}[], source: 'server' | 'server_cache', financial_truth: 'server_confirmed' | 'server_stale' | 'server_incomplete'}} ManagerPosSnapshotExpectedData
+ */
 
 function isOfflineMode() {
   return typeof navigator !== 'undefined' && navigator.onLine === false
@@ -297,7 +321,7 @@ async function safeSelectPaged(buildQuery, fallback = [], { pageSize = 1000, max
 
 const INVENTORY_ITEM_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at, updated_at, sku, barcode, is_active'
 const INVENTORY_ITEM_LEGACY_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at'
-const DAY_USE_LIST_SELECT = 'id, date, resource_key, resource_name, start_time, end_time, status, total, adults, children, notes, created_at, updated_at, deposit_amount, balance_due, fee_per_adult, fee_per_child, flat_fee, hourly_rate, package_fee, pricing_mode, created_by'
+const DAY_USE_LIST_SELECT = 'id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by'
 const BOOKING_LIST_SELECT = 'id, customer_id, room_id, check_in, check_out, adults, children, total_amount, status, payment_status, amount_paid, charges_total, deposit_amount, notes, is_exclusive_event, invoice_number, created_at, updated_at, created_by, payment_method, source, quotation_id, event_daily_rate, customer:customers(name), room:rooms(room_number)'
 const CONFERENCE_BOOKING_SELECT = 'id, booking_date, start_time, end_time, client_name, company, attendees, setup_type, room_name, includes_catering, catering_notes, total_amount, deposit_paid, payment_status, payment_method, notes, created_at, lodge_id, event_name, event_type, reservation_scope, status, adults, children, amount_paid, balance_due, currency'
 const QUOTATION_SELECT = 'id, customer_id, customer_name, customer_phone, quotation_type, event_name, event_daily_rate, room_id, room_name, check_in, check_out, adults, children, subtotal, tax_amount, total_amount, currency, notes, status, valid_until, quotation_number, created_at, updated_at, created_by, lodge_id, parent_quotation_id, converted_booking_id'
@@ -464,7 +488,7 @@ async function readRpcJson(rpcName, params, fallbackMessage) {
   return data
 }
 
-/** @param {string} lodgeId @param {string} [today] */
+/** @param {string} lodgeId @param {string} [today] @returns {Promise<DashboardSnapshotExpectedData>} */
 async function buildDashboardSnapshotLegacy(lodgeId, today = formatDate(new Date())) {
   const monthStart = today.slice(0, 7) + '-01'
   const todayDate = new Date(`${today}T00:00:00`)
@@ -476,7 +500,7 @@ async function buildDashboardSnapshotLegacy(lodgeId, today = formatDate(new Date
   const [rooms, bookings, payments, creditCashFlows, expenses, maintenance, inventory, quotations, conference, dayUse] = await Promise.all([
     safeSelect(supabase.from('rooms').select('id, room_number, room_type, rate_per_night, max_occupancy, status, amenities, description, photo, photos, lodge_id, created_at, updated_at, housekeeping_status, housekeeping_notes').eq('lodge_id', lodgeId).order('room_number').limit(200)),
     listBookings(lodgeId, { forceFresh: true }),
-    safeSelect(supabase.from('payments').select('amount, paid_at, method, type').eq('lodge_id', lodgeId).gte('paid_at', monthStart).lt('paid_at', monthEndExclusive), []),
+    safeSelect(supabase.from('payments').select('amount, paid_at, method, type').eq('lodge_id', lodgeId).is('voided_at', null).gte('paid_at', monthStart).lt('paid_at', monthEndExclusive), []),
     safeSelect(supabase.rpc('get_customer_credit_cash_flow', {
       p_lodge_id: lodgeId,
       p_start_at: `${monthStart}T00:00:00`,
@@ -590,7 +614,11 @@ async function buildDashboardSnapshotLegacy(lodgeId, today = formatDate(new Date
     upcomingArrivals,
     conferenceUpcoming: conference.slice(0, 4),
     quotationsOpenCount: quotations.filter((quotation) => ['draft', 'sent', 'accepted'].some((status) => status === quotation.status)).length,
-    dayUseRevenue: dayUse.reduce((sum, entry) => sum + Number(entry.total || 0), 0),
+    // Conservative value estimate, not cash collected or ledger revenue.
+    // Booking-owned and unresolved entries cannot add a second projection.
+    dayUseRevenue: dayUse
+      .filter(isDayUseRevenueProjectionEligible)
+      .reduce((sum, entry) => sum + Number(entry.total || 0), 0),
     lowStock: lowStock.slice(0, 5),
     revenueTrend,
     occupancyTrend,
@@ -606,7 +634,7 @@ async function buildDashboardSnapshotLegacy(lodgeId, today = formatDate(new Date
   }
 }
 
-/** @param {string} lodgeId @param {string} [today] @returns {Promise<Record<string, unknown>>} */
+/** @param {string} lodgeId @param {string} [today] @returns {Promise<LegacyReportsSnapshotExpectedData>} */
 async function buildReportsSnapshotLegacy(lodgeId, today = formatDate(new Date())) {
   const todayDate = new Date(`${today}T00:00:00`)
   const weekStart = formatDate(addDays(todayDate, -(todayDate.getDay() === 0 ? 6 : todayDate.getDay() - 1)))
@@ -621,7 +649,7 @@ async function buildReportsSnapshotLegacy(lodgeId, today = formatDate(new Date()
   const [rooms, bookings, payments, creditCashFlows, refundApprovals, expenses, posOrders, conferenceBookings, poolDayUse] = await Promise.all([
     safeSelect(supabase.from('rooms').select('id').eq('lodge_id', lodgeId), []),
     safeSelectPaged(() => supabase.from('bookings').select('id, check_in, check_out, total_amount, charges_total, amount_paid, payment_status, status').eq('lodge_id', lodgeId), []),
-    safeSelect(supabase.from('payments').select('booking_id, amount, paid_at, type, method').eq('lodge_id', lodgeId).gte('paid_at', reportCashStart).lte('paid_at', reportCashEnd), []),
+    safeSelect(supabase.from('payments').select('booking_id, amount, paid_at, type, method').eq('lodge_id', lodgeId).is('voided_at', null).gte('paid_at', reportCashStart).lte('paid_at', reportCashEnd), []),
     safeSelect(supabase.rpc('get_customer_credit_cash_flow', {
       p_lodge_id: lodgeId,
       p_start_at: reportCashStart,
@@ -631,7 +659,7 @@ async function buildReportsSnapshotLegacy(lodgeId, today = formatDate(new Date()
     safeSelect(supabase.from('expenses').select('amount, date').eq('lodge_id', lodgeId).gte('date', monthStart).lte('date', monthEnd), []),
     safeSelect(supabase.from('pos_orders').select('total, created_at, payment_method, event_booking_id, booking_id').eq('lodge_id', lodgeId).gte('created_at', monthStart).neq('status', 'voided'), []),
     safeSelect(supabase.from('conference_bookings').select('total_amount, payment_status').eq('lodge_id', lodgeId).gte('booking_date', monthStart).lte('booking_date', monthEnd).neq('payment_status', 'cancelled'), []),
-    safeSelect(supabase.from('pool_day_use').select('total').eq('lodge_id', lodgeId).gte('date', monthStart).lte('date', monthEnd), [])
+    safeSelect(supabase.from('pool_day_use').select('total, payment_method, status').eq('lodge_id', lodgeId).gte('date', monthStart).lte('date', monthEnd), [])
   ])
 
   const totalRooms = rooms.length
@@ -728,7 +756,9 @@ async function buildReportsSnapshotLegacy(lodgeId, today = formatDate(new Date()
       .filter((order) => String(order.payment_method || '').toLowerCase() !== 'folio')
       .reduce((sum, order) => sum + Number(order.total || 0), 0),
     conferenceRevenue: conferenceBookings.reduce((sum, booking) => sum + Number(booking.total_amount || 0), 0),
-    poolRevenue: poolDayUse.reduce((sum, entry) => sum + Number(entry.total || 0), 0),
+    poolRevenue: poolDayUse
+      .filter(isDayUseRevenueProjectionEligible)
+      .reduce((sum, entry) => sum + Number(entry.total || 0), 0),
     source: 'legacy_estimate',
     financial_truth: 'estimated_until_server_reconciled'
   }
@@ -741,7 +771,7 @@ async function buildNightAuditLegacy(lodgeId, date) {
   const [bookings, posOrders, payments, creditCashFlows, expenses] = await Promise.all([
     listBookings(lodgeId, { forceFresh: true }),
     safeSelect(supabase.from('pos_orders').select('*, pos_order_items(*)').eq('lodge_id', lodgeId).eq('status', 'completed').gte('created_at', dayStart).lte('created_at', dayEnd).order('created_at', { ascending: false }), []),
-    safeSelect(supabase.from('payments').select('amount, paid_at, type, method').eq('lodge_id', lodgeId).gte('paid_at', dayStart).lte('paid_at', dayEnd), []),
+    safeSelect(supabase.from('payments').select('amount, paid_at, type, method').eq('lodge_id', lodgeId).is('voided_at', null).gte('paid_at', dayStart).lte('paid_at', dayEnd), []),
     safeSelect(supabase.rpc('get_customer_credit_cash_flow', {
       p_lodge_id: lodgeId,
       p_start_at: dayStart,
@@ -939,6 +969,14 @@ async function executeDayUse(mode, payload) {
   if (mode === 'create') {
     const { data, error } = await supabase.rpc('add_pool_day_use', { payload })
     ensureSuccess(data, error, 'Could not create day-use entry')
+    if (readDirectField(data, 'deleted') === true) {
+      const reviewError = /** @type {Error & {code?: string, manualReviewRequired?: boolean}} */ (
+        new Error('This saved Day Use entry was already deleted. Check the booking ledger before creating a replacement.')
+      )
+      reviewError.code = 'DAY_USE_CREATE_DELETED'
+      reviewError.manualReviewRequired = true
+      throw reviewError
+    }
     return data
   }
   const { data, error } = await supabase.rpc('delete_pool_day_use', {
@@ -1160,10 +1198,10 @@ export async function getEntitlement(lodgeId, options = {}) {
   })
 }
 
-/** @param {string} lodgeId */
+/** @param {string} lodgeId @returns {Promise<DashboardSnapshotExpectedData|null>} */
 export async function getDashboardSnapshot(lodgeId) {
   assertCapability('dashboard.view')
-  return queryWithCache({
+  return /** @type {Promise<DashboardSnapshotExpectedData|null>} */ (queryWithCache({
     lodgeId,
     key: 'dashboard',
     fallback: null,
@@ -1178,7 +1216,9 @@ export async function getDashboardSnapshot(lodgeId) {
         if (!snapshot || typeof snapshot !== 'object') {
           throw new Error('Dashboard snapshot was empty.')
         }
-        return snapshot
+        // The existing object-only RPC check is retained. This expected-data
+        // view is not runtime validation of the RPC or persisted cache value.
+        return /** @type {DashboardRpcSnapshotExpectedData} */ (snapshot)
       } catch (rpcError) {
         try {
           return await buildDashboardSnapshotLegacy(lodgeId, today)
@@ -1188,17 +1228,17 @@ export async function getDashboardSnapshot(lodgeId) {
         }
       }
     }
-  })
+  }))
 }
 
-/** @param {string} lodgeId @param {{today?: string, forceFresh?: boolean}} [options] */
+/** @param {string} lodgeId @param {{today?: string, forceFresh?: boolean}} [options] @returns {Promise<ReportsSnapshotExpectedData|null>} */
 export async function getReportsSnapshot(lodgeId, options = {}) {
   assertCapability('dashboard.view')
   const today = options.today || formatDate(new Date())
   const todayDate = new Date(`${today}T00:00:00`)
   const monthStart = `${today.slice(0, 7)}-01`
   const monthEnd = formatDate(new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0))
-  return queryWithCache({
+  return /** @type {Promise<ReportsSnapshotExpectedData|null>} */ (queryWithCache({
     lodgeId,
     key: 'reports_snapshot',
     fallback: null,
@@ -1213,9 +1253,12 @@ export async function getReportsSnapshot(lodgeId, options = {}) {
         if (!snapshot || typeof snapshot !== 'object') {
           throw new Error('Reports snapshot was empty.')
         }
+        // Keep the existing object-only guard. RPC fields are not validated;
+        // the return type describes fields produced by SQL and the legacy builder.
+        const reportData = /** @type {ReportsRpcSnapshotExpectedData} */ (snapshot)
         const maintenanceRows = await listMaintenanceTickets(lodgeId, { forceFresh: options.forceFresh === true }).catch(() => [])
         return {
-          ...snapshot,
+          ...reportData,
           maintenanceCosts: maintenanceCostsForRange(maintenanceRows, monthStart, monthEnd),
           source: 'server'
         }
@@ -1237,10 +1280,10 @@ export async function getReportsSnapshot(lodgeId, options = {}) {
         }
       }
     }
-  })
+  }))
 }
 
-/** @param {string} lodgeId @param {{startDate?: string, endDate?: string, outletId?: string | null, forceFresh?: boolean}} [options] */
+/** @param {string} lodgeId @param {{startDate?: string, endDate?: string, outletId?: string | null, forceFresh?: boolean}} [options] @returns {Promise<ManagerPosSnapshotExpectedData>} */
 export async function getManagerPosSnapshot(lodgeId, options = {}) {
   assertCapability('pos.reports')
   const today = formatDate(new Date())
@@ -1274,13 +1317,13 @@ export async function getManagerPosSnapshot(lodgeId, options = {}) {
     && readField(snapshot, 'complete') === true
     && (readField(snapshot, 'source_coverage_complete') === undefined || readField(snapshot, 'source_coverage_complete') === true)
     && (!datasetStatus || datasetStatus === 'certified')
-  return {
+  return /** @type {ManagerPosSnapshotExpectedData} */ ({
     ...Object(snapshot),
     source: offline ? 'server_cache' : 'server',
     financial_truth: serverComplete ? 'server_confirmed' : offline ? 'server_stale' : 'server_incomplete',
     complete: serverComplete,
     dataset_status: datasetStatus || (serverComplete ? 'certified' : offline ? 'stale' : 'incomplete')
-  }
+  })
 }
 
 /** @param {string} lodgeId @param {{startDate?: string, endDate?: string, outletId?: string | null, status?: string, transactionType?: string, search?: string, limit?: number, offset?: number, forceFresh?: boolean}} [options] */
@@ -1310,12 +1353,13 @@ export async function getManagerPosTransactions(lodgeId, options = {}) {
   }
 }
 
-/** @param {string} lodgeId */
-export async function listRooms(lodgeId) {
+/** @param {string} lodgeId @param {{forceFresh?: boolean}} [options] */
+export async function listRooms(lodgeId, options = {}) {
   return queryWithCache({
     lodgeId,
     key: 'rooms',
     fallback: [],
+    forceFresh: options.forceFresh === true,
     fetcher: () => safeSelect(supabase.from('rooms').select('id, room_number, room_type, rate_per_night, max_occupancy, status, amenities, description, photo, photos, lodge_id, created_at, updated_at, housekeeping_status, housekeeping_notes').eq('lodge_id', lodgeId).order('room_number').limit(200), [])
   })
 }
@@ -1365,6 +1409,17 @@ export async function getBookingPayments(lodgeId, bookingId) {
   return data || []
 }
 
+/** @param {string} lodgeId @param {string} eventId */
+export async function getEventInvoicePayments(lodgeId, eventId) {
+  assertCapability('invoices.view')
+  const { data, error } = await supabase.rpc('get_event_invoice_payments', {
+    p_event_id: eventId,
+    p_lodge_id: lodgeId
+  })
+  if (error) throw errorWithMessage(friendlyErrorMessage(error, 'Could not load the consolidated event ledger.'))
+  return data || []
+}
+
 /**
  * @param {string} lodgeId
  * @param {{forceFresh?: boolean}} [options]
@@ -1396,7 +1451,7 @@ function maintenanceTicketDate(ticket = {}) {
   return String(readDirectField(ticket, 'reported_date') || readDirectField(ticket, 'created_at') || readDirectField(ticket, 'date') || '').slice(0, 10)
 }
 
-/** @param {unknown} rows @param {string} startDate @param {string} endDate @returns {unknown} */
+/** @param {unknown} rows @param {string} startDate @param {string} endDate @returns {number} */
 function maintenanceCostsForRange(rows = [], startDate, endDate) {
   /** @type {(row: unknown) => boolean} */
   const inDateRange = (row) => {
@@ -1406,7 +1461,9 @@ function maintenanceCostsForRange(rows = [], startDate, endDate) {
   const filtered = callDirectMethod(rows || [], 'filter', [inDateRange], '(rows || []).filter')
   /** @type {(sum: number, row: unknown) => number} */
   const addCost = (sum, row) => sum + Number(readDirectField(row, 'total_cost') || 0)
-  return callDirectMethod(filtered, 'reduce', [addCost, 0], '(rows || []).filter(...).reduce')
+  // addCost returns a number and reduce starts at numeric zero. This assertion
+  // narrows the helper's unknown reflection result without changing its calls.
+  return /** @type {number} */ (callDirectMethod(filtered, 'reduce', [addCost, 0], '(rows || []).filter(...).reduce'))
 }
 
 /** @param {string} lodgeId @param {Record<string, unknown>} payload */
@@ -1591,12 +1648,18 @@ export async function listInvoices(lodgeId, options = {}) {
             issued_at: readDirectField(invoice, 'issued_at') || null,
             due_date: readDirectField(invoice, 'due_date') || readDirectField(invoice, 'check_in') || null,
             invoice_notes: readDirectField(invoice, 'notes') || '',
-            customer_name: readDirectField(invoice, 'guest_name') || 'Guest',
+            customer_name: readDirectField(invoice, 'guest_name') || 'Unresolved guest',
             status: readDirectField(invoice, 'booking_status'),
             total_amount: Number(readDirectField(invoice, 'total_amount') || 0),
             charges_total: Number(readDirectField(invoice, 'charges_total') || 0),
             amount_paid: Number(readDirectField(invoice, 'amount_paid') || 0),
-            balance_due: Math.max(0, Number(readDirectField(invoice, 'balance_due') || 0)),
+            reconciliation_required: readDirectField(invoice, 'reconciliation_required') === true,
+            balance_due: readDirectField(invoice, 'reconciliation_required') === true
+              ? null
+              : Math.max(0, Number(readDirectField(invoice, 'balance_due') || 0)),
+            payment_status: readDirectField(invoice, 'reconciliation_required') === true
+              ? 'reconciliation_required'
+              : readDirectField(invoice, 'payment_status'),
             payment_count: Number(readDirectField(invoice, 'payment_count') || 0),
             nights:
               readDirectField(invoice, 'check_in') && readDirectField(invoice, 'check_out')
@@ -2009,6 +2072,10 @@ async function performOfflineQueueFlush(lodgeId) {
 
   for (const item of queue) {
     try {
+      if (readDirectField(item, 'manualReviewRequired') === true) {
+        remaining.push(item)
+        continue
+      }
       const blockedType = readDirectField(item, 'type')
       if (typeof blockedType === 'string' && BLOCKED_PWA_MUTATION_TYPES.has(blockedType)) {
         remaining.push({
@@ -2074,7 +2141,16 @@ async function performOfflineQueueFlush(lodgeId) {
       }
       processed += 1
     } catch (error) {
-      remaining.push({ ...spreadEnumerableProperties(item), lastError: readDirectField(error, 'message'), lastAttemptedAt: new Date().toISOString() })
+      const manualReviewRequired = readDirectField(error, 'manualReviewRequired') === true
+      remaining.push({
+        ...spreadEnumerableProperties(item),
+        lastError: readDirectField(error, 'message'),
+        lastAttemptedAt: new Date().toISOString(),
+        ...(manualReviewRequired ? {
+          manualReviewRequired: true,
+          lastErrorCode: readDirectField(error, 'code') || null
+        } : {})
+      })
     }
   }
 
@@ -2207,7 +2283,7 @@ export function isManagerPwaMembershipSelectable(row) {
 /** @param {unknown} row @returns {unknown} */
 export function getManagerPwaMembershipBlockReason(row) {
   if (readField(row, 'pwa_feature_enabled') !== true) return PWA_PLAN_REQUIRED_MESSAGE
-  if (readField(row, 'pwa_enabled') !== true) return readField(row, 'pwa_disabled_reason') || 'Manager mobile access is disabled for this business.'
+  if (readField(row, 'pwa_enabled') !== true) return 'Manager app access is turned off for your account at this business. Ask your administrator to enable it in Users & Access.'
   return ''
 }
 
@@ -2283,7 +2359,10 @@ export async function authenticateManager(identifier, password) {
 
   try {
     await signInWithSupabaseAuth(email, password)
-  } catch {
+  } catch (error) {
+    if (isOfflineMode() || readField(error, 'name') === 'AuthRetryableFetchError') {
+      throw new Error('Could not reach the sign-in server. Check your connection and try again.')
+    }
     throw new Error('Login failed. Please try again.')
   }
 

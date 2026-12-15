@@ -12,9 +12,11 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { useAccess, useSettings } from '../../app-context';
+import { useAccess, useAuth, useSettings } from '../../app-context';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
+import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
+import { readPendingCustomerIntent, submitLocalCustomer } from './bar-local/hposCustomerApi.js';
 import {
   HposButton,
   HposEmptyState,
@@ -31,12 +33,20 @@ const EMPTY_CUSTOMER = {
   marketing_opt_in: false,
 };
 
+const readCustomerRecoveryState = () => {
+  try { return { intent: readPendingCustomerIntent(window.localStorage), error: '' }; }
+  catch (cause) { return { intent: null, error: cause?.message || 'A saved customer change could not be verified. Keep it and contact the owner.' }; }
+};
+
 export default function HposCustomers() {
   const access = useAccess();
+  const { user } = useAuth();
+  const localAuthority = user?.localAuthority === true;
   const { settings } = useSettings();
   const currency = settings?.currency || 'P';
   const barOnly = isBarOnlyMode(settings);
   const canManage = canAccessCapability(access, 'pos.manage');
+  const canManageLocal = canAccessCapability(access, 'customers.manage');
   const [customers, setCustomers] = useState([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -45,8 +55,33 @@ export default function HposCustomers() {
   const [draft, setDraft] = useState(EMPTY_CUSTOMER);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [customerRecovery, setCustomerRecovery] = useState(readCustomerRecoveryState);
+  const pendingLocalCustomer = customerRecovery.intent;
+  const pendingCustomerError = customerRecovery.error;
+  const pendingCustomerLocked = Boolean(pendingLocalCustomer || pendingCustomerError);
 
   const loadCustomers = async () => {
+    if (localAuthority) {
+      const rows = await loadCompleteBarList((name, filters) => window.api.barLocal.query(name, filters), 'customers.list');
+      rows.sort((left, right) => String(left.name || '').localeCompare(String(right.name || ''))
+        || String(left.customer_id || '').localeCompare(String(right.customer_id || '')));
+      setCustomers(rows.map((row) => ({
+        id: row.customer_id,
+        name: row.name,
+        phone: row.phone,
+        email: row.email,
+        notes: row.notes || '',
+        marketing_opt_in: row.marketing_opt_in === true,
+        version: row.version,
+        outstanding: row.outstanding,
+        credit_limit: row.credit_limit,
+        status: row.status,
+        total_visits: row.total_visits,
+        total_spent: row.total_spent,
+        loyalty_points: row.loyalty_points
+      })))
+      return
+    }
     const data = (await window.api?.pos?.getCustomers?.()) ?? [];
     setCustomers(Array.isArray(data) ? data : []);
   };
@@ -55,8 +90,7 @@ export default function HposCustomers() {
     let active = true;
     const load = async () => {
       try {
-        const data = (await window.api?.pos?.getCustomers?.()) ?? [];
-        if (active) setCustomers(Array.isArray(data) ? data : []);
+        await loadCustomers();
       } catch (loadError) {
         if (active) setError(loadError?.message || 'Customer accounts could not be loaded.');
       } finally {
@@ -67,7 +101,7 @@ export default function HposCustomers() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [localAuthority]);
 
   const openCreate = () => {
     setEditing({});
@@ -89,6 +123,42 @@ export default function HposCustomers() {
 
   const saveCustomer = async (event) => {
     event.preventDefault();
+    if (localAuthority) {
+      if (!canManageLocal || pendingCustomerLocked) return;
+      if (!draft.name.trim()) { setError('A customer name is required.'); return; }
+      const isUpdate = Boolean(editing?.id);
+      if (isUpdate && (!Number.isSafeInteger(editing?.version) || editing.version < 1)) {
+        setError('This customer record has no current version for a safe update. Refresh the list before saving.');
+        return;
+      }
+      setSaving(true); setError(''); setNotice('');
+      try {
+        const payload = isUpdate ? {
+          customer_id: String(editing.id),
+          expected_version: editing.version,
+          name: draft.name.trim(),
+          phone: draft.phone.trim() || null,
+          email: draft.email.trim() || null,
+          notes: draft.notes.trim() || null,
+          marketing_opt_in: draft.marketing_opt_in === true,
+        } : {
+          name: draft.name.trim(),
+          ...(draft.phone.trim() ? { phone: draft.phone.trim() } : {}),
+          ...(draft.email.trim() ? { email: draft.email.trim() } : {}),
+          notes: draft.notes.trim() || null,
+          marketing_opt_in: draft.marketing_opt_in === true,
+        };
+        await submitLocalCustomer({ storage: window.localStorage, command: (intent) => window.api.barLocal.command(intent), operationCommand: isUpdate ? 'customer.profile.update' : 'customer.create', payload });
+        setCustomerRecovery({ intent: null, error: '' });
+        setNotice(isUpdate ? 'Customer account updated in the local Bar database.' : 'Customer account saved in the local Bar database.');
+        setEditing(null); setDraft(EMPTY_CUSTOMER);
+        await loadCustomers();
+      } catch (saveError) {
+        setCustomerRecovery(readCustomerRecoveryState());
+        setError(saveError?.message || 'The local authority did not confirm the customer account.');
+      } finally { setSaving(false); }
+      return;
+    }
     if (!draft.name.trim()) {
       setError('A customer name is required.');
       return;
@@ -137,8 +207,11 @@ export default function HposCustomers() {
         eyebrow={barOnly ? 'Bar customer growth' : 'Guest relationships'}
         title="Customers & loyalty"
         description={barOnly ? 'Recognise regular customers, manage loyalty details, and keep useful service notes without slowing the till.' : 'Recognise returning guests, keep useful service notes, and find contact details without leaving the POS.'}
-        actions={canManage ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null}
+        actions={localAuthority ? canManageLocal && !pendingCustomerLocked ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null : canManage ? <HposButton tone="primary" icon={Plus} onClick={openCreate}>Add customer</HposButton> : null}
       />
+      {localAuthority && <HposNotice tone="warning">Customer records are read from the local Bar database. You can create and edit names, contact details, service notes and explicitly recorded marketing permission. History, loyalty changes and credit changes remain unavailable in this local workflow.</HposNotice>}
+      {localAuthority && pendingCustomerError && <HposNotice tone="error">{pendingCustomerError} New customer changes are blocked so the saved operation cannot be overwritten.</HposNotice>}
+      {localAuthority && pendingLocalCustomer && <section className="hpos-money-ledger" aria-live="polite"><strong>Saved customer {pendingLocalCustomer.command === 'customer.profile.update' ? 'update' : 'submission'} needs resolution</strong><p>The original customer details and operation ID {pendingLocalCustomer.operation_id} remain saved on this device. Retry resolves that same operation; do not create or edit another account.</p><HposButton tone="primary" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await submitLocalCustomer({ storage: window.localStorage, command: (intent) => window.api.barLocal.command(intent) }); setCustomerRecovery({ intent: null, error: '' }); setEditing(null); setDraft(EMPTY_CUSTOMER); setNotice('Saved customer change was confirmed by the local authority.'); await loadCustomers(); } catch (cause) { setError(cause?.message || 'The saved customer result remains unresolved.'); setCustomerRecovery(readCustomerRecoveryState()); } finally { setSaving(false); } }}>{saving ? 'Checking saved change…' : 'Retry saved customer change'}</HposButton></section>}
       {error && !editing && <HposNotice tone="error">{error}</HposNotice>}
       {notice && <HposNotice>{notice}</HposNotice>}
 
@@ -170,7 +243,7 @@ export default function HposCustomers() {
                   <strong>{customer.name || 'Unnamed customer'}</strong>
                   <span>{Number(customer.total_visits || 0) > 1 ? (barOnly ? 'Regular customer' : 'Returning guest') : 'Customer account'}</span>
                 </div>
-                {canManage && (
+                {(localAuthority ? canManageLocal && !pendingCustomerLocked : canManage) && (
                   <button type="button" className="hpos-icon-action" onClick={() => openEdit(customer)} aria-label={`Edit ${customer.name}`} title="Edit customer">
                     <Pencil size={15} />
                   </button>
@@ -184,6 +257,7 @@ export default function HposCustomers() {
               <footer>
                 <div><small>Visits</small><strong>{customer.total_visits || 0}</strong></div>
                 <div><small>Recorded spend</small><strong>{currency} {Number(customer.total_spent || 0).toFixed(2)}</strong></div>
+                {localAuthority && <div><small>Outstanding credit</small><strong>{currency} {Number(customer.outstanding || 0).toFixed(2)}</strong></div>}
                 <HposStatusBadge tone={Number(customer.loyalty_points || 0) > 0 ? 'warning' : 'neutral'}>
                   <Star size={11} /> {Number(customer.loyalty_points || 0)} points
                 </HposStatusBadge>
@@ -214,7 +288,7 @@ export default function HposCustomers() {
             {error && <HposNotice tone="error">{error}</HposNotice>}
             <div className="hpos-modal-actions">
               <HposButton onClick={() => setEditing(null)}>Cancel</HposButton>
-              <HposButton type="submit" tone="primary" disabled={saving}>{saving ? 'Saving…' : 'Save customer'}</HposButton>
+              <HposButton type="submit" tone="primary" disabled={saving || (localAuthority && (!canManageLocal || pendingCustomerLocked))}>{saving ? 'Saving…' : 'Save customer'}</HposButton>
             </div>
           </form>
         </div>

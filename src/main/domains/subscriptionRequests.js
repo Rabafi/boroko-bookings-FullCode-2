@@ -11,7 +11,11 @@ const DOCUMENT_STATUS = {
   invoice: 'invoice_sent'
 };
 
-/** @typedef {Record<string, unknown>} SubscriptionRequestView */
+/** The RPC returns row_to_json(subscription_package_requests); these two text
+ * columns are declared NOT NULL by the table migration. RPC JSON remains
+ * unvalidated here, and the optional view only types the existing name read.
+ * @typedef {Record<string, unknown> & {company_name?: string, property_name?: string}} SubscriptionRequestView
+ */
 
 /** @param {unknown} row */
 function normalizeRow(row) {
@@ -206,7 +210,9 @@ async function _activateSubscriptionRequest(requestId, activatedBy = 'admin', ac
   if (error) throw new Error(error.message);
   if (data?.success === false) throw new Error(data.error || 'Failed to activate request');
 
-  await logAdminActivity(lodgeId, requestView.property_name || requestView.company_name || null, 'subscription_request_activated', {
+  // The governed activation RPC returns success only after resolving a non-null lodge UUID from this payload or the stored request. This expected-result view does not validate the incoming payload.
+  const auditLodgeId = /** @type {string} */ (lodgeId);
+  await logAdminActivity(auditLodgeId, requestView.property_name || requestView.company_name || null, 'subscription_request_activated', {
     entity_type: 'subscription_package_request',
     entity_id: requestId,
     license_id: licenseId,

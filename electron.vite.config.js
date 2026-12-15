@@ -10,11 +10,15 @@ if (!PRODUCT_IDS.includes(productId)) {
 }
 const productDefine = { __TSA_BONNO_PRODUCT__: JSON.stringify(productId) }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   main: {
     plugins: [externalizeDepsPlugin()],
     define: productDefine,
-    build: { outDir: `out/${productId}/main` }
+    // The dev launcher can start without staging the Bar server or compiling its contracts.
+    resolve: command === 'serve' ? {
+      alias: { '@tsa-bonno/bar-contracts': resolve('packages/bar-contracts/src/index.ts') }
+    } : undefined,
+    build: { outDir: `out/${productId}/main`, rollupOptions: { input: { index: resolve('src/main/index.js'), barStorageWorker: resolve('src/main/bar-local/profileStorageWorker.js') } } }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
@@ -29,7 +33,12 @@ export default defineConfig({
         '@renderer': resolve('src/renderer/src')
       }
     },
-    plugins: [react()],
+    plugins: [react(), {
+      name: 'startup-product-style',
+      transformIndexHtml(html) {
+        return html.replace('<html>', `<html data-startup-product="${productId}">`)
+      }
+    }],
     build: {
       outDir: `out/${productId}/renderer`,
       rollupOptions: {
@@ -56,4 +65,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))

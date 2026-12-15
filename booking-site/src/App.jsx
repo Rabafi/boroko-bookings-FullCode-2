@@ -19,7 +19,7 @@ function FocusManager() {
         window.scrollTo(0, 0)
       }
       // Focus the first heading or skip link if available
-      const target = document.querySelector('h1, h2, h3, [tabindex="-1"]') || document.body
+      const target = /** @type {HTMLElement|null} */ (document.querySelector('h1, h2, h3, [tabindex="-1"]')) || document.body
       if (target && target.focus) {
         target.setAttribute('tabIndex', '-1')
         target.focus({ preventScroll: true })

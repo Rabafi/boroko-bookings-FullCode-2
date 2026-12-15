@@ -1,14 +1,15 @@
 // @ts-check
 import { createClient } from '@supabase/supabase-js';
 import { state } from '../state.js';
+import { MANAGER_RESET_PASSWORD_URL } from '../../shared/publicEndpoints.js';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_KEY;
 const AUTH_REDIRECT_URL = (
-process.env.BOROKO_AUTH_REDIRECT_URL ||
-import.meta.env.VITE_AUTH_REDIRECT_URL ||
-'').
-trim();
+  process.env.BOROKO_AUTH_REDIRECT_URL ||
+  import.meta.env.VITE_AUTH_REDIRECT_URL ||
+  MANAGER_RESET_PASSWORD_URL
+).trim();
 
 /** @param {string} label @param {Record<string, unknown>} [payload] */
 function authTrace(label, payload = {}) {
@@ -29,7 +30,10 @@ export function buildSupabaseClient(key, sessionToken = null) {
     explicitSessionTokenLength: token ? token.length : null,
     currentLodgeId: state.lodgeId
   });
-  return createClient(SUPABASE_URL, key, {
+  // electron-vite injects these configured values; the existing startup path
+  // handles missing configuration. This expected-data view preserves the
+  // current createClient failure when the URL is actually absent.
+  return createClient(/** @type {string} */ (SUPABASE_URL), key, {
     global: {
       headers: token ? { 'x-boroko-session': token } : {}
     }
@@ -37,7 +41,8 @@ export function buildSupabaseClient(key, sessionToken = null) {
 }
 
 export function buildSupabaseAuthClient() {
-  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  // Same configured URL/key contract as the existing main Supabase client.
+  return createClient(/** @type {string} */ (SUPABASE_URL), /** @type {string} */ (SUPABASE_ANON_KEY), {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
@@ -70,7 +75,7 @@ export function applyBackendSession(session) {
     session_type: session.session_type || 'desktop'
   } :
   null;
-  state.supabase = buildSupabaseClient(SUPABASE_ANON_KEY, state.backendSession?.token || null);
+  state.supabase = buildSupabaseClient(/** @type {string} */ (SUPABASE_ANON_KEY), state.backendSession?.token || null);
 }
 
 export function clearBackendSession() {

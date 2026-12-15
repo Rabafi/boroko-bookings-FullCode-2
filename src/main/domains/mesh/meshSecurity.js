@@ -92,7 +92,9 @@ export function validateIncomingRequest(method, path, headers, body, secret) {
   }
 
   // 2. Validate timestamp tolerance window (30 seconds)
-  const requestTime = new Date(timestamp).getTime();
+  // Headers remain unvalidated: repeated-header arrays intentionally pass
+  // through unchanged, preserving Date's existing runtime coercion behavior.
+  const requestTime = new Date(/** @type {string} */ (timestamp)).getTime();
   if (isNaN(requestTime)) {
     return { isValid: false, error: 'Invalid timestamp format' };
   }
@@ -110,9 +112,11 @@ export function validateIncomingRequest(method, path, headers, body, secret) {
 
   // 4. Calculate expected signature and compare in constant-time
   try {
-    const expectedSignature = generateMeshSignature(method, path, timestamp, nonce, body, secret);
+    // These erased overload assertions do not normalize headers. For arrays,
+    // the existing .trim() calls still throw and this catch still reports it.
+    const expectedSignature = generateMeshSignature(method, path, /** @type {string} */ (timestamp), /** @type {string} */ (nonce), body, secret);
     
-    const signatureBuf = Buffer.from(signature, 'hex');
+    const signatureBuf = Buffer.from(/** @type {string} */ (signature), 'hex');
     const expectedBuf = Buffer.from(expectedSignature, 'hex');
 
     if (signatureBuf.length !== expectedBuf.length) {
@@ -137,7 +141,7 @@ export function validateIncomingRequest(method, path, headers, body, secret) {
   if (!stateWithNonceExpiries.nonceExpiries) {
     stateWithNonceExpiries.nonceExpiries = new Map();
   }
-  stateWithNonceExpiries.nonceExpiries.set(nonce, requestTime + 30000);
+  stateWithNonceExpiries.nonceExpiries.set(/** @type {string} */ (nonce), requestTime + 30000);
 
   return { isValid: true };
 }

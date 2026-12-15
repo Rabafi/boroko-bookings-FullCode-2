@@ -1,0 +1,79 @@
+{
+  "capturedAt": "2026-11-11T20:49:18.259Z",
+  "boundary": "Real main/cache/queue code, isolated temporary profile, synthetic server. No live writes.",
+  "probes": {
+    "diskFailure": {
+      "dispatched": 1,
+      "outcome": "posted",
+      "markerFileExists": false
+    },
+    "nullRevision": {
+      "stored": null,
+      "sent": [
+        "2026-11-11T08:00:00Z",
+        "2026-11-11T09:00:00Z"
+      ],
+      "keys": [
+        "dayuse-charge:null-revision",
+        "dayuse-charge:null-revision"
+      ]
+    },
+    "clearQueued": {
+      "outcome": {
+        "success": true,
+        "tender": "Cash"
+      },
+      "tender": "Cash",
+      "queue": [
+        {
+          "name": "add_booking_charge",
+          "id": "booking-charge-charge1"
+        },
+        {
+          "name": "update_pool_day_use",
+          "id": "dayuse-charge-apply-queued-entry",
+          "method": "Cash"
+        }
+      ]
+    },
+    "reconnectBeforeConfirmation": {
+      "queuedTenderUpdates": 0
+    },
+    "queuedMarkerAfterCacheEviction": {
+      "before": 0,
+      "after": 1,
+      "state": "queued"
+    },
+    "offlineReplay": {
+      "sameId": true,
+      "stock": 8,
+      "entries": 1,
+      "queuedCreates": 1
+    },
+    "fullSlotRetry": {
+      "rejected": true,
+      "error": "This time slot has 2 places and 2 are already booked. Choose another time or reduce the party size."
+    },
+    "changedCreateReplay": {
+      "accepted": true,
+      "total": 100,
+      "authoritativeRpcCalls": 0
+    },
+    "concurrentConfigSaves": {
+      "outcomes": [
+        "fulfilled",
+        "fulfilled"
+      ],
+      "upserts": 2,
+      "lastSavedActivity": "Editor B"
+    }
+  },
+  "hashes": {
+    "src/main/domains/pool.js": "dcd9706ac31bdac65c09e03188733c62897e3b7d6a0e0bc9013893515614f5fb",
+    "src/main/domains/cacheStore.js": "83d0898ce9c0e9733325e4ce5559e355250de3ce48cea030d7b98e2c0e7c0a49",
+    "src/main/domains/bookings.js": "3af68d1258ee347e3ac5b0b08c51fddfcf95e15005d6c8c35817fc98b4a17ab5",
+    "src/main/domains/dayUseChargeMarkers.js": "c3d3f2e8f3bf85f984dec837d086dcf1d761e5a39f13f617cdd2692b661a9996",
+    "src/shared/dayUseCharge.js": "f2fff6e0057c0e67eaa13122b7ad7e72bab5bdba973577f42edbd30d7648a94b",
+    "src/renderer/src/components/DayUse.jsx": "ab39d3e5ec9a848c4c6103c5e08bcded71caf0ae86af65ab6df07c1743e1901f"
+  }
+}

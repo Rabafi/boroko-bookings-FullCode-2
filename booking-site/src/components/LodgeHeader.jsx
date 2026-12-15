@@ -1,16 +1,20 @@
 import { Globe, Mail, MapPin, MessageCircle, Phone } from 'lucide-react'
 import { buildWhatsAppUrl, sanitizeWebsiteUrl } from '../lib/utils.js'
 
+/** @typedef {{city?: string|null, country?: string|null, whatsapp_number?: string|null, website?: string|null, phone?: string|null, email?: string|null, logo?: string|null, lodge_name?: string|null}} LodgeHeaderExpectedView */
+/** @typedef {{key: string, href: string, label: string, icon: typeof Globe, extra?: {target: string, rel: string}, className: string}} LodgeQuickAction */
+
+/** @param {{lodge: LodgeHeaderExpectedView|null}} props */
 export default function LodgeHeader({ lodge }) {
   const location = [lodge?.city, lodge?.country].filter(Boolean).join(', ')
   const whatsappUrl = buildWhatsAppUrl(lodge?.whatsapp_number)
   const websiteUrl = sanitizeWebsiteUrl(lodge?.website)
-  const quickActions = [
+  const quickActions = /** @type {LodgeQuickAction[]} */ ([
     whatsappUrl ? { key: 'whatsapp', href: whatsappUrl, label: 'WhatsApp', icon: MessageCircle, extra: { target: '_blank', rel: 'noreferrer' }, className: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' } : null,
     lodge?.phone ? { key: 'phone', href: `tel:${lodge.phone}`, label: 'Call', icon: Phone, className: 'border-[var(--line)] bg-white text-[var(--text)] hover:border-[var(--line-strong)] hover:bg-[var(--surface-soft)]' } : null,
     lodge?.email ? { key: 'email', href: `mailto:${lodge.email}`, label: 'Email', icon: Mail, className: 'border-[var(--line)] bg-white text-[var(--text)] hover:border-[var(--line-strong)] hover:bg-[var(--surface-soft)]' } : null,
     websiteUrl ? { key: 'website', href: websiteUrl, label: 'Website', icon: Globe, extra: { target: '_blank', rel: 'noreferrer' }, className: 'border-[var(--line)] bg-white text-[var(--text)] hover:border-[var(--line-strong)] hover:bg-[var(--surface-soft)]' } : null
-  ].filter(Boolean)
+  ].filter(Boolean))
 
   return (
     <header className="sticky top-0 z-20 border-b border-[var(--line)] bg-[rgba(255,253,249,0.88)] backdrop-blur-xl">
@@ -20,7 +24,7 @@ export default function LodgeHeader({ lodge }) {
           {lodge?.logo ? (
             <img
               src={lodge.logo}
-              alt={lodge.lodge_name}
+              alt={lodge.lodge_name ?? undefined}
               className="h-14 max-h-16 w-auto max-w-[120px] shrink-0 rounded-2xl border border-[var(--line)] bg-white object-contain shadow-sm sm:h-16 sm:max-w-[160px]"
               loading="eager"
               decoding="async"

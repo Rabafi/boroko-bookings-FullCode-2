@@ -50,11 +50,22 @@ const DEVICE_HEALTH_MAX_HEARTBEAT_MS = 20 * 60_000;
 let lastDeviceHealthLocalFingerprint = '';
 let lastDeviceHealthPublishedAt = 0;
 
+/**
+ * Expected fields consumed from the existing booking, room, customer and
+ * inventory list readers and their cache fallbacks. These views do not
+ * validate cache JSON or query responses.
+ * @typedef {{id?: unknown, booking_number?: unknown, invoice_number?: unknown, customer_name?: unknown, customer_id?: unknown, room_id?: unknown, room_number?: unknown, check_in?: string|null, check_out?: string|null, status?: unknown, payment_status?: unknown, total_amount?: unknown, charges_total?: unknown, amount_paid?: unknown}} OfflineSafetyBookingExpectedData
+ * @typedef {{id?: unknown, room_number?: unknown}} OfflineSafetyRoomExpectedData
+ * @typedef {{id?: unknown, name?: unknown}} OfflineSafetyCustomerExpectedData
+ * @typedef {{id?: unknown, name?: unknown, item_name?: unknown, category?: unknown, current_stock?: unknown, reorder_level?: unknown, unit?: unknown}} OfflineSafetyInventoryItemExpectedData
+ */
+
 // ─── HEALTH DIAGNOSTICS & OFFLINE SAFETY ───────────────────────────────────────
 
+/** @param {{includeMutationProbes?: unknown}} [options] */
 export async function getSystemHealth(options = {}) {
   const includeMutationProbes = options?.includeMutationProbes === true;
-  const diagnostics = await getLodgeDiagnostics(state.lodgeId || '').catch((error) => ({ error: error.message }));
+  const diagnostics = await getLodgeDiagnostics(state.lodgeId || '').catch((error) => ({ error: (/** @type {{message: string}} */ (error)).message }));
   const sync = getSyncStatus();
   const backups = getBackupInfoForHealth();
   const backup_health = getBackupHealthSummary(backups);
@@ -68,7 +79,8 @@ export async function getSystemHealth(options = {}) {
   if (state.isOnline && state.lodgeId) {
     // Existing payment ledger check
     try {
-      const { error } = await state.supabase.rpc('get_booking_payments', {
+      // Infrastructure initializes this client before checkOnline can make this branch true.
+      const { error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_booking_payments', {
         p_booking_id: randomUUID(),
         p_lodge_id: state.lodgeId
       });
@@ -77,9 +89,9 @@ export async function getSystemHealth(options = {}) {
     } catch (e) {
       finance.payments_rpc = {
         ok: false,
-        message: /get_booking_payments/i.test(e.message || '') ?
+        message: /get_booking_payments/i.test((/** @type {{message: string}} */ (e)).message || '') ?
         'Booking payment ledger RPC is missing. Run the latest checked-in finance migration.' :
-        e.message || 'Could not verify booking payment ledger RPC.'
+        (/** @type {{message: string}} */ (e)).message || 'Could not verify booking payment ledger RPC.'
       };
     }
 
@@ -151,7 +163,7 @@ export async function getSystemHealth(options = {}) {
 
 
 function getCriticalErrorLogForSupport(limit = 100) {
-  return readAuxiliaryLog(CRITICAL_ERROR_LOG_FILE).
+  return /** @type {Array<{scope?: unknown, message?: unknown}>} */ (readAuxiliaryLog(CRITICAL_ERROR_LOG_FILE)).
   filter((entry) => !isNonCriticalOperationalError(entry?.scope, entry?.message)).
   slice(0, limit);
 }
@@ -202,7 +214,8 @@ export async function getSupportBundle(limit = 20) {
     user_name: state.currentUser?.name || null,
     app_online: state.isOnline,
     pending_operations: {
-      pending: Number(syncDetails?.pendingCount ?? syncStatus?.remaining ?? 0) || 0,
+      // Preserve the legacy optional property read; the current sync status producer omits `remaining`.
+      pending: Number(syncDetails?.pendingCount ?? (/** @type {{remaining?: unknown}|null|undefined} */ (syncStatus))?.remaining ?? 0) || 0,
       failed: Number(syncDetails?.failedCount ?? 0) || 0
     },
     system_health: systemHealth,
@@ -221,14 +234,15 @@ export async function getSupportBundle(limit = 20) {
 export async function getOfflineSafetyData() {
   const today = getLocalDateKey(new Date(), LOCAL_TIME_ZONE);
   const tomorrow = getLocalDateKey(addDays(new Date(), 1), LOCAL_TIME_ZONE);
-  const bookings = await getAllBookings().catch(() => readCache('bookings'));
-  const rooms = await getAllRooms().catch(() => readCache('rooms'));
-  const customers = await getAllCustomers().catch(() => readCache('customers'));
-  const inventoryItems = await getInventoryItems().catch(() => readCache('inventory-items'));
+  const bookings = /** @type {OfflineSafetyBookingExpectedData[]} */ (await getAllBookings().catch(() => readCache('bookings')));
+  const rooms = /** @type {OfflineSafetyRoomExpectedData[]} */ (await getAllRooms().catch(() => readCache('rooms')));
+  const customers = /** @type {OfflineSafetyCustomerExpectedData[]} */ (await getAllCustomers().catch(() => readCache('customers')));
+  const inventoryItems = /** @type {OfflineSafetyInventoryItemExpectedData[]} */ (await getInventoryItems().catch(() => readCache('inventory-items')));
 
   const roomById = new Map((rooms || []).map((room) => [room.id, room]));
   const customerById = new Map((customers || []).map((customer) => [customer.id, customer]));
   const activeBookings = (bookings || []).filter((booking) => String(booking?.status || '').toLowerCase() !== 'cancelled');
+  /** @param {OfflineSafetyBookingExpectedData} booking */
   const enrichBooking = (booking) => {
     const room = roomById.get(booking.room_id) || {};
     const customer = customerById.get(booking.customer_id) || {};
@@ -253,7 +267,7 @@ export async function getOfflineSafetyData() {
     source: state.isOnline ? 'online' : 'offline-cache',
     arrivals: activeBookings.filter((booking) => booking.check_in === today).map(enrichBooking),
     departures: activeBookings.filter((booking) => booking.check_out === today).map(enrichBooking),
-    in_house: activeBookings.filter((booking) => booking.check_in <= today && booking.check_out > today).map(enrichBooking),
+    in_house: activeBookings.filter((booking) => booking.check_in != null && booking.check_out != null && booking.check_in <= today && booking.check_out > today).map(enrichBooking),
     due_tomorrow: activeBookings.filter((booking) => booking.check_in === tomorrow || booking.check_out === tomorrow).map(enrichBooking),
     unpaid: activeBookings.
     filter((booking) => ['partial', 'unpaid', ''].includes(String(booking.payment_status || '').toLowerCase())).
@@ -281,6 +295,7 @@ function getDesktopDeviceId() {
   }
 }
 
+/** @param {{force?: unknown}} [options] */
 export async function publishDeviceHealth(options = {}) {
   if (!state.isOnline || !state.lodgeId) return { success: false, skipped: true, error: 'Offline or lodge not selected.' };
   const details = getSyncDetails();
@@ -301,7 +316,8 @@ export async function publishDeviceHealth(options = {}) {
   }
 
   const reconciliation = await getFinancialReconciliation().catch(() => ({ state: 'unknown' }));
-  const { data, error } = await state.supabase.rpc('upsert_device_health', {
+  // The online guard follows infrastructure initialization; preserve the existing direct RPC failure path.
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('upsert_device_health', {
     p_lodge_id: state.lodgeId,
     p_device_id: getDesktopDeviceId(),
     p_client_type: 'desktop',
@@ -310,7 +326,8 @@ export async function publishDeviceHealth(options = {}) {
     p_unresolved_local_count: details.unresolvedLocal?.length || 0,
     p_replay_auth_ready: !!state.replayAuthReady,
     p_last_successful_sync_at: details.lastSuccessfulSyncAt || null,
-    p_reconciliation_state: reconciliation?.state || 'unknown',
+    // Success results omit `state`; retain this optional property read and its existing fallback.
+    p_reconciliation_state: (/** @type {{state?: unknown}|null|undefined} */ (reconciliation))?.state || 'unknown',
     p_top_fault_types: topFaultTypes,
     p_raw_summary: {
       pendingCount: details.pendingCount || 0,
@@ -329,7 +346,8 @@ export async function publishDeviceHealth(options = {}) {
 export async function getDeviceHealthRollup() {
   if (!state.isOnline || !state.lodgeId) return { available: false, devices: [] };
   await publishDeviceHealth({ force: true }).catch(() => {});
-  const { data, error } = await state.supabase.rpc('get_device_health_rollup', { p_lodge_id: state.lodgeId });
+  // This guard also follows infrastructure initialization of the Supabase client.
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_device_health_rollup', { p_lodge_id: state.lodgeId });
   if (error) throw new Error(error.message);
   return { available: true, devices: Array.isArray(data) ? data : [] };
 }

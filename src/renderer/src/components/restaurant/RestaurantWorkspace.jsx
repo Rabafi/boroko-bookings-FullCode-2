@@ -394,7 +394,20 @@ function WorkspaceTabDenied({ reason, feature, context = 'restaurant' }) {
   )
 }
 
-export default function RestaurantWorkspace({ workspace, defaultTab = null, context = 'restaurant', theme = 'restaurant', compactHeader = false, outletId = null, fnbModules = null, returnTo = null }) {
+/**
+ * @param {{
+ *   workspace: keyof typeof WORKSPACES,
+ *   defaultTab?: string | null,
+ *   context?: 'restaurant' | 'property-outlet',
+ *   theme?: string,
+ *   compactHeader?: boolean,
+ *   outletId?: string | null,
+ *   fnbModules?: {get?: (module: string) => {enabled?: boolean} | undefined} | null,
+ *   returnTo?: string | null,
+ *   enabledTabs?: string[] | null
+ * }} props
+ */
+export default function RestaurantWorkspace({ workspace, defaultTab = null, context = 'restaurant', theme = 'restaurant', compactHeader = false, outletId = null, fnbModules = null, returnTo = null, enabledTabs = null }) {
   const [searchParams] = useSearchParams()
   const { settings } = useSettings()
   const access = useAccess()
@@ -411,6 +424,7 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
   const definition = useMemo(() => {
     if (!baseDefinition) return baseDefinition
     let nextDefinition = baseDefinition
+    if (Array.isArray(enabledTabs)) nextDefinition = { ...nextDefinition, tabs: nextDefinition.tabs.filter((tab) => enabledTabs.includes(tab.key)) }
     const allowedTabs = {
       menu: new Set(['menu', 'recipes', 'prep', 'variance']),
       stock: new Set(['stock', 'purchasing', 'suggestions', 'lots']),
@@ -450,7 +464,7 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
         return { ...tab, Component: () => <LodgeCanonicalBridge adapter={adapter} bridge={bridge} outletId={outletId} returnTo={returnTo} />, description: bridge.description, nextStep: bridge.action, isCanonicalBridge: true }
       })
     return { ...nextDefinition, tabs }
-  }, [access, features, adapter, barOnly, baseDefinition, fnbModules, isPropertyOutlet, outletId, returnTo, workspace])
+  }, [access, features, adapter, barOnly, baseDefinition, enabledTabs, fnbModules, isPropertyOutlet, outletId, returnTo, workspace])
   const requestedTab = searchParams.get('tab')
   // Standalone Bar resolves against the same filtered list shown in
   // navigation; a denied ?tab= renders an explicit denial, never the child.
@@ -586,7 +600,7 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
               : (isPropertyOutlet && !activeTab.isCanonicalBridge
               ? <LodgeWorkspaceGuide description={activeTab.description || fallbackGuide[1]} nextStep={activeTab.nextStep || fallbackGuide[2]} />
               : !isInventoryWorkspace && <RestaurantPageGuide title={viewTab?.label} description={viewTab?.description || fallbackGuide[1]} nextStep={viewTab?.nextStep || fallbackGuide[2]} help={`This guide explains the purpose of the current tab. Actions that change money, stock, or a live order are recorded against the ${recordNoun}.`} />)}
-            {!deniedTab && <ActiveComponent workspace={workspace} tabKey={viewTab?.key} contextAdapter={adapter} recipeRoute={isPropertyOutlet ? '/food-beverage/menu' : '/restaurant/menu-production'} outletId={effectiveOutletId} returnTo={returnTo} />}
+            {!deniedTab && <ActiveComponent workspace={workspace} tabKey={viewTab?.key} localAuthority={settings?.authority_mode === 'bar_local'} contextAdapter={adapter} recipeRoute={isPropertyOutlet ? '/food-beverage/menu' : '/restaurant/menu-production'} outletId={effectiveOutletId} returnTo={returnTo} />}
           </RestaurantWorkspaceErrorBoundary>
         </FeatureGate>
       </div>

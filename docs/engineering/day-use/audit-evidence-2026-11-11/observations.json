@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-11",
+  "capturedAt": "2026-11-11T10:24:32.032Z",
+  "componentSha256": "d1f0e61e64e0e53bf527d8002117f148f141b16864fec3735a4740d47fa4b030",
+  "boundary": "Actual DayUse.jsx and production CSS; synthetic IPC; isolated page, no installed shell or backend.",
+  "checks": {
+    "activityFilterShowsMatchingGuest": false,
+    "scheduleShowsUnusedConfiguredSlot": false,
+    "guestListIncludesCancelledParty": true,
+    "guestListPreservesGroupOperationalNote": false,
+    "formControls": 19,
+    "modalHasDialogRole": false,
+    "initialFocusInsideForm": true,
+    "formControlsWithoutAssociatedLabel": 19,
+    "customActivityValue": "",
+    "escapeClosesEntryForm": false,
+    "entrySaveDispatched": false,
+    "entrySaveAlerts": [
+      "normalizeDayUseActivityTypeForStorage is not defined"
+    ],
+    "entrySaveInvalidControls": [],
+    "setupHasEditControl": false,
+    "setupHasArchiveControl": false,
+    "setupHasOperatingDayEditor": false,
+    "activitySaveDispatched": false,
+    "activitySaveBlockedByMissingOpenDays": true,
+    "newActivityVisibleAfterSave": false,
+    "setupSuccessMessageVisible": false,
+    "resourceSaveDispatched": true,
+    "savedResourceVisible": false,
+    "resourceSaveShowsSuccess": true,
+    "readErrorShowsFailure": false,
+    "postedChargeOffersSeparateDayUseSettlement": true,
+    "offlineChargeOutcome": {
+      "status": "posted",
+      "chargePosted": true,
+      "message": ""
+    },
+    "offlineChargeFinalMarker": {
+      "bookingId": "audit-booking",
+      "bookingNumber": "audit-booking",
+      "total": 300,
+      "activityName": "Workshop",
+      "date": "2026-11-11",
+      "guestName": "",
+      "previousPaymentMethod": "",
+      "state": "posted",
+      "tenderUpdated": true,
+      "error": null
+    },
+    "markerFailureOutcome": {
+      "status": "posted",
+      "chargePosted": true,
+      "message": ""
+    },
+    "chargeDispatchedAfterMarkerFailure": true
+  },
+  "browserErrors": []
+}

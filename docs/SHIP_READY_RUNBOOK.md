@@ -1,6 +1,6 @@
 # Ship-Ready Runbook
 
-Current financial-truth tip: `20260814080000_security_definer_search_path_hardening.sql`. Docker/Podman are not required to deploy this chain: the linked Supabase Management API path (`supabase db push --linked --yes`) has applied every local migration to the linked project, and `supabase migration list --linked` shows local/remote parity through this tip. Linked SQL lint and error-level security advisors pass. The release is still gated by local disposable PostgreSQL behavior/concurrency tests, authenticated outlet-isolation smoke, policy sign-off, and controlled cutover evidence.
+Current financial-truth tip: `20261021090000_bar_addon_dependencies_and_prices.sql`. Docker/Podman are not required to deploy this chain: the linked Supabase Management API path (`supabase db push --linked --yes`) has applied every local migration to the linked project, and `supabase migration list --linked` shows local/remote parity through this tip. Linked SQL lint and error-level security advisors pass. The release is still gated by local disposable PostgreSQL behavior/concurrency tests, authenticated outlet-isolation smoke, policy sign-off, and controlled cutover evidence.
 
 Use this checklist before publishing any Tsa Bonno HospitalityOS product to operators.
 
@@ -48,7 +48,7 @@ Do not publish if any required check is red.
 
 The remediation plan is a nine-phase, forward-only migration chain. Before enabling any Accounting or Bar financial-truth change:
 
-- Apply and verify the ordered migrations through the current repository tip (`20260814080000` in this worktree). The no-Docker deployment path is `supabase db push --linked --yes`, followed by `supabase migration list --linked`, `supabase db lint --linked --level error --fail-on error`, `supabase db advisors --linked --level error --fail-on error`, and read-only schema/grant smoke. Migration parity is evidence of database application, not a substitute for behavioral or authenticated authorization sign-off. Exercise account/voucher POS tenders, return/refund reversal, source coverage, signed bank import/match allocation, page-specific exports, payroll statutory approval, source-population completeness, statement cash-flow finality, and AP bill/credit-note/payment flows online and through applicable queue replay only after the new corrections are deployed.
+- Apply and verify the ordered migrations through the current repository tip (`20261021090000` in this worktree). The no-Docker deployment path is `supabase db push --linked --yes`, followed by `supabase migration list --linked`, `supabase db lint --linked --level error --fail-on error`, `supabase db advisors --linked --level error --fail-on error`, and read-only schema/grant smoke. Migration parity is evidence of database application, not a substitute for behavioral or authenticated authorization sign-off. Exercise account/voucher POS tenders, return/refund reversal, source coverage, signed bank import/match allocation, page-specific exports, payroll statutory approval, source-population completeness, statement cash-flow finality, and AP bill/credit-note/payment flows online and through applicable queue replay only after the new corrections are deployed.
 - Run `npm run test:restaurant:disposable` after setting `RESTAURANT_ACCOUNTING_DISPOSABLE_DB=1`; the harness starts Supabase, resets the disposable database, applies the ordered migrations, runs `npm run test:restaurant`, and stops the stack. A missing CLI/Docker runtime, migration failure, or connection failure is a hard no-ship result, not a waiver. Use `RESTAURANT_ACCOUNTING_KEEP_DB=1` only for local debugging, never as release evidence.
 - Run authenticated two-lodge/two-outlet behavioral fixtures covering source transaction → subledger → GL → report → export, conflicting idempotency payloads, concurrent mutation, rollback, authorization, RLS, offline replay, cash-up variance, settlements, payroll settlement, tax amendments, bank packets, and period close/reopen.
 - Verify `get_restaurant_accounting_readiness` and `get_restaurant_financial_source_coverage` for the target lodge and effective date. No blocking requirement, posting exception, unresolved queue ambiguity, stale tax pack, incomplete report section, or pre-cutover row may be silently treated as zero.
@@ -138,6 +138,16 @@ Do not announce a cross-surface feature as available until all required rows are
 - Check the System Health panel for failed sync items, financial validation alerts, and device health issues.
 - Confirm the Manager PWA and public booking site point at the same production Supabase project as the release.
 - Verify pending desktop and Legacy POS queues are clear or intentionally preserved before installing updates.
+
+### Staff signup email and delivery
+
+1. Deploy the Manager PWA and verify `/confirm-email` on its canonical origin before pointing signup links at that page. Check the initial form, a verified email, and a link that has expired or has already been used.
+2. Verify the sender domain with the transactional email provider and create credentials for Tsa Bonno authentication emails. Enter the SMTP settings in the linked Supabase project's Auth configuration. Disable click tracking for these messages.
+3. Test a signup email and a password reset with a controlled external mailbox. Record the sender, delivery result, and redirect behavior without storing the email link or any token.
+4. Use `supabase/templates/reset-password.html` for **Reset password** and `supabase/templates/confirm-signup.html` for **Confirm sign up**. The signup template requires the live confirmation route. Check that verification occurs after the user selects **Confirm email**, then verify the account's confirmation timestamp and sign-in. Keep `{{ .Token }}` in the signup template for Bar cloud recovery's verification-code entry.
+5. Keep a copy of the previous signup template before changing it. Restore that template if the confirmation page becomes unavailable or signup fails.
+
+The Auth project SMTP settings cover signup and recovery-account verification, account invitations, and emailed desktop and Manager PWA password resets. Direct administrator password changes and local Bar credential recovery are separate workflows. Public booking confirmations use the `send-booking-confirmation` Edge Function with its own SMTP secrets. Desktop booking confirmations, cancellations, invoices, quotations, licence and purchase-order email, and support or upgrade notifications use workstation SMTP settings. Commissioned local Bar receipt email uses the business's own configured sender. Verify separate senders in their own runtime before claiming mail delivery for those workflows.
 
 ## Security
 

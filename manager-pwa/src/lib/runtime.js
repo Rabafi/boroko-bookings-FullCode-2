@@ -865,7 +865,7 @@ function getPwaDeviceId() {
   return id
 }
 
-/** @param {unknown} lodgeId @param {any} supabase upstream Supabase client has no generated database type in this app. @param {{queueLength?: number, deadLetterCount?: number, blockedCount?: number, lastFlushAt?: unknown}} summary */
+/** @param {unknown} lodgeId @param {any} supabase upstream Supabase client has no generated database type in this app. @param {{queueLength?: unknown, deadLetterCount?: number, blockedCount?: number, lastFlushAt?: unknown}} summary */
 export async function publishPwaHealth(lodgeId, supabase, summary) {
   if (!lodgeId || !supabase) return
   try {
@@ -910,7 +910,9 @@ export function getPwaQueueHealth(lodgeId) {
     id: readField(item, 'id') || null,
     type: readField(item, 'type') || 'unknown',
     label: readField(item, 'label') || readField(item, 'type') || 'queued operation',
-    lastError: readField(item, 'lastError') || null
+    lastError: readField(item, 'lastError') || null,
+    manualReviewRequired: readField(item, 'manualReviewRequired') === true,
+    lastErrorCode: readField(item, 'lastErrorCode') || null
   }))
   return {
     queueLength: readDirectField(queue, 'length'),

@@ -10,13 +10,30 @@ import { canAccessCapability } from '../../../shared/accessControl'
 const VIP_LEVELS = ['standard', 'silver', 'gold', 'platinum']
 const CONSENT_TYPES = ['marketing', 'communication', 'data_processing']
 
+/**
+ * Expected views of existing Guest CRM RPC results. Main returns these values
+ * without runtime shape validation; these describe fields consumed here only.
+ * @typedef {string | number | null | undefined} DisplayValue
+ * @typedef {{ customer_id: string, name?: DisplayValue, email?: DisplayValue, phone?: DisplayValue, vip_level?: string | null, blacklisted?: boolean, watchlisted?: boolean, stay_count?: DisplayValue, lifetime_value?: DisplayValue }} GuestRow
+ * @typedef {{ id?: DisplayValue, created_at?: DisplayValue, payload?: { text?: DisplayValue } | null, text?: DisplayValue, note?: DisplayValue, note_type?: DisplayValue }} GuestNote
+ * @typedef {{ id?: DisplayValue, check_in?: DisplayValue, check_out?: DisplayValue, room_type?: DisplayValue, total_amount?: DisplayValue, paid_amount?: DisplayValue, notes?: DisplayValue }} StayRecord
+ * @typedef {{ id?: DisplayValue, consent_type?: DisplayValue, granted?: boolean }} ConsentRecord
+ * @typedef {{ id?: DisplayValue, name?: DisplayValue, email?: DisplayValue, phone?: DisplayValue }} GuestCustomer
+ * @typedef {{ vip_level?: string | null, stay_count?: DisplayValue, lifetime_value?: DisplayValue, blacklisted?: boolean, blacklist_reason?: DisplayValue, watchlisted?: boolean, watchlist_reason?: DisplayValue, preferences?: Record<string, unknown> }} GuestProfile
+ * @typedef {{ profile?: GuestProfile | null, customer?: GuestCustomer | null, consents?: ConsentRecord[], notes?: unknown, notesError?: string | null }} GuestProfileResult
+ * @typedef {{ open: boolean, title?: string, message?: string, confirmLabel?: string, cancelLabel?: string, tone?: string, onConfirm: () => void, onCancel: () => void }} GuestCRMConfirmDialogExpectedView
+ */
+
+/** @param {DisplayValue} amount @param {string} [currency] */
 function formatCurrency(amount, currency = 'BWP') {
   return `${currency} ${Number(amount || 0).toLocaleString('en', { minimumFractionDigits: 2 })}`
 }
 
+/** @param {{ level: string | null | undefined }} props */
 function VipBadge({ level }) {
-  const colors = { platinum: 'bg-purple-100 text-purple-700', gold: 'bg-amber-100 text-amber-700', silver: 'bg-slate-100 text-slate-600', standard: 'bg-slate-50 text-slate-400' }
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${colors[level] || colors.standard}`}>{level}</span>
+  const colors = /** @type {Record<string, string>} */ ({ platinum: 'bg-purple-100 text-purple-700', gold: 'bg-amber-100 text-amber-700', silver: 'bg-slate-100 text-slate-600', standard: 'bg-slate-50 text-slate-400' })
+  // Missing levels already fall through to standard; this erased key view preserves the original lookup and fallback.
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${colors[/** @type {string} */ (level)] || colors.standard}`}>{level}</span>
 }
 
 export default function GuestCRM() {
@@ -26,15 +43,15 @@ export default function GuestCRM() {
   const canBlacklist = canAccessCapability(access, 'guest_crm.blacklist')
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [results, setResults] = useState(/** @type {unknown[]} */ ([]))
+  const [results, setResults] = useState(/** @type {GuestRow[]} */ ([]))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
-  const [selectedProfile, setSelectedProfile] = useState(/** @type {unknown} */ (null))
-  const [profileData, setProfileData] = useState(/** @type {unknown} */ (null))
-  const [stayHistory, setStayHistory] = useState(/** @type {unknown[]} */ ([]))
-  const [notes, setNotes] = useState(/** @type {unknown[]} */ ([]))
+  const [selectedProfile, setSelectedProfile] = useState(/** @type {string | null} */ (null))
+  const [profileData, setProfileData] = useState(/** @type {GuestProfileResult | null} */ (null))
+  const [stayHistory, setStayHistory] = useState(/** @type {StayRecord[]} */ ([]))
+  const [notes, setNotes] = useState(/** @type {GuestNote[]} */ ([]))
   const [notesError, setNotesError] = useState('')
   const [loadingProfile, setLoadingProfile] = useState(false)
 
@@ -47,12 +64,12 @@ export default function GuestCRM() {
 
   const [showBlacklistModal, setShowBlacklistModal] = useState(false)
   const [blacklistReason, setBlacklistReason] = useState('')
-  const [confirmDialog, setConfirmDialog] = useState(null)
+  const [confirmDialog, setConfirmDialog] = useState(/** @type {GuestCRMConfirmDialogExpectedView | null} */ (null))
 
   const [showNoteModal, setShowNoteModal] = useState(false)
   const [noteText, setNoteText] = useState('')
 
-  const [vipList, setVipList] = useState(/** @type {unknown[]} */ ([]))
+  const [vipList, setVipList] = useState(/** @type {GuestRow[]} */ ([]))
   const [showVipList, setShowVipList] = useState(false)
   const [loadingVipList, setLoadingVipList] = useState(false)
 
@@ -68,15 +85,16 @@ export default function GuestCRM() {
     setError('')
     try {
       const data = await window.api.guestCRM.search(searchQuery)
-      setResults(Array.isArray(data) ? data : [])
+      setResults(Array.isArray(data) ? /** @type {GuestRow[]} */ (data) : [])
     } catch (err) {
-      setError(err?.message || 'Search failed')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Search failed')
       setResults([])
     } finally {
       setLoading(false)
     }
   }, [searchQuery])
 
+  /** @param {string} customerId */
   const loadProfile = async (customerId) => {
     setLoadingProfile(true)
     setError('')
@@ -86,13 +104,14 @@ export default function GuestCRM() {
         window.api.guestCRM.getProfile(customerId),
         window.api.guestCRM.getStayHistory(customerId)
       ])
-      setProfileData(profile)
-      setStayHistory(Array.isArray(history) ? history : [])
-      setNotes(Array.isArray(profile?.notes) ? profile.notes : [])
-      if (profile?.notesError) setNotesError(profile.notesError)
+      // Expected-data assertions only: RPC values are not runtime-validated here.
+      setProfileData(/** @type {GuestProfileResult | null} */ (profile))
+      setStayHistory(Array.isArray(history) ? /** @type {StayRecord[]} */ (history) : [])
+      setNotes(Array.isArray((/** @type {GuestProfileResult | null} */ (profile))?.notes) ? /** @type {GuestNote[]} */ ((/** @type {GuestProfileResult} */ (profile)).notes) : [])
+      if ((/** @type {GuestProfileResult | null} */ (profile))?.notesError) setNotesError((/** @type {GuestProfileResult} */ (profile)).notesError)
       setSelectedProfile(customerId)
     } catch (err) {
-      setError(err?.message || 'Failed to load profile')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to load profile')
       setProfileData(null)
     } finally {
       setLoadingProfile(false)
@@ -111,7 +130,7 @@ export default function GuestCRM() {
       setSuccess('VIP level updated.')
       loadProfile(selectedProfile)
     } catch (err) {
-      setError(err?.message || 'Failed to set VIP level')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to set VIP level')
     }
   }
 
@@ -129,10 +148,11 @@ export default function GuestCRM() {
       setSuccess('Preference added.')
       loadProfile(selectedProfile)
     } catch (err) {
-      setError(err?.message || 'Failed to add preference')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to add preference')
     }
   }
 
+  /** @param {boolean} blacklisted */
   const handleSetBlacklist = async (blacklisted) => {
     if (!selectedProfile) return
     if (!canBlacklist) {
@@ -150,10 +170,11 @@ export default function GuestCRM() {
       setSuccess(blacklisted ? 'Guest blacklisted.' : 'Blacklist removed.')
       loadProfile(selectedProfile)
     } catch (err) {
-      setError(err?.message || 'Failed to update blacklist')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to update blacklist')
     }
   }
 
+  /** @param {string} consentType @param {boolean} granted */
   const handleRecordConsent = async (consentType, granted) => {
     if (!selectedProfile) return
     if (!canManage) {
@@ -165,7 +186,7 @@ export default function GuestCRM() {
       setSuccess(`Consent (${consentType}) recorded.`)
       loadProfile(selectedProfile)
     } catch (err) {
-      setError(err?.message || 'Failed to record consent')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to record consent')
     }
   }
 
@@ -182,7 +203,7 @@ export default function GuestCRM() {
       setSuccess('Note added.')
       loadProfile(selectedProfile)
     } catch (err) {
-      setError(err?.message || 'Failed to add note')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to add note')
     }
   }
 
@@ -191,10 +212,10 @@ export default function GuestCRM() {
     setError('')
     try {
       const data = await window.api.guestCRM.getVipList()
-      setVipList(Array.isArray(data) ? data : [])
+      setVipList(Array.isArray(data) ? /** @type {GuestRow[]} */ (data) : [])
       setShowVipList(true)
     } catch (err) {
-      setError(err?.message || 'Failed to load VIP list')
+      setError((/** @type {{ message?: string } | null | undefined} */ (err))?.message || 'Failed to load VIP list')
       setVipList([])
     } finally {
       setLoadingVipList(false)

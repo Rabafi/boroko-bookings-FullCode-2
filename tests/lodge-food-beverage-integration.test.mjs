@@ -125,7 +125,7 @@ test('Food & Beverage stays within the Lodge product boundary', () => {
   const roleAccess = { allowedByRole: { 'pos.view': true, 'inventory.view': true, 'reports.view': true, 'expenses.view': true } }
   const lodgeRoutes = new Set(getDesktopNavItems('lodge', roleAccess, 'lodge', 'Pro', [], null, 'lodge-camp').map((item) => item.to))
   const restaurantRoutes = new Set(getDesktopNavItems('restaurant', roleAccess, 'restaurant', 'Pro', [], null, 'hospitality-pos').map((item) => item.to))
-  assert.equal(lodgeRoutes.has('/food-beverage/kitchen'), true, 'Lodge navigation should expose Food & Beverage')
+  assert.equal(lodgeRoutes.has('/food-beverage/today'), true, 'Lodge navigation should expose Food & Beverage')
   assert.equal(restaurantRoutes.has('/food-beverage/kitchen'), false, 'Restaurant POS navigation should retain its own surface')
   assert.equal(isProductRouteAllowed('/food-beverage/kitchen', 'lodge-camp'), true)
   assert.equal(isProductRouteAllowed('/food-beverage/kitchen', 'hotel'), false)
@@ -143,6 +143,12 @@ test('Food & Beverage uses a compact operator-first navigation hierarchy', () =>
   assert.match(workspace, /function LodgeWorkspaceGuide/)
   assert.match(workspace, /isPropertyOutlet && !activeTab\.isCanonicalBridge/)
   assert.match(workspace, /bg-slate-900 text-white shadow-sm/)
+})
+
+test('the F&B module catalogue opens only on More tools', () => {
+  const catalogue = /<FnbModulePanel\b/g
+  assert.equal([...hub.matchAll(catalogue)].length, 1)
+  assert.match(hub, /selected\.id === 'more' \? \(\s*<div[^>]*>\s*<FnbModulePanel\b/)
 })
 
 test('restaurant branding is adapted only inside the Lodge Food & Beverage shell', () => {

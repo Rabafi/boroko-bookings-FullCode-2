@@ -9,6 +9,26 @@ import { useAuth, useSettings } from '../app-context'
 import { localToday } from '../utils/localDate'
 import { isCampsitePriced } from '../../../shared/accommodation.js'
 
+/** @typedef {{room_id: string, room_name?: string, adults?: number, children?: number, tents?: number, vehicles?: number, amount: number | string}} QuotationRoomLineExpectedView */
+/** @typedef {{id: string, quotation_number?: string, quotation_type?: string, customer_id?: string, customer_name?: string, customer_phone?: string, customer_email?: string, event_name?: string | null, event_daily_rate?: number | string | null, room_id?: string, room_name?: string, accommodation_lines?: unknown, check_in?: string | null, check_out?: string | null, adults?: number, children?: number, subtotal?: number | string | null, tax_amount?: number | string | null, total_amount?: number | string | null, currency?: string, valid_until?: string | null, notes?: string | null, status?: string, converted_booking_id?: string | boolean | null, created_at?: string, updated_at?: string, parent_quotation_id?: string | null}} QuotationExpectedView */
+/** @typedef {QuotationExpectedView & {quotation_type: 'room' | 'exclusive_event', status: string, event_name: string | null, converted_booking_id: string | boolean | null}} NormalizedQuotationView */
+/** @typedef {{id: string, name?: string, phone?: string, email?: string}} QuotationCustomerExpectedView */
+/** @typedef {{id: string, room_number?: string, room_type?: string, status?: string}} QuotationRoomExpectedView */
+/** @typedef {{quotation_type: string, customer_id: string, customer_name: string, customer_phone: string, event_name: string, event_daily_rate: number | string, room_id: string, room_name: string, accommodation_lines: QuotationRoomLineExpectedView[], check_in: string, check_out: string, adults: number, children: number, subtotal: number | string, tax_amount: number | string, total_amount: number | string, currency: string, valid_until: string, notes: string}} QuotationFormView */
+/** @typedef {{success?: boolean, error?: string, id?: string, quotation_number?: string, invoice_number?: string, booking_id?: string, pendingSync?: boolean, depositWarning?: string, message?: string}} QuotationMutationExpectedView */
+/** @typedef {{success: true, id: string, quotation_number: string} | {success: false, error?: string}} QuotationCreateMutationExpectedView */
+/** @typedef {{success: true, id: string, quotation_number: string} | {success: false, error?: string}} QuotationDuplicateMutationExpectedView */
+/** @typedef {{success?: boolean, error?: string, booking_id?: string, invoice_number?: string, pendingSync?: boolean, depositWarning?: string}} QuotationConvertMutationExpectedView */
+/** @typedef {import('../app-context').SettingsRowView} QuotationSettingsExpectedView */
+/** @typedef {{success: true, id: string} | {success: false, error?: string}} QuotationCustomerCreateExpectedView */
+
+/** Existing catch sites read optional `.message` structurally; this expected view does not require Error or validate thrown values. */
+/** @param {unknown} error */
+function caughtErrorMessage(error) {
+  const caught = /** @type {{message?: string} | null | undefined} */ (error)
+  return caught?.message
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const PAYMENT_METHODS = DESKTOP_PAYMENT_METHODS
@@ -39,6 +59,7 @@ const emptyForm = {
 
 // ─── WhatsApp Helpers ─────────────────────────────────────────────────────────
 
+/** @param {string | null | undefined} phone */
 function formatWaPhone(phone) {
   if (!phone) return ''
   let p = phone.replace(/\D/g, '')
@@ -47,13 +68,14 @@ function formatWaPhone(phone) {
   return p
 }
 
+/** @param {QuotationExpectedView} q @param {QuotationSettingsExpectedView | null | undefined} settings */
 function buildQuotationWhatsAppMessage(q, settings) {
   const lodge    = settings?.lodge_name || settings?.company_name || 'the property'
   const currency = q.currency || settings?.currency || 'BWP'
   const isEvent  = q.quotation_type === 'exclusive_event'
   const roomLines = quotationRoomLines(q)
   const nights   = q.check_in && q.check_out
-    ? Math.max(0, Math.ceil((new Date(q.check_out) - new Date(q.check_in)) / 86400000))
+    ? Math.max(0, Math.ceil((new Date(/** @type {string} */ (q.check_out)).getTime() - new Date(/** @type {string} */ (q.check_in)).getTime()) / 86400000))
     : null
   const lines = [
     `Dear ${q.customer_name},`,
@@ -86,10 +108,25 @@ function today() {
   return localToday()
 }
 
+/** @param {QuotationExpectedView} q */
 function isExpired(q) {
   return q.valid_until && q.valid_until < today() && !q?.converted_booking_id && q.status !== 'converted'
 }
 
+/**
+ * @overload
+ * @param {null | undefined} q
+ * @returns {null | undefined}
+ */
+/**
+ * @overload
+ * @param {QuotationExpectedView} q
+ * @returns {NormalizedQuotationView}
+ */
+/**
+ * @param {QuotationExpectedView | null | undefined} q
+ * @returns {NormalizedQuotationView | null | undefined}
+ */
 function normalizeQuotationRow(q) {
   if (!q) return q
   const accommodationLines = Array.isArray(q.accommodation_lines) ? q.accommodation_lines : []
@@ -104,6 +141,7 @@ function normalizeQuotationRow(q) {
   }
 }
 
+/** @param {QuotationExpectedView} q */
 function canConvert(q) {
   if (q?.converted_booking_id) return false
   if (['converted', 'cancelled'].includes(q.status)) return false
@@ -113,16 +151,19 @@ function canConvert(q) {
 
 // Financial fields are locked once the quotation has been dispatched
 const LOCKED_STATUSES = ['sent', 'accepted', 'converted']
+/** @param {QuotationExpectedView | null | undefined} q */
 function isFinanciallyLocked(q) {
   return LOCKED_STATUSES.includes(q?.status)
 }
 
+/** @param {unknown} amount @param {unknown} currency */
 function fmt(amount, currency) {
   const safeCurrency = String(currency || 'BWP').trim()
   const currencyLabel = safeCurrency.length <= 8 && !/\d/.test(safeCurrency) ? safeCurrency : 'BWP'
   return `${currencyLabel} ${Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+/** @param {string | null | undefined} checkIn @param {string | null | undefined} checkOut */
 function quotationNights(checkIn, checkOut) {
   if (!checkIn || !checkOut) return 0
   const start = new Date(checkIn).getTime()
@@ -131,10 +172,16 @@ function quotationNights(checkIn, checkOut) {
   return Math.ceil((end - start) / 86400000)
 }
 
+/** @param {QuotationExpectedView | null | undefined} q @returns {QuotationRoomLineExpectedView[]} */
 function quotationRoomLines(q) {
-  return Array.isArray(q?.accommodation_lines) ? q.accommodation_lines.filter(line => line?.room_id) : []
+  // Persisted accommodation_lines is unvalidated JSON. Retain the existing
+  // array guard and property reads; this is an expected view of its consumer shape.
+  return Array.isArray(q?.accommodation_lines)
+    ? /** @type {QuotationRoomLineExpectedView[]} */ (q.accommodation_lines).filter(line => line?.room_id)
+    : []
 }
 
+/** @param {QuotationExpectedView} q */
 function quotationRoomLabel(q) {
   const lines = quotationRoomLines(q)
   if (lines.length > 1) return `${lines.length} rooms`
@@ -143,6 +190,7 @@ function quotationRoomLabel(q) {
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
 
+/** @param {{status: string, expired: string | null | false | undefined}} props */
 function QuotationStatusBadge({ status, expired }) {
   if (expired && status !== 'converted') {
     return (
@@ -151,7 +199,7 @@ function QuotationStatusBadge({ status, expired }) {
       </span>
     )
   }
-  const styles = {
+  const styles = /** @type {Record<string, string>} */ ({
     draft:     'bg-gray-100 text-gray-600',
     sent:      'bg-blue-100 text-blue-700',
     accepted:  'bg-green-100 text-green-700',
@@ -159,7 +207,7 @@ function QuotationStatusBadge({ status, expired }) {
     expired:   'bg-orange-100 text-orange-700',
     cancelled: 'bg-gray-200 text-gray-500',
     converted: 'bg-emerald-100 text-emerald-700'
-  }
+  })
   return (
     <span className={`text-xs font-semibold px-2 py-0.5 rounded-full uppercase ${styles[status] || styles.draft}`}>
       {status}
@@ -169,12 +217,17 @@ function QuotationStatusBadge({ status, expired }) {
 
 // ─── Actions Dropdown ─────────────────────────────────────────────────────────
 
+/** `expired` is the existing valid_until && comparison result; the disabled cast below keeps its runtime value unchanged. */
+/** @param {{q: NormalizedQuotationView, isOpen: boolean, onToggle: () => void, onClose: () => void, onEdit: () => void, onStatusChange: (status: string) => void, onConvert: () => void, onPreview: () => void, onDuplicate: () => void, onCancel: () => void, expired: string | null | false | undefined}} props */
 function QuotationMenu({ q, isOpen, onToggle, onClose, onEdit, onStatusChange, onConvert, onPreview, onDuplicate, onCancel, expired }) {
+  /** @type {import('react').RefObject<HTMLDivElement | null>} */
   const ref = useRef(null)
   useEffect(() => {
     if (!isOpen) return
+    /** @param {MouseEvent} e */
     function handleClick(e) {
-      if (ref.current && !ref.current.contains(e.target)) onClose()
+      // Keep the existing Node.contains call; this expected DOM-event view is compile-time only.
+      if (ref.current && !ref.current.contains(/** @type {Node | null} */ (e.target))) onClose()
     }
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
@@ -243,7 +296,7 @@ function QuotationMenu({ q, isOpen, onToggle, onClose, onEdit, onStatusChange, o
                 <QDivider />
                 <QMenuItem
                   color="primary"
-                  disabled={expired}
+                  disabled={/** @type {boolean} */ (expired)}
                   title={expired ? 'Quotation has expired — edit valid_until to re-enable' : undefined}
                   onClick={() => { onConvert(); onClose() }}
                 >
@@ -268,20 +321,22 @@ function QuotationMenu({ q, isOpen, onToggle, onClose, onEdit, onStatusChange, o
   )
 }
 
+/** Optional color indexing retains JavaScript's original property-key coercion; the lookup cast does not supply a default. */
+/** @param {{children: import('react').ReactNode, onClick: () => void, disabled?: boolean, color?: 'default' | 'green' | 'red' | 'primary', title?: string}} props */
 function QMenuItem({ children, onClick, disabled, color, title }) {
-  const colors = {
+  const colors = /** @type {Record<string, string>} */ ({
     default: 'text-gray-700 hover:bg-gray-50',
     green:   'text-green-600 hover:bg-green-50',
     red:     'text-red-500 hover:bg-red-50',
     primary: 'text-blue-700 font-semibold hover:bg-blue-50'
-  }
+  })
   return (
     <button
       onClick={onClick}
       disabled={disabled}
       title={title}
       className={`w-full text-left px-3 py-2 text-sm transition-colors
-        ${disabled ? 'opacity-40 cursor-not-allowed text-gray-400' : `cursor-pointer ${colors[color] || colors.default}`}`}
+        ${disabled ? 'opacity-40 cursor-not-allowed text-gray-400' : `cursor-pointer ${colors[/** @type {string} */ (color)] || colors.default}`}`}
     >
       {children}
     </button>
@@ -294,13 +349,14 @@ function QDivider() {
 
 // ─── Quotation Preview / PDF ──────────────────────────────────────────────────
 
+/** @param {{quotation: NormalizedQuotationView, settings: QuotationSettingsExpectedView | null, onClose: () => void, onConvert: () => void, canConvertQ: boolean, onStatusSent: () => void, onAccept: () => void}} props */
 function QuotationPreview({ quotation: q, settings, onClose, onConvert, canConvertQ, onStatusSent, onAccept }) {
   const [pdfError, setPdfError] = useState('')
   const currency = q.currency || settings?.currency || 'BWP'
   const isEvent  = q.quotation_type === 'exclusive_event'
   const roomLines = quotationRoomLines(q)
   const nights   = q.check_in && q.check_out
-    ? Math.max(0, Math.ceil((new Date(q.check_out) - new Date(q.check_in)) / 86400000))
+    ? Math.max(0, Math.ceil((new Date(/** @type {string} */ (q.check_out)).getTime() - new Date(/** @type {string} */ (q.check_in)).getTime()) / 86400000))
     : null
   const phone    = q.customer_phone || ''
   const waPhone  = formatWaPhone(phone)
@@ -309,7 +365,9 @@ function QuotationPreview({ quotation: q, settings, onClose, onConvert, canConve
   async function handleDownload() {
     setPdfError('')
     // savePDF now takes (id, number, name) — backend auto-marks 'sent'
-    const res = await window.api.quotations.savePDF(q.id, q.quotation_number, q.customer_name)
+    // The selected quotation row supplies the fields used by the existing PDF
+    // producer; these assertions retain that call's values without validating IPC.
+    const res = /** @type {QuotationMutationExpectedView} */ (await window.api.quotations.savePDF(q.id, /** @type {string} */ (q.quotation_number), /** @type {string} */ (q.customer_name)))
     if (!res.success) { setPdfError(res.error || 'Failed to save PDF.'); return }
     if (onStatusSent) onStatusSent()
   }
@@ -540,32 +598,32 @@ export default function Quotations() {
   const currency     = settings?.currency || 'BWP'
 
   // Data
-  const [quotations, setQuotations] = useState([])
-  const [customers,  setCustomers]  = useState([])
-  const [rooms,      setRooms]      = useState([])
+  const [quotations, setQuotations] = useState(/** @type {NormalizedQuotationView[]} */ ([]))
+  const [customers,  setCustomers]  = useState(/** @type {QuotationCustomerExpectedView[]} */ ([]))
+  const [rooms,      setRooms]      = useState(/** @type {QuotationRoomExpectedView[]} */ ([]))
 
   // UI state
   const [loading,      setLoading]      = useState(false)
   const [pageError,    setPageError]    = useState('')
   const [search,       setSearch]       = useState('')
   const [filterStatus, setFilterStatus] = useState('all')
-  const [openMenuId,   setOpenMenuId]   = useState(null)
+  const [openMenuId,   setOpenMenuId]   = useState(/** @type {string | null} */ (null))
 
   // Create / Edit modal
   const [showModal,       setShowModal]       = useState(false)
-  const [editingId,       setEditingId]       = useState(null)
-  const [form,            setForm]            = useState(emptyForm)
+  const [editingId,       setEditingId]       = useState(/** @type {string | null} */ (null))
+  const [form,            setForm]            = useState(/** @type {QuotationFormView} */ (emptyForm))
   const [formError,       setFormError]       = useState('')
   const [saving,          setSaving]          = useState(false)
   const [financialLocked, setFinancialLocked] = useState(false)
   const [useNewCustomer,  setUseNewCustomer]  = useState(true)
-  const [newCustomer,     setNewCustomer]     = useState({ name: '', phone: '', email: '' })
+  const [newCustomer,     setNewCustomer]     = useState(/** @type {{name: string, phone: string, email: string}} */ ({ name: '', phone: '', email: '' }))
 
   // Preview / PDF
-  const [previewTarget, setPreviewTarget] = useState(null)
+  const [previewTarget, setPreviewTarget] = useState(/** @type {NormalizedQuotationView | null} */ (null))
 
   // Convert modal
-  const [convertTarget,  setConvertTarget]  = useState(null)
+  const [convertTarget,  setConvertTarget]  = useState(/** @type {NormalizedQuotationView | null} */ (null))
   const [convertDeposit, setConvertDeposit] = useState('')
   const [convertMethod,  setConvertMethod]  = useState('cash')
   const [converting,     setConverting]     = useState(false)
@@ -587,20 +645,26 @@ export default function Quotations() {
         window.api.rooms.getAll().catch(() => []),
         window.api.bookings.getAll().catch(() => [])
       ])
+      // These are expected renderer views of existing IPC/database rows; the IPC payloads are not runtime-validated here.
+      const quotationRows = /** @type {QuotationExpectedView[]} */ (q || [])
+      const customerRows = /** @type {QuotationCustomerExpectedView[]} */ (c || [])
+      const roomRows = /** @type {QuotationRoomExpectedView[]} */ (r || [])
+      const bookingRows = /** @type {{id: string, quotation_id?: string | null}[]} */ (bookings || [])
+
       const convertedQuotationMap = new Map(
-        (bookings || [])
+        bookingRows
           .filter((booking) => booking?.quotation_id)
           .map((booking) => [booking.quotation_id, booking.id])
       )
-      setQuotations((q || []).map((row) => normalizeQuotationRow({
+      setQuotations(quotationRows.map((row) => normalizeQuotationRow({
         ...row,
         converted_booking_id: row?.converted_booking_id || convertedQuotationMap.get(row?.id) || null
       })))
-      setCustomers(c || [])
-      setRooms(r || [])
+      setCustomers(customerRows)
+      setRooms(roomRows)
     } catch (e) {
       console.error('Failed to load quotations:', e)
-      setPageError(e?.message || 'Could not load quotations right now. Please try again.')
+      setPageError(caughtErrorMessage(e) || 'Could not load quotations right now. Please try again.')
     }
     setLoading(false)
   }
@@ -619,6 +683,7 @@ export default function Quotations() {
     return matchSearch && matchStatus
   })
 
+  /** @param {QuotationExpectedView} nextQuotation */
   function upsertQuotation(nextQuotation) {
     setQuotations((prev) => [
       normalizeQuotationRow(nextQuotation),
@@ -639,6 +704,7 @@ export default function Quotations() {
     setShowModal(true)
   }
 
+  /** @param {QuotationExpectedView} q */
   function openEdit(q) {
     setPageError('')
     setEditingId(q.id)
@@ -679,6 +745,7 @@ export default function Quotations() {
     }))
   }
 
+  /** @param {number} index @param {Partial<QuotationRoomLineExpectedView>} patch */
   function updateRoomLine(index, patch) {
     setForm(f => {
       const lines = Array.isArray(f.accommodation_lines) ? [...f.accommodation_lines] : []
@@ -688,6 +755,7 @@ export default function Quotations() {
     })
   }
 
+  /** @param {number} index */
   function removeRoomLine(index) {
     setForm(f => {
       const lines = (Array.isArray(f.accommodation_lines) ? f.accommodation_lines : []).filter((_, i) => i !== index)
@@ -696,6 +764,7 @@ export default function Quotations() {
     })
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   async function handleSave(e) {
     e.preventDefault()
     setFormError('')
@@ -744,11 +813,13 @@ export default function Quotations() {
 
     let customerId = form.customer_id
     if (useNewCustomer && !editingId) {
-      const res = await window.api.customers.create({
+      // The existing customers:create handler returns this success/failure
+      // envelope. This expected read view does not validate the IPC response.
+      const res = /** @type {QuotationCustomerCreateExpectedView} */ (await window.api.customers.create({
         name: newCustomer.name.trim(),
         phone: newCustomer.phone.trim() || '',
         email: newCustomer.email.trim() || ''
-      })
+      }))
       if (!res.success) { setFormError(res.error || 'Failed to create customer.'); setSaving(false); return }
       customerId = res.id
       setCustomers(prev => [...prev, {
@@ -786,7 +857,7 @@ export default function Quotations() {
 
     if (editingId) {
       const existing = quotations.find(q => q.id === editingId)
-      const res = await window.api.quotations.update(editingId, { ...data, status: existing?.status || 'draft' })
+      const res = /** @type {QuotationMutationExpectedView} */ (await window.api.quotations.update(editingId, { ...data, status: existing?.status || 'draft' }))
       if (!res.success) { setFormError(res.error || 'Update failed.'); setSaving(false); return }
       upsertQuotation({
         ...(existing || {}),
@@ -796,7 +867,9 @@ export default function Quotations() {
         updated_at: new Date().toISOString()
       })
     } else {
-      const res = await window.api.quotations.create(data)
+      // The current main handler returns success plus the domain-created row ID
+      // and number, or the failure envelope. Its result remains unvalidated.
+      const res = /** @type {QuotationCreateMutationExpectedView} */ (await window.api.quotations.create(data))
       if (!res.success) { setFormError(res.error || 'Create failed.'); setSaving(false); return }
       const createdAt = new Date().toISOString()
       upsertQuotation({
@@ -816,12 +889,13 @@ export default function Quotations() {
 
   const [statusChanging, setStatusChanging] = useState(false)
 
+  /** @param {QuotationExpectedView} q @param {string} newStatus */
   async function handleStatusChange(q, newStatus) {
     if (statusChanging) return
     setStatusChanging(true)
     try {
       setPageError('')
-      const res = await window.api.quotations.update(q.id, { ...q, status: newStatus })
+      const res = /** @type {QuotationMutationExpectedView} */ (await window.api.quotations.update(q.id, { ...q, status: newStatus }))
       if (!res?.success) {
         setPageError(res?.error || 'Could not update quotation status right now.')
         return
@@ -831,7 +905,7 @@ export default function Quotations() {
         : row
       ))
     } catch (e) {
-      setPageError(e?.message || 'Could not update quotation status right now.')
+      setPageError(caughtErrorMessage(e) || 'Could not update quotation status right now.')
     } finally {
       setStatusChanging(false)
     }
@@ -839,10 +913,11 @@ export default function Quotations() {
 
   // ── Cancel ────────────────────────────────────────────────────────────────
 
+  /** @param {QuotationExpectedView} q */
   async function handleCancel(q) {
     try {
       setPageError('')
-      const res = await window.api.quotations.update(q.id, { ...q, status: 'cancelled' })
+      const res = /** @type {QuotationMutationExpectedView} */ (await window.api.quotations.update(q.id, { ...q, status: 'cancelled' }))
       if (!res?.success) {
         setPageError(res?.error || 'Could not cancel this quotation right now.')
         return
@@ -852,16 +927,19 @@ export default function Quotations() {
         : row
       ))
     } catch (e) {
-      setPageError(e?.message || 'Could not cancel this quotation right now.')
+      setPageError(caughtErrorMessage(e) || 'Could not cancel this quotation right now.')
     }
   }
 
   // ── Duplicate ─────────────────────────────────────────────────────────────
 
+  /** @param {QuotationExpectedView} q */
   async function handleDuplicate(q) {
     try {
       setPageError('')
-      const res = await window.api.quotations.duplicate(q.id)
+      // Successful duplication returns the ID/number constructed by the
+      // existing domain handler; this is an expected view, not validation.
+      const res = /** @type {QuotationDuplicateMutationExpectedView} */ (await window.api.quotations.duplicate(q.id))
       if (res.success) {
         const createdAt = new Date().toISOString()
         const newQ = {
@@ -878,12 +956,13 @@ export default function Quotations() {
       }
       setPageError(res?.error || 'Could not duplicate this quotation right now.')
     } catch (e) {
-      setPageError(e?.message || 'Could not duplicate this quotation right now.')
+      setPageError(caughtErrorMessage(e) || 'Could not duplicate this quotation right now.')
     }
   }
 
   // ── Convert to booking ────────────────────────────────────────────────────
 
+  /** @param {QuotationExpectedView} q */
   function openConvert(q) {
     setConvertTarget(q)
     setConvertDeposit('')
@@ -893,26 +972,32 @@ export default function Quotations() {
     setConvertWarning('')
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   async function handleConvert(e) {
     e.preventDefault()
     setConvertError('')
     setConvertWarning('')
     setConverting(true)
-    const res = await window.api.quotations.convert(
-      convertTarget.id,
+    // The visible modal supplies this target in normal use. Retain the original
+    // dereference failure if that state is unexpectedly absent.
+    const target = /** @type {NormalizedQuotationView} */ (convertTarget)
+    // This expected result view follows the existing quotations:convert IPC
+    // producer and keeps the returned booking/RPC fields unvalidated.
+    const res = /** @type {QuotationConvertMutationExpectedView} */ (await window.api.quotations.convert(
+      target.id,
       Number(convertDeposit) || 0,
       convertMethod
-    )
+    ))
     setConverting(false)
     if (res.success) {
       setConvertSuccess(res.pendingSync
-        ? `Booking queued offline. ${convertTarget.quotation_type === 'exclusive_event' ? 'The full-lodge reservation will be finalized during sync. ' : ''}Local reference: ${res.invoice_number || 'PENDING'}`
-        : `${convertTarget.quotation_type === 'exclusive_event' ? 'Event / lodge booking' : 'Booking'} created! Invoice: ${res.invoice_number || '—'}`)
-      setQuotations((prev) => prev.map((row) => row.id === convertTarget.id
+        ? `Booking queued offline. ${target.quotation_type === 'exclusive_event' ? 'The full-lodge reservation will be finalized during sync. ' : ''}Local reference: ${res.invoice_number || 'PENDING'}`
+        : `${target.quotation_type === 'exclusive_event' ? 'Event / lodge booking' : 'Booking'} created! Invoice: ${res.invoice_number || '—'}`)
+      setQuotations((prev) => prev.map((row) => row.id === target.id
         ? normalizeQuotationRow({ ...row, status: 'converted', converted_booking_id: res.booking_id || true, updated_at: new Date().toISOString() })
         : row
       ))
-      setPreviewTarget((prev) => prev && prev.id === convertTarget.id
+      setPreviewTarget((prev) => prev && prev.id === target.id
         ? normalizeQuotationRow({ ...prev, status: 'converted', converted_booking_id: res.booking_id || true, updated_at: new Date().toISOString() })
         : prev
       )

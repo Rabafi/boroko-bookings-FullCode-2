@@ -673,6 +673,9 @@ html[data-product="hospitality-pos"] .restaurant-reservation-table-picker > smal
   background-image: linear-gradient(135deg, #123d38, #1f725d) !important;
   border-color: #0f766e !important;
 }
+.lodge-food-beverage-hub :is(.restaurant-native-hero, .restaurant-staff-workspace .bb-page-header) :is(h1, h2, h3, p, span, strong, small) {
+  color: #fff !important;
+}
 .lodge-food-beverage-hub :is(.restaurant-native-hero h1, .restaurant-native-hero h2) {
   font-family: inherit !important;
   letter-spacing: -0.01em !important;

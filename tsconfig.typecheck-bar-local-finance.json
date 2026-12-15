@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.typecheck-renderer-ipc.json",
+  "compilerOptions": {
+    "checkJs": true
+  },
+  "files": [
+    "src/shared/barLocalInvoiceMath.js",
+    "src/shared/barLocalPagination.js"
+  ],
+  "include": []
+}

@@ -44,7 +44,11 @@ test('forward SQL migration contains atomic booking status/import/group/public c
 test('bulk booking import uses one authoritative row RPC and preserves per-row errors', () => {
   const source = read('src/main/domains/misc.js')
   const importer = between(source, 'export async function bulkImportBookings', 'async function createImportedEntity')
-  assert.match(importer, /state\.supabase\.rpc\('import_booking_row'/)
+  const executableImporter = importer.replace(
+    /\(\/\*\* @type \{MiscOnlineSupabaseExpectedView\} \*\/\s*\(state\.supabase\)\)/,
+    'state.supabase'
+  )
+  assert.match(executableImporter, /state\.supabase\.rpc\('import_booking_row'/)
   assert.match(importer, /p_amount_paid: amountPaid/)
   assert.match(importer, /p_target_status: targetStatus \|\| 'confirmed'/)
   assert.match(importer, /const importBookingId = randomUUID\(\)/)
@@ -268,7 +272,7 @@ test('deep health RPC checks never execute financial or inventory mutations agai
   const probeBlock = between(health, '// Mutative probes cannot safely use an installed operator database.', 'finance.contract = {')
   assert.ok(!/state\.supabase\.rpc|probeRpc\(/.test(probeBlock), 'deep health checks must not send mutation probes; RPC business errors may now be durably recorded intents')
   assert.ok(/skipped: true/.test(probeBlock) && /Not invoked against an installed operator database/.test(probeBlock), 'deep health must report mutation probes as skipped, not successful')
-  assert.ok(/state\.supabase\.rpc\('get_booking_payments'/.test(health), 'existing read-only payment-ledger availability check remains active')
+  assert.ok(/\)\s*\.rpc\('get_booking_payments'/.test(health), 'existing read-only payment-ledger availability check remains active')
 })
 
 test('multi-room quotation conversion binds quote lifecycle and group receipt atomically', () => {

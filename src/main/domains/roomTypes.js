@@ -12,8 +12,13 @@ import {
 
 const ROOM_TYPE_SELECT = 'id, name, description, rate_per_night, max_occupancy, amenities, base_rate, weekend_rate, peak_rate, active, created_at, updated_at, lodge_id';
 
-/** @typedef {Record<string, unknown>} RoomTypePropertyView */
-/** @typedef {Record<string, unknown> & {[index: number]: unknown, length: number, push: (...items: unknown[]) => number, find: (predicate: (entry: unknown) => unknown) => unknown, findIndex: (predicate: (entry: unknown) => unknown) => number, filter: (predicate: (entry: unknown) => unknown) => unknown[]}} RoomTypeCacheMethodView */
+/** @typedef {Record<string, unknown> & {id?: unknown, name?: unknown, message?: unknown, success?: unknown, error?: unknown}} RoomTypePropertyView */
+/**
+ * Room-type cache rows are expected JSON data, not validated here. Array
+ * methods reflect the existing cache operations without asserting that row
+ * contents satisfy a wider schema.
+ * @typedef {RoomTypePropertyView[]} RoomTypeCacheRowsExpectedData
+ */
 
 /** @param {unknown} error @returns {boolean} */
 function isMissingRoomTypesSchema(error) {
@@ -29,7 +34,8 @@ async function _getAllRoomTypes() {
   }
 
   try {
-    const { data, error } = await state.supabase
+    const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
+    const { data, error } = await supabase
       .from('room_types')
       .select(ROOM_TYPE_SELECT)
       .eq('lodge_id', state.lodgeId)
@@ -37,8 +43,8 @@ async function _getAllRoomTypes() {
       .limit(100);
     if (error) throw error;
     const cached = readCache('room-types');
-    const responseRows = /** @type {RoomTypePropertyView & {length: number}} */ (data || [])
-    const cachedView = /** @type {RoomTypePropertyView & {length: number}} */ (cached)
+    const responseRows = /** @type {RoomTypeCacheRowsExpectedData} */ (data || [])
+    const cachedView = /** @type {RoomTypeCacheRowsExpectedData} */ (cached)
     if (responseRows.length === 0 && cachedView.length > 0) {
       console.warn('getAllRoomTypes received empty live result; using cached room types instead');
       return cached;
@@ -47,7 +53,7 @@ async function _getAllRoomTypes() {
     return data || [];
   } catch (error) {
     const cached = readCache('room-types');
-    const cachedView = /** @type {RoomTypePropertyView & {length: number}} */ (cached)
+    const cachedView = /** @type {RoomTypeCacheRowsExpectedData} */ (cached)
     const errorView = /** @type {RoomTypePropertyView | null | undefined} */ (error)
     if (cachedView.length > 0) {
       console.warn('getAllRoomTypes falling back to cache:', errorView?.message || error);
@@ -70,7 +76,8 @@ export function getAllRoomTypes() {
 /** @param {unknown} id @returns {Promise<unknown>} */
 export async function getRoomTypeById(id) {
   try {
-    const { data, error } = await state.supabase
+    const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
+    const { data, error } = await supabase
       .from('room_types')
       .select('*')
       .eq('id', id)
@@ -79,7 +86,7 @@ export async function getRoomTypeById(id) {
     if (error) throw error;
     return data || null;
   } catch {
-    const cached = /** @type {RoomTypeCacheMethodView} */ (readCache('room-types'))
+    const cached = /** @type {RoomTypeCacheRowsExpectedData} */ (readCache('room-types'))
     return cached.find((rawRoomType) => {
       const roomType = /** @type {RoomTypePropertyView | null | undefined} */ (rawRoomType)
       return roomType?.id === id
@@ -105,7 +112,8 @@ export async function createRoomType(data) {
   };
 
   if (state.isOnline) {
-    const { data: result, error } = await state.supabase.rpc('create_room_type', { payload: roomType });
+    const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
+    const { data: result, error } = await supabase.rpc('create_room_type', { payload: roomType });
     if (error) throw new Error(error.message);
     const resultView = /** @type {RoomTypePropertyView | null | undefined} */ (result)
     if (!resultView?.success) throw new Error(String(resultView?.error || 'Could not create room type'));
@@ -113,7 +121,7 @@ export async function createRoomType(data) {
     logActivity('room_type_created', `Room type created · ${roomType.name}`);
     return resultView?.id || id;
   } else {
-    const cached = /** @type {RoomTypeCacheMethodView} */ (readCache('room-types'))
+    const cached = /** @type {RoomTypeCacheRowsExpectedData} */ (readCache('room-types'))
     const newRoomType = { ...roomType, _pending_sync: true, created_at: new Date().toISOString() };
     cached.push(newRoomType);
     writeCache('room-types', cached);
@@ -123,7 +131,7 @@ export async function createRoomType(data) {
   }
 }
 
-/** @param {unknown} id @param {unknown} data @returns {Promise<unknown>} */
+/** @param {unknown} id @param {unknown} data @returns {Promise<void>} */
 export async function updateRoomType(id, data) {
   const fields = /** @type {RoomTypePropertyView} */ (data)
   const update = {
@@ -138,7 +146,8 @@ export async function updateRoomType(id, data) {
   };
 
   if (state.isOnline) {
-    const { data: result, error } = await state.supabase.rpc('update_room_type', {
+    const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
+    const { data: result, error } = await supabase.rpc('update_room_type', {
       p_id: id,
       p_lodge_id: state.lodgeId,
       payload: update,
@@ -150,7 +159,7 @@ export async function updateRoomType(id, data) {
     await refreshCache('room-types');
     logActivity('room_type_updated', `Room type updated · ${update.name}`);
   } else {
-    const cached = /** @type {RoomTypeCacheMethodView} */ (readCache('room-types'))
+    const cached = /** @type {RoomTypeCacheRowsExpectedData} */ (readCache('room-types'))
     const idx = cached.findIndex((rawRoomType) => {
       const roomType = /** @type {RoomTypePropertyView | null | undefined} */ (rawRoomType)
       return roomType?.id === id
@@ -164,10 +173,11 @@ export async function updateRoomType(id, data) {
   }
 }
 
-/** @param {unknown} id @returns {Promise<unknown>} */
+/** @param {unknown} id @returns {Promise<void>} */
 export async function deleteRoomType(id) {
   if (state.isOnline) {
-    const { data: result, error } = await state.supabase.rpc('delete_room_type', {
+    const supabase = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
+    const { data: result, error } = await supabase.rpc('delete_room_type', {
       p_id: id,
       p_lodge_id: state.lodgeId
     });
@@ -177,7 +187,7 @@ export async function deleteRoomType(id) {
     await refreshCache('room-types');
     logActivity('room_type_deleted', `Room type deleted`);
   } else {
-    const cached = /** @type {RoomTypeCacheMethodView} */ (readCache('room-types'))
+    const cached = /** @type {RoomTypeCacheRowsExpectedData} */ (readCache('room-types'))
     const deleted = cached.find((rawRoomType) => {
       const roomType = /** @type {RoomTypePropertyView | null | undefined} */ (rawRoomType)
       return roomType?.id === id

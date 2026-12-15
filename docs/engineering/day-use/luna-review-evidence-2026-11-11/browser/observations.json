@@ -1,0 +1,187 @@
+{
+  "date": "2026-11-11",
+  "capturedAt": "2026-11-11T21:28:59.640Z",
+  "componentSha256": "4287586648653eeadaabc20ba2988b6c2b16abda844dc1734184d41e3252b3da",
+  "boundary": "Actual DayUse.jsx and production CSS; synthetic IPC; isolated page, no installed shell or backend.",
+  "checks": {
+    "activityFilterShowsMatchingGuest": true,
+    "scheduleShowsUnusedConfiguredSlot": true,
+    "guestListIncludesCancelledParty": false,
+    "guestListPreservesGroupOperationalNote": true,
+    "formControls": 20,
+    "visibleFormControls": 14,
+    "optionalSections": [
+      "Optional resource assignment",
+      "Optional pricing overrides and deposit",
+      "Optional extras"
+    ],
+    "modalHasDialogRole": true,
+    "initialFocusInsideForm": true,
+    "formControlsWithoutAssociatedLabel": 0,
+    "customActivityValue": "New activity",
+    "tabAfterLastControlStaysInDialog": true,
+    "escapeClosesEntryForm": true,
+    "entrySaveDispatched": false,
+    "entrySaveAlerts": [
+      "Review and accept the activity warning before saving this party."
+    ],
+    "entrySaveInvalidControls": [],
+    "acknowledgedEntrySaveDispatched": true,
+    "successfulSaveClosesDialog": true,
+    "setupHasEditControl": true,
+    "setupHasArchiveControl": true,
+    "setupHasOperatingDayEditor": true,
+    "setupPricingLabels": {
+      "per_person": [
+        {
+          "id": "dayuse-setup-activity-name",
+          "value": "",
+          "label": "Activity name",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-description",
+          "value": "",
+          "label": "Description",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-adult-price",
+          "value": "0",
+          "label": "Adult price (P)",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-child-price",
+          "value": "0",
+          "label": "Child price (P)",
+          "visible": true
+        }
+      ],
+      "flat": [
+        {
+          "id": "dayuse-setup-activity-name",
+          "value": "",
+          "label": "Activity name",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-description",
+          "value": "",
+          "label": "Description",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-flat-price",
+          "value": "0",
+          "label": "Flat price (P)",
+          "visible": true
+        }
+      ],
+      "hourly": [
+        {
+          "id": "dayuse-setup-activity-name",
+          "value": "",
+          "label": "Activity name",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-description",
+          "value": "",
+          "label": "Description",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-hourly-price",
+          "value": "0",
+          "label": "Hourly price (P per hour)",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-default-hours",
+          "value": "0",
+          "label": "Default duration (hours)",
+          "visible": true
+        }
+      ],
+      "package": [
+        {
+          "id": "dayuse-setup-activity-name",
+          "value": "",
+          "label": "Activity name",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-description",
+          "value": "",
+          "label": "Description",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-package-name",
+          "value": "",
+          "label": "Package name",
+          "visible": true
+        },
+        {
+          "id": "dayuse-setup-package-price",
+          "value": "0",
+          "label": "Package price (P)",
+          "visible": true
+        }
+      ]
+    },
+    "activitySaveDispatched": true,
+    "activitySaveBlockedByMissingOpenDays": false,
+    "newActivityVisibleAfterSave": true,
+    "setupSuccessMessageVisible": true,
+    "resourceSaveDispatched": true,
+    "savedResourceVisible": true,
+    "resourceSaveShowsSuccess": true,
+    "readErrorShowsFailure": true,
+    "postedChargeSettlementVisible": true,
+    "postedChargeSettlementDisabled": true,
+    "queuedBannerOffersClearPending": false,
+    "queuedClearChangesTender": false,
+    "mobileFormScrollHeight": {
+      "height": 776,
+      "content": 1691
+    },
+    "offlineChargeOutcome": {
+      "status": "queued",
+      "chargePosted": false,
+      "queued": true,
+      "queuedChargeId": "",
+      "message": "The charge for booking audit-booking is queued on this computer and will post when the connection returns. It is not collected yet: do not take a second payment and do not add the charge by hand."
+    },
+    "offlineChargeFinalMarker": {
+      "bookingId": "audit-booking",
+      "bookingNumber": "audit-booking",
+      "total": 300,
+      "activityName": "Workshop",
+      "date": "2026-11-11",
+      "guestName": "",
+      "previousPaymentMethod": "",
+      "expectedUpdatedAt": null,
+      "state": "queued",
+      "intent": {
+        "description": "Day Use — Workshop — 2026-11-11",
+        "category": "Activities",
+        "quantity": 1,
+        "unit_price": 300,
+        "outlet_id": null,
+        "idempotency_key": "dayuse-charge:audit-entry",
+        "depends_on": "dayuse-audit-entry",
+        "expected_updated_at": null
+      },
+      "queuedChargeId": ""
+    },
+    "markerFailureOutcome": {
+      "status": "intent-not-recorded",
+      "chargePosted": false,
+      "message": "The charge attempt could not be recorded on this computer, so nothing was sent to booking audit-booking. Nothing was charged. Clear the pending charge after checking Bookings → Charges, then try again. (disk write failed)"
+    },
+    "chargeDispatchedAfterMarkerFailure": false
+  },
+  "browserErrors": []
+}

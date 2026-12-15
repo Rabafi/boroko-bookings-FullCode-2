@@ -12,6 +12,7 @@ const root = process.cwd()
 if (ts.version !== '5.9.3') throw new Error(`Expected TypeScript 5.9.3, got ${ts.version}`)
 const profiles = new Map([
   ['tsconfig.typecheck-l01-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts'], types: [] }],
+  ['tsconfig.typecheck-l01-node-shared.json', { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', lib: ['lib.es2022.d.ts'], types: ['node'] }],
   ['tsconfig.typecheck-l01-browser-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: [] }],
   ['tsconfig.typecheck-l01-renderer-utils.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: [] }],
   ['manager-pwa/tsconfig.typecheck-l01.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: ['vite/client'] }],
@@ -135,5 +136,11 @@ const nodeProgram = ts.createProgram({ rootNames: manager.fileNames, options: no
 const nodeFiles = nodeProgram.getSourceFiles().map((sourceFile) => sourceFile.fileName)
 mustReject('ambient-node-provenance', 'Node declarations entered the browser program', () => {
   assertNoNodeAmbientProvenance(nodeFiles, root, 'probe')
+})
+mustReject('nested-ambient-node-provenance', 'Node declarations entered the browser program', () => {
+  assertNoNodeAmbientProvenance([
+    ...programFiles,
+    path.join(root, 'manager-pwa', 'node_modules', '@types', 'node', 'index.d.ts'),
+  ], root, 'nested probe')
 })
 console.log('[typecheck-l01-guards] PASS: strict-option, ambient-provenance, browser-global, source-check and actual-program inventory guards exercised')

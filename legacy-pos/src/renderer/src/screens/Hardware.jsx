@@ -1,6 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Monitor, Save, TestTube, CreditCard, Banknote } from 'lucide-react';
 
+/** @typedef {{key: string, label: string, type: 'select', options: string[]} | {key: string, label: string, type: 'checkbox'} | {key: string, label: string, type: 'text'|'number', placeholder?: string, min?: number, max?: number}} HardwareFieldExpectedView */
+/** @typedef {{success?: boolean, message?: string, error?: string}} HardwareActionResultExpectedView */
+/** @typedef {{user?: unknown, settings?: Record<string, unknown>|null, isOnline: boolean}} HardwarePropsExpectedView */
+/** @param {unknown} cause @param {string} fallback */
+function errorMessage(cause, fallback) {
+  const errorView = /** @type {{message?: unknown}|null|undefined} */ (cause);
+  return /** @type {string} */ (errorView?.message || fallback);
+}
+/** @type {HardwareFieldExpectedView[]} */
 const HARDWARE_FIELDS = [
   { key: 'receipt_printer_name', label: 'Receipt Printer', type: 'text', placeholder: 'Default printer name' },
   { key: 'receipt_paper_width', label: 'Paper Width', type: 'select', options: ['80mm', '58mm'] },
@@ -28,8 +37,9 @@ const HARDWARE_FIELDS = [
   { key: 'customer_display_enabled', label: 'Customer Display', type: 'checkbox' }
 ];
 
+/** @param {HardwarePropsExpectedView} props */
 export default function Hardware({ user, settings, isOnline }) {
-  const [hwSettings, setHwSettings] = useState({});
+  const [hwSettings, setHwSettings] = useState(/** @type {Record<string, unknown>} */ ({}));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState('');
@@ -38,7 +48,8 @@ export default function Hardware({ user, settings, isOnline }) {
   const loadSettings = useCallback(async () => {
     try {
       const s = await window.api.pos.getHardwareSettings();
-      setHwSettings(s || {});
+      // Expected view of main's normalized save/default; any persisted cache row is still unvalidated at this renderer boundary.
+      setHwSettings(/** @type {Record<string, unknown>} */ (s || {}));
     } catch (e) {
       console.error('Failed to load hardware settings:', e);
     } finally {
@@ -54,20 +65,22 @@ export default function Hardware({ user, settings, isOnline }) {
       await window.api.pos.saveHardwareSettings(hwSettings);
       alert('Hardware settings saved.');
     } catch (e) {
-      alert(e?.message || 'Save failed.');
+      alert(errorMessage(e, 'Save failed.'));
     } finally {
       setSaving(false);
     }
   };
 
+  /** @param {string} kind */
   const handleTest = async (kind) => {
     setTestKind(kind);
     setTestResult('');
     try {
-      const result = await window.api.pos.testHardware({ kind, settings: hwSettings, business: settings || {} });
+      // Expected adapter result view; this consumer assertion does not validate the returned payload.
+      const result = /** @type {HardwareActionResultExpectedView} */ (await window.api.pos.testHardware({ kind, settings: hwSettings, business: settings || {} }));
       setTestResult(result?.success ? (result?.message || 'Test passed.') : (result?.error || 'Test failed.'));
     } catch (e) {
-      setTestResult(e?.message || 'Test failed.');
+      setTestResult(errorMessage(e, 'Test failed.'));
     } finally {
       setTestKind('');
     }
@@ -77,17 +90,24 @@ export default function Hardware({ user, settings, isOnline }) {
     setTestKind('open-drawer');
     setTestResult('');
     try {
-      const result = await window.api.pos.openCashDrawer(hwSettings);
+      const result = /** @type {HardwareActionResultExpectedView} */ (await window.api.pos.openCashDrawer(hwSettings));
       setTestResult(result?.success ? (result?.message || 'Cash drawer opened.') : (result?.error || 'Cash drawer did not open.'));
     } catch (e) {
-      setTestResult(e?.message || 'Cash drawer did not open.');
+      setTestResult(errorMessage(e, 'Cash drawer did not open.'));
     } finally {
       setTestKind('');
     }
   };
 
+  /** @param {string} key @param {string|number|boolean} value */
   const updateField = (key, value) => {
     setHwSettings((prev) => ({ ...prev, [key]: value }));
+  };
+
+  /** @param {string} key @returns {string|number|boolean} */
+  const hardwareValue = (key) => {
+    // Persisted cache values remain unvalidated; retain falsy-to-empty and the raw value passed to the existing DOM props.
+    return /** @type {string|number|boolean} */ (hwSettings[key] || '');
   };
 
   if (loading) {
@@ -119,17 +139,17 @@ export default function Hardware({ user, settings, isOnline }) {
                 <label className="text-xs font-medium text-slate-500">{field.label}</label>
                 {field.type === 'checkbox' ? (
                   <label className="mt-1 flex items-center gap-2">
-                    <input type="checkbox" checked={hwSettings[field.key] || false}
+                    <input type="checkbox" checked={/** @type {boolean} */ (hardwareValue(field.key) || false)}
                       onChange={(e) => updateField(field.key, e.target.checked)} className="rounded border-slate-300" />
-                    <span className="text-sm">{hwSettings[field.key] ? 'Enabled' : 'Disabled'}</span>
+                    <span className="text-sm">{hardwareValue(field.key) ? 'Enabled' : 'Disabled'}</span>
                   </label>
                 ) : field.type === 'select' ? (
-                  <select value={hwSettings[field.key] || ''} onChange={(e) => updateField(field.key, e.target.value)}
+                    <select value={/** @type {string|number} */ (hardwareValue(field.key))} onChange={(e) => updateField(field.key, e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
                     {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
                 ) : (
-                  <input type={field.type} value={hwSettings[field.key] || ''} placeholder={field.placeholder || ''}
+                  <input type={field.type} value={/** @type {string|number} */ (hardwareValue(field.key))} placeholder={field.placeholder || ''}
                     onChange={(e) => updateField(field.key, field.type === 'number' ? Number(e.target.value) : e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                 )}
@@ -146,18 +166,18 @@ export default function Hardware({ user, settings, isOnline }) {
                 <label className="text-xs font-medium text-slate-500">{field.label}</label>
                 {field.type === 'checkbox' ? (
                   <label className="mt-1 flex items-center gap-2">
-                    <input type="checkbox" checked={hwSettings[field.key] || false}
+                    <input type="checkbox" checked={/** @type {boolean} */ (hardwareValue(field.key) || false)}
                       onChange={(e) => updateField(field.key, e.target.checked)} className="rounded border-slate-300" />
-                    <span className="text-sm">{hwSettings[field.key] ? 'Enabled' : 'Disabled'}</span>
+                    <span className="text-sm">{hardwareValue(field.key) ? 'Enabled' : 'Disabled'}</span>
                   </label>
                 ) : field.type === 'select' ? (
-                  <select value={hwSettings[field.key] || ''} onChange={(e) => updateField(field.key, e.target.value)}
+                    <select value={/** @type {string|number} */ (hardwareValue(field.key))} onChange={(e) => updateField(field.key, e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
                     {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
                 ) : (
-                  <input type={field.type} value={hwSettings[field.key] || ''} placeholder={field.placeholder || ''}
-                    min={field.min} max={field.max}
+                  <input type={field.type} value={/** @type {string|number} */ (hardwareValue(field.key))} placeholder={'placeholder' in field ? field.placeholder || '' : ''}
+                    min={'min' in field ? field.min : undefined} max={'max' in field ? field.max : undefined}
                     onChange={(e) => updateField(field.key, field.type === 'number' ? Number(e.target.value) : e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                 )}
@@ -174,18 +194,18 @@ export default function Hardware({ user, settings, isOnline }) {
                 <label className="text-xs font-medium text-slate-500">{field.label}</label>
                 {field.type === 'checkbox' ? (
                   <label className="mt-1 flex items-center gap-2">
-                    <input type="checkbox" checked={hwSettings[field.key] || false}
+                    <input type="checkbox" checked={/** @type {boolean} */ (hardwareValue(field.key) || false)}
                       onChange={(e) => updateField(field.key, e.target.checked)} className="rounded border-slate-300" />
-                    <span className="text-sm">{hwSettings[field.key] ? 'Enabled' : 'Disabled'}</span>
+                    <span className="text-sm">{hardwareValue(field.key) ? 'Enabled' : 'Disabled'}</span>
                   </label>
                 ) : field.type === 'select' ? (
-                  <select value={hwSettings[field.key] || ''} onChange={(e) => updateField(field.key, e.target.value)}
+                    <select value={/** @type {string|number} */ (hardwareValue(field.key))} onChange={(e) => updateField(field.key, e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
                     {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
                 ) : (
-                  <input type={field.type} value={hwSettings[field.key] || ''} placeholder={field.placeholder || ''}
-                    min={field.min} max={field.max}
+                  <input type={field.type} value={/** @type {string|number} */ (hardwareValue(field.key))} placeholder={'placeholder' in field ? field.placeholder || '' : ''}
+                    min={'min' in field ? field.min : undefined} max={'max' in field ? field.max : undefined}
                     onChange={(e) => updateField(field.key, field.type === 'number' ? Number(e.target.value) : e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                 )}
@@ -205,13 +225,13 @@ export default function Hardware({ user, settings, isOnline }) {
               <div key={field.key}>
                 <label className="text-xs font-medium text-slate-500">{field.label}</label>
                 {field.type === 'select' ? (
-                  <select value={hwSettings[field.key] || ''} onChange={(e) => updateField(field.key, e.target.value)}
+                    <select value={/** @type {string|number} */ (hardwareValue(field.key))} onChange={(e) => updateField(field.key, e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
                     {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
                 ) : (
-                  <input type={field.type} value={hwSettings[field.key] || ''} placeholder={field.placeholder || ''}
-                    min={field.min} max={field.max}
+                  <input type={field.type} value={/** @type {string|number} */ (hardwareValue(field.key))} placeholder={'placeholder' in field ? field.placeholder || '' : ''}
+                    min={'min' in field ? field.min : undefined} max={'max' in field ? field.max : undefined}
                     onChange={(e) => updateField(field.key, field.type === 'number' ? Number(e.target.value) : e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                 )}
@@ -228,7 +248,7 @@ export default function Hardware({ user, settings, isOnline }) {
           <h2 className="mb-4 font-bold text-slate-800">Display & Tests</h2>
           <div className="space-y-3">
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={hwSettings.customer_display_enabled || false}
+              <input type="checkbox" checked={/** @type {boolean} */ (hardwareValue('customer_display_enabled') || false)}
                 onChange={(e) => updateField('customer_display_enabled', e.target.checked)} className="rounded border-slate-300" />
               Customer Display Enabled
             </label>

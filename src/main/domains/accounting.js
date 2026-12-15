@@ -6,13 +6,18 @@
  */
 import { state } from '../state.js'
 
+/** Caught values remain unvalidated; this expected-data view only types the existing direct `.message` reads and performs no normalization. */
+/** @typedef {{message: unknown}} AccountingRpcErrorExpectedView */
+
 /**
  * @param {string} name
  * @param {Record<string, unknown>} [params]
  * @returns {PromiseLike<{data: unknown, error: unknown}>}
  */
 function adminRpc(name, params = {}) {
-  return state.adminDb.rpc(name, params)
+  // This view preserves the existing direct access; a missing client still
+  // throws into each surrounding domain catch and its existing fallback.
+  return /** @type {NonNullable<typeof state.adminDb>} */ (state.adminDb).rpc(name, params)
 }
 
 export async function getMrrSummary() {
@@ -22,7 +27,7 @@ export async function getMrrSummary() {
     return data || { ok: true, mrr: 0, arr: 0, lodge_count: 0, trials_active: 0, by_plan: {} }
   } catch (err) {
     console.error('[Accounting] getMrrSummary error:', err)
-    return { ok: false, error: err.message, mrr: 0, arr: 0, lodge_count: 0, trials_active: 0, by_plan: {} }
+    return { ok: false, error: /** @type {AccountingRpcErrorExpectedView} */ (err).message, mrr: 0, arr: 0, lodge_count: 0, trials_active: 0, by_plan: {} }
   }
 }
 
@@ -33,7 +38,7 @@ export async function getRevenueSummary(days = 90) {
     return data || { ok: true, daily: [], total_revenue: 0, payment_count: 0, avg_daily: 0 }
   } catch (err) {
     console.error('[Accounting] getRevenueSummary error:', err)
-    return { ok: false, error: err.message, daily: [], total_revenue: 0, payment_count: 0, avg_daily: 0 }
+    return { ok: false, error: /** @type {AccountingRpcErrorExpectedView} */ (err).message, daily: [], total_revenue: 0, payment_count: 0, avg_daily: 0 }
   }
 }
 
@@ -44,7 +49,7 @@ export async function getLodgeFinancialSummary() {
     return data || { ok: true, lodges: [] }
   } catch (err) {
     console.error('[Accounting] getLodgeFinancialSummary error:', err)
-    return { ok: false, error: err.message, lodges: [] }
+    return { ok: false, error: /** @type {AccountingRpcErrorExpectedView} */ (err).message, lodges: [] }
   }
 }
 
@@ -55,7 +60,7 @@ export async function getCollectionsQueue() {
     return data || { ok: true, queue: [] }
   } catch (err) {
     console.error('[Accounting] getCollectionsQueue error:', err)
-    return { ok: false, error: err.message, queue: [] }
+    return { ok: false, error: /** @type {AccountingRpcErrorExpectedView} */ (err).message, queue: [] }
   }
 }
 
@@ -66,6 +71,6 @@ export async function getRevenueByMethod(days = 90) {
     return data || { ok: true, methods: [] }
   } catch (err) {
     console.error('[Accounting] getRevenueByMethod error:', err)
-    return { ok: false, error: err.message, methods: [] }
+    return { ok: false, error: /** @type {AccountingRpcErrorExpectedView} */ (err).message, methods: [] }
   }
 }

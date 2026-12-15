@@ -1,0 +1,7 @@
+{
+  "nonce": "1794527161427-d7142b6e7f",
+  "data": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\docs\\engineering\\day-use\\reporting-evidence-2026-11-13\\pg-1794527161427-d7142b6e7f-vSREaV\\data",
+  "stopped": true,
+  "removed": true,
+  "reason": "interrupted parent session; pg_ctl status confirmed no server running"
+}

@@ -1,0 +1,29 @@
+{
+  "nonce": "1794521895169-e760133f85",
+  "observations": [
+    {
+      "case": "create_after_delete",
+      "response": {
+        "id": "20000000-0000-4000-8000-000000000001",
+        "total": 25,
+        "deleted": true,
+        "success": true,
+        "idempotent": true,
+        "balance_due": 25
+      },
+      "beforeReplay": 6,
+      "afterReplay": 6,
+      "rowsAfterReplay": 0
+    },
+    {
+      "case": "initial_whole_event_window",
+      "partialAccepted": true,
+      "secondAccepted": true,
+      "partialError": null,
+      "secondError": null,
+      "eventSpan": "10:00-12:00",
+      "submittedResourceSpan": "10:00-11:00",
+      "secondSpan": "11:00-12:00"
+    }
+  ]
+}

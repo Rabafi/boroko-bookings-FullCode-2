@@ -1,8 +1,9 @@
 // @ts-check
 import { useState, useEffect } from 'react'
 import { AlertTriangle, CheckCircle2, TrendingUp, Search } from 'lucide-react'
-import { useSettings } from '../../app-context'
+import { useAccess, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
+import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { unpackTransport } from '../../transportUnpack'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
@@ -14,10 +15,17 @@ const SEVERITY_COLORS = {
 }
 
 export default function RestaurantRecipeVariance() {
+  const access = useAccess()
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
+  const localAuthority = settings?.authority_mode === 'bar_local'
+  const localApi = () => createBarLocalStockProApi(window.api?.barLocal, {
+    businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '')
+  })
   const [report, setReport] = useState([])
+  const [unsnapshottedSaleLines, setUnsnapshottedSaleLines] = useState(null)
   const [preparationLosses, setPreparationLosses] = useState([])
+  const [unvaluedPreparationLossLines, setUnvaluedPreparationLossLines] = useState(null)
   const [preparationLossIngredients, setPreparationLossIngredients] = useState([])
   const [loading, setLoading] = useState(true)
   const [sourceComplete, setSourceComplete] = useState(false)
@@ -36,15 +44,29 @@ export default function RestaurantRecipeVariance() {
     try {
       setLoading(true)
       setError('')
-      const pos = window.api?.pos
-      if (typeof pos?.getRecipePreparationLosses !== 'function' || typeof pos?.getRecipePreparationLossIngredientSummary !== 'function') {
-        throw new Error('This report needs the latest desktop update. Close every Tsa Bonno window and reopen the app, then try again.')
+      let data
+      let losses
+      let ingredients
+      if (localAuthority) {
+        const result = await localApi().loadVariance(startDate, endDate)
+        data = result.report
+        losses = result.preparationLosses
+        ingredients = result.preparationLossIngredients
+        setUnsnapshottedSaleLines(result.unsnapshottedSaleLines)
+        setUnvaluedPreparationLossLines(result.unvaluedPreparationLossLines)
+      } else {
+        const pos = window.api?.pos
+        if (typeof pos?.getRecipePreparationLosses !== 'function' || typeof pos?.getRecipePreparationLossIngredientSummary !== 'function') {
+          throw new Error('This report needs the latest desktop update. Close every Tsa Bonno window and reopen the app, then try again.')
+        }
+        ;[data, losses, ingredients] = await Promise.all([
+          pos.getRecipeVarianceReport(startDate, endDate).then(unpackTransport),
+          pos.getRecipePreparationLosses(startDate, endDate).then(unpackTransport),
+          pos.getRecipePreparationLossIngredientSummary(startDate, endDate).then(unpackTransport)
+        ])
+        setUnsnapshottedSaleLines(null)
+        setUnvaluedPreparationLossLines(null)
       }
-      const [data, losses, ingredients] = await Promise.all([
-        pos.getRecipeVarianceReport(startDate, endDate).then(unpackTransport),
-        pos.getRecipePreparationLosses(startDate, endDate).then(unpackTransport),
-        pos.getRecipePreparationLossIngredientSummary(startDate, endDate).then(unpackTransport)
-      ])
       const reportReady = Array.isArray(data) && data._source === 'server' && data._complete === true
       const lossesReady = Array.isArray(losses) && losses._source === 'server' && losses._complete === true
       const ingredientsReady = Array.isArray(ingredients) && ingredients._source === 'server' && ingredients._complete === true
@@ -66,17 +88,19 @@ export default function RestaurantRecipeVariance() {
   )
 
   const totalVarianceValue = report.reduce((sum, r) => sum + Math.abs(Number(r.variance_value) || 0), 0)
+  const localCostEvidenceIncomplete = localAuthority && (Number(unsnapshottedSaleLines || 0) > 0 || report.some(row => row.cost_complete !== true))
   const highVarianceCount = report.filter(r => r.severity === 'high' || r.severity === 'critical').length
   const watchCount = report.filter(r => r.severity === 'watch').length
   const unlinkedCount = report.filter(r => !r.linked_recipes || r.linked_recipes.length === 0).length
   const totalPreparationLoss = preparationLosses.reduce((sum, row) => sum + (Number(row.preparation_loss_cost) || 0), 0)
+  const localPreparationCostIncomplete = localAuthority && (Number(unvaluedPreparationLossLines || 0) > 0 || preparationLosses.some(row => row.cost_complete !== true))
 
   return (
     <div className="restaurant-native-page">
       <div className="restaurant-native-hero">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">{barOnly ? 'Drink & Prep Variance' : 'Recipe Variance Report'}</h1>
-          <p className="text-sm text-gray-500 mt-1">{barOnly ? 'Compare expected cocktail and prepared-portion use with actual bar stock movement.' : 'Theoretical vs actual ingredient usage analysis'}</p>
+          <p className="text-sm text-gray-500 mt-1">{localAuthority ? 'Compare frozen recipe use with the depletion movements recorded for completed sales, then review posted prep yields and cancellation losses.' : barOnly ? 'Compare expected cocktail and prepared-portion use with actual bar stock movement and posted prep yields.' : 'Compare theoretical recipe use and planned prep yields with actual stock and production.'}</p>
         </div>
         <div className="flex gap-2 items-end">
           <div>
@@ -102,7 +126,7 @@ export default function RestaurantRecipeVariance() {
           {/* Summary cards */}
           <div className="restaurant-native-kpis">
             <div className="bb-card p-4 text-center">
-              <div className="text-2xl font-bold text-gray-800">{sourceComplete ? `P ${totalVarianceValue.toFixed(2)}` : 'Unavailable'}</div>
+              <div className="text-2xl font-bold text-gray-800">{sourceComplete && !localCostEvidenceIncomplete ? `P ${totalVarianceValue.toFixed(2)}` : 'Unavailable'}</div>
               <div className="text-xs text-gray-500">Total Variance Value</div>
             </div>
             <div className="bb-card p-4 text-center">
@@ -127,13 +151,14 @@ export default function RestaurantRecipeVariance() {
                   <p className="mt-1 text-xs text-amber-800">Cancelled food and cocktails whose ingredients were already prepared. The sale revenue is voided, but the ingredients remain consumed. This is operational waste, not financial revenue.</p>
                 </div>
                 <div className="text-right">
-              <div className="text-lg font-bold text-amber-900">{sourceComplete ? `P ${totalPreparationLoss.toFixed(2)}` : 'Unavailable'}</div>
+              <div className="text-lg font-bold text-amber-900">{sourceComplete && !localPreparationCostIncomplete ? `P ${totalPreparationLoss.toFixed(2)}` : 'Unavailable'}</div>
                   <div className="text-xs text-amber-800">{sourceComplete ? `${preparationLosses.length} cancellation${preparationLosses.length === 1 ? '' : 's'}` : 'Unavailable'}</div>
                 </div>
               </div>
             </div>
+            {localAuthority && Number(unvaluedPreparationLossLines || 0) > 0 && <p className="border-t border-amber-100 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">{unvaluedPreparationLossLines} returned or voided sale line{unvaluedPreparationLossLines === 1 ? '' : 's'} have incomplete frozen recipe evidence. Their costs are not included in the total.</p>}
             {preparationLosses.length === 0 ? (
-              <p className="px-4 py-6 text-sm text-gray-500">No recipe-based preparation losses were recorded for this period.</p>
+              <p className="px-4 py-6 text-sm text-gray-500">{localAuthority && Number(unvaluedPreparationLossLines || 0) > 0 ? 'Preparation-loss rows exist, but their recipe snapshot evidence is unavailable for valuation.' : 'No recipe-based preparation losses were recorded for this period.'}</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -153,14 +178,14 @@ export default function RestaurantRecipeVariance() {
                         <td className="px-4 py-3 font-medium text-gray-800">{loss.item_names}</td>
                         <td className="px-4 py-3 text-gray-600">{loss.reason}</td>
                         <td className="px-4 py-3 text-gray-600"><div>{loss.operator_name}</div><div className="text-xs text-gray-500">Approved by {loss.approved_by_name}</div></td>
-                        <td className="px-4 py-3 text-right font-semibold text-amber-800">{sourceComplete && Number.isFinite(Number(loss.preparation_loss_cost)) ? `P ${Number(loss.preparation_loss_cost).toFixed(2)}` : 'Unavailable'}</td>
+                        <td className="px-4 py-3 text-right font-semibold text-amber-800">{sourceComplete && (!localAuthority || loss.cost_complete === true) && Number.isFinite(Number(loss.preparation_loss_cost)) ? `P ${Number(loss.preparation_loss_cost).toFixed(2)}` : 'Unavailable'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-            <p className="border-t border-gray-100 px-4 py-3 text-xs text-gray-500">Cost is taken from the recipe stock movement recorded at the time of sale, not from today’s recipe price. Investigate preparation losses; do not make a stock adjustment from this report.</p>
+            <p className="border-t border-gray-100 px-4 py-3 text-xs text-gray-500">Cost and ingredient quantities come from the recipe snapshot frozen on each sale line at the time of sale — never from today’s recipe. Investigate preparation losses; do not make a stock adjustment from this report.</p>
           </section>
 
           <section className="bb-card overflow-hidden">
@@ -199,7 +224,7 @@ export default function RestaurantRecipeVariance() {
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Search ingredients..."
+              placeholder="Search ingredients or prep batches..."
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="bb-input w-full pl-10"
@@ -208,12 +233,18 @@ export default function RestaurantRecipeVariance() {
 
           {/* Variance table */}
           <div className="bb-card overflow-hidden">
+            {localAuthority && <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50 px-4 py-2.5 text-xs text-gray-600">
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">Sale-time recipe snapshot basis</span>
+              <span>Expected use and cost come from each completed sale’s frozen recipe. Recorded depletion comes from its linked stock movement; this is not a physical stocktake.</span>
+              {Number(unsnapshottedSaleLines || 0) > 0 && <span className="font-semibold text-amber-800">{unsnapshottedSaleLines} completed sale line{unsnapshottedSaleLines === 1 ? '' : 's'} had no recipe snapshot and are excluded from expected use and cost.</span>}
+            </div>}
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-left">
                 <tr>
-                  <th className="px-4 py-3 font-medium text-gray-600">Ingredient</th>
+                  <th className="px-4 py-3 font-medium text-gray-600">Ingredient / prep batch</th>
                   <th className="px-4 py-3 font-medium text-gray-600 text-right">Current Stock</th>
-                  <th className="px-4 py-3 font-medium text-gray-600 text-right">Theoretical Use</th>
+                  <th className="px-4 py-3 font-medium text-gray-600 text-right">Theoretical / planned</th>
+                  <th className="px-4 py-3 font-medium text-gray-600 text-right">{localAuthority ? 'Recorded depletion' : 'Actual'}</th>
                   <th className="px-4 py-3 font-medium text-gray-600 text-right">Variance</th>
                   <th className="px-4 py-3 font-medium text-gray-600 text-right">Value</th>
                   <th className="px-4 py-3 font-medium text-gray-600 text-center">Severity</th>
@@ -223,7 +254,7 @@ export default function RestaurantRecipeVariance() {
               <tbody className="divide-y">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan="7" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="8" className="px-4 py-12 text-center text-gray-500">
                       {report.length === 0 ? 'No variance data for this period' : 'No matching ingredients'}
                     </td>
                   </tr>
@@ -234,22 +265,26 @@ export default function RestaurantRecipeVariance() {
                       <div className="text-xs text-gray-400">{row.unit}</div>
                     </td>
                     <td className="px-4 py-3 text-right">{Number(row.current_stock || 0).toFixed(2)}</td>
-                    <td className="px-4 py-3 text-right">{Number(row.theoretical_quantity || 0).toFixed(2)}</td>
+                    <td className="px-4 py-3 text-right">{row.theoretical_quantity == null ? '—' : Number(row.theoretical_quantity).toFixed(2)}</td>
+                    <td className="px-4 py-3 text-right">{row.actual_quantity != null ? Number(row.actual_quantity).toFixed(2) : '-'}</td>
                     <td className={`px-4 py-3 text-right font-medium ${
                       row.variance_quantity > 0 ? 'text-red-600' : row.variance_quantity < 0 ? 'text-blue-600' : 'text-gray-600'
                     }`}>
                       {row.variance_quantity != null ? Number(row.variance_quantity).toFixed(2) : '-'}
                     </td>
                     <td className="px-4 py-3 text-right font-medium">
-                      {row.variance_value != null ? `P ${Math.abs(Number(row.variance_value)).toFixed(2)}` : '-'}
+                      {localAuthority && row.cost_complete !== true
+                        ? <span className="text-amber-800" title="Frozen recipe or recorded movement cost evidence is incomplete.">Unavailable</span>
+                        : row.variance_value != null ? `P ${Math.abs(Number(row.variance_value)).toFixed(2)}` : '-'}
                     </td>
                     <td className="px-4 py-3 text-center">
                       <span className={`text-xs font-medium px-2 py-1 rounded-full border ${SEVERITY_COLORS[row.severity] || 'bg-gray-100'}`}>
                         {row.severity || 'ok'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500 max-w-[200px] truncate">
-                      {row.linked_recipes?.map(r => r.recipe_name || r.menu_item).filter(Boolean).join(', ') || 'None'}
+                    <td className="px-4 py-3 text-xs text-gray-500 max-w-[200px]">
+                      <div className="truncate">{row.linked_recipes?.map(r => r.recipe_name || r.menu_item).filter(Boolean).join(', ') || 'None'}</div>
+                      {row.recipe_basis === 'sale_time_snapshot' && <div className="mt-0.5 text-[10px] text-emerald-700">sale-time snapshot{Number(row.unsnapshotted_lines) > 0 ? ` · ${row.unsnapshotted_lines} unsnapshotted line${Number(row.unsnapshotted_lines) === 1 ? '' : 's'}` : ''}</div>}
                     </td>
                   </tr>
                 ))}

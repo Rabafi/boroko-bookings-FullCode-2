@@ -5,42 +5,69 @@ import { Modal } from './shared/Modal'
 import { ConfirmDialog } from './shared/ConfirmDialog'
 import { ErrorNotice } from './shared/ErrorNotice'
 
+/**
+ * Expected consumer views for the existing producers. The current dashboard
+ * RPC in 20260711180000_hotel_enterprise_uuid_complete.sql returns summary counts;
+ * 20260711160000_database_lint_gate_repair.sql is an earlier summary variant.
+ * 20260705120000_channel_manager_full.sql is the specifically evidenced array
+ * dashboard shape used by older cached values. The main-domain path stores and
+ * returns raw RPC/cache JSON without validating it; these types are expectations,
+ * not runtime guards.
+ * @typedef {{id: string, channel_key: string, channel_label: string|null, enabled: boolean, sync_availability: boolean, sync_rates: boolean, import_reservations: boolean}} ChannelConfigExpectedView
+ * @typedef {{id: string, channel_key: string, sync_type: string, status: string, created_at: string}} PendingSyncExpectedView
+ * @typedef {{id: string, guest_name: string|null, channel_key: string, check_in: string|null, check_out: string|null, rate_amount: number|null, status: string}} PendingImportExpectedView
+ * @typedef {{channels: ChannelConfigExpectedView[], pending_sync_items: PendingSyncExpectedView[], pending_imports: PendingImportExpectedView[]}} ChannelDashboardArrayExpectedView
+ * @typedef {{success: true, imports: number}} ChannelDashboardEarlierSummaryExpectedView
+ * @typedef {{success: true, pending: number, imported: number, rejected: number, mode: 'manual_review'}} ChannelDashboardManualReviewSummaryExpectedView
+ * @typedef {(ChannelDashboardArrayExpectedView & Partial<ChannelDashboardEarlierSummaryExpectedView> & Partial<ChannelDashboardManualReviewSummaryExpectedView>) | (ChannelDashboardEarlierSummaryExpectedView & Partial<ChannelDashboardArrayExpectedView>) | (ChannelDashboardManualReviewSummaryExpectedView & Partial<ChannelDashboardArrayExpectedView>)} ChannelDashboardExpectedView
+ * @typedef {{id: string, channel_key: string, source_type: string, local_id: string, channel_code: string|null, channel_name: string|null}} ChannelMappingExpectedView
+ * @typedef {{id: string, name: string}} ChannelLocalEntityExpectedView
+ * @typedef {{success?: boolean, processed: number, manual_exported: number, provider_connected: boolean, message: string}} ChannelSyncResultExpectedView
+ * @typedef {{channel_key: string, source_type: string, local_id: string, channel_code: string, channel_name: string}} ChannelMappingForm
+ * @typedef {{channel_key: string, channel_label: string, enabled: boolean, sync_availability: boolean, sync_rates: boolean, import_reservations: boolean}} ChannelConfigForm
+ * @typedef {{message?: string}|null|undefined} ChannelManagerThrownErrorExpectedView
+ * @typedef {{message: string, onConfirm: () => Promise<void>}} ChannelManagerConfirmDialog
+ */
+
 const emptyMapping = { channel_key: '', source_type: 'room_type', local_id: '', channel_code: '', channel_name: '' }
 const emptyConfig = { channel_key: '', channel_label: '', enabled: true, sync_availability: true, sync_rates: false, import_reservations: false }
 
 export default function ChannelManager() {
-  const [dashboard, setDashboard] = useState({ channels: [], pending_sync_items: [], pending_imports: [] })
-  const [mappings, setMappings] = useState([])
-  const [roomTypes, setRoomTypes] = useState([])
-  const [ratePlans, setRatePlans] = useState([])
+  const [dashboard, setDashboard] = useState(/** @type {ChannelDashboardExpectedView|null} */ ({ channels: [], pending_sync_items: [], pending_imports: [] }))
+  const [mappings, setMappings] = useState(/** @type {ChannelMappingExpectedView[]} */ ([]))
+  const [roomTypes, setRoomTypes] = useState(/** @type {ChannelLocalEntityExpectedView[]} */ ([]))
+  const [ratePlans, setRatePlans] = useState(/** @type {ChannelLocalEntityExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState('dashboard')
+  const [activeTab, setActiveTab] = useState(/** @type {'dashboard'|'mappings'|'configs'|'imports'} */ ('dashboard'))
   const [showMappingModal, setShowMappingModal] = useState(false)
   const [showConfigModal, setShowConfigModal] = useState(false)
-  const [editingMapping, setEditingMapping] = useState(null)
-  const [editingConfig, setEditingConfig] = useState(null)
-  const [mappingForm, setMappingForm] = useState(emptyMapping)
-  const [configForm, setConfigForm] = useState(emptyConfig)
+  const [editingMapping, setEditingMapping] = useState(/** @type {string|null} */ (null))
+  const [editingConfig, setEditingConfig] = useState(/** @type {string|null} */ (null))
+  const [mappingForm, setMappingForm] = useState(/** @type {ChannelMappingForm} */ (emptyMapping))
+  const [configForm, setConfigForm] = useState(/** @type {ChannelConfigForm} */ (emptyConfig))
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [saving, setSaving] = useState(false)
   const [processing, setProcessing] = useState(false)
-  const [confirmDialog, setConfirmDialog] = useState(null)
+  const [confirmDialog, setConfirmDialog] = useState(/** @type {ChannelManagerConfirmDialog|null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [dash, rtData, rpData] = await Promise.all([
+      const [dashData, rtData, rpData] = await Promise.all([
         window.api.channelManager.getDashboard().catch(() => ({ channels: [], pending_sync_items: [], pending_imports: [] })),
         window.api.roomTypes.getAll().catch(() => []),
         window.api.ratePlans.getAll().catch(() => [])
       ])
+      // IPC returns the RPC/cache value directly; this is an expected-data view, not validation.
+      const dash = /** @type {ChannelDashboardExpectedView|null} */ (dashData)
       setDashboard(dash)
-      setRoomTypes(Array.isArray(rtData) ? rtData : [])
-      setRatePlans(Array.isArray(rpData) ? rpData : [])
+      // The array guards do not validate cached row contents; retain the UI's existing row expectations.
+      setRoomTypes(Array.isArray(rtData) ? /** @type {ChannelLocalEntityExpectedView[]} */ (rtData) : [])
+      setRatePlans(Array.isArray(rpData) ? /** @type {ChannelLocalEntityExpectedView[]} */ (rpData) : [])
     } catch (err) {
-      setError(err?.message || 'Failed to load channel manager')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to load channel manager')
     } finally {
       setLoading(false)
     }
@@ -58,7 +85,7 @@ export default function ChannelManager() {
     setProcessing(true)
     setError('')
     try {
-      const result = await window.api.channelManager.processSyncQueue()
+      const result = /** @type {ChannelSyncResultExpectedView} */ (await window.api.channelManager.processSyncQueue())
       if (result?.provider_connected === false && (result?.manual_exported || 0) === 0) {
         setSuccess(result?.message || 'Live OTA not connected — items kept for manual review')
       } else if ((result?.manual_exported || 0) > 0) {
@@ -68,33 +95,36 @@ export default function ChannelManager() {
       }
       load()
     } catch (err) {
-      setError(err?.message || 'Failed to process sync queue')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to process sync queue')
     } finally {
       setProcessing(false)
     }
   }
 
+  /** @param {string} importId */
   const handleConfirmImport = async (importId) => {
     try {
       await window.api.channelManager.confirmImport(importId)
       setSuccess('Import confirmed')
       load()
     } catch (err) {
-      setError(err?.message || 'Failed to confirm import')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to confirm import')
     }
   }
 
+  /** @param {string} importId */
   const handleRejectImport = async (importId) => {
     try {
       await window.api.channelManager.rejectImport(importId, 'Rejected by user')
       setSuccess('Import rejected')
       load()
     } catch (err) {
-      setError(err?.message || 'Failed to reject import')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to reject import')
     }
   }
 
   const openAddMapping = () => { setEditingMapping(null); setMappingForm(emptyMapping); setError(''); setShowMappingModal(true) }
+  /** @param {ChannelMappingExpectedView} m */
   const openEditMapping = (m) => {
     setEditingMapping(m.id)
     setMappingForm({
@@ -108,6 +138,7 @@ export default function ChannelManager() {
     setShowMappingModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleSaveMapping = async (e) => {
     e.preventDefault()
     if (!mappingForm.channel_key || !mappingForm.local_id) { setError('Channel key and local entity are required'); return }
@@ -123,12 +154,13 @@ export default function ChannelManager() {
       setSuccess(editingMapping ? 'Mapping updated' : 'Mapping created')
       load()
     } catch (err) {
-      setError(err?.message || 'Failed to save mapping')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to save mapping')
     } finally {
       setSaving(false)
     }
   }
 
+  /** @param {string} mappingId */
   const handleDeleteMapping = (mappingId) => {
     setConfirmDialog({
       message: 'Delete this mapping?',
@@ -138,7 +170,7 @@ export default function ChannelManager() {
           setSuccess('Mapping deleted')
           load()
         } catch (err) {
-          setError(err?.message || 'Failed to delete mapping')
+          setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to delete mapping')
         }
         setConfirmDialog(null)
       }
@@ -146,6 +178,7 @@ export default function ChannelManager() {
   }
 
   const openAddConfig = () => { setEditingConfig(null); setConfigForm(emptyConfig); setError(''); setShowConfigModal(true) }
+  /** @param {ChannelConfigExpectedView} c */
   const openEditConfig = (c) => {
     setEditingConfig(c.id)
     setConfigForm({
@@ -160,6 +193,7 @@ export default function ChannelManager() {
     setShowConfigModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleSaveConfig = async (e) => {
     e.preventDefault()
     if (!configForm.channel_key) { setError('Channel key is required'); return }
@@ -175,12 +209,13 @@ export default function ChannelManager() {
       setSuccess(editingConfig ? 'Config updated' : 'Config created')
       load()
     } catch (err) {
-      setError(err?.message || 'Failed to save config')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to save config')
     } finally {
       setSaving(false)
     }
   }
 
+  /** @param {string} channelKey @param {boolean} enabled */
   const handleToggleChannel = async (channelKey, enabled) => {
     try {
       if (enabled) {
@@ -191,10 +226,11 @@ export default function ChannelManager() {
       setSuccess(`Channel ${enabled ? 'enabled' : 'disabled'}`)
       load()
     } catch (err) {
-      setError(err?.message || 'Failed to toggle channel')
+      setError((/** @type {ChannelManagerThrownErrorExpectedView} */ (err))?.message || 'Failed to toggle channel')
     }
   }
 
+  /** @param {{tab: 'dashboard'|'mappings'|'configs'|'imports', label: string}} props */
   const TabButton = ({ tab, label }) => (
     <button onClick={() => setActiveTab(tab)} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === tab ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
       {label}

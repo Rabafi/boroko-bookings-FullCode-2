@@ -16,6 +16,7 @@ import { buildCommercialOfferSnapshot } from '../src/shared/commercialPackages.j
 import { getModuleByKey } from '../src/shared/moduleCatalog.js'
 
 const migration = readFileSync(resolve('supabase/migrations/20260712170000_commercial_catalog_quote_authority.sql'), 'utf8')
+const restaurantPriceMigration = readFileSync(resolve('supabase/migrations/20261117100000_restaurant_pos_price_catalog_version.sql'), 'utf8')
 const entitlementBoundaryMigration = readFileSync(resolve('supabase/migrations/20260712174000_commercial_pos_entitlement_boundary.sql'), 'utf8')
 const entitlementIdentityMigration = readFileSync(resolve('supabase/migrations/20260712175000_entitlement_rpc_commercial_identity.sql'), 'utf8')
 const barBasePwaMigration = readFileSync(resolve('supabase/migrations/20260816100000_bar_base_manager_pwa.sql'), 'utf8')
@@ -32,7 +33,44 @@ test('commercial catalog exposes the approved product offers', () => {
   assert.deepEqual(getCommercialOffers(COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS).map((offer) => offer.commercialPackageKey), [
     'bar_pos', 'restaurant_service', 'restaurant_control', 'restaurant_growth'
   ])
-  assert.deepEqual(getCommercialOffers(COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS).map((offer) => offer.priceBwp), [4500, 8999, 12999, 18999])
+  assert.deepEqual(getCommercialOffers(COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS).map((offer) => offer.priceBwp), [4500, 13999, 20999, 25999])
+})
+
+test('Restaurant annual quote snapshots use the approved Service, Control, and Growth prices', () => {
+  const expected = [
+    ['restaurant_service', 13999],
+    ['restaurant_control', 20999],
+    ['restaurant_growth', 25999]
+  ]
+  for (const [commercialPackageKey, price] of expected) {
+    const quote = buildCommercialOfferSnapshot({
+      productId: 'hospitality-pos',
+      commercialPackageKey,
+      operatingProfile: 'restaurant_bar',
+      propertyType: 'restaurant',
+      trialEligible: false
+    })
+    assert.equal(quote.lines[0].recurring_amount, price)
+    assert.equal(quote.totals.recurring_annual, price)
+    assert.equal(quote.totals.total_due_now, price)
+  }
+})
+
+test('Restaurant catalogue refresh copies the current contract without rewriting existing requests, licenses, or invoices', () => {
+  assert.match(restaurantPriceMigration, /2026-11-restaurant-pos-1/)
+  assert.match(restaurantPriceMigration, /where is_active = true[\s\S]*?order by effective_at desc, created_at desc[\s\S]*?for update/)
+  for (const column of [
+    'eligible_property_types', 'eligible_operating_profiles', 'included_features',
+    'excluded_features', 'upgrade_target', 'sales_copy', 'active',
+    'required_addon_keys', 'feature_key, enabled'
+  ]) assert.ok(restaurantPriceMigration.includes(column), `${column} must be copied to the new catalogue`)
+  for (const price of ["'restaurant_service' then 13999", "'restaurant_control' then 20999", "'restaurant_growth' then 25999"]) {
+    assert.ok(restaurantPriceMigration.includes(price), `new catalogue must include ${price}`)
+  }
+  assert.match(migration, /where catalog_version_id = \(select id from public\.commercial_catalog_versions where version = v_request\.commercial_catalog_version\)/)
+  assert.match(migration, /prevent_commercial_quote_snapshot_mutation/)
+  assert.doesNotMatch(restaurantPriceMigration, /update public\.(subscription_package_requests|licenses|commercial_invoices|commercial_invoice_lines)/i)
+  assert.match(readFileSync(resolve('supabase/migrations/20260721151000_command_central_commercial_billing.sql'), 'utf8'), /v_amount := coalesce\(v_license\.monthly_fee, 0\)/)
 })
 
 test('Hotel and POS offers do not inherit Lodge usage limits', () => {

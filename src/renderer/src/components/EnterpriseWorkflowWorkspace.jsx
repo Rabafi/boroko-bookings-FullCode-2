@@ -25,6 +25,7 @@ function writeDraft(workflowKey, lodgeId, value) {
   }
 }
 
+/** @param {{workflowKey: string, lodgeId?: string|null}} props */
 export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = null }) {
   const workflow = getEnterpriseWorkflow(workflowKey)
   const initial = useMemo(() => ({

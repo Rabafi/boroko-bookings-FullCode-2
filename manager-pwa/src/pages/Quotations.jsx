@@ -4,15 +4,21 @@ import { useAuth } from '../contexts/AuthContext'
 import { FRONT_DESK_ONLY_MESSAGE, listQuotations } from '../lib/api'
 import { bookingStatusClass, money, shortDate, titleCase } from '../lib/format'
 
+/** @typedef {{id: string, customer_name?: string | null, quotation_number?: string | null, valid_until?: string | null, created_at: string, quotation_type: string, event_name?: string | null, room_name?: string | null, total_amount: number, currency?: string | null, status: string}} QuotationExpectedView */
+
 export default function Quotations() {
-  const { user } = useAuth()
+  // AppShell renders this route only after its authenticated-user guard.
+  const { user } = /** @type {{user: NonNullable<ReturnType<typeof useAuth>['user']>}} */ (useAuth())
   const [loading, setLoading] = useState(true)
-  const [quotations, setQuotations] = useState([])
+  const [quotations, setQuotations] = useState(/** @type {QuotationExpectedView[]} */ ([]))
+  const [statusFilter, setStatusFilter] = useState('all')
   const [search, setSearch] = useState('')
 
   const load = async () => {
     setLoading(true)
-    const quotationRows = await listQuotations(user.lodge_id).catch(() => [])
+    // The list query selects the fields used below. Cached rows remain
+    // unvalidated; this records the page's existing expected view only.
+    const quotationRows = /** @type {QuotationExpectedView[]} */ (await listQuotations(user.lodge_id).catch(() => []))
     setQuotations(quotationRows)
     setLoading(false)
   }
@@ -45,7 +51,7 @@ export default function Quotations() {
       </div>
 
       <div className="px-4 py-4 space-y-3">
-        {filtered.map((quotation) => (
+        <label className="block text-xs">Quote status<select className="ml-2 rounded-lg bg-gray-800 p-2" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="accepted">Accepted</option></select></label>{filtered.filter((row) => statusFilter === "all" || row.status === statusFilter).map((quotation) => (
           <div key={quotation.id} className="bg-gray-800 rounded-2xl p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">

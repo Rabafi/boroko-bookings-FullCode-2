@@ -142,7 +142,9 @@ export async function getCustomerBookings(customerId) {
       return roomRow.id === b.room_id
     })
     const roomView = /** @type {CustomerPropertyView | null | undefined} */ (room)
-    return { ...b, room_number: roomView?.room_number, room_type: roomView?.room_type };
+    /** @type {CustomerPropertyView & {room_number?: unknown, room_type?: unknown}} */
+    const bookingWithRoom = { ...b, room_number: roomView?.room_number, room_type: roomView?.room_type };
+    return bookingWithRoom;
   }).
   sort((a, b) => dateTimestamp(b.check_in) - dateTimestamp(a.check_in)).
   slice(0, 10);

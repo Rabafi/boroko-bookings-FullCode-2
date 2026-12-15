@@ -12,6 +12,6 @@
     "skipLibCheck": false,
     "forceConsistentCasingInFileNames": true
   },
-  "files": ["src/shared/tillSound.js"],
+  "files": ["src/shared/tillSound.js", "src/shared/propertyTransitionOperation.js"],
   "include": []
 }

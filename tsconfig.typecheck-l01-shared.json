@@ -13,5 +13,11 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": ["packages/product-config/**/*.js", "src/shared/**/*.js"],
-  "exclude": ["src/shared/tillSound.js"]
+  "exclude": [
+    "src/shared/tillSound.js",
+    "src/shared/barLocalJournalProtection.js",
+    "src/shared/barLocalReplacement.js",
+    "src/shared/barWorkspaceSelection.js",
+    "src/shared/propertyTransitionOperation.js"
+  ]
 }

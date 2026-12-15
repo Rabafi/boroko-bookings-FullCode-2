@@ -63,7 +63,7 @@ describe('Bar and Accounting financial-truth remediation evidence', () => {
     // only allow-listed variables into the child environment.
     const { env, target } = buildApprovedDisposableRestaurantRunnerEnvironment({
       PATH: 'path-value',
-      LUNA_REMEDIATION_TEST_DB_URL: 'postgresql://postgres.repsrmlomedqrmrdsbga:secret@aws-0-eu-west-1.pooler.supabase.co:5432/postgres',
+      LUNA_REMEDIATION_TEST_DB_URL: 'postgresql://postgres.repsrmlomedqrmrdsbga:secret@aws-0-eu-west-1.pooler.supabase.com:5432/postgres',
       LUNA_REMEDIATION_LEDGER_STAFF_SESSION: 'session-value',
       UNRELATED_SECRET: 'must-not-pass-through'
     })

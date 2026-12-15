@@ -11,7 +11,7 @@ import {
   Lock,
   Sparkles
 } from 'lucide-react'
-import { useAuth, useSettings, useAccess, useFeatures, UnsavedChangesContext } from '../../app-context'
+import { useAuth, useSettings, useAccess, useFeatures, UnsavedChangesContext, getUnsavedChangesGuard } from '../../app-context'
 import { productLogoLight } from '../../assets/productLogos'
 import CommandPalette from '../CommandPalette'
 import OfflineNotice from '../shared/OfflineNotice'
@@ -178,8 +178,9 @@ export default function HotelLayout() {
   const go = useCallback((to) => {
     if (!to) return
     const run = () => navigate(to)
-    if (to !== location.pathname && navGuard?.current?.isDirty) {
-      navGuard.current.confirmLeave(run)
+    const guard = getUnsavedChangesGuard(navGuard)
+    if (to !== location.pathname && guard.isDirty) {
+      guard.confirmLeave(run)
       return
     }
     run()

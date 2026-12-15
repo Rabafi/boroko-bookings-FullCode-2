@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import crypto from 'crypto'
 import { state } from '../state.js'
 import { checkExclusiveEventConflict } from './bookings.js'
+import { EVENT_BOOKING_CACHE_MAX_ROWS, EVENT_BOOKING_CACHE_PAGE_SIZE, EVENT_BOOKING_CACHE_SELECT } from './eventBookingProjection.js'
 import {
   logActivity,
   queueOperation,
@@ -14,7 +15,11 @@ import {
 // The conference API intentionally consumes caller payloads without adding a
 // runtime schema check. These local views document the fields read while
 // preserving existing property-read errors for malformed inputs.
-/** @typedef {Record<string, unknown>} ConferenceInputView */
+/** @typedef {Record<string, unknown> & {booking_date: string}} ConferenceInputView */
+/** Cache rows come from the existing conference query and offline writers; JSON remains unvalidated.
+ * @typedef {Record<string, unknown> & {id?: unknown, booking_date?: string|null, start_time?: string|null, client_name?: unknown, _pending_sync?: unknown}}
+ * ConferenceBookingCacheReadView
+ */
 
 // ─── CONFERENCE BOOKINGS ───────────────────────────────────────────────────────
 
@@ -30,31 +35,36 @@ function withReadMetadata(rows, source, complete) {
 
 /** @param {string | undefined} start @param {string | undefined} end */
 export async function getConferenceBookings(start, end) {
-  const cached = readCache('conference-bookings');
+  const cached = /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings'));
   if (!state.isOnline) {
     return withReadMetadata(cached.
       filter((row) => (!start || String(row.booking_date || '') >= start) && (!end || String(row.booking_date || '') <= end)).
       sort((a, b) => String(b.booking_date || '').localeCompare(String(a.booking_date || '')) || String(a.start_time || '').localeCompare(String(b.start_time || ''))), 'offline-cache', false);
   }
   const rows = [];
-  for (let from = 0; from < 100000; from += 500) {
-    let q = (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).from('conference_bookings').select('id, booking_date, start_time, end_time, client_name, company, attendees, setup_type, room_name, includes_catering, catering_notes, total_amount, deposit_paid, payment_status, payment_method, notes, created_at, updated_at, lodge_id').eq('lodge_id', state.lodgeId);
+  let complete = false
+  for (let from = 0; from < EVENT_BOOKING_CACHE_MAX_ROWS; from += EVENT_BOOKING_CACHE_PAGE_SIZE) {
+    let q = (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).from('conference_bookings').select(EVENT_BOOKING_CACHE_SELECT).eq('lodge_id', state.lodgeId);
     if (start) q = q.gte('booking_date', start);
     if (end) q = q.lte('booking_date', end);
-    const { data, error } = await q.order('booking_date', { ascending: false }).order('start_time', { ascending: true }).range(from, from + 499);
+    const { data, error } = await q.order('booking_date', { ascending: false }).order('start_time', { ascending: true }).range(from, from + EVENT_BOOKING_CACHE_PAGE_SIZE - 1);
     if (error) throw new Error(error.message);
     const page = data || [];
     rows.push(...page);
-    if (page.length < 500) break;
+    if (page.length < EVENT_BOOKING_CACHE_PAGE_SIZE) {
+      complete = true
+      break
+    }
   }
+  if (!complete) throw new Error('The event list exceeds the supported read size. The saved event cache was kept unchanged.')
   writeCache('conference-bookings', rows, { source: 'remote' });
-  return withReadMetadata(rows, 'server', rows.length < 100000);
+  return withReadMetadata(rows, 'server', true);
 }
 
 /** @param {unknown} id */
 export async function getConferenceBookingById(id) {
   if (!id) return null;
-  if (!state.isOnline) return readCache('conference-bookings').find((row) => row.id === id) || null;
+  if (!state.isOnline) return /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings')).find((row) => row.id === id) || null;
   const { data, error } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).
   from('conference_bookings').
   select('*').
@@ -107,7 +117,7 @@ export async function createConferenceBooking(data) {
     if (!result?.success) throw new Error(result?.error || 'Could not create conference booking');
     const serverPaymentStatus = result?.payment_status || paymentStatus;
     const cachedRow = { ...payload, payment_status: serverPaymentStatus };
-    writeCache('conference-bookings', [cachedRow, ...readCache('conference-bookings').filter((row) => row.id !== id)], { source: 'local' });
+    writeCache('conference-bookings', [cachedRow, .../** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings')).filter((row) => row.id !== id)], { source: 'local' });
     logActivity('conference_booking_created', `Conference booking · ${data.client_name}${data.company ? ' · ' + data.company : ''} · ${data.booking_date} · ${data.room_name || 'Conference Room'}`);
     return { id: result.id || id };
   }
@@ -118,7 +128,7 @@ export async function createConferenceBooking(data) {
     _sync_state: 'pending',
     _sync_error: null
   };
-  writeCache('conference-bookings', [offlineRow, ...readCache('conference-bookings').filter((row) => row.id !== id)], { source: 'local' });
+  writeCache('conference-bookings', [offlineRow, .../** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings')).filter((row) => row.id !== id)], { source: 'local' });
   queueOperation('rpc', 'create_conference_booking', { payload }, null, {
     _queue_id: `conference-${id}`
   });
@@ -130,7 +140,7 @@ export async function createConferenceBooking(data) {
 export async function updateConferenceBooking(id, data) {
   if (!id) throw new Error('Conference booking ID is required');
   if (!state.isOnline) {
-    const cached = readCache('conference-bookings');
+    const cached = /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings'));
     const existing = cached.find((row) => row.id === id);
     const dependsOn = existing?._pending_sync ? `conference-${id}` : null;
     const merged = { ...existing, ...data };
@@ -159,7 +169,7 @@ export async function updateConferenceBooking(id, data) {
   if (error) throw new Error(error.message);
   if (!result?.success) throw new Error(result?.error || 'Could not update conference booking');
   const serverPaymentStatus = result?.payment_status;
-  const cached = readCache('conference-bookings');
+  const cached = /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings'));
   const existing = cached.find((row) => row.id === id);
   const updated = { ...(existing || {}), ...data };
   if (serverPaymentStatus) {
@@ -202,12 +212,12 @@ export async function updateConferenceBookingPayment(id, paymentAmount, paymentM
     if (error) throw new Error(error.message);
     if (!result?.success) throw new Error(result?.error || 'Could not record conference booking payment');
     await refreshCache('conference-bookings');
-    const name = (readCache('conference-bookings') || []).find((row) => row.id === id)?.client_name || 'Guest';
+    const name = (/** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings')) || []).find((row) => row.id === id)?.client_name || 'Guest';
     logActivity('conference_payment', `Conference payment ${numericAmount.toFixed(2)} · ${name} · ${paymentMethod}`);
     return result;
   }
 
-  const cached = readCache('conference-bookings');
+  const cached = /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings'));
   const idx = cached.findIndex((row) => row.id === id);
   if (idx < 0) throw new Error('Conference booking not found in offline cache');
   const row = cached[idx];
@@ -244,7 +254,7 @@ export async function updateConferenceBookingPayment(id, paymentAmount, paymentM
 export async function deleteConferenceBooking(id) {
   if (!id) throw new Error('Conference booking ID is required');
   if (!state.isOnline) {
-    const cached = readCache('conference-bookings');
+    const cached = /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings'));
     const existing = cached.find((row) => row.id === id);
     const dependsOn = existing?._pending_sync ? `conference-${id}` : null;
     writeCache('conference-bookings', cached.filter((row) => row.id !== id), { source: 'local' });
@@ -260,6 +270,6 @@ export async function deleteConferenceBooking(id) {
   });
   if (error) throw new Error(error.message);
   if (!result?.success) throw new Error(result?.error || 'Could not delete conference booking');
-  writeCache('conference-bookings', readCache('conference-bookings').filter((row) => row.id !== id), { source: 'local' });
+  writeCache('conference-bookings', /** @type {ConferenceBookingCacheReadView[]} */ (readCache('conference-bookings')).filter((row) => row.id !== id), { source: 'local' });
   return { success: true };
 }

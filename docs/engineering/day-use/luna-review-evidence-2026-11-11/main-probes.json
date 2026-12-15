@@ -1,0 +1,190 @@
+{
+  "capturedAt": "2026-11-11T21:25:28.355Z",
+  "boundary": "Real main/cache/queue code, isolated temporary profile, synthetic server. No live writes.",
+  "probes": {
+    "diskFailure": {
+      "dispatched": 0,
+      "outcome": "intent-not-recorded",
+      "markerFileExists": false
+    },
+    "nullRevision": {
+      "stored": null,
+      "sent": [
+        null,
+        null
+      ],
+      "keys": [
+        "dayuse-charge:null-revision",
+        "dayuse-charge:null-revision"
+      ]
+    },
+    "clearQueued": {
+      "outcome": {
+        "success": false,
+        "error": "This charge is queued or uncertain. Check Bookings → Charges and reconcile the same operation before changing its tender."
+      },
+      "tender": "Charge to booking (pending)",
+      "queue": [
+        {
+          "name": "add_booking_charge",
+          "id": "booking-charge-charge1"
+        },
+        {
+          "name": "update_pool_day_use",
+          "id": "dayuse-charge-apply-queued-entry",
+          "method": "Charge to booking"
+        }
+      ]
+    },
+    "reconnectBeforeConfirmation": {
+      "queuedTenderUpdates": 1
+    },
+    "queuedMarkerAfterCacheEviction": {
+      "before": 0,
+      "after": 1,
+      "state": "queued"
+    },
+    "offlineReplay": {
+      "sameId": true,
+      "stock": 9,
+      "entries": 1,
+      "queuedCreates": 1
+    },
+    "offlineChangedOmittedFields": {
+      "accepted": true,
+      "total": 110
+    },
+    "fullSlotRetry": {
+      "rejected": true,
+      "error": "This time slot has 2 places and 2 are already booked. Choose another time or reduce the party size."
+    },
+    "changedCreateReplay": {
+      "accepted": false,
+      "total": 400,
+      "authoritativeRpcCalls": 1
+    },
+    "concurrentConfigSaves": {
+      "outcomes": [
+        "rejected",
+        "rejected"
+      ],
+      "upserts": 0,
+      "configRpcCalls": [
+        {
+          "name": "save_day_use_config",
+          "args": {
+            "payload": {
+              "lodge_id": "11111111-1111-4111-8111-111111111111",
+              "templates": [
+                {
+                  "key": "a",
+                  "name": "Editor A",
+                  "description": "",
+                  "activity_type": "facility",
+                  "includes_pool": false,
+                  "includes_facility_access": false,
+                  "includes_braai": false,
+                  "pricing_mode": "per_person",
+                  "fee_per_adult": 0,
+                  "fee_per_child": 0,
+                  "flat_fee": 0,
+                  "hourly_rate": 0,
+                  "package_name": "",
+                  "package_fee": 0,
+                  "default_duration_hours": 0,
+                  "min_participants": 0,
+                  "max_participants": 0,
+                  "min_age": 0,
+                  "capacity_per_slot": 0,
+                  "operating_days": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ],
+                  "season_start": "",
+                  "season_end": "",
+                  "closed_dates": [],
+                  "resource_needs": [],
+                  "usual_start_times": [],
+                  "archived": false,
+                  "bundled_extras": []
+                }
+              ],
+              "resources": [],
+              "expected_updated_at": "2026-11-11T08:00:00.000Z"
+            }
+          }
+        },
+        {
+          "name": "save_day_use_config",
+          "args": {
+            "payload": {
+              "lodge_id": "11111111-1111-4111-8111-111111111111",
+              "templates": [
+                {
+                  "key": "b",
+                  "name": "Editor B",
+                  "description": "",
+                  "activity_type": "facility",
+                  "includes_pool": false,
+                  "includes_facility_access": false,
+                  "includes_braai": false,
+                  "pricing_mode": "per_person",
+                  "fee_per_adult": 0,
+                  "fee_per_child": 0,
+                  "flat_fee": 0,
+                  "hourly_rate": 0,
+                  "package_name": "",
+                  "package_fee": 0,
+                  "default_duration_hours": 0,
+                  "min_participants": 0,
+                  "max_participants": 0,
+                  "min_age": 0,
+                  "capacity_per_slot": 0,
+                  "operating_days": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ],
+                  "season_start": "",
+                  "season_end": "",
+                  "closed_dates": [],
+                  "resource_needs": [],
+                  "usual_start_times": [],
+                  "archived": false,
+                  "bundled_extras": []
+                }
+              ],
+              "resources": [],
+              "expected_updated_at": "2026-11-11T08:00:00.000Z"
+            }
+          }
+        }
+      ]
+    },
+    "onlineIdempotentStock": {
+      "stock": 9
+    },
+    "ambiguousClear": {
+      "outcome": "charge-failed",
+      "markerState": "failed",
+      "cleared": true
+    }
+  },
+  "hashes": {
+    "src/main/domains/pool.js": "37672851927ec3b6c438a595cc0e37eaa88adceb028b5b80c6f658df9d2aa3ee",
+    "src/main/domains/cacheStore.js": "cc4686669605acf29765db1f7c2603d8a9ee85fafcd5d26ccb2f98afb823f8a1",
+    "src/main/domains/bookings.js": "f690738502420ed01f1c99a5e09201f57e12a97359ea3cba029867223a7550c1",
+    "src/main/domains/dayUseChargeMarkers.js": "e7c12eeecf956b951f50de37c5637db73106fd0d4a08ab58b2bdae99c6d72d6f",
+    "src/shared/dayUseCharge.js": "58c764a31e1a8e5ddc44051178c97e6e47836d40b8e171e5e8c83670f13a40a4",
+    "src/renderer/src/components/DayUse.jsx": "9bdea7fcc15f66cb5f50b10afb0290b41ea6fb11cb7587353c0ff68b42b6e152"
+  }
+}

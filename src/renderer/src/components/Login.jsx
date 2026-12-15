@@ -9,6 +9,7 @@ import { isBarOnlyMode } from '../../../shared/propertyTypes'
 import { getUiVocabulary } from '../../../shared/uiVocabulary'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
+import SavedLocalBarLoginChoice from './hospitality-pos/SavedLocalBarLoginChoice'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const IS_HOSPITALITY_POS = BUILD_PRODUCT.id === 'hospitality-pos'
@@ -39,11 +40,13 @@ function initials(email) {
   return email.split('@')[0].slice(0, 2).toUpperCase()
 }
 
-export default function Login() {
+/** @param {{initialLoginNotice?: string, consumeLocalSetupNotice?: boolean, onLocalSetupNoticeConsumed?: () => void}} props */
+export default function Login({ initialLoginNotice = '', consumeLocalSetupNotice = false, onLocalSetupNoticeConsumed = () => {} }) {
   const { login } = useAuth()
   const { activeProfile, profiles, createDraftProfile } = useProfiles()
   const { settings } = useSettings()
   const navigate = useNavigate()
+  const localBarAuthority = settings?.authority_mode === 'bar_local'
 
   const barOnly = IS_HOSPITALITY_POS && isBarOnlyMode(settings)
   const vocab = useMemo(
@@ -99,11 +102,12 @@ export default function Login() {
   const [recoverySuccess, setRecoverySuccess] = useState('')
   const [updateStatus, setUpdateStatus] = useState({ checking: false, available: false, version: '', error: '' })
   const [creatingLodge, setCreatingLodge] = useState(false)
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false)
   const [companyChoices, setCompanyChoices] = useState([])
   const passwordRef = useRef(null)
   const loginInFlightRef = useRef(false)
 
-  const emailStorageKey = getEmailStorageKey(activeProfile?.lodge_id)
+  const emailStorageKey = getEmailStorageKey(activeProfile?.lodge_id || (localBarAuthority ? settings?.lodge_id : null))
   const hasProfiles = profiles.length > 0
   const hasReadyProfile = activeProfile?.status === 'ready'
   const hasDraftProfile = activeProfile?.status === 'draft'
@@ -128,6 +132,10 @@ export default function Login() {
   }, [emailStorageKey])
 
   useEffect(() => {
+    if (localBarAuthority) {
+      setAuthStatus({ online: true, hasOfflineAccess: false, hasTrustedSession: false, message: 'Local Bar sign-in' })
+      return undefined
+    }
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
@@ -149,11 +157,12 @@ export default function Login() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [email, activeProfile?.lodge_id])
+  }, [email, activeProfile?.lodge_id, localBarAuthority])
 
   useEffect(() => {
+    if (localBarAuthority) return
     loadDiagnostics()
-  }, [activeProfile?.lodge_id])
+  }, [activeProfile?.lodge_id, localBarAuthority])
 
   const selectSavedEmail = (saved) => {
     setEmail(saved)
@@ -170,12 +179,42 @@ export default function Login() {
     if (email === saved) setEmail('')
   }
 
-  const attemptLogin = async (selectedLodgeId = null) => {
+  const attemptLogin = async (selectedLodgeId = null, openLocalRecoverySetup = false) => {
     if (loading || loginInFlightRef.current) return
     loginInFlightRef.current = true
     setError('')
     setWarning('')
     setResetMessage('')
+
+    if (localBarAuthority) {
+      setLoading(true)
+      try {
+        const result = await window.api.barLocal.login({ email: email.trim().toLowerCase(), password })
+        if (!result?.session?.staff) {
+          setError('The local Bar service did not return a staff session. No cloud sign-in was attempted.')
+          return
+        }
+        saveEmail(emailStorageKey, email.trim().toLowerCase())
+        setSavedEmails(getSavedEmails(emailStorageKey))
+        await login(result)
+        if (consumeLocalSetupNotice) {
+          try {
+            await window.api.barLocal.consumePostSetupNotice()
+            onLocalSetupNoticeConsumed()
+          } catch { /* A transient notice cannot undo an authenticated local session. */ }
+        }
+        const localStaff = result.session.staff
+        const capabilities = Array.isArray(localStaff.capabilities) ? localStaff.capabilities : []
+        const canOpenRecoverySetup = localStaff.role === 'owner' && capabilities.includes('backup.manage')
+        navigate(openLocalRecoverySetup && canOpenRecoverySetup ? '/hpos/system-health?tab=local' : '/hpos/pos', { replace: true })
+      } catch (e) {
+        setError(e?.message || 'Local Bar sign-in failed. Check the email and password, then try again.')
+      } finally {
+        loginInFlightRef.current = false
+        setLoading(false)
+      }
+      return
+    }
 
     let latestStatus = authStatus
     try {
@@ -186,7 +225,8 @@ export default function Login() {
     }
 
     if (!latestStatus?.online && (latestStatus?.hasTrustedSession || authStatus.hasTrustedSession)) {
-      await handleOpenSavedSession()
+      try { await handleOpenSavedSession(true) }
+      finally { loginInFlightRef.current = false }
       return
     }
 
@@ -249,7 +289,7 @@ export default function Login() {
     }
   }
 
-  const handleOpenSavedSession = async () => {
+  const handleOpenSavedSession = async (alreadyLocked = false) => {
     setError('')
     setWarning('')
     setResetMessage('')
@@ -261,6 +301,10 @@ export default function Login() {
     if (!password) {
       setError('Enter this user password to open the saved offline session.')
       return
+    }
+    if (!alreadyLocked) {
+      if (loading || loginInFlightRef.current) return
+      loginInFlightRef.current = true
     }
     setLoading(true)
     try {
@@ -274,6 +318,7 @@ export default function Login() {
       setError(e.message || 'Could not open the saved trusted session.')
     } finally {
       setLoading(false)
+      if (!alreadyLocked) loginInFlightRef.current = false
     }
   }
 
@@ -292,6 +337,27 @@ export default function Login() {
   }
 
   const handleCheckUpdates = async () => {
+    if (localBarAuthority) {
+      // Local Bar uses a signed offline desktop package verified by the local
+      // authority. Nothing is fetched from a hosted release feed.
+      setUpdateStatus({ checking: true, available: false, version: '', error: '' })
+      try {
+        const res = await window.api.updates.check()
+        if (res.success) {
+          setUpdateStatus({
+            checking: false,
+            available: res.updateAvailable === true,
+            version: res.latestVersion || '',
+            error: res.updateAvailable ? '' : (res.message || 'No signed desktop update package is staged on this computer.')
+          })
+        } else {
+          setUpdateStatus({ checking: false, available: false, version: '', error: res.error || 'Desktop update status could not be read.' })
+        }
+      } catch (e) {
+        setUpdateStatus({ checking: false, available: false, version: '', error: e.message })
+      }
+      return
+    }
     if (!navigator.onLine) {
       setUpdateStatus({ checking: false, available: false, version: '', error: 'Internet connection required to check for updates.' })
       return
@@ -299,7 +365,11 @@ export default function Login() {
     setUpdateStatus({ checking: true, available: false, version: '', error: '' })
     try {
       const res = await window.api.updates.check()
-      if (res.success) {
+      if (res.success && res.dev) {
+        setUpdateStatus({ checking: false, available: false, version: '', error: 'Development builds do not check for desktop updates.' })
+      } else if (res.success && res.gated) {
+        setUpdateStatus({ checking: false, available: false, version: '', error: 'The release policy has paused desktop update checks. Try again later or contact your administrator.' })
+      } else if (res.success) {
         setUpdateStatus({
           checking: false,
           available: res.updateAvailable,
@@ -317,6 +387,26 @@ export default function Login() {
 
   const handleInstallUpdate = () => {
     window.api.updates.install()
+  }
+
+  const handleBackToWelcome = async () => {
+    setError('')
+    if (!IS_HOSPITALITY_POS || !window.api?.barLocal?.showWorkspaceChooser) {
+      navigate(hasProfiles ? '/choose-lodge' : '/welcome')
+      return
+    }
+    if (switchingWorkspace) return
+    setSwitchingWorkspace(true)
+    let handoffScheduled = false
+    try {
+      const result = await window.api.barLocal.showWorkspaceChooser()
+      if (result?.workspace === 'chooser' && result?.switched === true) { handoffScheduled = true; return }
+      throw new Error('The app could not open the business welcome screen. Your Bar setup was kept unchanged.')
+    } catch (cause) {
+      setError(cause?.message || 'Could not return to the business welcome screen. Your Bar setup was kept unchanged.')
+    } finally {
+      if (!handoffScheduled) setSwitchingWorkspace(false)
+    }
   }
 
 
@@ -345,7 +435,14 @@ export default function Login() {
           <p className={`mt-1 text-sm ${IS_HOTEL ? HOTEL_CHROME.mute : 'text-slate-500'}`}>{loginTagline}</p>
         </div>
 
-        {activeProfile ? (
+        {IS_HOSPITALITY_POS && !localBarAuthority && <SavedLocalBarLoginChoice />}
+        {localBarAuthority ? (
+          <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-4 py-3" data-testid="selected-lodge-panel">
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Selected Bar</p>
+            <p className="mt-1 text-sm font-semibold text-slate-800">{settings?.business_name || 'Local Bar'}</p>
+            <p className="mt-1 text-xs text-slate-600">Sign-in and Bar records stay on this local authority.</p>
+          </div>
+        ) : activeProfile ? (
           <div
             className={`mb-4 rounded-xl border px-4 py-3 ${
             hasDraftProfile
@@ -387,6 +484,8 @@ export default function Login() {
             No {BUSINESS_NOUN} is selected on this computer yet. Staff sign-in needs a selected {BUSINESS_NOUN} profile. Command Central sign-in still works.
           </div>
         )}
+
+        {localBarAuthority && initialLoginNotice && <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{initialLoginNotice}</div>}
 
         <div
           className={`mb-5 rounded-2xl border px-4 py-3 text-sm ${
@@ -496,13 +595,24 @@ export default function Login() {
               ? 'Signing in…'
               : !authStatus.online && authStatus.hasTrustedSession
               ? 'Open Saved Session'
-              : hasReadyProfile
+              : localBarAuthority || hasReadyProfile
               ? 'Sign In'
               : 'Sign In / Command Central'}
           </button>
+          {localBarAuthority && consumeLocalSetupNotice && <div className="space-y-2">
+            <button
+              type="button"
+              disabled={loading || !email.trim() || !password}
+              onClick={() => void attemptLogin(null, true)}
+              className="mt-2 w-full rounded-xl border border-[#c95635] bg-white px-4 py-3 text-sm font-semibold text-[#a3452d] transition-colors hover:bg-[#fff5f0] disabled:opacity-60"
+            >
+              Owner: sign in and set up cloud recovery
+            </button>
+            <p className="text-xs text-slate-500">Use the Bar owner sign-in above. After local authentication, this opens the existing Local Recovery setup. The separate recovery account still needs a verified email and the Bar’s protected authority signature.</p>
+          </div>}
         </form>
 
-        {!authStatus.online && authStatus.hasTrustedSession && (
+        {!localBarAuthority && !authStatus.online && authStatus.hasTrustedSession && (
           <button
             type="button"
             onClick={handleOpenSavedSession}
@@ -513,7 +623,7 @@ export default function Login() {
           </button>
         )}
 
-        {companyChoices.length > 0 && (
+        {!localBarAuthority && companyChoices.length > 0 && (
           <div className={`mb-5 rounded-xl border p-4 ${
             IS_HOTEL ? `${HOTEL_CHROME.softPanelBorder} ${HOTEL_CHROME.softPanelBg}` : 'border-emerald-200 bg-emerald-50'
           }`}>
@@ -546,7 +656,7 @@ export default function Login() {
           </div>
         )}
 
-        <button
+        {!localBarAuthority && <button
           type="button"
           onClick={handleForgotPassword}
           disabled={resetLoading}
@@ -556,9 +666,9 @@ export default function Login() {
         >
           {resetLoading ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
           {resetLoading ? 'Sending reset email...' : 'Forgot password?'}
-        </button>
+        </button>}
 
-        <div className="mt-6 text-center">
+        {!localBarAuthority && <div className="mt-6 text-center">
           <p className="text-sm text-slate-500">
             {hasProfiles ? `Need another ${BUSINESS_NOUN} on this computer?` : 'New to Tsa Bonno?'}{' '}
             <button
@@ -579,10 +689,12 @@ export default function Login() {
               )}
             </button>
           </p>
-        </div>
+        </div>}
 
         <p className="mt-3 text-center text-xs text-slate-400">
-          Use the email and password created for the selected {BUSINESS_NOUN}. If a staff member still cannot sign in, a manager can reset access from Team.
+            {localBarAuthority
+            ? 'Sign in with your staff email and password for this local Bar. A manager can reset staff access from Team.'
+            : `Use the email and password created for the selected ${BUSINESS_NOUN}. If a staff member still cannot sign in, a manager can reset access from Team.`}
         </p>
 
         <div className="mt-5 border-t border-slate-100 pt-4">
@@ -609,24 +721,30 @@ export default function Login() {
             <div className="mt-3 rounded-xl bg-blue-50 border border-blue-200 p-4">
               <p className="text-sm font-bold text-blue-900">New version available!</p>
               <p className="text-xs text-blue-700 mt-1">Version {updateStatus.version} is ready to be installed.</p>
-              <button
-                onClick={handleInstallUpdate}
-                className="mt-3 w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
-              >
-                Install & Restart Now
-              </button>
+              {localBarAuthority ? (
+                <p className="mt-2 text-xs text-blue-700">Sign in, open Manage &gt; System Health, and install it with a manager authorisation. A signed offline package is verified locally; nothing is downloaded from a hosted feed.</p>
+              ) : (
+                <button
+                  onClick={handleInstallUpdate}
+                  className="mt-3 w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
+                >
+                  Install & Restart Now
+                </button>
+              )}
             </div>
           )}
 
           {!updateStatus.checking && !updateStatus.available && !updateStatus.error && updateStatus.version === '' && (
              <p className="mt-2 text-[10px] text-slate-400">
-               Auto-updates run in the background. Use the button above to manually check if you're missing a version.
+               {localBarAuthority
+                 ? 'Desktop updates use a signed offline package chosen by an administrator. Nothing is downloaded from a hosted release feed.'
+                 : "Auto-updates run in the background. Use the button above to manually check if you're missing a version."}
              </p>
           )}
-          
+
           {updateStatus.version && !updateStatus.available && !updateStatus.error && (
             <div className="mt-3 rounded-xl bg-green-50 border border-green-200 p-3 text-xs text-green-700">
-              ✓ You are running the latest version.
+              ✓ This computer is running the latest verified version.
             </div>
           )}
         </div>
@@ -634,10 +752,11 @@ export default function Login() {
         <div className="mt-5 text-center">
           <button
             type="button"
-            onClick={() => navigate(hasProfiles ? '/choose-lodge' : '/welcome')}
+              onClick={() => void handleBackToWelcome()}
+              disabled={switchingWorkspace}
             className="text-xs text-slate-400 underline hover:text-slate-600"
           >
-            {hasProfiles ? `← Back to ${BUSINESS_NOUN_TITLE} Chooser` : '← Back to Welcome'}
+            {switchingWorkspace ? 'Returning to business selection…' : '← Back to Welcome'}
           </button>
         </div>
       </div>

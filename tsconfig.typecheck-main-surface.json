@@ -16,11 +16,11 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2022"],
+      "lib": ["ES2022", "DOM"],
     "types": ["node"],
     "exactOptionalPropertyTypes": true
   },
-  "files": [],
+  "files": ["src/main/importMeta.d.ts"],
   "include": ["src/main/**/*.js"],
   "exclude": ["src/main/assets/**"]
 }

@@ -19,6 +19,13 @@ import {
 import { StatusBadge } from './shared/StatusBadge'
 import { useSettings } from '../app-context'
 
+/**
+ * Expected row projection from the main hotel domain's annotateBooking and
+ * bookings.js BOOKING_LIST_SELECT. IPC and persisted booking cache rows remain
+ * unvalidated; this view does not add a runtime guard.
+ * @typedef {{id: string, customer_name?: string|null|undefined, room_number?: string|null|undefined, room_type?: string|null|undefined, check_in: string, check_out?: string|null|undefined, total_amount?: number|string|null|undefined, amount_paid?: number|string|null|undefined, charges_total?: number|string|null|undefined, payment_status?: string|null|undefined, status?: string|null|undefined}} HotelDashboardBookingExpectedData
+ */
+
 const ROOM_STATUS_CONFIG = {
   available: { label: 'Available', icon: CheckCircle, color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
   occupied:  { label: 'Occupied',  icon: BedDouble,  color: 'bg-blue-100 text-blue-700 border-blue-200' },
@@ -27,10 +34,12 @@ const ROOM_STATUS_CONFIG = {
   reserved:  { label: 'Reserved',  icon: CalendarCheck, color: 'bg-purple-100 text-purple-700 border-purple-200' }
 }
 
+/** @param {number|string|null|undefined} amount */
 function formatCurrency(amount, currency = 'P') {
   return `${currency}${Number(amount || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+/** @param {string|number|null|undefined} value */
 function timeAgo(value) {
   if (!value) return ''
   const timestamp = new Date(value).getTime()
@@ -45,9 +54,13 @@ function timeAgo(value) {
   return `${days}d ago`
 }
 
+/** @param {string|null|undefined} checkIn @param {string|null|undefined} checkOut */
 function nightsBetween(checkIn, checkOut) {
   if (!checkIn || !checkOut) return 0
-  return Math.round((new Date(checkOut) - new Date(checkIn)) / 86400000)
+  // Unary + applies Date.valueOf numeric coercion before subtraction, preserving the original evaluation order.
+  const checkOutDate = new Date(checkOut)
+  const checkInDate = new Date(checkIn)
+  return Math.round((+checkOutDate - +checkInDate) / 86400000)
 }
 
 export default function HotelDashboard() {
@@ -56,13 +69,13 @@ export default function HotelDashboard() {
   const currency = settings?.currency || 'P'
 
   const [loading, setLoading] = useState(false)
-  const [stats, setStats] = useState(null)
-  const [rooms, setRooms] = useState([])
-  const [arrivals, setArrivals] = useState([])
-  const [departures, setDepartures] = useState([])
-  const [inHouse, setInHouse] = useState([])
-  const [noShows, setNoShows] = useState([])
-  const [error, setError] = useState(null)
+  const [stats, setStats] = useState(/** @type {unknown} */ (null))
+  const [rooms, setRooms] = useState(/** @type {Record<string, unknown>[]} */ ([]))
+  const [arrivals, setArrivals] = useState(/** @type {HotelDashboardBookingExpectedData[]} */ ([]))
+  const [departures, setDepartures] = useState(/** @type {HotelDashboardBookingExpectedData[]} */ ([]))
+  const [inHouse, setInHouse] = useState(/** @type {HotelDashboardBookingExpectedData[]} */ ([]))
+  const [noShows, setNoShows] = useState(/** @type {HotelDashboardBookingExpectedData[]} */ ([]))
+  const [error, setError] = useState(/** @type {string|null} */ (null))
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -78,14 +91,16 @@ export default function HotelDashboard() {
       ])
 
       setStats(hotelStats)
-      setRooms(Array.isArray(allRooms) ? allRooms : [])
-      setArrivals(Array.isArray(arrivingToday) ? arrivingToday : [])
-      setDepartures(Array.isArray(departingToday) ? departingToday : [])
-      setInHouse(Array.isArray(inHouseGuests) ? inHouseGuests : [])
-      setNoShows(Array.isArray(noShowGuests) ? noShowGuests : [])
+      // Existing array guards preserve the IPC fallback; row views do not validate external values.
+      setRooms(/** @type {Record<string, unknown>[]} */ (Array.isArray(allRooms) ? allRooms : []))
+      setArrivals(/** @type {HotelDashboardBookingExpectedData[]} */ (Array.isArray(arrivingToday) ? arrivingToday : []))
+      setDepartures(/** @type {HotelDashboardBookingExpectedData[]} */ (Array.isArray(departingToday) ? departingToday : []))
+      setInHouse(/** @type {HotelDashboardBookingExpectedData[]} */ (Array.isArray(inHouseGuests) ? inHouseGuests : []))
+      setNoShows(/** @type {HotelDashboardBookingExpectedData[]} */ (Array.isArray(noShowGuests) ? noShowGuests : []))
     } catch (err) {
       console.error('Hotel dashboard load failed:', err)
-      setError(err?.message || 'Failed to load hotel dashboard')
+      // Main IPC handlers rethrow caught failures as Error(message); this erased view adds no runtime check.
+      setError((/** @type {Error} */ (err))?.message || 'Failed to load hotel dashboard')
     } finally {
       setLoading(false)
     }

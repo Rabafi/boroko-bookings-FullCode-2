@@ -1,0 +1,18 @@
+[
+  {
+    "path": "scripts/.day-use-independent-9ef13c4eef82.mjs",
+    "sha256": "91f951fd7e79fa278219daacd48cb6981d22e52c59a33f1ba29bb78907272dd5"
+  },
+  {
+    "path": "docs/engineering/day-use/proposed/20261111120000_day_use_server_authority.sql",
+    "sha256": "a79109e02b80e3efb8a4813a0251c8fff06cee2e9a4d61b042579ae5ac3b14e8"
+  },
+  {
+    "path": "docs/engineering/day-use/proposed/20261111160000_day_use_config_compare_and_swap.sql",
+    "sha256": "365560522db49706e22ad7ac684b5f2d1893eff8262777dc21e70ad13faf3740"
+  },
+  {
+    "path": "docs/engineering/day-use/proposed/20261111180000_day_use_shared_resource_contract.sql",
+    "sha256": "f283a7e49e6f9724ea11c47b0f59c4315780cb149336ec77acfbeb3b14ce68de"
+  }
+]

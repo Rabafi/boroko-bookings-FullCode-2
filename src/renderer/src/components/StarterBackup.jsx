@@ -11,8 +11,31 @@ import { AlertCircle, CalendarClock, CheckCircle2, Copy, Download, Eye, EyeOff, 
  * @typedef {StarterBackupHistorySuccess | {success: false, error: unknown}} StarterBackupHistoryReply
  * @typedef {{success: true, lodge_id: string, enabled: boolean, config: null | {destination_folder: unknown, destination_label: unknown, retained_copies: unknown, created_at: unknown, updated_at: unknown}, status: {last_success_at: unknown, last_success_sha256: unknown, last_success_destination: unknown, last_verified_at: unknown, next_due_at: unknown, last_failure_at: unknown, last_failure_reason: unknown, snoozed_until: unknown, audit_state: unknown, state: 'disabled' | 'never' | 'snoozed' | 'due' | 'current'}, history: unknown[], latest_history_entry: unknown}} StarterBackupAutomationSuccess
  * @typedef {StarterBackupAutomationSuccess | {success: false, error: unknown}} StarterBackupAutomationReply
+ * @typedef {{success: true, destination: string, fileName: string, bytes: number, sha256: string, encrypted: boolean, complete: boolean, counts: unknown, warnings?: string[], verified?: boolean}} StarterBackupResultSuccessView
+ * @typedef {{success: false, error?: unknown, canceled?: boolean, fileWritten?: boolean, fileName?: string, destination?: string, encrypted?: boolean}} StarterBackupResultFailureView
+ * @typedef {StarterBackupResultSuccessView | StarterBackupResultFailureView} StarterBackupResultView
+ * @typedef {StarterBackupResultSuccessView & {warnings: string[]}} StarterBackupExportSuccessReply
+ * @typedef {StarterBackupExportSuccessReply | StarterBackupResultFailureView} StarterBackupExportReply
+ * @typedef {{success: true, rehearsalDirectory?: string, encrypted: boolean, packageSha256: string, complete: boolean, counts: Record<string, number>, warnings: unknown[]}} StarterBackupVerifySuccessReply
+ * @typedef {StarterBackupVerifySuccessReply | StarterBackupResultFailureView} StarterBackupVerifyReply
+ * @typedef {StarterBackupResultSuccessView} StarterBackupCopySuccessReply
+ * @typedef {StarterBackupCopySuccessReply | StarterBackupResultFailureView} StarterBackupCopyReply
+ * @typedef {{success: true, rehearsalDirectory: string}} StarterBackupRehearsalSuccessReply
+ * @typedef {StarterBackupRehearsalSuccessReply | StarterBackupResultFailureView} StarterBackupRehearsalReply
+ * @typedef {{success: true, rehearsalDirectory?: string}} StarterBackupOpenFolderSuccessReply
+ * @typedef {StarterBackupOpenFolderSuccessReply | StarterBackupResultFailureView} StarterBackupOpenFolderReply
+ * @typedef {StarterBackupVerifySuccessReply | StarterBackupCopySuccessReply | StarterBackupRehearsalSuccessReply | StarterBackupOpenFolderSuccessReply} StarterBackupActionSuccessReply
+ * @typedef {StarterBackupActionSuccessReply | StarterBackupResultFailureView} StarterBackupActionReply
+ * @typedef {{success: boolean, error?: unknown}} StarterBackupAutomationActionReply
+ * @typedef {{success: true, path: string} | {success: false, canceled?: boolean, error?: unknown}} StarterBackupFolderChoiceReply
+ * @typedef {{canceled?: boolean, error?: unknown}} StarterBackupFailureDetailsExpectedView
+ * @typedef {{message?: unknown}} StarterBackupCaughtErrorExpectedView
+ * @typedef {{destination: string, fileName: string, bytes: number, sha256: string, encrypted: boolean, complete: boolean, counts: unknown}} StarterBackupHistoryRowExpectedView
+ * @typedef {StarterBackupHistoryRowExpectedView & {success: true, verified: false}} StarterBackupHistoryReviewResult
+ * @typedef {{result: StarterBackupResultView | null, passphrase: string, showPassphrase: boolean, onPassphraseChange: (value: string) => void, onTogglePassphrase: () => void, onOpenFolder: () => void | Promise<void>, onVerify: () => void | Promise<void>, onCopy: () => void | Promise<void>, onRehearse: () => void | Promise<void>, onStartNew: () => void, busy: boolean}} BackupResultProps
  */
 
+/** @param {unknown} value */
 function hideSensitiveError(value) {
   return String(value || '').replace(
     /(passphrase\s*(?:value)?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
@@ -20,15 +43,24 @@ function hideSensitiveError(value) {
   )
 }
 
+/** @param {string} key */
 function titleForKey(key) {
   return String(key || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
+/** @param {unknown} value */
 function formatAt(value) {
   if (!value) return 'Never'
-  try { return new Date(value).toLocaleString('en-GB') } catch { return 'Unknown' }
+  try {
+    // Persisted values are not validated. This only describes the inputs accepted by Date;
+    // malformed strings can still produce Invalid Date, as they did before the migration.
+    return new Date(/** @type {string | number} */ (value)).toLocaleString('en-GB')
+  } catch { return 'Unknown' }
 }
 
+/** @typedef {{value: string, onChange: (value: string) => void, visible: boolean, onToggle: () => void, id?: string, label?: string}} PassphraseFieldProps */
+
+/** @param {PassphraseFieldProps} props */
 function PassphraseField({ value, onChange, visible, onToggle, id = 'starter-backup-passphrase', label = 'Passphrase' }) {
   return (
     <div>
@@ -58,6 +90,7 @@ function PassphraseField({ value, onChange, visible, onToggle, id = 'starter-bac
   )
 }
 
+/** @param {BackupResultProps} props */
 function BackupResult({
   result,
   passphrase,
@@ -178,9 +211,10 @@ function BackupResult({
   )
 }
 
+/** @param {{embedded?: boolean}} props */
 export default function StarterBackup({ embedded = false }) {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState(null)
+  const [result, setResult] = useState(/** @type {StarterBackupResultView | null} */ (null))
   const [notice, setNotice] = useState('')
   const [history, setHistory] = useState(/** @type {StarterBackupHistorySuccess | null} */ (null))
   const [encrypt, setEncrypt] = useState(true)
@@ -214,7 +248,8 @@ export default function StarterBackup({ embedded = false }) {
       const next = /** @type {StarterBackupAutomationReply | null | undefined} */ (await window.api?.backup?.automationStatus?.())
       if (next?.success) {
         setAutomation(next)
-        if (next.config?.destination_folder) setAutomationFolder(next.config.destination_folder)
+        // The config is JSON-backed and remains unvalidated; this expected string view matches the input control use.
+        if (next.config?.destination_folder) setAutomationFolder(/** @type {string} */ (next.config.destination_folder))
       }
     } catch {}
   }
@@ -225,9 +260,11 @@ export default function StarterBackup({ embedded = false }) {
     setAutomationBusy(true)
     setAutomationNotice('')
     try {
-      const next = await window.api?.backup?.chooseStarterAutomationFolder?.()
+      // Expected main-handler reply view; IPC values are not runtime-validated here.
+      const next = /** @type {StarterBackupFolderChoiceReply | null | undefined} */ (await window.api?.backup?.chooseStarterAutomationFolder?.())
       if (next?.success && next.path) setAutomationFolder(next.path)
-      else if (!next?.canceled) setAutomationNotice(hideSensitiveError(next?.error || 'The folder could not be selected.'))
+      // Preserve the existing fallback reads even if a malformed reply reports success without a path.
+      else if (!(/** @type {StarterBackupFailureDetailsExpectedView | null | undefined} */ (next))?.canceled) setAutomationNotice(hideSensitiveError((/** @type {StarterBackupFailureDetailsExpectedView | null | undefined} */ (next))?.error || 'The folder could not be selected.'))
     } finally {
       setAutomationBusy(false)
     }
@@ -240,12 +277,13 @@ export default function StarterBackup({ embedded = false }) {
     setAutomationBusy(true)
     setAutomationNotice('')
     try {
-      const next = await window.api?.backup?.automationConfigure?.({
+      // The main handler returns this success/error envelope; this assertion does not validate IPC data.
+      const next = /** @type {StarterBackupAutomationActionReply | null | undefined} */ (await window.api?.backup?.automationConfigure?.({
         destination_folder: automationFolder,
         passphrase: automationPassphrase,
         confirm_passphrase: automationPassphraseConfirm,
         enabled: true
-      })
+      }))
       if (next?.success) {
         setAutomationPassphrase('')
         setAutomationPassphraseConfirm('')
@@ -255,29 +293,32 @@ export default function StarterBackup({ embedded = false }) {
         await refreshAutomation()
       } else setAutomationNotice(hideSensitiveError(next?.error || 'Weekly backups could not be enabled.'))
     } catch (error) {
-      setAutomationNotice(hideSensitiveError(error?.message || 'Weekly backups could not be enabled.'))
+      setAutomationNotice(hideSensitiveError((/** @type {StarterBackupCaughtErrorExpectedView | null | undefined} */ (error))?.message || 'Weekly backups could not be enabled.'))
     } finally {
       setAutomationBusy(false)
     }
   }
 
+  /** @param {() => Promise<unknown>} action @param {string} successMessage */
   const runAutomationAction = async (action, successMessage) => {
     setAutomationBusy(true)
     setAutomationNotice('')
     try {
-      const next = await action()
+      // Run-now and disable share the producer's success/error envelope; audit_state remains distinct in the producer.
+      const next = /** @type {StarterBackupAutomationActionReply | null | undefined} */ (await action())
       if (next?.success) {
         setAutomationNotice(successMessage)
         await refreshAutomation()
         await refreshHistory()
       } else setAutomationNotice(hideSensitiveError(next?.error || 'The action could not be completed.'))
     } catch (error) {
-      setAutomationNotice(hideSensitiveError(error?.message || 'The action could not be completed.'))
+      setAutomationNotice(hideSensitiveError((/** @type {StarterBackupCaughtErrorExpectedView | null | undefined} */ (error))?.message || 'The action could not be completed.'))
     } finally {
       setAutomationBusy(false)
     }
   }
 
+  /** @param {string} value */
   const updatePassphrase = (value) => {
     setPassphrase(value)
     setNotice('')
@@ -294,17 +335,19 @@ export default function StarterBackup({ embedded = false }) {
     try {
       const bridge = window.api?.backup?.starterExport
       if (typeof bridge !== 'function') throw new Error('Backup is not available in this desktop build.')
-      const next = await bridge({ passphrase: encrypt ? passphrase : '' })
-      if (next?.canceled) setNotice('Backup cancelled. No file was created.')
+      // Expected export-handler result view. The transport itself does not validate the returned object.
+      const next = /** @type {StarterBackupExportReply | null | undefined} */ (await bridge({ passphrase: encrypt ? passphrase : '' }))
+      if ((/** @type {StarterBackupFailureDetailsExpectedView | null | undefined} */ (next))?.canceled) setNotice('Backup cancelled. No file was created.')
       else {
         setResult(next || { success: false, error: 'The backup service returned no result.' })
         if (next?.success) {
           await refreshHistory()
           try {
-            const verification = await window.api?.backup?.starterVerify?.({
+            // Main verification returns a package summary or failure; success does not imply audit confirmation or restoration.
+            const verification = /** @type {StarterBackupVerifyReply | null | undefined} */ (await window.api?.backup?.starterVerify?.({
               destination: next.destination,
               passphrase: next.encrypted ? passphrase : ''
-            })
+            }))
             if (verification?.success) {
               setResult({ ...next, verified: true })
               setNotice('Backup checked and ready.')
@@ -314,17 +357,22 @@ export default function StarterBackup({ embedded = false }) {
             }
           } catch (error) {
             setResult({ ...next, verified: false })
-            setNotice(`The backup was saved but could not be checked automatically. ${hideSensitiveError(error?.message || 'Check it before relying on it.')}`)
+            setNotice(`The backup was saved but could not be checked automatically. ${hideSensitiveError((/** @type {StarterBackupCaughtErrorExpectedView | null | undefined} */ (error))?.message || 'Check it before relying on it.')}`)
           }
         }
       }
     } catch (error) {
-      setResult({ success: false, error: error?.message || 'Backup could not be created.' })
+      setResult({ success: false, error: (/** @type {StarterBackupCaughtErrorExpectedView | null | undefined} */ (error))?.message || 'Backup could not be created.' })
     } finally {
       setBusy(false)
     }
   }
 
+  /**
+   * @param {() => Promise<StarterBackupActionReply | null | undefined>} action
+   * @param {string} [successCopy]
+   * @param {(next: StarterBackupActionSuccessReply) => void} [onSuccess]
+   */
   const withBusy = async (action, successCopy = 'Done.', onSuccess) => {
     setBusy(true)
     setNotice('')
@@ -333,26 +381,32 @@ export default function StarterBackup({ embedded = false }) {
       if (next?.success === false) setNotice(hideSensitiveError(next.error || 'This action could not be completed.'))
       else if (next?.success) {
         onSuccess?.(next)
-        setNotice(next.rehearsalDirectory ? `Recovery test passed. No property data was changed. Report: ${next.rehearsalDirectory}` : successCopy)
+        setNotice((/** @type {StarterBackupActionSuccessReply & {rehearsalDirectory?: string}} */ (next)).rehearsalDirectory ? `Recovery test passed. No property data was changed. Report: ${(/** @type {StarterBackupActionSuccessReply & {rehearsalDirectory?: string}} */ (next)).rehearsalDirectory}` : successCopy)
       }
     } catch (error) {
-      setNotice(hideSensitiveError(error?.message || 'This action could not be completed.'))
+      setNotice(hideSensitiveError((/** @type {StarterBackupCaughtErrorExpectedView | null | undefined} */ (error))?.message || 'This action could not be completed.'))
     } finally {
       setBusy(false)
     }
   }
 
   const verify = () => withBusy(
-    () => window.api?.backup?.starterVerify?.({ destination: result?.destination, passphrase: result?.encrypted ? passphrase : '' }),
+    () => /** @type {Promise<StarterBackupVerifyReply | null | undefined>} */ (window.api?.backup?.starterVerify?.({ destination: result?.destination, passphrase: result?.encrypted ? passphrase : '' })),
     'Backup checked and ready.',
-    () => setResult((current) => ({ ...current, verified: true }))
+    // The Verify button is only rendered for an existing result view; this cast preserves the existing null-spread behavior.
+    () => setResult((current) => /** @type {StarterBackupResultView} */ ({ ...current, verified: true }))
   )
   const copy = () => withBusy(
-    () => window.api?.backup?.starterCopy?.({ destination: result?.destination, passphrase: result?.encrypted ? passphrase : '' }),
+    () => /** @type {Promise<StarterBackupCopyReply | null | undefined>} */ (window.api?.backup?.starterCopy?.({ destination: result?.destination, passphrase: result?.encrypted ? passphrase : '' })),
     'The second backup copy was saved.',
-    (next) => { setResult((current) => ({ ...current, ...next })); refreshHistory() }
+    (next) => {
+      // This callback is supplied only for the starterCopy handler's documented copy result.
+      const copied = /** @type {StarterBackupCopySuccessReply} */ (next)
+      setResult((current) => /** @type {StarterBackupResultView} */ ({ ...current, ...copied }))
+      refreshHistory()
+    }
   )
-  const rehearse = () => withBusy(() => window.api?.backup?.starterRestoreRehearsal?.({ destination: result?.destination, passphrase: result?.encrypted ? passphrase : '' }), 'Local recovery test passed. No property data was changed.')
+  const rehearse = () => withBusy(() => /** @type {Promise<StarterBackupRehearsalReply | null | undefined>} */ (window.api?.backup?.starterRestoreRehearsal?.({ destination: result?.destination, passphrase: result?.encrypted ? passphrase : '' })), 'Local recovery test passed. No property data was changed.')
   const startNewBackup = () => {
     setResult(null)
     setNotice('')
@@ -362,12 +416,14 @@ export default function StarterBackup({ embedded = false }) {
   }
 
   const checkLastBackup = () => {
-    const latest = history?.history?.[0]
+    // Expected fields written by recordStarterBackupHistory. getStarterBackupHistory only checks the JSON container;
+    // this view preserves the legacy UI assumption and is not runtime validation of the persisted row.
+    const latest = /** @type {StarterBackupHistoryRowExpectedView | null | undefined} */ (history?.history?.[0])
     if (!latest?.destination) {
       setNotice('The last backup file could not be found. Create a new backup instead.')
       return
     }
-    setResult({ ...latest, success: true, verified: false })
+    setResult(/** @type {StarterBackupHistoryReviewResult} */ ({ ...latest, success: true, verified: false }))
     setPassphrase('')
     setShowPassphrase(false)
     setNotice('Enter the backup passphrase, then select Check backup.')
@@ -395,7 +451,7 @@ export default function StarterBackup({ embedded = false }) {
           <h2 className="font-semibold text-slate-900">Last backup</h2>
           <p className="mt-1 text-sm text-slate-600">{formatAt(history?.lastBackupAt)}{history?.lastBackupFileName ? ` · ${history.lastBackupFileName}` : ''}</p>
           <p className="mt-2 text-xs text-slate-500">{!history || history?.state === 'never' ? 'Create your first backup now.' : history?.state === 'due' ? 'It is time to create a fresh backup.' : history?.state === 'incomplete' ? 'The latest backup needs support attention.' : 'Keep a second copy in another secure location.'}</p>
-          {history?.history?.[0]?.destination && !backupSaved && (
+          {(/** @type {StarterBackupHistoryRowExpectedView | null | undefined} */ (history?.history?.[0]))?.destination && !backupSaved && (
             <button type="button" onClick={checkLastBackup} disabled={busy} className="mt-3 inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60">
               <FileCheck2 className="h-4 w-4" />Check last backup
             </button>
@@ -425,11 +481,11 @@ export default function StarterBackup({ embedded = false }) {
           {automation.enabled && (
             <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
               <div className="rounded-xl bg-white/80 px-3 py-2"><span className="text-slate-500">Last checked backup</span><p className="mt-1 font-semibold text-slate-900">{formatAt(automation.status?.last_verified_at)}</p></div>
-              <div className="rounded-xl bg-white/80 px-3 py-2"><span className="text-slate-500">Folder</span><p className="mt-1 break-all font-semibold text-slate-900">{automation.config?.destination_label || automation.config?.destination_folder || 'Unavailable'}</p></div>
+              <div className="rounded-xl bg-white/80 px-3 py-2"><span className="text-slate-500">Folder</span><p className="mt-1 break-all font-semibold text-slate-900">{/** @type {string} */ (automation.config?.destination_label || automation.config?.destination_folder || 'Unavailable')}</p></div>
             </div>
           )}
 
-          {automation.status?.last_failure_reason && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Needs attention: {hideSensitiveError(automation.status.last_failure_reason)}</p>}
+          {/** @type {string | null | undefined} */ (automation.status?.last_failure_reason) && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Needs attention: {hideSensitiveError(automation.status.last_failure_reason)}</p>}
           {automationNotice && <p className="mt-3 rounded-xl bg-white/80 px-3 py-2 text-sm font-medium text-slate-700" role="status">{automationNotice}</p>}
 
           {!showAutomationSetup && (
@@ -483,7 +539,7 @@ export default function StarterBackup({ embedded = false }) {
         showPassphrase={showPassphrase}
         onPassphraseChange={updatePassphrase}
         onTogglePassphrase={() => setShowPassphrase((current) => !current)}
-        onOpenFolder={() => withBusy(() => window.api?.backup?.starterOpenFolder?.({ destination: result?.destination }), 'Backup folder opened.')}
+        onOpenFolder={() => withBusy(() => /** @type {Promise<StarterBackupOpenFolderReply | null | undefined>} */ (window.api?.backup?.starterOpenFolder?.({ destination: result?.destination })), 'Backup folder opened.')}
         onVerify={verify}
         onCopy={copy}
         onRehearse={rehearse}

@@ -20,6 +20,13 @@ Tsa Bonno HospitalityOS is a financial-grade hospitality operations ecosystem. I
 
 Correctness means preserving financial and operational truth under concurrency, retries, offline operation, and partial failure.
 
+### Configurable product design
+
+- Use customer operations as benchmarks for reusable capabilities. Keep customer names and industry-specific service catalogues out of product names, required fields, enums and bundled presets.
+- Businesses own their activity, space, accommodation, package and resource names and rules. Do not ship customer examples such as “Rhino Tracking” as default activities. Internal research and isolated test fixtures may use clearly identified examples.
+- Configuration must control behavior as well as wording: sessions/capacity, shared or exclusive resources, staff/equipment assignment, pricing/eligibility and whole-unit/room/bed allocation where supported. Changing a label does not establish the underlying booking contract.
+- Keep optional detail out of routine workflows until enabled, and connect Day Use, Events & Venues, Bookings, Customers, POS/Inventory and billing through shared authoritative contracts rather than duplicating records or concentrating every feature in Day Use.
+
 ## Current application surfaces
 
 - Desktop Electron app: renderer -> preload/IPC -> `src/main/database.js` facade -> `src/main/domains/*` -> Supabase.
@@ -28,12 +35,13 @@ Correctness means preserving financial and operational truth under concurrency, 
 - Public booking site: browser app under `booking-site/` using public, server-enforced booking APIs/RPCs.
 - Command Central: privileged administration within the desktop application.
 - Supabase: PostgreSQL, RLS, RPCs, audit data, and authoritative business rules.
+- Commissioned local Bar mode (partial implementation): Modern and Legacy local Bar authority paths use the dedicated `services/bar-local` PostgreSQL service and its scoped, atomic command contracts. This mode is not yet qualified or generally commissioned; until then, existing cloud-mode paths retain their current Supabase contract.
 
 Do not assume a change has only one caller. Trace every relevant desktop, PWA, Legacy POS, public-site, offline-replay, reporting, and migration path.
 
 ## Non-negotiable financial rules
 
-1. Financial mutations must use authoritative Supabase RPCs.
+1. Financial mutations in cloud-mode desktop, Manager PWA, Legacy POS, public booking, hotel and lodge paths must use authoritative Supabase RPCs. Only an explicitly committed/commissioned local-Bar authority profile may use the dedicated local Bar service's server-side atomic PostgreSQL command contract; this exception is Bar-scoped, fails closed, and does not authorize cloud fallback, client-side financial writes, or hosted ingestion. The local-Bar path remains unqualified until its separate release gates pass.
 2. Never write `bookings.amount_paid` directly from a client.
 3. Never author `payment_status` in React, Electron renderer code, or offline estimates.
 4. Payments are delta-based ledger entries; authoritative totals come from the database.
@@ -84,6 +92,7 @@ Relevant Bar changes must also verify that the approved manual and quick-start a
 5. Add focused regression coverage for the contract being changed.
 6. Run the real scripts from `package.json`; do not invent test names.
 7. Update [PROJECT_STATE.md](PROJECT_STATE.md) when a change materially alters architecture, active risks, release state, or deployment assumptions.
+8. For work spanning multiple days, leave a focused commit at the end of each working day and push it to the configured branch/remote when available. Never include unrelated user changes in that commit. If a safe focused commit or push is blocked, record why and the exact remaining action in task evidence.
 
 ## Guardrails are mandatory
 

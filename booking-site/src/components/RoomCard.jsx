@@ -4,6 +4,9 @@ import { Users, Moon, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useSwipe, useFocusTrap } from '../lib/hooks.js'
 import { describeRateMode, normalizeRateMode } from '../../../src/shared/accommodation.js'
 
+/** @typedef {{id: string, room_number: string|null, room_type: string|null, rate_per_night: number, max_occupancy: number|null, description: string|null, photos: string[], amenities: string[], nights: number, total_price: number, accommodation_kind: string, capacity_adults: number|null, capacity_children: number, max_tents: number|null, max_vehicles: number|null, is_powered: boolean, site_surface: string|null, shared_facilities: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, photo?: string|null}} RoomCardUnitExpectedView */
+
+/** @param {RoomCardUnitExpectedView} room @returns {string[]} */
 function buildRoomHighlights(room) {
   const amenityTags = Array.isArray(room?.amenities)
     ? room.amenities.map((item) => String(item || '').trim()).filter(Boolean)
@@ -20,9 +23,9 @@ function buildRoomHighlights(room) {
   if (text.includes('shower')) tags.push('Hot shower')
   if (text.includes('family')) tags.push('Family friendly')
   if (text.includes('workspace') || text.includes('desk')) tags.push('Work desk')
-  if (room?.max_occupancy >= 4) tags.push('Good for groups')
+  if (room?.max_occupancy !== null && room?.max_occupancy >= 4) tags.push('Good for groups')
   if (tags.length === 0) {
-    tags.push(room?.max_occupancy >= 3 ? 'Spacious stay' : 'Comfort stay')
+    tags.push(room?.max_occupancy !== null && room?.max_occupancy >= 3 ? 'Spacious stay' : 'Comfort stay')
   }
   return tags.slice(0, 4)
 }
@@ -31,22 +34,24 @@ function buildRoomHighlights(room) {
  * If the image is served from Supabase Storage, append resize/format parameters.
  * Otherwise return the original URL unchanged.
  */
+/** @template T @param {T} url @param {number} width @returns {T extends string ? string : T} */
 export function optimizeImageUrl(url, width) {
-  if (!url || typeof url !== 'string') return url
+  if (!url || typeof url !== 'string') return /** @type {T extends string ? string : T} */ (url)
   try {
     const parsed = new URL(url)
     // Supabase Storage transformer endpoint
     if (parsed.pathname.includes('/storage/v1/object/')) {
       parsed.searchParams.set('width', String(width))
       parsed.searchParams.set('format', 'webp')
-      return parsed.toString()
+      return /** @type {T extends string ? string : T} */ (parsed.toString())
     }
   } catch {
     // ignore malformed URLs
   }
-  return url
+  return /** @type {T extends string ? string : T} */ (url)
 }
 
+/** @param {{photos: string[], startIdx: number, roomName: string|null, onClose: () => void}} props */
 export function Lightbox({ photos, startIdx, roomName, onClose }) {
   const [idx, setIdx] = useState(startIdx)
   const lightboxRef = useFocusTrap(true)
@@ -55,7 +60,7 @@ export function Lightbox({ photos, startIdx, roomName, onClose }) {
   const next = useCallback(() => setIdx((i) => (i + 1) % photos.length), [photos.length])
 
   useEffect(() => {
-    const onKey = (event) => {
+    const onKey = (/** @type {KeyboardEvent} */ event) => {
       if (event.key === 'Escape') onClose()
       if (event.key === 'ArrowLeft') prev()
       if (event.key === 'ArrowRight') next()
@@ -130,6 +135,7 @@ export function Lightbox({ photos, startIdx, roomName, onClose }) {
   )
 }
 
+/** @param {{photos: string[], roomName: string|null}} props */
 function PhotoCarousel({ photos, roomName }) {
   const [idx, setIdx] = useState(0)
   const [lightboxOpen, setLightboxOpen] = useState(false)
@@ -176,7 +182,7 @@ function PhotoCarousel({ photos, roomName }) {
           <>
             {/* Mobile: always visible arrows. Desktop: hidden until hover. */}
             <button
-              onClick={(event) => {
+              onClick={(/** @type {import('react').MouseEvent<HTMLButtonElement>} */ event) => {
                 event.stopPropagation()
                 goPrev()
               }}
@@ -187,7 +193,7 @@ function PhotoCarousel({ photos, roomName }) {
               <ChevronLeft size={18} />
             </button>
             <button
-              onClick={(event) => {
+              onClick={(/** @type {import('react').MouseEvent<HTMLButtonElement>} */ event) => {
                 event.stopPropagation()
                 goNext()
               }}
@@ -203,7 +209,7 @@ function PhotoCarousel({ photos, roomName }) {
               {photos.map((_, photoIndex) => (
                 <button
                   key={photoIndex}
-                  onClick={(event) => {
+                  onClick={(/** @type {import('react').MouseEvent<HTMLButtonElement>} */ event) => {
                     event.stopPropagation()
                     setIdx(photoIndex)
                   }}
@@ -231,6 +237,7 @@ function PhotoCarousel({ photos, roomName }) {
   )
 }
 
+/** @param {{room: RoomCardUnitExpectedView, currency: string, nights: number, onBook: (room: RoomCardUnitExpectedView) => void, variant?: 'room'|'campsite'}} props */
 export default function RoomCard({ room, currency, nights, onBook, variant }) {
   const photos = Array.isArray(room.photos) && room.photos.length > 0
     ? room.photos

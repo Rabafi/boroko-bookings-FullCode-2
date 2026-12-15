@@ -1,11 +1,20 @@
 // @ts-check
 import { useState, useEffect } from 'react'
 import { Plus, Pencil, Trash2, X, Package } from 'lucide-react'
+import { useAccess, useSettings } from '../../app-context'
+import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 export default function RestaurantCombos() {
+  const access = useAccess()
+  const { settings } = useSettings()
+  const localAuthority = settings?.authority_mode === 'bar_local'
+  const localApi = () => createBarLocalStockProApi(window.api?.barLocal, {
+    businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '')
+  })
   const [combos, setCombos] = useState([])
   const [menuItems, setMenuItems] = useState([])
+  const [pendingLocal, setPendingLocal] = useState([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState(null)
@@ -21,6 +30,13 @@ export default function RestaurantCombos() {
     try {
       setLoading(true)
       setError('')
+      if (localAuthority) {
+        const result = await localApi().loadCombos()
+        setCombos(Array.isArray(result.combos) ? result.combos : [])
+        setMenuItems(Array.isArray(result.menuItems) ? result.menuItems : [])
+        setPendingLocal(localApi().pending(window.localStorage))
+        return
+      }
       const [c, m] = await Promise.allSettled([
         window.api.pos.getRestaurantCombos(),
         window.api.pos.getMenuItems()
@@ -36,6 +52,11 @@ export default function RestaurantCombos() {
     }
   }
 
+  function refreshPendingLocal() {
+    if (!localAuthority) return
+    try { setPendingLocal(localApi().pending(window.localStorage)) } catch {}
+  }
+
   function openNew() {
     setEditing(null)
     setForm({ name: '', description: '', basePrice: '', category: '', active: true, availableFrom: '', availableTo: '', daysOfWeek: [0, 1, 2, 3, 4, 5, 6] })
@@ -46,16 +67,30 @@ export default function RestaurantCombos() {
   function openEdit(combo) {
     setEditing(combo)
     setForm({ name: combo.name || '', description: combo.description || '', basePrice: String(combo.base_price || ''), category: combo.category || '', active: combo.active, availableFrom: combo.available_from || '', availableTo: combo.available_to || '', daysOfWeek: combo.days_of_week || [0, 1, 2, 3, 4, 5, 6] })
-    setSlots([])
+    setSlots(localAuthority && Array.isArray(combo.slots)
+      ? combo.slots.map(slot => ({
+        slotName: slot.slot_name || '',
+        minSelections: Number(slot.min_selections ?? 1),
+        maxSelections: Number(slot.max_selections ?? 1),
+        required: slot.required !== false,
+        items: (Array.isArray(slot.items) ? slot.items : []).map(item => ({
+          menuItemId: item.menu_item_id || '',
+          priceDelta: Number(item.price_delta || 0),
+          defaultSelected: item.default_selected === true
+        }))
+      }))
+      : [])
     setShowForm(true)
   }
 
   async function saveCombo() {
     if (!form.name.trim()) return
-    if (!editing) {
+    const editSlotsLocally = Boolean(editing && localAuthority)
+    const saveChoiceConfig = !editing || editSlotsLocally
+    if (saveChoiceConfig) {
       const invalidSlot = slots.some(slot => !slot.slotName.trim() || slot.minSelections < 0 || slot.maxSelections < slot.minSelections || !slot.items.some(item => item.menuItemId))
       if (slots.length === 0 || invalidSlot) {
-        setError('Every new combo needs a named choice slot, valid minimum/maximum choices, and at least one menu item.')
+        setError('Every combo needs a named choice slot, valid minimum/maximum choices, and at least one menu item in each slot.')
         return
       }
     }
@@ -70,7 +105,7 @@ export default function RestaurantCombos() {
         base_price: Number(form.basePrice) || 0,
         category: form.category.trim() || null,
         active: form.active,
-        ...(!editing ? {
+        ...(saveChoiceConfig ? {
           available_from: form.availableFrom || null,
           available_to: form.availableTo || null,
           days_of_week: form.daysOfWeek,
@@ -80,15 +115,33 @@ export default function RestaurantCombos() {
           max_selections: s.maxSelections,
           required: s.required,
           sort_order: slotIndex,
-          items: s.items.map(i => ({
+          items: s.items.filter(i => i.menuItemId).map(i => ({
             menu_item_id: i.menuItemId,
-            price_delta: i.priceDelta || 0,
+            price_delta: String(Number(i.priceDelta) || 0),
             default_selected: i.defaultSelected || false
           }))
         }))
         } : {})
       }
-      const result = await window.api.pos.saveRestaurantCombo(payload)
+      let result
+      if (localAuthority) {
+        result = await localApi().saveCombo(window.localStorage, {
+          ...(editing ? { combo_id: editing.id, expected_version: editing.version } : {}),
+          name: payload.name,
+          description: payload.description,
+          base_price: String(Number(form.basePrice) || 0),
+          category: payload.category,
+          active: payload.active,
+          ...(saveChoiceConfig ? {
+            available_from: payload.available_from,
+            available_to: payload.available_to,
+            days_of_week: payload.days_of_week,
+            slots: payload.slots
+          } : {})
+        })
+      } else {
+        result = await window.api.pos.saveRestaurantCombo(payload)
+      }
       if (result?.success === false) throw new Error(result.error || 'Could not save combo.')
       setShowForm(false)
       setEditing(null)
@@ -97,23 +150,28 @@ export default function RestaurantCombos() {
     } catch (err) {
       console.error('Failed to save combo:', err)
       setError(err.message || 'Could not save combo.')
+      refreshPendingLocal()
     } finally {
       setSaving(false)
     }
   }
 
-  async function deleteCombo(comboId) {
+  async function deleteCombo(combo) {
     if (!confirm('Delete this combo?')) return
+    const comboId = combo?.id || combo
     try {
       setError('')
       setNotice('')
-      const result = await window.api.pos.deleteRestaurantCombo(comboId)
+      const result = localAuthority
+        ? await localApi().deleteCombo(window.localStorage, { combo_id: comboId, expected_version: combo?.version })
+        : await window.api.pos.deleteRestaurantCombo(comboId)
       if (result?.success === false || result === false) throw new Error(result?.error || 'Could not delete combo.')
       setNotice('Combo deleted.')
       await loadData()
     } catch (err) {
       console.error('Failed to delete combo:', err)
       setError(err.message || 'Could not delete combo.')
+      refreshPendingLocal()
     }
   }
 
@@ -150,6 +208,18 @@ export default function RestaurantCombos() {
     setSlots(updated)
   }
 
+  async function retryPending(row) {
+    try {
+      setError('')
+      await localApi().retry(window.localStorage, row.key)
+      setNotice('The saved combo operation was confirmed.')
+      await loadData()
+    } catch (err) {
+      setError(err.message || 'The saved combo operation remains unresolved.')
+      refreshPendingLocal()
+    }
+  }
+
   return (
     <div className="restaurant-native-page max-w-6xl">
       <div className="restaurant-native-hero">
@@ -167,6 +237,17 @@ export default function RestaurantCombos() {
 
       {error && <ErrorNotice className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</ErrorNotice>}
       {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+      {pendingLocal.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-medium">A saved combo change is waiting for confirmation.</p>
+          <p className="mt-1 text-xs">Retry the exact saved operation before making another combo change.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {pendingLocal.map((row) => (
+              <button key={row.key} onClick={() => retryPending(row)} className="rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-900">Retry saved operation</button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="restaurant-native-loading">
@@ -187,7 +268,7 @@ export default function RestaurantCombos() {
                 <h3 className="font-semibold">{combo.name}</h3>
                 <div className="flex gap-1">
                   <button onClick={() => openEdit(combo)} className="p-1 text-gray-400 hover:text-blue-600"><Pencil size={14} /></button>
-                  <button onClick={() => deleteCombo(combo.id)} className="p-1 text-gray-400 hover:text-red-500"><Trash2 size={14} /></button>
+                  <button onClick={() => deleteCombo(combo)} className="p-1 text-gray-400 hover:text-red-500"><Trash2 size={14} /></button>
                 </div>
               </div>
               {combo.description && <p className="text-sm text-gray-500 mb-2">{combo.description}</p>}
@@ -233,7 +314,7 @@ export default function RestaurantCombos() {
               <label className="flex items-center gap-2 text-xs font-medium text-gray-600">
                 <input type="checkbox" checked={form.active} onChange={event => setForm({ ...form, active: event.target.checked })} /> Available for sale
               </label>
-              {!editing && (
+              {(!editing || localAuthority) && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="mb-2 text-xs font-semibold text-gray-700">Selling window (optional)</p>
                   <div className="grid grid-cols-2 gap-3">
@@ -251,10 +332,10 @@ export default function RestaurantCombos() {
             <div className="border-t pt-4 mb-4">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold text-sm">Choice Slots</h3>
-                {!editing && <button onClick={addSlot} className="text-xs text-[#174c3a] hover:underline flex items-center gap-1"><Plus size={12} /> Add Slot</button>}
+                {(!editing || localAuthority) && <button onClick={addSlot} className="text-xs text-[#174c3a] hover:underline flex items-center gap-1"><Plus size={12} /> Add Slot</button>}
               </div>
-              {editing && <p className="restaurant-native-financial-warning">Pricing and availability can be updated here. Existing choice slots are preserved because this list endpoint does not return their full item configuration.</p>}
-              {!editing && (
+              {editing && !localAuthority && <p className="restaurant-native-financial-warning">Pricing and availability can be updated here. Existing choice slots are preserved because this list endpoint does not return their full item configuration.</p>}
+              {(!editing || localAuthority) && (
               <div className="space-y-3">
                 {slots.map((slot, si) => (
                   <div key={si} className="bg-gray-50 rounded-lg p-3">

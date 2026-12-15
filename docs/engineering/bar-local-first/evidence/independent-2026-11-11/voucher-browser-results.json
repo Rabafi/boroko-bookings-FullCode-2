@@ -1,0 +1,20 @@
+[
+  {
+    "finding": "voucher recovery UI lost after reload",
+    "savedIntentCount": 1,
+    "codeAfterReload": "",
+    "amountAfterReload": "",
+    "recoveryButtons": 0
+  },
+  {
+    "finding": "new voucher blocked by hidden saved operation",
+    "newCommandCount": 0
+  },
+  {
+    "finding": "failed voucher read displays confirmed-empty wording",
+    "pageErrors": [
+      "synthetic catalogue transport failure"
+    ],
+    "visibleLoadError": false
+  }
+]

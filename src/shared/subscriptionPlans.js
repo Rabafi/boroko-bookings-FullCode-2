@@ -5,7 +5,7 @@
 /** @typedef {{monthlyBookings?: number | null, monthlyBookingsGrace?: number | null, rooms?: number | null, users?: number | null}} UsageLimits */
 /** @typedef {Record<string, unknown>} UnknownRecord */
 /** @typedef {{getItem(key: string): string | null, setItem(key: string, value: string): void}} StorageLike */
-/** @typedef {{created_at?: string | number, status?: unknown, is_exclusive_event?: unknown, check_in?: string | number}} BookingUsageInput */
+/** @typedef {{created_at?: string | number | null, status?: unknown, is_exclusive_event?: unknown, check_in?: string | number | null}} BookingUsageInput */
 
 /** @type {PlanName[]} */
 export const SUBSCRIPTION_PLAN_ORDER = ['Starter', 'Standard', 'Pro', 'Enterprise']

@@ -26,8 +26,8 @@ function readDirectThrownMessage(error) {
 /**
  * Starts the P2P dynamic local HTTP server.
  */
-/** @param {string} lodgeMeshSecret */
-export function startMeshServer(lodgeMeshSecret) {
+/** @param {string} lodgeMeshSecret @param {() => boolean|Promise<boolean>} isBusinessAdmitted */
+export function startMeshServer(lodgeMeshSecret, isBusinessAdmitted) {
   if (serverMeshState.server) {
     console.log('[MeshServer] HTTP server already running.');
     return;
@@ -75,7 +75,7 @@ export function startMeshServer(lodgeMeshSecret) {
       }
     });
 
-    req.on('end', () => {
+    req.on('end', async () => {
       if (limitExceeded) return;
 
       const body = Buffer.concat(bodyBuffers).toString('utf8');
@@ -86,6 +86,21 @@ export function startMeshServer(lodgeMeshSecret) {
       if (!validation.isValid) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: `Unauthorized: ${validation.error}` }));
+        return;
+      }
+
+      // HMAC proves the peer knows this mesh secret. It does not prove that
+      // this process is still operating the exact admitted cloud workspace.
+      // Apply that fence before every route, including hello and queue reads.
+      let admitted = false;
+      try {
+        admitted = await isBusinessAdmitted();
+      } catch {
+        admitted = false;
+      }
+      if (!admitted) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'The active business workspace is not admitted for mesh access.' }));
         return;
       }
 
@@ -217,6 +232,8 @@ export function startMeshServer(lodgeMeshSecret) {
     console.error('[MeshServer] P2P HTTP Server experienced an error:', err);
     serverMeshState.lastError = readDirectThrownMessage(err);
     meshState.running = false;
+    serverMeshState.server = null;
+    serverMeshState.httpPort = null;
   };
 
   /** @param {number} port */
@@ -246,6 +263,9 @@ export function startMeshServer(lodgeMeshSecret) {
   };
 
   tryPort(MESH_HTTP_PORT_START);
+  // Track the pending listener too, so an auth/workspace change can close the
+  // socket before its asynchronous `listening` event fires.
+  serverMeshState.server = server;
 }
 
 /**

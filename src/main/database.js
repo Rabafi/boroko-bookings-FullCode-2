@@ -16,7 +16,8 @@ export {
 
 export {
   initDatabase,
-  checkOnline
+  checkOnline,
+  setBackgroundWorkSuspended
 } from './domains/infrastructure.js'
 export {
   getProfiles,
@@ -31,7 +32,10 @@ export {
   getUserPosOutletFilter,
   setCurrentUser,
   getCurrentUser,
+  getAuthRuntimeStatus,
+  getAuthRequestContext,
   logoutCurrentUser,
+  reportAuthRequestFailure,
   restoreCurrentTrustedSession,
   restoreUserSession,
   restoreSavedTrustedSession,
@@ -228,6 +232,7 @@ export {
   updateGroupInvoicePayment,
   refundGroupInvoice,
   getBookingPayments,
+  getEventInvoicePayments,
   refundBooking,
   createEventBooking,
   getBookingCharges,
@@ -599,10 +604,14 @@ export {
   updateConferenceBookingPayment,
   deleteConferenceBooking
 } from './domains/conference.js'
+export { voidDuplicateEventPayment } from './domains/eventPaymentCorrection.js'
+
 export {
   getEventBookings,
   getEventBookingById,
   getEventBookingDetails,
+  getPendingEventPaymentIntent,
+  recordEventInvoicePayment,
   createEventBooking as createEventVenueBooking,
   updateEventBooking,
   cancelEventBooking,
@@ -629,13 +638,18 @@ export {
   getDayUseConfig,
   saveDayUseConfig
 } from './domains/dayUseConfig.js'
+export { getDayUseBillingStatus, resolveDayUseBookingCharge } from './domains/dayUseBillingRecovery.js'
 export {
   getPoolDayUse,
   getPoolDayUseById,
   addPoolDayUse,
   deletePoolDayUse,
   getPoolDayUseSummary,
-  updatePoolDayUseStatus
+  updatePoolDayUseStatus,
+  markDayUseBookingCharge,
+  confirmQueuedDayUseCharge,
+  updatePoolDayUsePaymentMethod,
+  getPendingDayUseCharges
 } from './domains/pool.js'
 export {
   checkMasterAdmin,

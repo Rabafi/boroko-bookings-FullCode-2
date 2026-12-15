@@ -1895,7 +1895,11 @@ test('subscription request domain file exists with RPC calls', () => {
 
 test('marketing website enterprise page exists and uses public RPC', () => {
   const enterpriseHtml = readFileSync(resolve(__dirname, '../marketing-site/enterprise.html'), 'utf8')
-  assert.ok(enterpriseHtml.includes('submit_public_subscription_request'), 'enterprise page must call public subscription RPC')
+  const enterpriseQuoteScript = readFileSync(resolve(__dirname, '../marketing-site/quote.js'), 'utf8')
+  assert.ok(
+    enterpriseHtml.includes('submit_public_subscription_request') || enterpriseQuoteScript.includes('submit_public_subscription_request'),
+    'enterprise page must call public subscription RPC (page or its external quote script)'
+  )
   assert.ok(enterpriseHtml.includes('Enterprise'), 'enterprise page must reference Enterprise plan')
   assert.ok(enterpriseHtml.includes('addon-card'), 'enterprise page must render add-on cards')
   assert.ok(enterpriseHtml.includes('property-name'), 'enterprise page must have property name field')
@@ -1952,8 +1956,8 @@ test('subscription request document workflow records quote and pro-forma documen
   assert.ok(subscriptionRequestsUiSource.includes("createDocument(requestId, 'quote'"), 'Send Quote must record quote document')
   assert.ok(subscriptionRequestsUiSource.includes("createDocument(requestId, 'invoice'"), 'Send Invoice must record pro-forma document')
   assert.ok(mainIndexSource.includes('buildSubscriptionRequestDocumentPdfHtml'), 'desktop must render subscription documents as PDFs')
-  assert.ok(subscriptionRequestsUiSource.includes('exportDocumentPdf(selected.quote_payload)'), 'Command Central must export quote PDFs')
-  assert.ok(subscriptionRequestsUiSource.includes('exportDocumentPdf(selected.invoice_payload)'), 'Command Central must export pro-forma PDFs')
+  assert.ok(subscriptionRequestsUiSource.includes('exportDocumentPdf(selectedRequest.quote_payload)'), 'Command Central must export quote PDFs')
+  assert.ok(subscriptionRequestsUiSource.includes('exportDocumentPdf(selectedRequest.invoice_payload)'), 'Command Central must export pro-forma PDFs')
 })
 
 test('public subscription auto quote migration stores pricing and alerts Command Central', () => {

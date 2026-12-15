@@ -2,7 +2,10 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 import { useSearchParams } from 'react-router'
 import { rpc } from '../lib/publicApi.js'
 
-const GuestPortalContext = createContext(null)
+/** @typedef {{token: string, success?: boolean, error?: string|null, session_id?: string, customer_id?: string|null, customer_name?: string|null, customer_email?: string|null, booking_id?: string|null, lodge_id?: string|null, expires_at?: string}} GuestPortalSessionExpectedView */
+/** @typedef {{success?: boolean, error?: string|null, session_id?: string, customer_id?: string|null, customer_name?: string|null, customer_email?: string|null, booking_id?: string|null, lodge_id?: string|null, expires_at?: string}} GuestPortalSessionResponse */
+
+const GuestPortalContext = createContext(/** @type {GuestPortalSessionExpectedView|null} */ (null))
 
 export function useGuestPortal() {
   const ctx = useContext(GuestPortalContext)
@@ -10,15 +13,17 @@ export function useGuestPortal() {
   return ctx
 }
 
+/** @param {{children: import('react').ReactNode}} props */
 export default function GuestPortalProvider({ children }) {
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token')
 
-  const [session, setSession] = useState(null)
+  const [session, setSession] = useState(/** @type {GuestPortalSessionExpectedView|null} */ (null))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(/** @type {unknown} */ (null))
 
-  const validate = useCallback(async (t) => {
+  /** @param {string} t */
+  const validate = useCallback(async (/** @type {string} */ t) => {
     setLoading(true)
     setError(null)
     try {
@@ -27,13 +32,16 @@ export default function GuestPortalProvider({ children }) {
         setError(rpcErr.message || 'Could not validate session.')
         return
       }
-      if (!data || data.success === false) {
-        setError(data?.error || 'Invalid or expired session.')
+      // The RPC's SQL producer returns this envelope; its JSON is not runtime-validated here.
+      const response = /** @type {GuestPortalSessionResponse|null} */ (data)
+      if (!response || response.success === false) {
+        setError(response?.error || 'Invalid or expired session.')
         return
       }
-      setSession({ token: t, ...data })
+      setSession({ token: t, ...response })
     } catch (e) {
-      setError(e.message || 'Network error.')
+      // Keep the existing direct message lookup; the caught value is expected to be Error-shaped.
+      setError((/** @type {{message?: string}} */ (e)).message || 'Network error.')
     } finally {
       setLoading(false)
     }
@@ -70,7 +78,7 @@ export default function GuestPortalProvider({ children }) {
           </div>
           <h1 className="font-display text-2xl text-[var(--text)]">Session Error</h1>
           <p className="mt-3 text-sm leading-7 text-[var(--muted)]">
-            {error || 'Your guest portal session could not be validated.'}
+            {/** @type {import('react').ReactNode} */ (error || 'Your guest portal session could not be validated.')}
           </p>
           <p className="mt-6 text-xs font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
             Please check your link or contact the property

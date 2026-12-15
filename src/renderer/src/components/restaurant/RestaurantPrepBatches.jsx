@@ -1,26 +1,53 @@
 // @ts-check
 import { useState, useEffect } from 'react'
-import { Plus, X, FlaskConical, CheckCircle2, Clock } from 'lucide-react'
-import { useSettings } from '../../app-context'
+import { Plus, X, FlaskConical, CheckCircle2, Clock, Pencil } from 'lucide-react'
+import { useAccess, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
+import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
+/** Ingredient fields read from the current prep-item query and copied into the existing edit form. */
+/** @typedef {{product_id?: string | null, quantity?: string | number | null, unit?: string | null, waste_percent?: string | number | null}} PrepIngredientReadView */
+/** Expected read projection only: the local bridge checks row objects, while the hosted IPC returns database rows; neither path validates each field. */
+/** @typedef {{id: string, name: string, default_yield_quantity: string | number, yield_unit: string, active: boolean, produced_product_id?: string | null, produced_inventory_item_id?: string | null, ingredients?: PrepIngredientReadView[], version?: number}} PrepItemReadView */
+/** Expected row fields used by the batch list and post action; transport values remain unvalidated. */
+/** @typedef {{id: string, batch_code: string, status: string, planned_yield_quantity: string | number, actual_yield_quantity: string | number, unit: string, notes: string | null, created_at: string | number | null, version?: number}} PrepBatchReadView */
+/** Local inventory rows are projected to string IDs and names; hosted inventory IPC rows are consumed as this expected view. */
+/** @typedef {{id: string, name: string, unit?: string}} PrepInventoryReadView */
+/** The local adapter validates the saved intent envelope, but its parsed payload fields remain untrusted. */
+/** @typedef {{key: string, operationId: string, command: string, payload: Record<string, unknown>}} PendingPrepOperationReadView */
+/** Controlled form values remain strings because they are bound directly to HTML inputs. */
+/** @typedef {{inventoryItemId: string, quantity: string, unit: string, wastePercent: string}} PrepIngredientForm */
+/** @typedef {{name: string, producedInventoryItemId: string, defaultYieldQuantity: string, yieldUnit: string, active: boolean, ingredients: PrepIngredientForm[]}} PrepItemForm */
+/** @typedef {{prepItemId: string, batchCode: string, plannedYieldQuantity: string, actualYieldQuantity: string, unit: string, notes: string, idempotencyKey: string}} PrepBatchForm */
+/** Existing IPC/local action envelopes; the assertion at each call site does not validate the returned value. */
+/** @typedef {{success?: boolean, error?: string} | null | undefined} PrepActionResultExpected */
+/** Expected Error.message property read; catches remain unvalidated and preserve the existing direct read/fallback behavior. */
+/** @typedef {{message?: string}} PrepCaughtMessageReadView */
+
 export default function RestaurantPrepBatches() {
+  const access = useAccess()
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
-  const [prepItems, setPrepItems] = useState([])
-  const [batches, setBatches] = useState([])
+  const localAuthority = settings?.authority_mode === 'bar_local'
+  const localApi = () => createBarLocalStockProApi(window.api?.barLocal, {
+    businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '')
+  })
+  const [pendingLocal, setPendingLocal] = useState(/** @type {PendingPrepOperationReadView[]} */ ([]))
+  const [prepItems, setPrepItems] = useState(/** @type {PrepItemReadView[]} */ ([]))
+  const [batches, setBatches] = useState(/** @type {PrepBatchReadView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState('batches')
   const [showItemForm, setShowItemForm] = useState(false)
   const [showBatchForm, setShowBatchForm] = useState(false)
-  const [itemForm, setItemForm] = useState({ name: '', producedInventoryItemId: '', defaultYieldQuantity: '1', yieldUnit: 'portion', ingredients: [] })
-  const [batchForm, setBatchForm] = useState({ prepItemId: '', batchCode: '', plannedYieldQuantity: '1', actualYieldQuantity: '1', unit: 'portion', notes: '', idempotencyKey: crypto.randomUUID() })
-  const [inventoryItems, setInventoryItems] = useState([])
+  const [editingPrepItem, setEditingPrepItem] = useState(/** @type {PrepItemReadView | null} */ (null))
+  const [itemForm, setItemForm] = useState(/** @type {PrepItemForm} */ ({ name: '', producedInventoryItemId: '', defaultYieldQuantity: '1', yieldUnit: 'portion', active: true, ingredients: [] }))
+  const [batchForm, setBatchForm] = useState(/** @type {PrepBatchForm} */ ({ prepItemId: '', batchCode: '', plannedYieldQuantity: '1', actualYieldQuantity: '1', unit: 'portion', notes: '', idempotencyKey: crypto.randomUUID() }))
+  const [inventoryItems, setInventoryItems] = useState(/** @type {PrepInventoryReadView[]} */ ([]))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
-  const [postingId, setPostingId] = useState(null)
+  const [postingId, setPostingId] = useState(/** @type {string | PrepBatchReadView | null} */ (null))
 
   useEffect(() => { loadData() }, [])
 
@@ -28,21 +55,60 @@ export default function RestaurantPrepBatches() {
     try {
       setLoading(true)
       setError('')
+      if (localAuthority) {
+        const result = /** @type {{prepItems: unknown, batches: unknown, inventoryItems: unknown}} */ (await localApi().loadPrep())
+        // The adapter has already checked complete pages and row-object shape; these views do not validate row fields.
+        setPrepItems(Array.isArray(result.prepItems) ? /** @type {PrepItemReadView[]} */ (result.prepItems) : [])
+        setBatches(Array.isArray(result.batches) ? /** @type {PrepBatchReadView[]} */ (result.batches) : [])
+        setInventoryItems(Array.isArray(result.inventoryItems) ? /** @type {PrepInventoryReadView[]} */ (result.inventoryItems) : [])
+        setPendingLocal(/** @type {PendingPrepOperationReadView[]} */ (localApi().pending(window.localStorage)))
+        return
+      }
       const [pi, b, inv] = await Promise.allSettled([
         window.api.pos.getRestaurantPrepItems(),
         window.api.pos.getRestaurantPrepBatches(),
         window.api.inventory?.getItems ? window.api.inventory.getItems() : Promise.resolve([])
       ])
-      setPrepItems(Array.isArray(pi.value) ? pi.value : [])
-      setBatches(Array.isArray(b.value) ? b.value : [])
-      setInventoryItems(Array.isArray(inv.value) ? inv.value : [])
+      setPrepItems(Array.isArray((/** @type {{value?: unknown}} */ (pi)).value) ? /** @type {PrepItemReadView[]} */ ((/** @type {{value?: unknown}} */ (pi)).value) : [])
+      setBatches(Array.isArray((/** @type {{value?: unknown}} */ (b)).value) ? /** @type {PrepBatchReadView[]} */ ((/** @type {{value?: unknown}} */ (b)).value) : [])
+      setInventoryItems(Array.isArray((/** @type {{value?: unknown}} */ (inv)).value) ? /** @type {PrepInventoryReadView[]} */ ((/** @type {{value?: unknown}} */ (inv)).value) : [])
       if ([pi, b, inv].some(result => result.status === 'rejected')) setError('Some production information could not be loaded.')
     } catch (err) {
       console.error('Failed to load prep data:', err)
-      setError(err.message || 'Could not load prep and batch production.')
+      setError((/** @type {PrepCaughtMessageReadView} */ (err)).message || 'Could not load prep and batch production.')
     } finally {
       setLoading(false)
     }
+  }
+
+  function openNewPrepItem() {
+    setEditingPrepItem(null)
+    setItemForm({ name: '', producedInventoryItemId: '', defaultYieldQuantity: '1', yieldUnit: 'portion', active: true, ingredients: [] })
+    setShowItemForm(true)
+  }
+
+  /** @param {PrepItemReadView} item */
+  function openEditPrepItem(item) {
+    setEditingPrepItem(item)
+    setItemForm({
+      name: item.name || '',
+      producedInventoryItemId: item.produced_product_id || '',
+      defaultYieldQuantity: String(item.default_yield_quantity || '1'),
+      yieldUnit: item.yield_unit || 'portion',
+      active: item.active !== false,
+      ingredients: (Array.isArray(item.ingredients) ? item.ingredients : []).map(ingredient => ({
+        inventoryItemId: ingredient.product_id || '',
+        quantity: String(ingredient.quantity || '1'),
+        unit: ingredient.unit || '',
+        wastePercent: String(ingredient.waste_percent || '0')
+      }))
+    })
+    setShowItemForm(true)
+  }
+
+  function refreshPendingLocal() {
+    if (!localAuthority) return
+    try { setPendingLocal(localApi().pending(window.localStorage)) } catch {}
   }
 
   async function savePrepItem() {
@@ -56,26 +122,46 @@ export default function RestaurantPrepBatches() {
       setSaving(true)
       setError('')
       setNotice('')
-      const result = await window.api.pos.saveRestaurantPrepItem({
-        name: itemForm.name.trim(),
-        produced_inventory_item_id: itemForm.producedInventoryItemId,
-        default_yield_quantity: Number(itemForm.defaultYieldQuantity) || 1,
-        yield_unit: itemForm.yieldUnit || 'portion',
-        ingredients: validIngredients.map(i => ({
-          inventory_item_id: i.inventoryItemId,
-          quantity: Number(i.quantity) || 0,
-          unit: i.unit || null,
-          waste_percent: Number(i.wastePercent) || 0
+      /** @type {PrepActionResultExpected} */
+      let result
+      if (localAuthority) {
+        result = /** @type {PrepActionResultExpected} */ (await localApi().savePrepItem(window.localStorage, {
+          ...(editingPrepItem ? { prep_item_id: editingPrepItem.id, expected_version: editingPrepItem.version, active: itemForm.active } : {}),
+          name: itemForm.name.trim(),
+          produced_product_id: itemForm.producedInventoryItemId,
+          default_yield_quantity: String(Number(itemForm.defaultYieldQuantity) || 1),
+          yield_unit: itemForm.yieldUnit || 'portion',
+          ingredients: validIngredients.map(i => ({
+            product_id: i.inventoryItemId,
+            quantity: String(Number(i.quantity) || 0),
+            unit: i.unit || null,
+            waste_percent: String(Number(i.wastePercent) || 0)
+          }))
         }))
-      })
+      } else {
+        result = /** @type {PrepActionResultExpected} */ (await window.api.pos.saveRestaurantPrepItem({
+          name: itemForm.name.trim(),
+          produced_inventory_item_id: itemForm.producedInventoryItemId,
+          default_yield_quantity: Number(itemForm.defaultYieldQuantity) || 1,
+          yield_unit: itemForm.yieldUnit || 'portion',
+          ingredients: validIngredients.map(i => ({
+            inventory_item_id: i.inventoryItemId,
+            quantity: Number(i.quantity) || 0,
+            unit: i.unit || null,
+            waste_percent: Number(i.wastePercent) || 0
+          }))
+        }))
+      }
       if (result?.success === false) throw new Error(result.error || 'Could not save prep item.')
       setShowItemForm(false)
-      setItemForm({ name: '', producedInventoryItemId: '', defaultYieldQuantity: '1', yieldUnit: 'portion', ingredients: [] })
-      setNotice('Prep item and ingredient specification saved.')
+      setEditingPrepItem(null)
+      setItemForm({ name: '', producedInventoryItemId: '', defaultYieldQuantity: '1', yieldUnit: 'portion', active: true, ingredients: [] })
+      setNotice(editingPrepItem ? 'Prep item and ingredient specification updated.' : 'Prep item and ingredient specification saved.')
       await loadData()
     } catch (err) {
       console.error('Failed to save prep item:', err)
-      setError(err.message || 'Could not save prep item.')
+      setError((/** @type {PrepCaughtMessageReadView} */ (err)).message || 'Could not save prep item.')
+      refreshPendingLocal()
     } finally {
       setSaving(false)
     }
@@ -93,16 +179,29 @@ export default function RestaurantPrepBatches() {
       setSaving(true)
       setError('')
       setNotice('')
-      const result = await window.api.pos.createRestaurantPrepBatch({
-        prep_item_id: batchForm.prepItemId,
-        batch_code: batchForm.batchCode.trim(),
-        produced_inventory_item_id: prepItem.produced_inventory_item_id,
-        planned_yield_quantity: Number(batchForm.plannedYieldQuantity),
-        actual_yield_quantity: Number(batchForm.actualYieldQuantity),
-        unit: batchForm.unit || 'portion',
-        notes: batchForm.notes.trim() || null,
-        idempotency_key: batchForm.idempotencyKey
-      })
+      /** @type {PrepActionResultExpected} */
+      let result
+      if (localAuthority) {
+        result = /** @type {PrepActionResultExpected} */ (await localApi().createPrepBatch(window.localStorage, {
+          prep_item_id: batchForm.prepItemId,
+          batch_code: batchForm.batchCode.trim(),
+          planned_yield_quantity: String(Number(batchForm.plannedYieldQuantity)),
+          actual_yield_quantity: String(Number(batchForm.actualYieldQuantity)),
+          unit: batchForm.unit || 'portion',
+          notes: batchForm.notes.trim() || null
+        }))
+      } else {
+        result = /** @type {PrepActionResultExpected} */ (await window.api.pos.createRestaurantPrepBatch({
+          prep_item_id: batchForm.prepItemId,
+          batch_code: batchForm.batchCode.trim(),
+          produced_inventory_item_id: prepItem.produced_inventory_item_id,
+          planned_yield_quantity: Number(batchForm.plannedYieldQuantity),
+          actual_yield_quantity: Number(batchForm.actualYieldQuantity),
+          unit: batchForm.unit || 'portion',
+          notes: batchForm.notes.trim() || null,
+          idempotency_key: batchForm.idempotencyKey
+        }))
+      }
       if (result?.success === false) throw new Error(result.error || 'Could not create batch.')
       setShowBatchForm(false)
       setBatchForm({ prepItemId: '', batchCode: '', plannedYieldQuantity: '1', actualYieldQuantity: '1', unit: 'portion', notes: '', idempotencyKey: crypto.randomUUID() })
@@ -110,25 +209,31 @@ export default function RestaurantPrepBatches() {
       await loadData()
     } catch (err) {
       console.error('Failed to create batch:', err)
-      setError(err.message || 'Could not create prep batch.')
+      setError((/** @type {PrepCaughtMessageReadView} */ (err)).message || 'Could not create prep batch.')
+      refreshPendingLocal()
     } finally {
       setSaving(false)
     }
   }
 
-  async function postBatch(batchId) {
+  /** @param {PrepBatchReadView} batch */
+  async function postBatch(batch) {
     if (!confirm('Post this batch? This will consume ingredients and increase produced stock.')) return
+    const batchId = batch?.id || batch
     try {
       setPostingId(batchId)
       setError('')
       setNotice('')
-      const result = await window.api.pos.postRestaurantPrepBatch(batchId)
+      const result = localAuthority
+        ? /** @type {PrepActionResultExpected} */ (await localApi().postPrepBatch(window.localStorage, { batch_id: batchId, expected_version: batch?.version }))
+        : /** @type {PrepActionResultExpected} */ (await window.api.pos.postRestaurantPrepBatch(batchId))
       if (result?.success === false) throw new Error(result.error || 'Could not post batch.')
       setNotice('Batch posted. Ingredient consumption and produced stock were recorded atomically.')
       await loadData()
     } catch (err) {
       console.error('Failed to post batch:', err)
-      setError(err.message || 'Could not post batch.')
+      setError((/** @type {PrepCaughtMessageReadView} */ (err)).message || 'Could not post batch.')
+      refreshPendingLocal()
     } finally {
       setPostingId(null)
     }
@@ -138,16 +243,32 @@ export default function RestaurantPrepBatches() {
     setItemForm({ ...itemForm, ingredients: [...itemForm.ingredients, { inventoryItemId: '', quantity: '1', unit: '', wastePercent: '0' }] })
   }
 
+  /** @param {number} idx @param {keyof PrepIngredientForm} field @param {string} value */
   function updateIngredient(idx, field, value) {
     const updated = [...itemForm.ingredients]
     updated[idx] = { ...updated[idx], [field]: value }
     setItemForm({ ...itemForm, ingredients: updated })
   }
 
+  /** @param {number} idx */
   function removeIngredient(idx) {
     setItemForm({ ...itemForm, ingredients: itemForm.ingredients.filter((_, i) => i !== idx) })
   }
 
+  /** @param {PendingPrepOperationReadView} row */
+  async function retryPending(row) {
+    try {
+      setError('')
+      await localApi().retry(window.localStorage, row.key)
+      setNotice('The saved prep operation was confirmed.')
+      await loadData()
+    } catch (err) {
+      setError((/** @type {PrepCaughtMessageReadView} */ (err)).message || 'The saved prep operation remains unresolved.')
+      refreshPendingLocal()
+    }
+  }
+
+  /** @param {string} s */
   const statusColor = (s) => {
     switch (s) {
       case 'draft': return 'bg-gray-100 text-gray-600'
@@ -165,7 +286,7 @@ export default function RestaurantPrepBatches() {
           <p className="text-sm text-gray-500 mt-1">{barOnly ? 'Record cocktail mixes, garnishes and prepared portions with their actual ingredient use.' : 'Manage prep items, production batches, and ingredient consumption'}</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => setShowItemForm(true)} className="bb-btn-outline text-sm flex items-center gap-1.5">
+          <button onClick={openNewPrepItem} className="bb-btn-outline text-sm flex items-center gap-1.5">
             <Plus size={14} /> New Prep Item
           </button>
           <button onClick={() => setShowBatchForm(true)} className="bb-btn-primary text-sm flex items-center gap-1.5">
@@ -176,6 +297,17 @@ export default function RestaurantPrepBatches() {
 
       {error && <ErrorNotice className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</ErrorNotice>}
       {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+      {pendingLocal.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-medium">A saved prep operation is waiting for confirmation.</p>
+          <p className="mt-1 text-xs">Retry the exact saved operation before starting another prep change.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {pendingLocal.map((row) => (
+              <button key={row.key} onClick={() => retryPending(row)} className="rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-900">Retry saved operation</button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="restaurant-native-segmented mb-6 w-fit">
@@ -197,7 +329,7 @@ export default function RestaurantPrepBatches() {
             <div className="restaurant-native-empty">
                 <FlaskConical size={32} className="mx-auto mb-3 text-gray-300" />
                 <p className="mb-2">No prep items yet</p>
-                <button onClick={() => setShowItemForm(true)} className="bb-btn-primary text-sm">Create Prep Item</button>
+                <button onClick={openNewPrepItem} className="bb-btn-primary text-sm">Create Prep Item</button>
               </div>
             ) : prepItems.map(item => (
               <div key={item.id} className="bb-card p-4">
@@ -208,7 +340,10 @@ export default function RestaurantPrepBatches() {
                       Yield: {item.default_yield_quantity} {item.yield_unit}
                     </div>
                   </div>
-                  <div className="text-sm text-gray-500">{item.active ? 'Active' : 'Inactive'}</div>
+                  <div className="flex items-center gap-3">
+                    <div className="text-sm text-gray-500">{item.active ? 'Active' : 'Inactive'}</div>
+                    {localAuthority && <button onClick={() => openEditPrepItem(item)} className="bb-btn-outline px-3 py-1 text-xs flex items-center gap-1"><Pencil size={12} /> Edit</button>}
+                  </div>
                 </div>
               </div>
             ))
@@ -237,7 +372,7 @@ export default function RestaurantPrepBatches() {
                   </div>
                   <div>
                     {batch.status === 'draft' && (
-                      <button onClick={() => postBatch(batch.id)} disabled={postingId === batch.id} className="bb-btn-primary px-4 text-xs">
+                      <button onClick={() => postBatch(batch)} disabled={postingId === batch.id} className="bb-btn-primary px-4 text-xs">
                         {postingId === batch.id ? 'Posting…' : 'Post Batch'}
                       </button>
                     )}
@@ -254,8 +389,8 @@ export default function RestaurantPrepBatches() {
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold">New Prep Item</h2>
-              <button onClick={() => setShowItemForm(false)} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+              <h2 className="text-lg font-bold">{editingPrepItem ? 'Edit Prep Item' : 'New Prep Item'}</h2>
+              <button onClick={() => { setShowItemForm(false); setEditingPrepItem(null) }} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
             </div>
             <div className="space-y-3">
               <div>
@@ -279,6 +414,11 @@ export default function RestaurantPrepBatches() {
                   {inventoryItems.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
                 </select>
               </div>
+              {localAuthority && editingPrepItem && (
+                <label className="flex items-center gap-2 text-xs font-medium text-gray-600">
+                  <input type="checkbox" checked={itemForm.active} onChange={event => setItemForm({ ...itemForm, active: event.target.checked })} /> Active for new batches
+                </label>
+              )}
               <div className="border-t pt-3">
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-xs font-medium text-gray-600">Ingredients</label>
@@ -299,8 +439,8 @@ export default function RestaurantPrepBatches() {
               </div>
             </div>
             <div className="flex gap-3 mt-6">
-              <button onClick={() => setShowItemForm(false)} className="bb-btn-outline flex-1">Cancel</button>
-              <button onClick={savePrepItem} disabled={!itemForm.name.trim() || !itemForm.producedInventoryItemId || saving} className="bb-btn-primary flex-1">{saving ? 'Saving…' : 'Save Prep Item'}</button>
+              <button onClick={() => { setShowItemForm(false); setEditingPrepItem(null) }} className="bb-btn-outline flex-1">Cancel</button>
+              <button onClick={savePrepItem} disabled={!itemForm.name.trim() || !itemForm.producedInventoryItemId || saving} className="bb-btn-primary flex-1">{saving ? 'Saving…' : editingPrepItem ? 'Save Changes' : 'Save Prep Item'}</button>
             </div>
           </div>
         </div>

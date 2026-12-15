@@ -1,7 +1,7 @@
 // @ts-check
 
 /** @typedef {Record<string, unknown>} DayUseConfigRecord */
-/** @typedef {{templates?: unknown, day_use_templates?: unknown, resources?: unknown, day_use_resources?: unknown, updated_at?: unknown, lodge_id?: unknown}} DayUseConfigInput */
+/** @typedef {{templates?: unknown, day_use_templates?: unknown, resources?: unknown, day_use_resources?: unknown, updated_at?: unknown, expected_updated_at?: unknown, lodge_id?: unknown}} DayUseConfigInput */
 /** @typedef {{includeMeta?: unknown}} DayUseConfigOptions */
 
 import { state } from '../state.js';
@@ -74,6 +74,21 @@ async function getRemoteDayUseConfig() {
   throw new Error(/** @type {string} */ (message));
 }
 
+/** @param {{templateKey?: unknown, templateName?: unknown}} [options] @returns {unknown} */
+export function getCachedDayUseTemplate(options = {}) {
+  const cached = readLocalDayUseConfig()
+  const templates = Array.isArray(cached?.templates) ? cached.templates : []
+  const key = String(options?.templateKey || '').trim().toLowerCase()
+  const name = String(options?.templateName || '').trim().toLowerCase()
+  for (const t of templates) {
+    if (key && String(t?.key || '').trim().toLowerCase() === key) return t
+  }
+  for (const t of templates) {
+    if (name && String(t?.name || '').trim().toLowerCase() === name) return t
+  }
+  return null
+}
+
 /** @returns {Promise<DayUseConfigRecord>} */
 export async function getDayUseConfig() {
   if (!state.lodgeId) return normalizeConfig();
@@ -100,6 +115,10 @@ export async function saveDayUseConfig(data = {}, options = {}) {
   const value = /** @type {DayUseConfigInput} */ (data);
   if (!state.lodgeId) throw new Error('Choose a lodge profile on this computer before saving Day Use setup.');
 
+  if (!state.isOnline) {
+    throw new Error('Activity setup needs an internet connection. Nothing was saved — your changes are still on this screen.');
+  }
+
   const config = normalizeConfig({
     lodge_id: state.lodgeId,
     templates: /** @type {unknown[]} */ (value.templates || value.day_use_templates || []).map((template) => normalizeDayUseTemplate(template)),
@@ -107,48 +126,29 @@ export async function saveDayUseConfig(data = {}, options = {}) {
     updated_at: new Date().toISOString()
   });
 
-  writeCache(CACHE_KEY, [config]);
-
-  // Offline (or missing-table) saves previously looked like success while the
-  // server never learned. Report device-only persistence so callers warn.
-  /** @param {unknown} [reason] */
-  const deviceOnly = (reason) => options?.includeMeta === true
-    ? {
-      data: config,
-      meta: {
-        persistence: 'device_only',
-        online: false,
-        pending: true,
-        retryRequired: true,
-        warnings: [reason || 'This computer is offline. Day Use setup was saved here only and was not sent to the server.']
-      }
-    }
-    : config;
-
-  if (!state.isOnline) return deviceOnly();
-
+  if (!Object.prototype.hasOwnProperty.call(value, 'expected_updated_at')) {
+    throw new Error('Reload Activity Setup before saving so the server can verify its current revision. Your changes are still on this screen.');
+  }
   const result = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
-    .from('day_use_config')
-    .upsert({
+    .rpc('save_day_use_config', { payload: {
       lodge_id: state.lodgeId,
       templates: config.templates,
       resources: config.resources,
-      updated_at: config.updated_at
-    }, { onConflict: 'lodge_id' })
-    .select()
-    .maybeSingle();
+      expected_updated_at: value.expected_updated_at ?? null
+    } });
 
-  if (!result.error) {
-    const saved = normalizeConfig(result.data || config);
-    writeCache(CACHE_KEY, [saved]);
-    return options?.includeMeta === true
-      ? { data: saved, meta: { persistence: 'remote', online: true, pending: false } }
-      : saved;
+  if (result.error) {
+    const message = /** @type {string} */ (/** @type {{message?: unknown}} */ (result.error).message || '');
+    if (/relation .*day_use_config|could not find .*day_use_config|schema cache/i.test(message)) {
+      throw new Error('Activity setup needs the server. Nothing was saved — your changes are still on this screen.');
+    }
+    throw new Error(/** @type {string} */ (message));
   }
 
-  const message = /** @type {string} */ (/** @type {{message?: unknown}} */ (result.error).message || '');
-  if (/relation .*day_use_config|could not find .*day_use_config|schema cache/i.test(message)) {
-    return deviceOnly('Day Use setup was saved here only; the server table is unavailable.');
-  }
-  throw new Error(/** @type {string} */ (message));
+  if (!result.data?.success) throw new Error(result.data?.error || 'Day Use setup was not saved. Reload Activity Setup; your changes are still on this screen.');
+  const saved = normalizeConfig(result.data.data || config);
+  writeCache(CACHE_KEY, [saved]);
+  return options?.includeMeta === true
+    ? { data: saved, meta: { persistence: 'remote', online: true, pending: false } }
+    : saved;
 }

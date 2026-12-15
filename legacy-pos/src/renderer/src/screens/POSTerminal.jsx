@@ -6,7 +6,33 @@ import { sanitizePosError } from '@shared/errors.js';
 import { createBarcodeScannerDecoder, normalizeBarcode, isScannerEditableTarget } from '@shared/barcodeScanner.js';
 import { isCommercialFeatureIncluded } from '../../../../../src/shared/commercialAccess.js';
 
+/** @typedef {{menu_item_id?: string|null, inventory_item_id?: string|null, depletion_qty?: number|null, item_name?: string, quantity: number, unit_price: number|string, subtotal?: number|string|null, net_subtotal?: number|string|null, gross_subtotal?: number|string|null, modifiers?: Array<{name?: string, price?: number|string}>}} PosLineExpectedView */
+/** @typedef {{id?: string, success?: boolean, offline?: boolean, provisional?: boolean, total?: number|string|null, gross_total?: number|string|null, discount_total?: number|string|null, tax_rate?: number|string|null, tax_total?: number|string|null, tip_total?: number|string|null, payment_method?: string|null, payment_breakdown?: unknown, items?: PosLineExpectedView[]}} CreateOrderResultExpectedView */
+/** @typedef {{id?: string|null, total?: number|null, gross_total?: number|null, discount_total?: number|null, tax_rate?: number|null, tax_total?: number|null, tip_total?: number|null, status?: string, created_at?: string, payment_method?: string|null, payment_breakdown?: unknown, walk_in_name?: string|null, table_name?: string|null, waiter_name?: string|null, cashier_name?: string|null, pos_order_items?: PosLineExpectedView[], _pending_sync?: boolean}} ReceiptOrderExpectedView */
+/** @typedef {{id: string, name: string, price: number|string, category?: string|null, inventory_item_id?: string|null, depletion_qty?: number|null, outlet_id?: string|null, barcode?: string|null, is_available?: boolean}} PosMenuItemExpectedView */
+/** @typedef {{id: string, name?: string, current_stock: number|string, outlet_id?: string|null, is_active?: boolean}} PosInventoryItemExpectedView */
+/** @typedef {{id: string, name: string, email?: string|null, role: string}} PosStaffExpectedView */
+/** @typedef {{id: string|null, name: string}} PosOutletExpectedView */
+/** The existing truthy-id filters exclude null and empty IDs; remaining rows keep their existing fields. */
+/** @typedef {PosOutletExpectedView & {id: string}} PosOutletIdentifiedExpectedView */
+/** @typedef {{id: string, name?: string, number?: string}} PosRoomExpectedView */
+/** @typedef {{id: string, room_id?: string|null, status: string, guest_name?: string}} PosBookingExpectedView */
+/** @typedef {{id: string, status?: string, event_name?: string, client_name?: string, booking_date?: string, start_time?: string}} PosEventExpectedView */
+/** @typedef {{id?: string, name: string, options?: Array<{id?: string, name: string, price?: number|string}>}} PosModifierGroupExpectedView */
+/** @typedef {{group: string, name: string, price: number}} PosModifierSelectionView */
+/** @typedef {{id?: string, name?: string, active?: boolean, enabled?: boolean, applies_to_category?: string, discount_type?: string, discount_value?: number|string}} PosPromotionExpectedView */
+/** @typedef {{id: string, outlet_id?: string|null, status?: string, cashier_id?: unknown}} PosShiftExpectedView */
+/** @typedef {{outletFilter: unknown[]|null}} PosUserAccessExpectedView */
+/** @typedef {{method: string, amount: string, reference: string}} PosSplitPaymentExpectedView */
+/** @typedef {{barcode?: unknown}} BarcodeScanExpectedView */
+/** Map.get accepts any runtime key; this local view preserves the native miss result for nullable IDs while stored rows remain string-keyed. */
+/** @typedef {Map<string, PosInventoryItemExpectedView> & {get(key: string|null|undefined): PosInventoryItemExpectedView|undefined}} PosInventoryLookupExpectedView */
+/** The concrete decoder returns a result for every completed outcome; these are its source-backed branches. */
+/** @typedef {{type: 'ignored'} | {type: 'buffered', length: number, barcode: string} | {type: 'completed', result: BarcodeScanExpectedView & {success: boolean}}} BarcodeScannerOutcomeExpectedView */
+/** @typedef {{_cart_key?: string, menu_item_id?: string|null, inventory_item_id?: string|null, depletion_qty?: number|null, item_name: string, category?: string, quantity: number, unit_price: number|string, subtotal?: number|string|null, net_subtotal?: number|string|null, gross_subtotal?: number|string|null, modifiers?: PosModifierSelectionView[], item_notes?: string|null}} PosCartLineExpectedView */
+
 const CURRENCY = 'P';
+/** @param {unknown} v */
 const fmt = (v) => Number(v || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const PAYMENT_METHODS = [
   { value: 'cash', label: 'Cash' },
@@ -19,7 +45,9 @@ const PAYMENT_METHODS = [
   { value: 'other', label: 'Other' }
 ];
 const QUICK_PAYMENT_METHODS = PAYMENT_METHODS.filter((m) => m.value !== 'folio' && m.value !== 'other');
+/** @param {unknown} v */
 const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
+/** @param {ReceiptOrderExpectedView} [order] */
 const orderTenderLabel = (order = {}) => {
   let rows = Array.isArray(order.payment_breakdown) ? order.payment_breakdown : [];
   if (typeof order.payment_breakdown === 'string') {
@@ -29,26 +57,33 @@ const orderTenderLabel = (order = {}) => {
   const methods = [...new Set(rows.map((row) => String(row.method || row.type).trim()).filter(Boolean))];
   return methods.length > 1 ? 'Split tender' : methods[0];
 };
+/** @param {PosLineExpectedView} item */
 const modifierTotal = (item) => (item.modifiers || []).reduce((sum, mod) => sum + Number(mod?.price || 0), 0);
+/** @param {PosLineExpectedView} item */
 const lineUnitPrice = (item) => money(Number(item.unit_price || 0) + modifierTotal(item));
+/** @param {unknown} value */
 const normalizeStockValue = (value) => {
   const numeric = Number(value || 0);
   return Number.isFinite(numeric) ? Math.max(0, numeric) : 0;
 };
+/** @param {unknown} value @param {number} [fallback] */
 const normalizePositiveQty = (value, fallback = 1) => {
   const numeric = Number(value);
   return Number.isFinite(numeric) && numeric > 0 ? numeric : fallback;
 };
+/** @param {Map<string, PosInventoryItemExpectedView>} inventoryMap @param {string|null|undefined} inventoryItemId @param {number|null} [depletionQty] */
 const getInventoryAvailableUnits = (inventoryMap, inventoryItemId, depletionQty = 1) => {
   if (!inventoryItemId) return Number.POSITIVE_INFINITY;
   const row = inventoryMap.get(inventoryItemId);
   if (!row) return 0;
   return Math.floor(normalizeStockValue(row.current_stock) / normalizePositiveQty(depletionQty, 1));
 };
+/** @param {PosMenuItemExpectedView|undefined} item @param {Map<string, PosInventoryItemExpectedView>} inventoryMap */
 const isOrderableMenuItem = (item, inventoryMap) => {
   if (item?.is_available === false) return false;
   return getInventoryAvailableUnits(inventoryMap, item?.inventory_item_id, item?.depletion_qty) > 0;
 };
+/** @param {PosLineExpectedView[]} [items] */
 const buildOrderStockUsage = (items = []) => {
   const usage = new Map();
   for (const item of items || []) {
@@ -58,6 +93,7 @@ const buildOrderStockUsage = (items = []) => {
   }
   return usage;
 };
+/** @param {Partial<PosLineExpectedView>} [item] */
 const normalizeSubmitItem = (item = {}) => ({
   menu_item_id: item.menu_item_id || null,
   inventory_item_id: item.inventory_item_id || null,
@@ -67,6 +103,7 @@ const normalizeSubmitItem = (item = {}) => ({
   unit_price: Number(item.unit_price || 0),
   modifiers: item.modifiers || []
 });
+/** @param {{cart: PosLineExpectedView[], customerType: string, selectedRoom: string, selectedEventId: string, walkInName: string, paymentMethod: string, paymentBreakdown: unknown, outletId: string|null, totals: {total?: number|string|null}, serviceMode: string, tableName: string}} input */
 const buildSubmitSignature = ({ cart, customerType, selectedRoom, selectedEventId, walkInName, paymentMethod, paymentBreakdown, outletId, totals, serviceMode, tableName }) => JSON.stringify({
   customerType,
   selectedRoom: customerType === 'room' ? selectedRoom || null : null,
@@ -82,25 +119,26 @@ const buildSubmitSignature = ({ cart, customerType, selectedRoom, selectedEventI
 });
 const createIntentId = () => globalThis.crypto?.randomUUID?.() || `pos-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+/** @param {{user: {id: string}, settings?: {currency?: string, currency_code?: string, vat_enabled?: boolean, vat_rate?: number|string, commercial_entitlement?: {product_id?: string, commercial_package_key?: string, enterprise_addons?: string[]}}|null, isOnline: boolean, lowResource?: {}|null, barOnly?: boolean}} props */
 export default function POSTerminal({ user, settings, isOnline, lowResource, barOnly = false }) {
-  const [menuItems, setMenuItems] = useState([]);
-  const [inventoryItems, setInventoryItems] = useState([]);
+  const [menuItems, setMenuItems] = useState(/** @type {PosMenuItemExpectedView[]} */ ([]));
+  const [inventoryItems, setInventoryItems] = useState(/** @type {PosInventoryItemExpectedView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(/** @type {PosCartLineExpectedView[]} */ ([]));
   const [paymentMode, setPaymentMode] = useState('single');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paymentReference, setPaymentReference] = useState('');
   const [terminalSending, setTerminalSending] = useState(false);
   const [terminalMessage, setTerminalMessage] = useState('');
-  const [splitPayments, setSplitPayments] = useState([{ method: 'cash', amount: '', reference: '' }]);
+  const [splitPayments, setSplitPayments] = useState(/** @type {PosSplitPaymentExpectedView[]} */ ([{ method: 'cash', amount: '', reference: '' }]));
   const [customerType, setCustomerType] = useState('walkin');
   const [walkInName, setWalkInName] = useState('');
   const [selectedRoom, setSelectedRoom] = useState('');
-  const [rooms, setRooms] = useState([]);
-  const [bookings, setBookings] = useState([]);
-  const [events, setEvents] = useState([]);
+  const [rooms, setRooms] = useState(/** @type {PosRoomExpectedView[]} */ ([]));
+  const [bookings, setBookings] = useState(/** @type {PosBookingExpectedView[]} */ ([]));
+  const [events, setEvents] = useState(/** @type {PosEventExpectedView[]} */ ([]));
   const [selectedEventId, setSelectedEventId] = useState('');
   const [eventsLoaded, setEventsLoaded] = useState(false);
   const [orderNotes, setOrderNotes] = useState('');
@@ -111,10 +149,13 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   const [serviceMode, setServiceMode] = useState('takeaway');
   const [tableName, setTableName] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [lastOrder, setLastOrder] = useState(null);
+  const [lastOrder, setLastOrder] = useState(
+    /** @type {ReceiptOrderExpectedView|null} */
+    (null)
+  );
   const [showReceipt, setShowReceipt] = useState(false);
   const [error, setError] = useState('');
-  const [barcodeFlash, setBarcodeFlash] = useState(null);
+  const [barcodeFlash, setBarcodeFlash] = useState(/** @type {{ok: boolean, message: string}|null} */ (null));
   const currency = settings?.currency || CURRENCY;
   const taxEnabled = settings?.vat_enabled === true;
   const commercialEntitlement = settings?.commercial_entitlement || {};
@@ -122,7 +163,8 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   const canUseTips = !barOnly || (
     commercialContextKnown && isCommercialFeatureIncluded(
       commercialEntitlement.product_id,
-      commercialEntitlement.commercial_package_key,
+      /** The preceding entitlement guard requires this producer field to be non-empty. */
+      /** @type {string} */ (commercialEntitlement.commercial_package_key),
       'tips_payouts',
       commercialEntitlement.enterprise_addons || []
     )
@@ -133,52 +175,53 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   }, [canUseTips]);
 
   // Outlet state
-  const [outlets, setOutlets] = useState([]);
-  const [selectedOutlet, setSelectedOutlet] = useState(null);
-  const [outletFilter, setOutletFilter] = useState(null);
+  const [outlets, setOutlets] = useState(/** @type {PosOutletExpectedView[]} */ ([]));
+  const [selectedOutlet, setSelectedOutlet] = useState(/** @type {PosOutletExpectedView | null} */ (null));
+  const [outletFilter, setOutletFilter] = useState(/** @type {unknown[] | null} */ (null));
 
   // Staff/PIN state
-  const [posStaff, setPosStaff] = useState([]);
-  const [selectedStaff, setSelectedStaff] = useState(null);
+  const [posStaff, setPosStaff] = useState(/** @type {PosStaffExpectedView[]} */ ([]));
+  const [selectedStaff, setSelectedStaff] = useState(/** @type {PosStaffExpectedView | null} */ (null));
   const [showStaffLogin, setShowStaffLogin] = useState(false);
   const [pendingStaffId, setPendingStaffId] = useState('');
   const [staffPin, setStaffPin] = useState('');
 
   // Waiter state
-  const [waiters, setWaiters] = useState([]);
-  const [selectedWaiter, setSelectedWaiter] = useState(null);
+  const [waiters, setWaiters] = useState(/** @type {PosStaffExpectedView[]} */ ([]));
+  const [selectedWaiter, setSelectedWaiter] = useState(/** @type {PosStaffExpectedView | null} */ (null));
   const [showWaiterPicker, setShowWaiterPicker] = useState(false);
 
   // Modifier state
-  const [modifierGroups, setModifierGroups] = useState([]);
+  const [modifierGroups, setModifierGroups] = useState(/** @type {PosModifierGroupExpectedView[]} */ ([]));
   const [showModifiers, setShowModifiers] = useState(false);
-  const [modifierTargetIdx, setModifierTargetIdx] = useState(null);
-  const [modifierSelections, setModifierSelections] = useState([]);
+  const [modifierTargetIdx, setModifierTargetIdx] = useState(/** @type {number|null} */ (null));
+  const [modifierSelections, setModifierSelections] = useState(/** @type {PosModifierSelectionView[]} */ ([]));
 
   // Promotions state
-  const [promotions, setPromotions] = useState([]);
-  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promotions, setPromotions] = useState(/** @type {PosPromotionExpectedView[]} */ ([]));
+  const [appliedPromo, setAppliedPromo] = useState(/** @type {PosPromotionExpectedView | null} */ (null));
 
   // Shift state
-  const [currentShift, setCurrentShift] = useState(null);
-  const [openShifts, setOpenShifts] = useState([]);
+  const [currentShift, setCurrentShift] = useState(/** @type {PosShiftExpectedView | null} */ (null));
+  const [openShifts, setOpenShifts] = useState(/** @type {PosShiftExpectedView[]} */ ([]));
 
   // Staged data loading: rooms/bookings loaded on demand
   const [roomsLoaded, setRoomsLoaded] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
 
   const searchRef = useRef(null);
-  const barcodeDecoderRef = useRef(null);
+  const barcodeDecoderRef = useRef(/** @type {ReturnType<typeof createBarcodeScannerDecoder> | null} */ (null));
   // Compatibility name retained for diagnostics/tests that identify the
   // Legacy POS scanner buffer; the decoder now owns the actual buffer.
   const barcodeBufferRef = barcodeDecoderRef;
-  const barcodeIdleTimerRef = useRef(null);
+  const barcodeIdleTimerRef = useRef(/** @type {number | null} */ (null));
   if (!barcodeDecoderRef.current) barcodeDecoderRef.current = createBarcodeScannerDecoder();
-  const menuItemsRef = useRef([]);
-  const selectedOutletRef = useRef(null);
-  const outletsRef = useRef([]);
-  const inventoryItemsRef = useRef([]);
-  const submitIntentRef = useRef({ signature: null, intentId: null });
+  const menuItemsRef = useRef(/** @type {PosMenuItemExpectedView[]} */ ([]));
+  const selectedOutletRef = useRef(/** @type {PosOutletExpectedView | null} */ (null));
+  const outletsRef = useRef(/** @type {PosOutletExpectedView[]} */ ([]));
+  const inventoryItemsRef = useRef(/** @type {PosInventoryItemExpectedView[]} */ ([]));
+  const submitIntentRef = useRef(/** @type {{signature: string|null, intentId: string|null}} */ ({ signature: null, intentId: null }));
+  const displayPreviewVersionRef = useRef(0);
 
   const cartForTotals = useMemo(() => cart.map((item) => ({
     ...item,
@@ -191,21 +234,23 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   );
 
   const outletById = useMemo(
-    () => new Map((outlets || []).filter((outlet) => outlet?.id).map((outlet) => [outlet.id, outlet])),
+    () => new Map((/** @type {PosOutletIdentifiedExpectedView[]} */ ((outlets || []).filter((outlet) => outlet?.id))).map((outlet) => [outlet.id, outlet])),
     [outlets]
   );
 
   const allowedOutlets = useMemo(() => {
-    const selectableOutlets = (outlets || []).filter((outlet) => outlet?.id);
+    const selectableOutlets = /** @type {PosOutletIdentifiedExpectedView[]} */ ((outlets || []).filter((outlet) => outlet?.id));
     if (!Array.isArray(outletFilter) || outletFilter.length === 0) return selectableOutlets;
     return selectableOutlets.filter((outlet) => outletFilter.includes(outlet.id));
   }, [outletFilter, outlets]);
 
+  /** @param {PosMenuItemExpectedView|null|undefined} item */
   const getEffectiveItemOutletId = useCallback((item) => {
     if (!item) return null;
     return item.outlet_id || inventoryById.get(item.inventory_item_id)?.outlet_id || null;
   }, [inventoryById]);
 
+  /** @param {PosMenuItemExpectedView} item */
   const itemMatchesOutlet = useCallback((item) => {
     const itemOutletId = getEffectiveItemOutletId(item);
     if (selectedOutlet?.id) return itemOutletId === selectedOutlet.id;
@@ -254,32 +299,38 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
         window.api.pos.getShifts().catch(() => []),
         window.api.pos.getInventory().catch(() => [])
       ]);
-      setMenuItems(menu || []);
-      setInventoryItems(inventory || []);
-      setOutlets(out || []);
-      setPosStaff((staff || []).filter((s) => ['cashier', 'supervisor', 'waiter'].includes(String(s.role || '').toLowerCase())));
-      setWaiters((staff || []).filter((s) => String(s.role || '').toLowerCase() === 'waiter'));
-      setModifierGroups(modGroups || []);
-      setPromotions(promos || []);
+      // These IPC rows are expected producer views; cache-backed rows are not runtime-validated here.
+      const menuRows = /** @type {PosMenuItemExpectedView[]} */ (menu || []);
+      const inventoryRows = /** @type {PosInventoryItemExpectedView[]} */ (inventory || []);
+      const outletRows = /** @type {PosOutletExpectedView[]} */ (out || []);
+      const staffRows = /** @type {PosStaffExpectedView[]} */ (staff || []);
+      setMenuItems(menuRows);
+      setInventoryItems(inventoryRows);
+      setOutlets(outletRows);
+      setPosStaff(staffRows.filter((s) => ['cashier', 'supervisor', 'waiter'].includes(String(s.role || '').toLowerCase())));
+      setWaiters(staffRows.filter((s) => String(s.role || '').toLowerCase() === 'waiter'));
+      setModifierGroups(/** @type {PosModifierGroupExpectedView[]} */ (modGroups || []));
+      setPromotions(/** @type {PosPromotionExpectedView[]} */ (promos || []));
 
-      const availableShifts = (shifts || []).filter((s) => s.status === 'open' && s.cashier_id === user.id);
+      const availableShifts = /** @type {PosShiftExpectedView[]} */ (shifts || []).filter((s) => s.status === 'open' && s.cashier_id === user.id);
       setOpenShifts(availableShifts);
 
-      const access = await window.api.pos.getUserPosAccess();
+      // The main handler returns {outletFilter: getUserOutletFilter()}; its values stay unknown.
+      const access = /** @type {PosUserAccessExpectedView} */ (await window.api.pos.getUserPosAccess());
       setOutletFilter(access.outletFilter);
       const allowed = access.outletFilter;
       if (Array.isArray(allowed) && allowed.length === 1) {
-        const match = (out || []).find((o) => o.id === allowed[0]);
+        const match = /** @type {PosOutletExpectedView[]} */ (out || []).find((o) => o.id === allowed[0]);
         if (match) {
           setSelectedOutlet(match);
           setCurrentShift(availableShifts.find((shift) => shift.outlet_id === match.id) || null);
         }
-      } else if (allowed === null && (out || []).length === 1) {
-        setSelectedOutlet(out[0]);
-        setCurrentShift(availableShifts.find((shift) => shift.outlet_id === out[0].id) || null);
+      } else if (allowed === null && /** @type {PosOutletExpectedView[]} */ (out || []).length === 1) {
+        setSelectedOutlet(/** @type {PosOutletExpectedView[]} */ (out)[0]);
+        setCurrentShift(availableShifts.find((shift) => shift.outlet_id === (/** @type {PosOutletExpectedView[]} */ (out)[0]).id) || null);
       }
 
-      const cashierStaff = (staff || []).filter((s) => ['cashier', 'supervisor'].includes(String(s.role || '').toLowerCase()));
+      const cashierStaff = /** @type {PosStaffExpectedView[]} */ (staff || []).filter((s) => ['cashier', 'supervisor'].includes(String(s.role || '').toLowerCase()));
       if (cashierStaff.length === 1) setSelectedStaff(cashierStaff[0]);
     } catch (e) {
       console.error('Failed to load POS data:', e);
@@ -296,8 +347,9 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
         window.api.pos.getRooms().catch(() => []),
         window.api.pos.getBookings().catch(() => [])
       ]);
-      setRooms(roomList || []);
-      setBookings(bookingList || []);
+      // These IPC rows are expected producer views; cached rows are not runtime-validated here.
+      setRooms(/** @type {PosRoomExpectedView[]} */ (roomList || []));
+      setBookings(/** @type {PosBookingExpectedView[]} */ (bookingList || []));
       setRoomsLoaded(true);
     } catch (e) {
       console.error('Failed to load room data:', e);
@@ -308,7 +360,8 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
     if (eventsLoaded) return;
     try {
       const rows = await window.api.pos.getEvents().catch(() => []);
-      setEvents(rows || []);
+      // These IPC rows are expected producer views; cached rows are not runtime-validated here.
+      setEvents(/** @type {PosEventExpectedView[]} */ (rows || []));
       setEventsLoaded(true);
     } catch (e) {
       console.error('Failed to load event data:', e);
@@ -326,18 +379,21 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   }, [taxEnabled, settings?.vat_rate]);
 
   useEffect(() => {
-    const decoder = barcodeDecoderRef.current;
+    // The decoder is initialized synchronously above and is never reset to null.
+    const decoder = /** @type {ReturnType<typeof createBarcodeScannerDecoder>} */ (barcodeDecoderRef.current);
     const clearIdleTimer = () => {
       if (barcodeIdleTimerRef.current) {
         window.clearTimeout(barcodeIdleTimerRef.current);
         barcodeIdleTimerRef.current = null;
       }
     };
+    /** @param {BarcodeScanExpectedView|null|undefined} result */
     const showScan = (result) => {
       const code = normalizeBarcode(result?.barcode || '');
       if (!code) return;
-      const currentInventoryMap = new Map((inventoryItemsRef.current || []).map((item) => [item.id, item]));
+      const currentInventoryMap = /** @type {PosInventoryLookupExpectedView} */ (new Map((inventoryItemsRef.current || []).map((item) => [item.id, item])));
       const matches = (menuItemsRef.current || []).filter((item) => String(item.barcode || '').trim() === code);
+      /** @param {PosMenuItemExpectedView} item */
       const itemOutlet = (item) => item.outlet_id || currentInventoryMap.get(item.inventory_item_id)?.outlet_id || null;
       const eligible = matches.filter((item) => !itemOutlet(item) || itemOutlet(item) === selectedOutletRef.current?.id);
       const available = eligible.filter((item) => item.is_available !== false);
@@ -358,16 +414,18 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
       }
       window.setTimeout(() => setBarcodeFlash(null), 2500);
     };
+    /** @param {KeyboardEvent} event */
     const handleKeyDown = (event) => {
       if (isScannerEditableTarget(event.target, searchRef.current)) return;
-      const outcome = decoder.consumeKey(event);
+      const outcome = /** @type {BarcodeScannerOutcomeExpectedView} */ (decoder.consumeKey(event));
       if (outcome.type === 'buffered') {
         if (event.key?.length === 1) event.preventDefault();
         clearIdleTimer();
+        // This decoder is constructed without config, so its source-backed default remains numeric.
         barcodeIdleTimerRef.current = window.setTimeout(() => {
           const idleResult = decoder.flush('idle');
           if (idleResult.type === 'completed') showScan(idleResult.result);
-        }, decoder.getOptions().idleCompleteMs);
+        }, /** @type {number} */ (decoder.getOptions().idleCompleteMs));
       } else if (outcome.type === 'completed') {
         event.preventDefault();
         event.stopPropagation();
@@ -412,6 +470,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
     return items;
   }, [terminalMenuItems, itemMatchesOutlet, search, activeCategory]);
 
+  /** @param {string} outletId */
   const handleOutletChange = (outletId) => {
     const nextOutlet = outletById.get(outletId) || null;
     if ((selectedOutlet?.id || '') === (nextOutlet?.id || '')) return;
@@ -427,6 +486,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   };
 
   // ── Cart Operations ────────────────────────────────────────────────────────
+  /** @param {PosMenuItemExpectedView} item */
   const addToCart = (item) => {
     if (!isOrderableMenuItem(item, inventoryById)) {
       setError(`${item.name} is sold out on the latest synced stock.`);
@@ -466,6 +526,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
     });
   };
 
+  /** @param {number} idx @param {number} delta */
   const updateCartQty = (idx, delta) => {
     setCart((prev) => {
       const next = [...prev];
@@ -485,6 +546,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
     });
   };
 
+  /** @param {number} idx */
   const removeFromCart = (idx) => setCart((prev) => prev.filter((_, i) => i !== idx));
 
   // ── Modifier Handling ──────────────────────────────────────────────────────
@@ -561,6 +623,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   );
   const paymentBalance = money(cartTotals.total - paymentTotal);
 
+  /** @param {number} idx @param {Partial<PosSplitPaymentExpectedView>} patch */
   const updateSplitPayment = (idx, patch) => {
     setSplitPayments((prev) => prev.map((row, i) => i === idx ? { ...row, ...patch } : row));
   };
@@ -569,6 +632,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
     setSplitPayments((prev) => [...prev, { method: 'cash', amount: Math.max(0, paymentBalance).toFixed(2), reference: '' }].slice(0, 6));
   };
 
+  /** @param {number} idx */
   const removeSplitPayment = (idx) => {
     setSplitPayments((prev) => prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx));
   };
@@ -604,23 +668,45 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   };
 
   useEffect(() => {
+    const version = ++displayPreviewVersionRef.current;
+    const items = cartForTotals.map((item) => ({
+      item_name: item.item_name,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      modifiers: item.modifiers || []
+    }));
     const timer = setTimeout(() => {
-      window.api.pos.updateCustomerDisplay({
-        items: cartForTotals.map((item) => ({
-          item_name: item.item_name,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          modifiers: item.modifiers || []
-        })),
-        totals: cartTotals,
-        currency,
-        service_mode: serviceMode,
-        table_name: tableName || null,
-        updated_at: new Date().toISOString()
-      }).catch(() => {});
+      void (async () => {
+        let authority = null;
+        try { authority = await window.api.barLocal.getStatus(); } catch { /* Do not guess the active data authority. */ }
+        if (version !== displayPreviewVersionRef.current) return;
+        if (authority?.authority_mode === 'bar_local') {
+          await window.api.barLocal.writeCustomerDisplay({
+            items,
+            table_name: tableName || null,
+            staff_name: selectedStaff?.name || null
+          });
+          return;
+        }
+        // A Bar-only business never sends a preview to the cloud IPC path.
+        // Restaurant/Lodge keeps its established cloud display workflow.
+        if (authority?.authority_mode === 'cloud' && !barOnly) {
+          await window.api.pos.updateCustomerDisplay({
+            items,
+            totals: cartTotals,
+            currency,
+            service_mode: serviceMode,
+            table_name: tableName || null,
+            updated_at: new Date().toISOString()
+          });
+        }
+      })().catch(() => {});
     }, 250);
-    return () => clearTimeout(timer);
-  }, [cartForTotals, cartTotals, currency, serviceMode, tableName]);
+    return () => {
+      clearTimeout(timer);
+      if (displayPreviewVersionRef.current === version) displayPreviewVersionRef.current += 1;
+    };
+  }, [barOnly, cartForTotals, cartTotals, currency, selectedStaff?.name, serviceMode, tableName]);
 
   // ── Submit Order ───────────────────────────────────────────────────────────
   const handleSubmitOrder = async () => {
@@ -697,7 +783,8 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
         return;
       }
 
-      const result = await window.api.pos.createOrder({
+      // The main handler returns its local queued-result envelope or the RPC result after checking success; this expected view does not validate RPC JSON.
+      const result = /** @type {CreateOrderResultExpectedView} */ (await window.api.pos.createOrder({
         id: submitIntentId,
         submit_intent_id: submitIntentId,
         items: cartForTotals,
@@ -724,7 +811,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
           ? { type: 'amount', value: Number(discountValue), reason: discountReason || 'Manual discount' }
           : null,
         created_at_client: new Date().toISOString()
-      });
+      }));
 
       if (result?.success) {
         const authoritativeItems = result.offline
@@ -761,7 +848,7 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
         setAppliedPromo(null);
       }
     } catch (err) {
-      setError(sanitizePosError(err?.message));
+      setError(sanitizePosError((/** @type {{message?: unknown}|null|undefined} */ (err))?.message));
     } finally {
       setSubmitting(false);
     }
@@ -827,8 +914,9 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
                 e.preventDefault();
                 const code = normalizeBarcode(search);
                 if (!code) return;
-                const currentInventoryMap = new Map((inventoryItemsRef.current || []).map((item) => [item.id, item]));
+                const currentInventoryMap = /** @type {PosInventoryLookupExpectedView} */ (new Map((inventoryItemsRef.current || []).map((item) => [item.id, item])));
                 const matches = (menuItemsRef.current || []).filter((item) => String(item.barcode || '').trim() === code);
+                /** @param {PosMenuItemExpectedView} item */
                 const itemOutlet = (item) => item.outlet_id || currentInventoryMap.get(item.inventory_item_id)?.outlet_id || null;
                 const eligible = matches.filter((item) => !itemOutlet(item) || itemOutlet(item) === selectedOutletRef.current?.id);
                 const available = eligible.filter((item) => item.is_available !== false);
@@ -922,8 +1010,8 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-base font-bold text-slate-800">{item.item_name}</p>
                       <p className="text-xs text-slate-500">{currency} {fmt(lineUnitPrice(item))} ea</p>
-                      {item.modifiers?.length > 0 && (
-                        <p className="mt-1 text-xs font-medium text-amber-700">{item.modifiers.map((m) => `${m.name}${Number(m.price || 0) ? ` +${currency} ${fmt(m.price)}` : ''}`).join(', ')}</p>
+                        {(item.modifiers || []).length > 0 && (
+                        <p className="mt-1 text-xs font-medium text-amber-700">{(item.modifiers || []).map((m) => `${m.name}${Number(m.price || 0) ? ` +${currency} ${fmt(m.price)}` : ''}`).join(', ')}</p>
                       )}
                     </div>
                     <button onClick={() => removeFromCart(idx)} className="flex h-8 w-8 items-center justify-center rounded-md text-slate-300 hover:bg-red-50 hover:text-red-500 transition-colors"><X className="h-4 w-4" /></button>
@@ -1172,10 +1260,11 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
   );
 }
 
+/** @param {{order: ReceiptOrderExpectedView, settings?: object|null, currency: string, onClose: () => void}} props */
 function ReceiptModal({ order, settings, currency, onClose }) {
   const handlePrint = async () => {
     const hw = await window.api.pos.getHardwareSettings().catch(() => null);
-    const shouldOpenDrawer = (order.payment_breakdown || []).some((p) => String(p.method || '').toLowerCase() === 'cash' && Number(p.amount || 0) > 0);
+    const shouldOpenDrawer = /** @type {Array<{method?: unknown, amount?: unknown}>} */ (order.payment_breakdown || []).some((p) => String(p.method || '').toLowerCase() === 'cash' && Number(p.amount || 0) > 0);
     await window.api.pos.printReceipt({ order, business: settings || {}, settings: hw || settings || {}, openDrawer: shouldOpenDrawer })
       .catch((e) => alert(e?.message || 'Print failed'));
   };
