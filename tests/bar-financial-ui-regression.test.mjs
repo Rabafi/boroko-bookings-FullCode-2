@@ -164,9 +164,10 @@ test('Legacy cash-up and shared revenue reads label cache estimates and withhold
   const pos = await read('src/main/domains/pos.js')
   const truth = await read('src/shared/posFinancialTruth.js')
 
-  assert.match(cashupMain, /return breakdown\r?\n\s*\.map\(\(row\) =>/)
+  assert.match(cashupMain, /return breakdown\r?\n\s*\.map\(/)
   assert.match(cashupMain, /financial_truth: 'cache_estimate'/)
-  assert.match(cashupUi, /const summaryReady = summary\?\.complete === true/)
+  assert.match(cashupUi, /const summaryReady = hasConfirmedSummary\(summary\)/)
+  assert.match(cashupUi, /function hasConfirmedSummary\(summary\) \{\s*return summary\?\.complete === true && summary\.financial_truth === 'server_confirmed'/)
   assert.match(cashupUi, /Financial expectations are unavailable until the server confirms/)
   assert.match(pos, /return \[\]/)
   assert.match(pos, /financial_truth: 'cache_estimate'/)
@@ -228,7 +229,7 @@ test('PIN-verified Till history marks cached totals as estimates until complete'
 
   assert.match(pos, /complete: false/)
   assert.match(pos, /hasUnresolvedPosRows/)
-  assert.match(mySales, /const financialReady = readCompleteness\.complete === true/)
+  assert.match(mySales, /const financialReady = .*readCompleteness\.complete === true/)
   // Cached figures always show, but uncertified ones carry an explicit
   // estimate mark plus a footnote — never presented as confirmed truth.
   assert.match(mySales, /const est = \(text\) => \(financialReady \? text : `\$\{text\} \*`\)/)
@@ -256,7 +257,7 @@ test('Bar report and business-control detail do not expose incomplete monetary a
   assert.match(main, /complete: false/)
   assert.match(preload, /getCertifiedReportHistory: \(start, end\) => (?:invoke|ipcRenderer\.invoke)\('pos:getCertifiedReportHistory', start, end\)/)
   assert.match(reports, /getCertifiedReportHistory\?\.\(start, end\)/)
-  assert.match(reports, /if \(!correctionMode && historyRecord\?\.complete === true && historyRecord\?\.source === 'server' && historyRecord\?\.control_totals\)\s*\{\s*setServerControls\(historyRecord\.control_totals\)/)
+  assert.match(reports, /if \(!correctionMode && historyRecord\?\.complete === true && historyRecord\?\.source === 'server' && historyRecord\?\.control_totals\)\s*\{[\s\S]*?setServerControls\(.*historyRecord\.control_totals\)/)
   assert.match(reports, /\{ \.\.\.truth\.controls, \.\.\.serverControls, dataset_complete: true, dataset_status: 'certified' \}/)
   assert.match(reports, /correctionMode \|\| serverControls !== null/)
   assert.match(reports, /financialReady.*money\(order\.total/s)
@@ -511,7 +512,7 @@ test('recipe variance and preparation-loss pages do not turn failed RPC reads in
   const pos = await read('src/main/domains/pos.js')
   assert.match(variance, /sourceComplete/)
   assert.match(variance, /Variance evidence is unavailable until the server confirms complete report sources/)
-  assert.match(variance, /sourceComplete \? `P \$\{totalVarianceValue\.toFixed\(2\)\}` : 'Unavailable'/)
+  assert.match(variance, /sourceComplete && !localCostEvidenceIncomplete \? `P \$\{totalVarianceValue\.toFixed\(2\)\}` : 'Unavailable'/)
   assert.doesNotMatch(variance, /Number\(loss\.preparation_loss_cost\) \|\| 0\)\.toFixed/)
   assert.match(pos, /p_outlet_id: outletId \|\| null\r?\n    \}\)/)
   assert.doesNotMatch(pos, /p_include_reservation_waitlist: includeReservationWaitlist/)

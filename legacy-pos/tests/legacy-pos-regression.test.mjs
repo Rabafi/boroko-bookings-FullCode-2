@@ -526,7 +526,7 @@ test('POSTerminal sends adjusted modifier prices to order payload', () => {
 test('POSTerminal updates customer display from live cart', () => {
   const c = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'src', 'screens', 'POSTerminal.jsx'), 'utf-8');
   assert.ok(c.includes('updateCustomerDisplay'));
-  assert.ok(c.includes('items: cartForTotals.map'));
+  assert.ok(c.includes('const items = cartForTotals.map'));
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════

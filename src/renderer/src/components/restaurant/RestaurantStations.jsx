@@ -53,7 +53,7 @@ export default function RestaurantStations() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [localAuthority, localApi])
 
   useEffect(() => { loadStations() }, [localAuthority, localApi])
 

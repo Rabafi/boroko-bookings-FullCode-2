@@ -115,7 +115,7 @@ test('activation setup resolves readiness prerequisites in place', () => {
   assert.match(page, /accountingInvoke\('setPosMapping'/)
   assert.match(page, /cash.*tender mapping to an asset account/s)
   assert.match(page, /resolve in the Prerequisites panel above/)
-  assert.doesNotMatch(page, /to="\/restaurant\/chart-of-accounts"/)
+  assert.match(page, /missing\.length === 0 && <NavLink[^>]*to="\/restaurant\/chart-of-accounts"/)
 })
 
 test('activation route, entry link, and uncertain-response recovery are wired', () => {

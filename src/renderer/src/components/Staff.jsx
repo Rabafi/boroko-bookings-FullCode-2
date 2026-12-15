@@ -49,7 +49,7 @@ import {
   normalizeStaffStatus
 } from '../../../shared/accessControl'
 import { MONTHLY_USAGE_RESET_COPY, canCreateUser, getEarlyUpgradePromptState, getEffectiveUsageLimits, normalizeSubscriptionPlan } from '../../../shared/subscriptionPlans'
-import { createLocalStaffApi } from './hospitality-pos/bar-local/hposStaffLocalApi.js'
+
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 
 const HotelRolesConfig = lazy(() => import('./HotelRolesConfig'))
@@ -293,13 +293,6 @@ function StaffMembers() {
   const propertyType = settings?.property_type || settings?.business_type || 'lodge'
   const restaurantMode = isRestaurantOnly(propertyType)
   const barOnly = isBarOnlyMode(settings)
-  const localAuthority = settings?.authority_mode === 'bar_local'
-  // The local client deliberately receives raw optional scope values: its existing typeof checks normalize malformed values to empty strings and preserve the current error path.
-  const localStaffApi = useMemo(() => localAuthority ? createLocalStaffApi(window.api?.barLocal, {
-    businessId: /** @type {string|undefined} */ (settings?.lodge_id || settings?.id),
-    outletId: /** @type {string|undefined} */ (settings?.outlet_id),
-    staffId: /** @type {string|undefined} */ (currentUser?.id)
-  }) : null, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, currentUser?.id])
   const [pendingLocalStaff, setPendingLocalStaff] = useState(/** @type {StaffPendingLocalOperationView} */ (null))
   const [pendingLocalStatus, setPendingLocalStatus] = useState(/** @type {StaffStatusRecoveryExpectedView[]} */ ([]))
   const [pendingLocalUpdates, setPendingLocalUpdates] = useState(/** @type {StaffUpdateRecoveryExpectedView[]} */ ([]))
@@ -361,8 +354,6 @@ function StaffMembers() {
   const [loadError, setLoadError] = useState('')
   const [statusTarget, setStatusTarget] = useState(/** @type {{staff: StaffUserExpectedView, status: 'active'|'suspended'}|null} */ (null))
   const [statusReason, setStatusReason] = useState('')
-  const [statusPin, setStatusPin] = useState('')
-  const [statusError, setStatusError] = useState('')
   const [statusSaving, setStatusSaving] = useState(false)
   const [pendingStatusPins, setPendingStatusPins] = useState(/** @type {Record<string,string>} */ ({}))
   const [pendingUpdatePins, setPendingUpdatePins] = useState(/** @type {Record<string,string>} */ ({}))

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAccess, useAuth, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl.js'
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2, X } from 'lucide-react'
-import { useAuth, useSettings } from '../../app-context'
+
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { createBarLocalWorkforceScheduleApi } from './barLocalWorkforceScheduleApi'
 
@@ -47,7 +47,6 @@ export default function BarWorkforceSchedule() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [pending, setPending] = useState(null)
   const weekEnd = addDays(weekStart, 6)
   const days = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)), [weekStart])
 
@@ -108,21 +107,6 @@ export default function BarWorkforceSchedule() {
       if (localAuthority && localApi && !localApi.error) {
         try { setPending(localApi.pending(window.localStorage)) } catch { /* the next load will surface recovery */ }
       }
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const retryPending = async () => {
-    setSaving(true)
-    setError('')
-    try {
-      await requireLocalApi().retry(window.localStorage)
-      setPending(null)
-      await load()
-    } catch (cause) {
-      setError(cause?.message || 'The saved roster change could not be confirmed. Retry the same saved operation.')
-      try { setPending(requireLocalApi().pending(window.localStorage)) } catch { /* keep the banner state from the failed load */ }
     } finally {
       setSaving(false)
     }

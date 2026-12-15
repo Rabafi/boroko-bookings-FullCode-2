@@ -31,9 +31,6 @@ import { formatCentsSigned, freezeBankStatementIntent, parseBankAmountToCents, v
 /** @typedef {{title: string, description?: string, actions?: import('react').ReactNode, children: import('react').ReactNode, className?: string}} RestaurantAccountingPanelPropsExpectedView */
 /** @typedef {{eyebrow?: string, title: string, description: string, actions?: import('react').ReactNode, children: import('react').ReactNode, localAuthorityReady?: boolean}} RestaurantAccountingPagePropsExpectedView */
 /** @typedef {{title: string, description?: string}} RestaurantAccountingEmptyStatePropsExpectedView */
-const AccountingPage = /** @type {(props: RestaurantAccountingPagePropsExpectedView) => import('react').ReactElement} */ (AccountingPageRuntime);
-const AccountingPanel = /** @type {(props: RestaurantAccountingPanelPropsExpectedView) => import('react').ReactElement} */ (AccountingPanelRuntime);
-const EmptyState = /** @type {(props: RestaurantAccountingEmptyStatePropsExpectedView) => import('react').ReactElement} */ (EmptyStateRuntime);
 
 /** @param {unknown} cause @param {string} fallback */
 function errorMessage(cause, fallback) {

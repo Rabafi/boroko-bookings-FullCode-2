@@ -6,7 +6,6 @@ import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { unpackTransport } from '../../transportUnpack'
 import { ErrorNotice } from '../shared/ErrorNotice'
-import { createBarLocalStockProApi } from './barLocalStockProApi'
 
 const SEVERITY_COLORS = {
   ok: 'bg-emerald-100 text-emerald-700 border-emerald-200',

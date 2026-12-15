@@ -174,11 +174,6 @@ export function CustomerDisplay() {
   const exitPath = useDisplayExitPath()
   const { settings } = useSettings()
   const { user } = useAuth()
-  const localAuthority = user?.localAuthority === true
-  const localDisplaysApi = useMemo(() => localAuthority ? createLocalHposDisplaysApi(window.api.barLocal, {
-    outletId: settings?.outlet_id,
-    deviceId: settings?.device_id
-  }) : null, [localAuthority, settings?.outlet_id, settings?.device_id])
   const currency = settings?.currency || currencyFallback
   // A local Bar presents its own customer display feed; the desktop POS cache
   // belongs to the cloud workspace.

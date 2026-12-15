@@ -84,7 +84,6 @@ export default function RestaurantStock() {
   const access = useAccess();
   const { user } = useAuth();
   const { settings } = useSettings();
-  const { user } = useAuth();
   const navigate = useNavigate();
   const barOnly = isBarOnlyMode(settings);
   const localAuthority = settings?.authority_mode === "bar_local";
@@ -115,8 +114,6 @@ export default function RestaurantStock() {
   const [movementDate, setMovementDate] = useState(today);
   const [stocktakes, setStocktakes] = useState([]);
   const [stockReadVerified, setStockReadVerified] = useState(false);
-  const [stockValuation, setStockValuation] = useState(null);
-  const [stockValuationError, setStockValuationError] = useState("");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [loading, setLoading] = useState(true);
@@ -214,7 +211,7 @@ export default function RestaurantStock() {
             lowStock,
             movements,
             stocktakes,
-          })));
+          }));
       // The preload JSON parse and fallback IPC calls do not validate row data;
       // these are expected consumer views after preserving the existing guards.
       if (snapshot?.error) throw new Error(snapshot.error);
@@ -620,7 +617,7 @@ export default function RestaurantStock() {
                   className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3 py-2.5 text-sm font-extrabold text-white disabled:opacity-60"
                 >
                   <ClipboardCheck size={16} /> {localAuthority ? "Count bottles & stock" : "Start stocktake"}
-                </button>
+                </button>}
               </>
             )}
           </div>

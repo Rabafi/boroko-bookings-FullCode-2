@@ -41,7 +41,7 @@ const FILTERS = [
   ['in_progress', 'Cleaning'],
   ['out_of_service', 'OOS'],
   ['maintenance', 'Maintenance']
-])
+]
 
 /** @param {RoomItemExpectedView} item @param {RoomFilter} filter @returns {boolean} */
 function matchesRoomFilter(item, filter) {

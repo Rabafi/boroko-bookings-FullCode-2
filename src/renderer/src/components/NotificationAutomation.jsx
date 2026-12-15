@@ -212,7 +212,7 @@ export default function NotificationAutomation() {
                       ) : <p className="text-xs text-gray-400">Would create nothing right now.</p>}
                   </div>
                 )}
-              </>
+              </Fragment>
               )
             })
           )}

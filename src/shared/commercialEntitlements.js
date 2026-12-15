@@ -417,6 +417,103 @@ export function getCommercialAddonOffers(productId, propertyType = null) {
 }
 
 /**
+ * Reverse dependency lookup: every catalog add-on that (transitively)
+ * requires `addonKey`. Used when an operator tries to deselect an add-on
+ * that other selected add-ons depend on. Deterministic catalog order.
+ * @param {CommercialProductId} productId @param {unknown} addonKey
+ * @returns {{addonKey: string, displayName: string}[]}
+ */
+export function getCommercialAddonDependents(productId, addonKey) {
+  const catalog = productId === COMMERCIAL_PRODUCT_IDS.HOTEL
+    ? HOTEL_ADDON_CATALOG
+    : productId === COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS
+      ? BAR_POS_ADDON_CATALOG
+      : []
+  const frontier = new Set([String(addonKey || '').trim()])
+  if (!frontier.has('') && frontier.size) {
+    const dependents = []
+    const seen = new Set(frontier)
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const addon of catalog) {
+        if (seen.has(addon.addonKey)) continue
+        const required = Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []
+        if (required.some((key) => frontier.has(key))) {
+          seen.add(addon.addonKey)
+          frontier.add(addon.addonKey)
+          dependents.push({ addonKey: addon.addonKey, displayName: addon.displayName || addon.addonKey })
+          grew = true
+        }
+      }
+    }
+    return dependents
+  }
+  return []
+}
+
+/**
+ * Expand a requested add-on selection with every (transitive) prerequisite
+ * in its requiredAddonKeys closure. Unknown or wrong-product keys are
+ * dropped. Prerequisites are emitted before their dependents.
+ * @param {CommercialProductId} productId @param {unknown[]} addonKeys
+ * @returns {string[]}
+ */
+export function expandCommercialAddonKeys(productId, addonKeys = []) {
+  const catalog = productId === COMMERCIAL_PRODUCT_IDS.HOTEL
+    ? HOTEL_ADDON_CATALOG
+    : productId === COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS
+      ? BAR_POS_ADDON_CATALOG
+      : []
+  const byKey = new Map(catalog.map((addon) => [addon.addonKey, addon]))
+  const expanded = []
+  const seen = new Set()
+  const visiting = new Set()
+  const visit = (key) => {
+    if (!key || seen.has(key) || visiting.has(key) || !byKey.has(key)) return
+    visiting.add(key)
+    const required = byKey.get(key)?.requiredAddonKeys
+    if (Array.isArray(required)) {
+      for (const req of required) visit(String(req || '').trim())
+    }
+    visiting.delete(key)
+    seen.add(key)
+    expanded.push(key)
+  }
+  for (const raw of Array.isArray(addonKeys) ? addonKeys : []) {
+    visit(String(raw || '').trim())
+  }
+  return expanded
+}
+
+/**
+ * First unmet prerequisite for a selection, as an operator-readable message,
+ * or null when every selected add-on's requirements are also selected.
+ * @param {CommercialProductId} productId @param {unknown[]} selectedAddonKeys
+ * @returns {string | null}
+ */
+export function getCommercialAddonDependencyError(productId, selectedAddonKeys = []) {
+  const catalog = productId === COMMERCIAL_PRODUCT_IDS.HOTEL
+    ? HOTEL_ADDON_CATALOG
+    : productId === COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS
+      ? BAR_POS_ADDON_CATALOG
+      : []
+  const selected = new Set((Array.isArray(selectedAddonKeys) ? selectedAddonKeys : []).map((key) => String(key || '').trim()).filter(Boolean))
+  for (const key of selected) {
+    const addon = catalog.find((entry) => entry.addonKey === key)
+    if (!addon) continue
+    const required = Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []
+    for (const requiredKey of required) {
+      if (!selected.has(requiredKey)) {
+        const requiredAddon = catalog.find((entry) => entry.addonKey === requiredKey)
+        return `${addon.displayName || key} requires ${requiredAddon?.displayName || requiredKey}`
+      }
+    }
+  }
+  return null
+}
+
+/**
  * Versioned display price for a Bar add-on (F40). Returns the price only
  * when its provenance is complete (catalogue version, currency and
  * effective date); otherwise null so callers show "Price unavailable"

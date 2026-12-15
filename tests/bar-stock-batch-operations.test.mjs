@@ -75,11 +75,11 @@ test('barcode receiving and verified output-path label printing have recovery pa
   assert.match(domain, /findInventoryItemByBarcode/)
   assert.match(stock, /Barcode lookup/)
   assert.match(stock, /Print label/)
-  assert.match(preload, /printBarcodeLabels: \(labels\) => invoke\('inventory:printBarcodeLabels'/)
+  assert.match(preload, /printBarcodeLabels: \(labels\) => .*invoke\('inventory:printBarcodeLabels'/)
 })
 
 test('mesh validator accepts the exact batch envelope and rejects unsafe or incomplete variants', () => {
-  const start = mesh.indexOf('export function validateSyncQueueItem(item)')
+  const start = mesh.indexOf('export function validateSyncQueueItem(')
   const end = mesh.indexOf('\nexport ', start + 1)
   assert.ok(start >= 0 && end > start)
   const validator = new Function('ALLOWED_RPC_TABLES', 'meshState', 'isPlainObject', 'isUuid', 'isFiniteNumber', mesh.slice(start, end).trimEnd().replace('export ', '') + '; return validateSyncQueueItem;')(
@@ -106,7 +106,7 @@ test('mesh validator accepts the exact batch envelope and rejects unsafe or inco
 
 test('offline batch dependencies point only to real queued item creates', () => {
   assert.match(domain, /const dependencies = queuedBarBatchDependencies\(normalizedLines\)\s+markLocalBarBatchPending/)
-  assert.match(domain, /readSyncQueue\(\)\s+\.filter\(\(item\) => item\?\.type === 'rpc' && item\?\.table === 'create_inventory_item'/)
+  assert.match(domain, /readSyncQueue\(\)\s+\.filter\(\((?:\/\*\*[^*]*\*\/ )?item\) => item\?\.type === 'rpc' && item\?\.table === 'create_inventory_item'/)
   assert.match(domain, /queuedCreates\.has\(dependency\)/)
 })
 

@@ -15,7 +15,6 @@ import { normalizePlanName } from './subscriptionState.js'
 import {
   requireAdmin
 } from './infrastructure.js'
-import { assertReadScopeCurrent, captureReadScope } from './readScope.js'
 
 export {
 } from './infrastructure.js'

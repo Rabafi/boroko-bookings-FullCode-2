@@ -7,8 +7,8 @@ import { createHposSaleCorrectionApi } from './bar-local/hposSaleCorrectionApi.j
 import { HposButton, HposEmptyState, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
 import { POSReceipt } from '../shared/POSReceipt'
 import { classifyPosTransaction, hasRecordedPosTenderEnvelope } from '../../../../shared/posFinancialTruth'
-import { createLocalHposMySalesApi } from './bar-local/hposMySalesApi.js'
-import { createHposSaleCorrectionApi } from './bar-local/hposSaleCorrectionApi.js'
+
+
 import { canAccessCapability } from '../../../../shared/accessControl'
 
 /**
@@ -100,7 +100,7 @@ export default function HposMySales() {
     try {
       return createHposSaleCorrectionApi(window.api.barLocal, {
         businessId: settings?.lodge_id || settings?.id,
-        outletId: settings?.outlet_id, actorStaffId: user?.id
+        outletId: settings?.outlet_id, actorStaffId: user?.id, deviceId: settings?.device_id
       })
     } catch { return null }
   }, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, user?.id])
@@ -137,11 +137,6 @@ export default function HposMySales() {
   const [voiding, setVoiding] = useState(false)
   const [voidError, setVoidError] = useState('')
   const canManageLocalCorrection = canAccessCapability(access, 'pos.manage')
-
-  const localCorrectionApi = () => createHposSaleCorrectionApi(window.api?.barLocal, {
-    businessId: String(settings?.business_id || settings?.businessId || settings?.id || settings?.lodge_id || ''),
-    outletId: String(settings?.outlet_id || ''), actorStaffId: String(user?.id || ''), deviceId: String(settings?.device_id || '')
-  })
 
   const loadSeqRef = useRef(0)
   const loadScopeRef = useRef('')
@@ -242,7 +237,7 @@ export default function HposMySales() {
     setPendingCorrection(null)
     setVerifiedCorrectionSale(null)
     try {
-      const api = localCorrectionApi()
+      const api = localCorrectionApi
       const pendingRead = api.pending(String(selected.id)).then((pending) => {
         if (active) setPendingCorrection(pending)
       }).catch((pendingError) => {
@@ -280,7 +275,7 @@ export default function HposMySales() {
           setVoidError('Choose the original shift state and the stock outcome before approving this correction. No request was sent.')
           return
         }
-        const api = localCorrectionApi()
+        const api = localCorrectionApi
         if (correctionKind === 'return') {
           const lines = Object.entries(returnQuantities)
             .filter(([, quantity]) => quantity !== '')
@@ -302,7 +297,7 @@ export default function HposMySales() {
         setApprovalPin('')
         setVoidError((/** @type {HposThrownMessageReadView} */ (correctionError))?.message || 'The local correction is not confirmed. Keep this receipt open and recover its saved operation before trying another correction.')
         try {
-          const api = localCorrectionApi()
+          const api = localCorrectionApi
           const pending = await api.pending(String(selected.id))
           setPendingCorrection(pending)
           if (!pending) setVerifiedCorrectionSale(await api.inspect(String(selected.id)))
@@ -336,7 +331,7 @@ export default function HposMySales() {
     if (!selected?.id || !pendingCorrection || !canManageLocalCorrection) return
     setVoiding(true); setVoidError('')
     try {
-      await localCorrectionApi().recover({ saleId: String(selected.id), pin: approvalPin })
+      await localCorrectionApi.recover({ saleId: String(selected.id), pin: approvalPin })
       setApprovalPin(''); setPendingCorrection(null); setVoidReason('')
       setSelected(null)
       setMessage('The saved local correction is now confirmed. Refreshing the receipt list.')
@@ -344,7 +339,7 @@ export default function HposMySales() {
     } catch (correctionError) {
       setApprovalPin('')
       setVoidError((/** @type {HposThrownMessageReadView} */ (correctionError))?.message || 'The saved correction is still unresolved. Keep its operation record and retry again.')
-      try { setPendingCorrection(await localCorrectionApi().pending(String(selected.id))) } catch { /* preserve marker */ }
+      try { setPendingCorrection(await localCorrectionApi.pending(String(selected.id))) } catch { /* preserve marker */ }
     } finally { setVoiding(false) }
   }
   const selectedHasDirectStock = (selected?.pos_order_items || []).some((item) => item.inventory_item_id)

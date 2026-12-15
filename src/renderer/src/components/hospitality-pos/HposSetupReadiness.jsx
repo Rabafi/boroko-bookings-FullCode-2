@@ -658,6 +658,5 @@ export default function HposSetupReadiness() {
           ))
         : stages.map((stage, index) => renderStage(stage, index))}
     </section>
-    </>}
   </div>;
 }

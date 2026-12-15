@@ -54,9 +54,6 @@ export {
   changeOwnStaffPin,
   getStaffAccessAudit,
   getAuthStatus,
-  getAuthRuntimeStatus,
-  getAuthRequestContext,
-  reportAuthRequestFailure,
   getAuthenticatedProductMemberships,
   deleteUser
 } from './domains/auth.js'
@@ -622,8 +619,6 @@ export {
   addEventLineItem,
   voidEventLineItem,
   updateEventPayment,
-  getPendingEventPaymentIntent,
-  recordEventInvoicePayment,
   checkEventResourceAvailability,
   getVenuePackages,
   createVenuePackage,
@@ -631,7 +626,6 @@ export {
   deleteVenuePackage,
   applyVenuePackageToEvent
 } from './domains/events.js'
-export { voidDuplicateEventPayment } from './domains/eventPaymentCorrection.js'
 export {
   getDayUseEntries,
   getDayUseEntryById,
@@ -646,7 +640,6 @@ export {
   getDayUseConfig,
   saveDayUseConfig
 } from './domains/dayUseConfig.js'
-export { getDayUseBillingStatus, resolveDayUseBookingCharge } from './domains/dayUseBillingRecovery.js'
 export {
   getPoolDayUse,
   getPoolDayUseById,

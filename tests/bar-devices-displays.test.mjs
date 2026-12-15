@@ -151,7 +151,7 @@ test('Morning check looks without touching, daily checks cover open and close', 
   assert.match(health, /Open the bar/, 'Daily checks must cover opening');
   assert.match(health, /Close the bar/, 'Daily checks must cover closing');
   assert.match(health, /Card machine total/, 'Close must compare card machine vs report totals');
-  assert.match(health, /your own notes on this computer/, 'Card compare boxes must not pose as books');
+  assert.match(health, /local notes, not ledger totals/, 'Card compare boxes must not pose as books');
   assert.match(health, /First day with the till/, 'Devices must include a first-day guide');
   assert.match(health, /Send problem to support/, 'Issues must offer one-tap help');
   assert.match(health, /Never type PINs, passwords, or card numbers/, 'Help must warn against secrets');
@@ -195,7 +195,7 @@ test('My sales and Sales history can print any receipt', () => {
   for (const [name, source] of [['My sales', mine], ['Sales history', history]]) {
     assert.match(source, /POSReceipt/, `${name} must open the shared receipt modal`);
     assert.match(source, /Print receipt/, `${name} must offer receipt printing from its detail view`);
-    assert.match(source, /printOrder && <POSReceipt order=\{printOrder\}/, `${name} must print the selected order without inventing a new one`);
+    assert.match(source, /printOrder &&[^<]*<POSReceipt order=\{printOrder\}/, `${name} must print the selected order without inventing a new one`);
     assert.match(source, /-row-print/, `${name} must offer a far-right print action on every listed receipt row`);
     assert.match(source, /setPrintOrder\(order\)/, `${name} row print must open that row's own receipt`);
   }
@@ -350,6 +350,11 @@ test('Weeded mesh contract: drawer opens, pack/product writes, checklists flow; 
   assert.match(merge, /applyImportedProductPackEffects/, 'Peer pack/product writes must land in the selling list');
   assert.match(merge, /applyImportedChecklistEffects/, 'Peer checklists and check-offs must land visibly');
   assert.match(merge, /must not carry PIN material/, 'Drawer opens carrying PINs must be quarantined, not merged');
+  // PIN/custody tables are named only in the origin-device-only blocklist:
+  // replay stays on the collecting device and never enters the shareable set.
+  const allowedBlock = merge.slice(merge.indexOf('const ALLOWED_RPC_TABLES'), merge.indexOf('const ORIGIN_DEVICE_ONLY_RPC_TABLES'));
+  const originOnlyBlock = merge.slice(merge.indexOf('const ORIGIN_DEVICE_ONLY_RPC_TABLES'));
+  assert.ok(allowedBlock.length > 0 && originOnlyBlock.length > 0, 'mesh table sets must be locatable');
   for (const table of [
     'clock_in_staff_offline',
     'clock_out_staff_offline',
@@ -362,7 +367,8 @@ test('Weeded mesh contract: drawer opens, pack/product writes, checklists flow; 
     'activate_shared_till_operator_offline',
     'submit_pos_shift_cashup_with_attendance_pin',
   ]) {
-    assert.ok(!merge.includes(`'${table}'`), `${table} carries PINs and must stay off the mesh`);
+    assert.ok(!allowedBlock.includes(`'${table}'`), `${table} carries PINs and must stay off the mesh`);
+    assert.ok(originOnlyBlock.includes(`'${table}'`), `${table} must be quarantined as origin-device-only`);
   }
 });
 

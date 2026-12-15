@@ -20,12 +20,6 @@ import {
   removeDayUseChargeMarker,
   upsertDayUseChargeMarker
 } from './dayUseChargeMarkers.js'
-import {
-  getDayUseChargeMarker,
-  mergePendingDayUseRows,
-  removeDayUseChargeMarker,
-  upsertDayUseChargeMarker
-} from './dayUseChargeMarkers.js'
 import { DAY_USE_CHARGE_PENDING } from '../../shared/dayUseCharge.js'
 import {
   computeDayUseBaseTotal,
@@ -38,9 +32,8 @@ import {
   normalizeDayUseStartTime,
   normalizeDayUseStatus
 } from '../../shared/dayUseConfig.js'
-import { DAY_USE_CHARGE_PENDING, DAY_USE_CHARGE_POSTED, DAY_USE_CHARGE_QUEUED } from '../../shared/dayUseCharge.js'
+import { DAY_USE_CHARGE_POSTED, DAY_USE_CHARGE_QUEUED } from '../../shared/dayUseCharge.js'
 
-const POOL_DAY_USE_LIST_SELECT = 'id, date, resource_key, resource_name, start_time, end_time, status, total, adults, children, notes, created_at, updated_at, deposit_amount, balance_due, payment_method, guest_name, fee_per_adult, fee_per_child, flat_fee, hourly_rate, package_fee, pricing_mode, created_by';
 
 const POOL_DAY_USE_LIST_SELECT = 'id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by';
 
@@ -713,50 +706,6 @@ export async function markDayUseBookingCharge(id, options = {}) {
  *
  * @param {unknown} id
  * @param {{queuedChargeId?: unknown, bookingId?: unknown, bookingNumber?: unknown, total?: unknown, guestName?: unknown, date?: unknown, activityName?: unknown}} [options]
- */
-export async function confirmQueuedDayUseCharge(id, options = {}) {
-  const entryId = String(id || '').trim();
-  if (!entryId) throw new Error('Day-use entry ID is required');
-  const queuedChargeId = String(options?.queuedChargeId || '').trim();
-  if (!queuedChargeId) throw new Error('The queued charge reference is required.');
-  const existing = /** @type {PoolDayUseExpectedData[]} */ (readCache('pool-day-use')).find((row) => row.id === entryId);
-  const priorMarker = getDayUseChargeMarker(entryId);
-  if (!existing && !priorMarker) throw new Error('The durable Day Use charge record could not be found. Check Bookings → Charges before retrying.');
-  if (priorMarker?.state === 'posted' && priorMarker.tenderUpdated) {
-    return { success: true, queued: false, offline: false, posted: true };
-  }
-  if (priorMarker?.state !== 'posted') upsertDayUseChargeMarker(entryId, {
-    state: 'queued',
-    bookingId: String(options?.bookingId || ''),
-    bookingNumber: String(options?.bookingNumber || ''),
-    total: Number(options?.total || 0),
-    guestName: String(options?.guestName || ''),
-    date: String(options?.date || ''),
-    activityName: String(options?.activityName || ''),
-    queuedChargeId,
-    tenderUpdated: false,
-    error: null
-  });
-  {
-    // Always persist the dependent operation. If connectivity returns between
-    // enqueue and this callback, replay still sees the same dependency graph.
-    const applyQueueId = `dayuse-charge-apply-${entryId}`;
-    const applyExists = [...readSyncQueue(), ...readFailedSyncQueue()].some((item) => item?._queue_id === applyQueueId);
-    if (!applyExists) queueOperation('rpc', 'update_pool_day_use', {
-      payload: {
-        id: entryId,
-        lodge_id: state.lodgeId,
-        idempotency_key: `dayuse-charge-apply:${entryId}`,
-        expected_updated_at: existing?.updated_at || null,
-        payment_method: 'Charge to booking'
-      }
-    }, null, {
-      _queue_id: applyQueueId,
-      _depends_on: `booking-charge-${queuedChargeId}`
-    });
-  }
-  return { success: true, queued: true, offline: !state.isOnline };
-}
 
 /**
  * Update the payment method of an existing day-use entry.
@@ -792,45 +741,6 @@ export async function updatePoolDayUseStatus(id, status) {
   return { success: true, status: normalizedStatus, offline: result.offline === true };
 }
 
-/** Persist the exact local marker for a Day Use charge and refuse unsafe clearing. */
-export async function markDayUseBookingCharge(id, options = {}) {
-  const entryId = String(id || '').trim();
-  if (!entryId) throw new Error('Day-use entry ID is required');
-  if (options?.cleared === true) {
-    const current = getDayUseChargeMarker(entryId);
-    const entry = readCache('pool-day-use').find((row) => row.id === entryId);
-    if ((current && ['pending', 'queued', 'unknown'].includes(current.state)) || (!current && String(entry?.payment_method || '').trim().toLowerCase() === DAY_USE_CHARGE_PENDING.toLowerCase())) {
-      throw new Error('This charge is pending, queued, uncertain, or posted. Reconcile it in Bookings → Charges before clearing the link.');
-    }
-    if (current?.state === 'posted' && options?.voidedConfirmed !== true) {
-      throw new Error('Confirm the booking charge was voided in Bookings → Charges before clearing its link.');
-    }
-    removeDayUseChargeMarker(entryId);
-    return { success: true };
-  }
-  const markerState = options?.failed === true
-    ? 'failed'
-    : options?.pending === true
-      ? 'pending'
-      : ['failed', 'pending', 'posted', 'queued', 'unknown'].includes(options?.state) ? options.state : 'posted';
-  upsertDayUseChargeMarker(entryId, {
-    state: markerState,
-    bookingId: String(options?.bookingId || ''),
-    bookingNumber: String(options?.bookingNumber || ''),
-    total: Number(options?.total || 0),
-    error: options?.error ? String(options.error) : null,
-    previousPaymentMethod: options?.previousPaymentMethod ? String(options.previousPaymentMethod) : null,
-    tenderUpdated: options?.tenderUpdated === true,
-    guestName: String(options?.guestName || ''),
-    date: String(options?.date || ''),
-    activityName: String(options?.activityName || ''),
-    status: String(options?.status || ''),
-    expectedUpdatedAt: options?.expectedUpdatedAt ? String(options.expectedUpdatedAt) : null,
-    queuedChargeId: String(options?.queuedChargeId || ''),
-    intent: options?.intent && typeof options.intent === 'object' ? options.intent : null
-  });
-  return { success: true };
-}
 
 /** Preserve a booking-charge operation as pending until the exact ledger replay settles. */
 export async function confirmQueuedDayUseCharge(id, options = {}) {
@@ -873,12 +783,6 @@ export async function confirmQueuedDayUseCharge(id, options = {}) {
   return { success: true, queued: true, offline: !state.isOnline };
 }
 
-/** Update tender through the existing server command, preserving offline replay behavior. */
-export async function updatePoolDayUsePaymentMethod(id, paymentMethod) {
-  const method = String(paymentMethod || '').trim();
-  if (!method) throw new Error('Payment method is required');
-  return updatePoolDayUseEntryFields(id, { payment_method: method });
-}
 
 export async function settlePoolDayUseBalance(id, method = 'Cash', markCompleted = true) {
   if (!id) throw new Error('Day-use entry ID is required');
@@ -955,24 +859,6 @@ export async function deletePoolDayUse(id) {
  * Read every day-use entry whose booking charge has not settled, across all
  * dates, so an unresolved charge can be reconstructed after a reload.
  * @returns {Promise<PoolDayUseExpectedData[]>}
- */
-export async function getPendingDayUseCharges() {
-  const pendingMarker = 'Charge to booking (pending)';
-  const cached = /** @type {PoolDayUseExpectedData[]} */ (readCache('pool-day-use'));
-  if (!state.isOnline) return /** @type {PoolDayUseExpectedData[]} */ (mergePendingDayUseRows(cached, cached));
-  try {
-    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase)
-      .from('pool_day_use')
-      .select(POOL_DAY_USE_LIST_SELECT)
-      .eq('lodge_id', state.lodgeId)
-      .eq('payment_method', pendingMarker);
-    if (error) throw new Error(error.message);
-    const rows = /** @type {PoolDayUseExpectedData[]} */ (data || []);
-    return /** @type {PoolDayUseExpectedData[]} */ (mergePendingDayUseRows(rows, cached));
-  } catch {
-    return /** @type {PoolDayUseExpectedData[]} */ (mergePendingDayUseRows(cached, cached));
-  }
-}
 
 /** @param {string} date */
 export async function getPoolDayUseSummary(date) {

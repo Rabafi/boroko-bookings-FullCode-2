@@ -109,8 +109,11 @@ test('drawer lives below on one page with its own operator PIN', () => {
   assert.equal((mainBranch.match(/type="password"/g) || []).length, 1)
   assert.match(combined, /Different manager PIN/)
   assert.match(combined, /Original operator’s 4–12 digit Staff PIN/)
-  assert.equal((drawerCard.match(/type="password"/g) || []).length, 1)
+  // Drawer card: the per-move operator PIN plus the saved-operation
+  // recovery PIN (separate labelled fields for separate surfaces).
+  assert.equal((drawerCard.match(/type="password"/g) || []).length, 2)
   assert.match(drawerCard, /Operator Staff PIN/)
+  assert.match(drawerCard, /Staff PIN for the saved operation/)
   assert.match(combined, /drawer moves ask for the operator PIN on the drawer card itself/)
 })
 

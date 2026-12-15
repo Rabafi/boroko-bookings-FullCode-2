@@ -675,7 +675,7 @@ export default function RestaurantPurchasing() {
                 {!localAuthority && <div>
                   <label className="text-sm font-bold text-[#5d464e]">Payment terms</label>
                   {localAuthority ? <p className="mt-1 text-xs font-semibold text-[#806d73]">Payment terms are not stored by the local Bar supplier contract.</p> : <input value={supplierForm.payment_terms} onChange={e => setSupplierForm({ ...supplierForm, payment_terms: e.target.value })} className={FIELD} placeholder="Cash on delivery, 30 days…" />}
-                </div>
+                </div>}
               </div>
               <div><label className="text-sm font-bold text-[#5d464e]">Address</label><input value={supplierForm.address} onChange={e => setSupplierForm({ ...supplierForm, address: e.target.value })} className={FIELD} placeholder="Delivery or trading address" /></div>
             </div>

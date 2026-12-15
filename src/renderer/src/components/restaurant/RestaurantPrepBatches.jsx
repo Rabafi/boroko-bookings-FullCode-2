@@ -5,7 +5,6 @@ import { useAuth, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
-import { createBarLocalStockProApi } from './barLocalStockProApi'
 
 /** Ingredient fields read from the current prep-item query and copied into the existing edit form. */
 /** @typedef {{product_id?: string | null, quantity?: string | number | null, unit?: string | null, waste_percent?: string | number | null}} PrepIngredientReadView */
@@ -153,6 +152,7 @@ export default function RestaurantPrepBatches() {
         return
       }
       const result = await window.api.pos.saveRestaurantPrepItem({
+        ...(editingPrepItem?.id ? { id: editingPrepItem.id } : {}),
         name: itemForm.name.trim(),
         produced_inventory_item_id: itemForm.producedInventoryItemId,
         default_yield_quantity: Number(itemForm.defaultYieldQuantity) || 1,
@@ -163,20 +163,7 @@ export default function RestaurantPrepBatches() {
           unit: i.unit || null,
           waste_percent: Number(i.wastePercent) || 0
         }))
-      } else {
-        result = /** @type {PrepActionResultExpected} */ (await window.api.pos.saveRestaurantPrepItem({
-          name: itemForm.name.trim(),
-          produced_inventory_item_id: itemForm.producedInventoryItemId,
-          default_yield_quantity: Number(itemForm.defaultYieldQuantity) || 1,
-          yield_unit: itemForm.yieldUnit || 'portion',
-          ingredients: validIngredients.map(i => ({
-            inventory_item_id: i.inventoryItemId,
-            quantity: Number(i.quantity) || 0,
-            unit: i.unit || null,
-            waste_percent: Number(i.wastePercent) || 0
-          }))
-        }))
-      }
+      })
       if (result?.success === false) throw new Error(result.error || 'Could not save prep item.')
       setShowItemForm(false)
       setEditingPrepItem(null)
@@ -247,7 +234,6 @@ export default function RestaurantPrepBatches() {
   async function postBatch(batch) {
     const batchId = typeof batch === 'string' ? batch : batch?.id
     if (!confirm('Post this batch? This will consume ingredients and increase produced stock.')) return
-    const batchId = batch?.id || batch
     try {
       setPostingId(batchId)
       setError('')

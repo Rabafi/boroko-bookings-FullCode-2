@@ -25,8 +25,6 @@ import {
   HposPageHero,
   HposStatusBadge,
 } from './HposUi';
-import { createLocalHposControlApi } from './bar-local/hposControlApi.js';
-
 
 /**
  * Read views mirror the existing SQL/cache producer fields consumed below.
@@ -86,7 +84,6 @@ export default function HposControl() {
     } catch { return null; }
   }, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, user?.id]);
   const barOnly = isBarOnlyMode(settings);
-  const localAuthority = settings?.authority_mode === 'bar_local';
   const canManage = canAccessCapability(access, 'pos.manage');
   // Incident log is a Bar POS base feature (incident_log): it must stay
   // reachable from this base-visible board even without the Growth add-on.

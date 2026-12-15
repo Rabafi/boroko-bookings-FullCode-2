@@ -16,8 +16,8 @@ import { unpackTransport } from '../../transportUnpack';
 import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
 import { submitLocalExpense, submitLocalExpenseVoid } from './bar-local/hposExpenseApi.js';
 import { canAccessCapability } from '../../../../shared/accessControl';
-import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
-import { clearPendingExpenseIntent, readPendingExpenseIntent, readPendingExpenseVoidIntent, submitLocalExpense, submitLocalExpenseVoid } from './bar-local/hposExpenseApi.js';
+
+import { clearPendingExpenseIntent, readPendingExpenseIntent, readPendingExpenseVoidIntent } from './bar-local/hposExpenseApi.js';
 import {
   HposButton,
   HposEmptyState,
@@ -36,10 +36,9 @@ const CATEGORIES = ['Food & beverage', 'Utilities', 'Payroll', 'Maintenance', 'T
 export default function HposExpenses() {
   const access = useAccess();
   const { user } = useAuth();
-  const localAuthority = user?.localAuthority === true;
   const { settings } = useSettings();
   const currency = settings?.currency || '';
-  const localAuthority = settings?.authority_mode === 'bar_local';
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
   const [expenseAccountCode, setExpenseAccountCode] = useState('');
   const [paymentAccountCode, setPaymentAccountCode] = useState('');
   const [accountOptions, setAccountOptions] = useState({ expense: [], payment: [] });

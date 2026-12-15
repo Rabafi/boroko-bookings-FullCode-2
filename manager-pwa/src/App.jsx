@@ -14,7 +14,6 @@ import { shortDateTime } from './lib/format'
 import { normalizeSupportMessages, supportMessageSide, supportSenderMeta, supportSenderName } from '@shared/supportThreads'
 import { playNotificationSound, vibratePulse } from './lib/notificationSound'
 import { serviceWorkerUrl, shortBuildId } from './lib/buildInfo'
-import BarOwnerProjection from './components/BarOwnerProjection'
 import {
   applyAppUpdate,
   checkForAppUpdate,

@@ -308,7 +308,6 @@ async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId, user = nul
       throw blocked
     }
   }
-  const propertyType = data?.property_type || data?.business_type || 'lodge';
   if (isProductCompatiblePropertyType(productId, propertyType)) return;
   throw createProductMismatchError(productId, propertyType);
 }

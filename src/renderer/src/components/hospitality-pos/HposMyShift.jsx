@@ -203,7 +203,6 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
   const refreshRequestRef = useRef(0)
   const access = useAccess()
   const canManagePos = canAccessCapability(access, 'pos.manage')
-  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
   let localShiftApi = null
   let localAttendanceApi = null
   if (localAuthority && settings?.outlet_id && user?.id) {

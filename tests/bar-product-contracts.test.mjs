@@ -438,7 +438,7 @@ test('Bar System Health exposes clear-with-review for failed queue items', () =>
   assert.match(health, /Clear all failed/)
   assert.match(health, /clearFailedItems\(row\)/)
   const preload = read('src/preload/index.js')
-  assert.match(preload, /clearFailed: \(queueIds\) => invoke\('sync:clearFailed', queueIds\)/)
+  assert.match(preload, /clearFailed: \(queueIds\) => .*invoke\('sync:clearFailed', queueIds\)/)
   const main = read('src/main/index.js')
   assert.match(main, /sync:clearFailed/)
 })

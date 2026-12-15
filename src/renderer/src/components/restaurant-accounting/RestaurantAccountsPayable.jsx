@@ -11,10 +11,6 @@ import { useAccountingPrompt } from './AccountingPromptDialog'
 /** @typedef {{title?: string, description?: string, actions?: import('react').ReactNode, children: import('react').ReactNode, className?: string}} ApPanelProps */
 /** @typedef {{fileName: string, data?: unknown, disabled?: boolean, exportOperation: string, exportArgs?: unknown[], onError: (message: string) => void}} ApExportButtonProps */
 /** @typedef {{title: string, description?: string}} ApEmptyStateProps */
-const AccountingPage = /** @type {import('react').ComponentType<ApPageProps>} */ (RawAccountingPage)
-const AccountingPanel = /** @type {import('react').ComponentType<ApPanelProps>} */ (RawAccountingPanel)
-const AccountingExportButton = /** @type {import('react').ComponentType<ApExportButtonProps>} */ (RawAccountingExportButton)
-const EmptyState = /** @type {import('react').ComponentType<ApEmptyStateProps>} */ (RawEmptyState)
 
 /** @typedef {{description: string, quantity: string, unit_cost: string, tax_amount: string, tax_code: string, expense_account_id: string}} ApInvoiceLineDraftExpectedView */
 /** @typedef {{supplierName: string, billNumber: string, billDate: string, dueDate: string, notes: string, currency: string, exchangeRate: string, taxCode: string, sourceDocumentRef: string, sourceDocumentHash: string, lines: ApInvoiceLineDraftExpectedView[]}} ApBillDraftExpectedView */
@@ -64,11 +60,7 @@ export default function RestaurantAccountsPayable() {
   const { user } = useAuth()
   const { settings: localSettings } = useSettings()
   const localAuthority = user?.localAuthority === true || localSettings?.authority_mode === 'bar_local'
-  const localApi = useMemo(() => {
-    if (!localAuthority) return null
-    try { return createBarLocalAccountsPayableApi(window.api?.barLocal, { businessId: localSettings?.lodge_id || user?.lodge_id, outletId: localSettings?.outlet_id, staffId: user?.id }) }
-    catch { return null }
-  }, [localAuthority, localSettings?.lodge_id, localSettings?.outlet_id, user?.id, user?.lodge_id])
+
   const apOperationScope = useCallback((key) => localAuthority
     ? `bar:${String(localSettings?.lodge_id || user?.lodge_id || '')}:${String(localSettings?.outlet_id || '')}:${String(user?.id || '')}:${key}`
     : key, [localAuthority, localSettings?.lodge_id, localSettings?.outlet_id, user?.id, user?.lodge_id])

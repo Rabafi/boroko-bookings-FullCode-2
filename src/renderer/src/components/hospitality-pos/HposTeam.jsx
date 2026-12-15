@@ -15,8 +15,7 @@ import {
   HposPageHero,
   HposStatusBadge,
 } from './HposUi';
-import { loadLocalHposTeam } from './bar-local/hposTeamLocalApi.js'
-import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js'
+
 
 const startedAt = (shift) => shift.clock_in || shift.clock_in_at || shift.started_at;
 
@@ -30,9 +29,7 @@ function elapsedLabel(shift) {
 export default function HposTeam() {
   const navigate = useNavigate();
   const access = useAccess();
-  const { user } = useAuth();
   const { settings } = useSettings();
-  const localAuthority = settings?.authority_mode === 'bar_local'
   const barOnly = isBarOnlyMode(settings);
   const canManage = canAccessCapability(access, 'pos.manage');
   const { user } = useAuth();
@@ -75,7 +72,6 @@ export default function HposTeam() {
   const [handoverTarget, setHandoverTarget] = useState(null);
   const [handoverNote, setHandoverNote] = useState('');
   const [handoverOperationId, setHandoverOperationId] = useState('');
-  const [attendancePending, setAttendancePending] = useState(null);
 
   const attendanceApi = useMemo(() => {
     if (!localAuthority) return null;

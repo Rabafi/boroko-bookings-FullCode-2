@@ -139,7 +139,7 @@ test('receipt keeps hooks unconditional so save cannot land on the recovery scre
   assert.match(source, /const safeOrder = order \|\| null/, 'receipt must derive null-safely before hooks run')
   assert.match(source, /if \(!safeOrder\)/, 'cleared sales must render the empty state after hooks')
   assert.match(source, /Array\.isArray\(rawItems\)/, 'non-array item payloads must not throw during render')
-  assert.match(source, /if \(saving\) return/, 'double-tap save must not re-enter the PDF flow')
+  assert.match(source, /if \(saving \|\| printing/, 'double-tap save must not re-enter the PDF flow')
   assert.match(source, /result\?\.success === false && result\?\.error/, 'cancelled save dialog must not surface as a failure')
 })
 

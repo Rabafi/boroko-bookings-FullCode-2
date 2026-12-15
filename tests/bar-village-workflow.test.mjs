@@ -94,7 +94,7 @@ test('shared screen splits personal and drawer flows by outlet model', () => {
   assert.match(drawerMovements, /recordCashMovement/)
   assert.match(drawerMovements, /recordCashCount/)
   assert.match(drawerMovements, /openDrawerPeriod/)
-  assert.match(drawerMovements, /operator Staff PIN/)
+  assert.match(drawerMovements, /Operator Staff PIN/)
 })
 
 test('drawer close stays blind until manager review', () => {

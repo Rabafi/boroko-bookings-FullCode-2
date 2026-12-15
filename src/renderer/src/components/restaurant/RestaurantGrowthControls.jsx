@@ -5,6 +5,7 @@ import { unpackTransport } from '../../transportUnpack'
 import { useAccess, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl.js'
 import { createLocalHposVoucherApi } from '../hospitality-pos/bar-local/hposVoucherApi.js'
+import { ErrorNotice } from '../shared/ErrorNotice'
 import RestaurantLocalTips from './RestaurantLocalTips.jsx'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -154,7 +155,7 @@ function LocalBarVoucherPanel({ businessId, outletId, staffId, refreshKey }) {
       </div>
       <button disabled={entryDisabled} className="bb-btn-primary mt-4 w-full">Issue gift card</button>
       <p className="mt-3 text-xs text-slate-500">The PIN is used only for manager approval and is never saved. Uncertain results keep the original operation for recovery.</p>
-      {journalError && <p className="mt-3 text-sm text-amber-800" role="alert">{journalError} New vouchers are paused until the journal can be checked.</p>}
+      {journalError && <ErrorNotice className="mt-3 text-sm text-amber-800">{journalError} New vouchers are paused until the journal can be checked.</ErrorNotice>}
       {otherOpenIntent && !pending && <p className="mt-3 text-sm text-amber-800" role="alert">Another local operation is unresolved. Recover it from the original operator/workspace before issuing a voucher.</p>}
       {pending && <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm" role="alert">
         <strong>Saved voucher operation needs recovery</strong>

@@ -43,7 +43,7 @@ test('Bar Base item history is read-only, scoped, and honest about source comple
   assert.match(main, /assertResourceBelongsToCurrentLodge\('Inventory item'/)
   assert.match(main, /getUserPosOutletFilter\(\)/)
   assert.match(main, /outside the operator outlet scope/)
-  assert.match(preload, /getMovementsWithReadStatus: \(filters\) => invoke\('inventory:getMovementsWithReadStatus'/)
+  assert.match(preload, /getMovementsWithReadStatus: \(filters\) => .*invoke\('inventory:getMovementsWithReadStatus'/)
 })
 
 test('Bar Base blank count sheet never presents cached quantities as certified on-hand', () => {

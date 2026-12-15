@@ -121,10 +121,7 @@ export { getAuthRuntimeStatus, getAuthRequestContext, reportAuthRequestFailure }
 export {
   setCurrentUser,
   getCurrentUser,
-  getAuthRuntimeStatus,
-  getAuthRequestContext,
   logoutCurrentUser,
-  reportAuthRequestFailure,
   restoreCurrentTrustedSession,
   restoreUserSession,
   restoreSavedTrustedSession,

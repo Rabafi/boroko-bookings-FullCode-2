@@ -191,7 +191,7 @@ export default function HposProductWizard({
       pack12Barcode: packs.pack12Barcode || "",
       pack24Barcode: packs.pack24Barcode || "",
     };
-  });
+  }));
   const [menuItems, setMenuItems] = useState([]);
   const [inventoryItems, setInventoryItems] = useState([]);
   const [outlets, setOutlets] = useState([]);

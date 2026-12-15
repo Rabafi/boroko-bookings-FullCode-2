@@ -48,7 +48,7 @@ const FILTERS = [
   ['overdue', 'Overdue'],
   ['upcoming', 'Upcoming'],
   ['all', 'All']
-])
+]
 
 /** @param {string|null} value @returns {BookingFilter} */
 function normalizeFilter(value) {
@@ -140,11 +140,6 @@ function BookingSheet({ booking, onClose }) {
     </div>
   )
 }
-
-/** @param {{bookings: BookingExpectedView[], rooms: BookingRoomExpectedView[], onSelectBooking: (booking: BookingExpectedView) => void}} props */
-function CalendarView({ bookings, rooms, onSelectBooking }) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
 
 /** @param {BookingExpectedView[]} bookings @param {string[]} dates */
 function layoutRoomStays(bookings, dates) {
@@ -342,17 +337,6 @@ export default function Bookings() {
   const [selected, setSelected] = useState(/** @type {BookingExpectedView|null} */ (null))
   const today = new Date().toISOString().slice(0, 10)
   const tomorrow = addDaysKey(today, 1)
-  const filterParam = searchParams.get('filter')
-  const viewParam = searchParams.get('view')
-  const tab = normalizeFilter(filterParam)
-  const view = viewParam === 'calendar' || viewParam === 'list'
-    ? viewParam
-    : FILTERS.some(([id]) => id === filterParam) ? 'list' : 'calendar'
-  const viewError = loadError || (view === 'calendar' ? roomError : '')
-  const lastUpdated = view === 'calendar'
-    ? updatedAt.bookings && updatedAt.rooms && [updatedAt.bookings, updatedAt.rooms].sort()[0]
-    : updatedAt.bookings
-
   const load = useCallback(async (forceFresh = false) => {
     const version = ++requestVersion.current
     setLoading(true)

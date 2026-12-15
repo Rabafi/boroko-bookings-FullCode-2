@@ -4,7 +4,6 @@ import { useAccess, useAuth, useSettings } from '../../app-context'
 import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { AccountingButton, AccountingError, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, today, unwrap, useLocalAccountingScope } from './RestaurantAccountingUi'
-import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'
 
 /** @typedef {'asset'|'liability'|'equity'|'revenue'|'expense'} RestaurantAccountType */
 /** @typedef {{id:string,code:string,name:string,account_type:RestaurantAccountType,is_active:boolean,balance:unknown,cash_flow_classification?:string|null,version?:number}} RestaurantAccountReadView */

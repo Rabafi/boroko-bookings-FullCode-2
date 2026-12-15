@@ -207,9 +207,6 @@ function publishAuthRuntimeStatus(status, reason) {
   return next;
 }
 
-export function getAuthRuntimeStatus() {
-  return { ...state.authRuntimeStatus };
-}
 
 /** Snapshot used only to prevent an old protected request from changing a newer session. */
 export function getAuthRequestContext() {
@@ -284,65 +281,14 @@ const CURRENT_SESSION_NONCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const TRUSTED_SESSION_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // password-unlocked offline sessions
 let masterAdminExpiresAt = 0;
 
-/** @param {import('../state.js').DesktopAuthRuntimeStatus['status']} status @param {string} reason */
-function publishAuthRuntimeStatus(status, reason) {
-  const user = state.currentUser
-  const tokenPresent = !!state.backendSession?.token
-  const next = {
-    status,
-    generation: state.authSessionGeneration,
-    actorId: user?.id ? String(user.id) : null,
-    lodgeId: state.lodgeId ? String(state.lodgeId) : null,
-    reason: String(reason || 'unspecified').slice(0, 80),
-    at: new Date().toISOString(),
-    tokenPresent,
-    clientBound: Boolean(state.supabase && tokenPresent)
-  }
-  const previous = state.authRuntimeStatus
-  state.authRuntimeStatus = next
-  if (previous?.status !== next.status || previous?.reason !== next.reason || previous?.generation !== next.generation) {
-    // This diagnostic intentionally excludes tokens, hashes, passwords, and cookies.
-    console.info('[AUTH STATE]', {
-      status: next.status,
-      reason: next.reason,
-      generation: next.generation,
-      actorId: next.actorId,
-      lodgeId: next.lodgeId,
-      tokenPresent: next.tokenPresent,
-      clientBound: next.clientBound,
-      at: next.at
-    })
-  }
-  try { state.emitAuthRuntimeStatus?.({ ...next }) } catch { /* best-effort renderer notice */ }
-  return next
-}
 
 export function getAuthRuntimeStatus() {
   getCurrentUser();
   return { ...state.authRuntimeStatus }
 }
 
-/** Snapshot used only to prevent an old protected request from changing a newer session. */
-export function getAuthRequestContext() {
-  return {
-    generation: state.authSessionGeneration,
-    actorId: state.currentUser?.id ? String(state.currentUser.id) : null,
-    lodgeId: state.lodgeId ? normalizeLodgeId(state.lodgeId) : null
-  }
-}
 
-/** @param {{generation?: number, actorId?: string|null, lodgeId?: string|null}|null|undefined} context */
-function authRequestContextIsCurrent(context) {
-  return Boolean(context
-    && context.generation === state.authSessionGeneration
-    && context.actorId === (state.currentUser?.id ? String(state.currentUser.id) : null)
-    && context.lodgeId === (state.lodgeId ? normalizeLodgeId(state.lodgeId) : null))
-}
 
-function bumpAuthSessionGeneration() {
-  state.authSessionGeneration += 1
-  state.authSessionGenerationToken = null
-}
 
 /** @param {StoredSessionExpectedView | null | undefined} record @param {{trustedUnlock?: boolean}} [options] */
 function getStoredSessionMaxAgeMs(record, { trustedUnlock = false } = {}) {

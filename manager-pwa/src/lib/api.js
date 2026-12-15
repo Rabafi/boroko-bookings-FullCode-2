@@ -1365,6 +1365,16 @@ export async function getBookingPayments(lodgeId, bookingId) {
   return data || []
 }
 
+export async function getEventInvoicePayments(lodgeId, eventBookingId) {
+  assertCapability('invoices.view')
+  const { data, error } = await supabase.rpc('get_event_invoice_payments', {
+    p_lodge_id: lodgeId,
+    p_event_id: eventBookingId
+  })
+  if (error) throw errorWithMessage(friendlyErrorMessage(error, 'Could not load event invoice payments.'))
+  return data || []
+}
+
 /**
  * @param {string} lodgeId
  * @param {{forceFresh?: boolean}} [options]

@@ -184,7 +184,6 @@ export default function Setup({ onComplete }) {
   // A Bar is a local-first business: it is never registered as a cloud
   // company and never writes a cloud operating profile. Everything after the
   // product choice leads to local Bar commissioning or joining instead.
-  const isBarLocal = IS_HOSPITALITY_POS_PRODUCT && hospitalityMode === HOSPITALITY_MODES.BAR_ONLY
 
   const OPERATING_QUESTIONS = IS_HOTEL_PRODUCT
     ? HOTEL_OPERATING_QUESTIONS
@@ -999,7 +998,7 @@ export default function Setup({ onComplete }) {
                 </button>
               </div>
             </div>
-          ))}
+          )}
         </div>
 
         <p className="text-center text-xs text-gray-400 pb-4">

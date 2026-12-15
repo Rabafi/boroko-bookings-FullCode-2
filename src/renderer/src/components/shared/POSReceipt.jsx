@@ -123,7 +123,7 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
   }, [settings?.authority_mode])
 
   const currency = settings?.currency || 'P'
-  const localAuthority = settings?.authority_mode === 'bar_local'
+  localAuthority = localAuthority || settings?.authority_mode === 'bar_local';
   const inclusiveTax = localAuthority && safeOrder?.tax_mode === 'inclusive'
   const taxModeKnown = !localAuthority || safeOrder?.tax_mode === 'inclusive' || safeOrder?.tax_mode === 'exclusive'
   const taxLabel = localAuthority

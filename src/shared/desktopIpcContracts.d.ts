@@ -165,6 +165,21 @@ export interface InventoryItemsReadStatus {
   complete: boolean;
 }
 
+export type InventoryCreateItemIpcResult =
+  | { success: true; id?: string | null }
+  | { success: false; error: unknown };
+
+export type InventoryUpdateItemIpcResult =
+  | { success: true }
+  | { success: false; error: unknown };
+
+export type InventoryBarcodeLabelPrintIpcResult = {
+  success?: boolean;
+  printed?: number;
+  target?: string | null;
+  error?: string | null;
+};
+
 export type AdminNotificationsReadResult =
   | { ok: true; count: unknown }
   | { ok: false; count: 0; error: unknown };
@@ -802,33 +817,6 @@ export type SettingsSaveIpcResult =
   | { success: false; error: unknown };
 
 /** Successful branches constructed by refundBooking; RPC/cache identifiers and result payloads remain unvalidated. */
-export type BookingRefundSuccessResult =
-  | {
-      success: true;
-      offline: true;
-      pending_approval: true;
-      booking_id: unknown;
-      request_id: string;
-      request: unknown;
-      refund_amount: number;
-      retained_amount: number;
-      retained_percent: number;
-      method: string;
-      proof_reference: string;
-      notes: string;
-    }
-  | {
-      success: true;
-      booking_id: unknown;
-      refund_amount: number;
-      retained_amount: number;
-      retained_percent: number;
-      approved_by: unknown;
-      approved_by_name: unknown;
-      credit_transfer: boolean;
-      credit_entry_id: unknown;
-      credit_balance: unknown;
-    };
 
 export type AdminNotificationsCleanupResult =
   | { ok: true; count: unknown }
@@ -841,10 +829,6 @@ export type AdminNotificationsCleanupResult =
  */
 export type SyncRetryFailedResult =
   | { success: true; retried: number; remaining: number }
-  | { success: false; error: unknown };
-
-export type SyncClearFailedResult =
-  | { success: true; removed: number; financialCleared: number; integrityAlertsRecorded: number; remaining: number }
   | { success: false; error: unknown };
 
 export type SyncRunNowResult =
@@ -876,10 +860,18 @@ export type PosOpenDisplayResult =
   | { success: false; error: unknown };
 export interface DesktopIpcResultContracts {
   'auth:login': AuthLoginResult;
+  'profiles:list': DesktopProfileListReadView[];
+  'profiles:getActive': DesktopProfileReadView | null;
   'auth:logout': AuthLogoutResult;
   'app:getVersion': string;
   'app:getProduct': ProductInfo;
   'inventory:getItemsWithReadStatus': InventoryItemsReadStatus;
+  'bookings:getCollectionsSummary': BookingCollectionsSummary;
+  'inventory:postBarPhysicalCount': unknown;
+  'inventory:postBarSimpleDelivery': unknown;
+  'inventory:printBarcodeLabels': InventoryBarcodeLabelPrintIpcResult;
+  'inventory:createItem': InventoryCreateItemIpcResult;
+  'inventory:updateItem': InventoryUpdateItemIpcResult;
   'bookings:refund': BookingRefundIpcResult;
   'bookings:refundGroup': BookingRefundGroupIpcResult;
   'admin:markNotificationsRead': AdminNotificationsReadResult;
@@ -889,6 +881,7 @@ export interface DesktopIpcResultContracts {
   'sync:retryFailed': SyncRetryFailedResult;
   'sync:clearFailed': SyncClearFailedResult;
   'sync:runNow': SyncRunNowResult;
+  'backup:getInfo': BackupInfoReadResult;
   'reports:clearCriticalErrors': { success: true };
   'pos:discardLocalVoidRecord': PosDiscardLocalVoidRecordResult;
   'pos:saveHardwareSettings': PosSaveHardwareSettingsResult;
@@ -898,8 +891,6 @@ export interface DesktopIpcResultContracts {
   'sync:getDetails': SyncDetailsResult;
   'sync:getOfflineMode': SyncOfflineModeResult;
   'sync:setOfflineMode': SyncOfflineModeWriteResult;
-  'sync:retryFailed': SyncRetryResult;
-  'sync:clearFailed': SyncClearFailedResult;
   'pos:getHardwareSettings': PosHardwareSettingsResult;
   'pos:verifyBarcodeScanner': BarcodeScannerVerificationResult;
   'pos:createChecklist': PosChecklistCreateResult;

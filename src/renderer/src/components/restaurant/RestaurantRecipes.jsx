@@ -27,8 +27,6 @@ export default function RestaurantRecipes() {
   const [localPending, setLocalPending] = useState([]);
   const [searchParams] = useSearchParams();
   const access = useAccess();
-  const { settings } = useSettings();
-  const localAuthority = settings?.authority_mode === 'bar_local';
   const canManageLocal = canAccessCapability(access, 'pos.menu_manage');
   const [recipes, setRecipes] = useState(/** @type {RestaurantRecipeReadView[]} */ ([]));
   const [menuItems, setMenuItems] = useState(/** @type {RestaurantRecipeMenuItemReadView[]} */ ([]));
@@ -440,12 +438,12 @@ export default function RestaurantRecipes() {
                       )}
                     </div>
                     <div className="flex gap-1">
-                    {!localAuthority || canManageLocal ? <button
+                    {(!localAuthority || canManageLocal) && <button
                         onClick={() => openEdit(recipe)}
                         className="text-gray-400 hover:text-blue-600 p-1"
                       >
                         <Pencil size={14} />
-                      </button>
+                      </button>}
                       {!localAuthority && (
                         <button
                           onClick={() => deleteRecipe(recipe.id)}
@@ -700,24 +698,7 @@ export default function RestaurantRecipes() {
                             className="bb-input mt-1 w-full"
                             placeholder="e.g. 5"
                           />
-                        </label>
-                        {localAuthority && (
-                          <label className="text-xs font-medium text-gray-600">
-                            Unit cost (P)
-                            <input
-                              value={ing.unit_cost || ""}
-                              onChange={(e) =>
-                                updateIngredient(i, "unit_cost", e.target.value)
-                              }
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              className="bb-input w-full mt-1"
-                              placeholder="e.g. 0.10"
-                              aria-label={`Unit cost for ingredient ${i + 1}`}
-                            />
-                          </label>
-                        )}
+                        </label>}
                       </div>
                       {form.ingredients.length > 1 && (
                         <button

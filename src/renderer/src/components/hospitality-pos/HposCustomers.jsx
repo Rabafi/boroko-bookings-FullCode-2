@@ -18,8 +18,8 @@ import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
 import { submitLocalCustomer } from './bar-local/hposCustomerApi.js';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
-import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
-import { readPendingCustomerIntent, submitLocalCustomer } from './bar-local/hposCustomerApi.js';
+
+import { readPendingCustomerIntent } from './bar-local/hposCustomerApi.js';
 import {
   HposButton,
   HposEmptyState,
@@ -43,8 +43,6 @@ const readCustomerRecoveryState = () => {
 
 export default function HposCustomers() {
   const access = useAccess();
-  const { user } = useAuth();
-  const localAuthority = user?.localAuthority === true;
   const { settings } = useSettings();
   const { user } = useAuth();
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;

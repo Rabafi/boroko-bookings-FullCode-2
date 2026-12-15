@@ -918,7 +918,7 @@ function LocalBarAccountingActivation() {
           : <AccountingNotice type="warning">Missing, inactive or incorrectly typed source accounts: {missing.join(', ')}. Seed missing neutral defaults, reactivate an account, or correct the chart before relying on source journals.</AccountingNotice>}
         <div className="mt-4 flex flex-wrap gap-2">
           {canManage && <AccountingButton busy={busy === 'seed'} disabled={Boolean(pending)} onClick={() => void seed()}>Seed default chart</AccountingButton>}
-          <NavLink className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" to="/restaurant/chart-of-accounts">Open Chart of Accounts</NavLink>
+          {missing.length === 0 && <NavLink className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" to="/restaurant/chart-of-accounts">Open Chart of Accounts</NavLink>}
           <NavLink className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" to="/restaurant/general-ledger">Open General Ledger</NavLink>
         </div>
         {!canManage && <p className="mt-3 text-sm text-slate-600">Accounting management permission is required to seed or configure chart accounts.</p>}
