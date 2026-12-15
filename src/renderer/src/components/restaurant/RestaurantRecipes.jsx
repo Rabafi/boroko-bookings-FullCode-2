@@ -26,21 +26,26 @@ export default function RestaurantRecipes() {
   };
   const [localPending, setLocalPending] = useState([]);
   const [searchParams] = useSearchParams();
-  const [recipes, setRecipes] = useState([]);
-  const [menuItems, setMenuItems] = useState([]);
-  const [inventoryItems, setInventoryItems] = useState([]);
+  const access = useAccess();
+  const { settings } = useSettings();
+  const localAuthority = settings?.authority_mode === 'bar_local';
+  const canManageLocal = canAccessCapability(access, 'pos.menu_manage');
+  const [recipes, setRecipes] = useState(/** @type {RestaurantRecipeReadView[]} */ ([]));
+  const [menuItems, setMenuItems] = useState(/** @type {RestaurantRecipeMenuItemReadView[]} */ ([]));
+  const [inventoryItems, setInventoryItems] = useState(/** @type {RestaurantRecipeInventoryItemReadView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [editingRecipe, setEditingRecipe] = useState(null);
-  const [form, setForm] = useState({
+  const [editingRecipe, setEditingRecipe] = useState(/** @type {RestaurantRecipeReadView|null} */ (null));
+  const [form, setForm] = useState(/** @type {RestaurantRecipeFormView} */ ({
     name: "",
     menu_item_id: "",
     serving_size: "",
     ingredients: [],
-  });
+  }));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [pendingLocal, setPendingLocal] = useState(/** @type {RestaurantPendingRecipeOperationView[]} */ ([]));
 
   useEffect(() => {
     loadData();
@@ -83,12 +88,13 @@ export default function RestaurantRecipes() {
         window.api.pos.getMenuItems(),
         window.api.inventory.getItems(),
       ]);
-      setRecipes(Array.isArray(r) ? r : []);
-      setMenuItems(Array.isArray(m) ? m : []);
-      setInventoryItems(Array.isArray(inventory) ? inventory : []);
+      // Main forwards recipe JSON/cache rows without validating their object shapes.
+      setRecipes(/** @type {RestaurantRecipeReadView[]} */ (Array.isArray(r) ? r : []));
+      setMenuItems(/** @type {RestaurantRecipeMenuItemReadView[]} */ (Array.isArray(m) ? m : []));
+      setInventoryItems(/** @type {RestaurantRecipeInventoryItemReadView[]} */ (Array.isArray(inventory) ? inventory : []));
     } catch (err) {
       console.error("Failed to load recipes:", err);
-      setError(err.message || "Could not load recipes and stock ingredients.");
+      setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || "Could not load recipes and stock ingredients.");
     } finally {
       setLoading(false);
     }
@@ -107,6 +113,7 @@ export default function RestaurantRecipes() {
     setShowForm(true);
   }
 
+  /** @param {RestaurantRecipeReadView} recipe */
   function openEdit(recipe) {
     setEditingRecipe(recipe);
     setForm({
@@ -145,6 +152,7 @@ export default function RestaurantRecipes() {
     });
   }
 
+  /** @param {number} index @param {keyof RestaurantRecipeIngredientFormView} field @param {string} value */
   function updateIngredient(index, field, value) {
     const updated = [...form.ingredients];
     updated[index] = { ...updated[index], [field]: value };
@@ -181,7 +189,7 @@ export default function RestaurantRecipes() {
   }
 
   async function saveRecipe() {
-    if (!form.name.trim()) return;
+    if (!form.name.trim() && !localAuthority) return;
     const validIngredients = form.ingredients.filter(
       (i) => i.inventory_item_id && Number(i.quantity) > 0,
     );
@@ -191,6 +199,7 @@ export default function RestaurantRecipes() {
       );
       return;
     }
+    /** @type {RestaurantRecipeSaveRequestView} */
     const payload = {
       name: form.name.trim(),
       menu_item_id: form.menu_item_id || null,
@@ -243,7 +252,7 @@ export default function RestaurantRecipes() {
         payload.id = editingRecipe.id;
         payload.version = (editingRecipe.version || 1) + 1;
       }
-      const result = await window.api.pos.saveRecipe(payload);
+      const result = /** @type {RestaurantRecipeMutationResultView} */ (await window.api.pos.saveRecipe(payload));
       if (result?.success === false)
         throw new Error(result.error || "Could not save recipe.");
       setShowForm(false);
@@ -254,12 +263,19 @@ export default function RestaurantRecipes() {
       await loadData();
     } catch (err) {
       console.error("Failed to save recipe:", err);
-      setError(err.message || "Could not save recipe.");
+      if (localAuthority) {
+        try {
+          const api = createBarLocalRecipesApi(window.api?.barLocal, { businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '') })
+          setPendingLocal(api.pendingAll(window.localStorage))
+        } catch { /* The primary save error remains visible. */ }
+      }
+      setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || "Could not save recipe.");
     } finally {
       setSaving(false);
     }
   }
 
+  /** @param {string} id */
   async function deleteRecipe(id) {
     if (localAuthority) {
       setError("This Bar has no hosted recipe delete. Clear the recipe's ingredients and save, or use Menu & Modifiers — no recipe was deleted.");
@@ -269,14 +285,24 @@ export default function RestaurantRecipes() {
     try {
       setError("");
       setNotice("");
-      const result = await window.api.pos.deleteRecipe(id);
+      if (localAuthority) {
+        if (!canManageLocal) throw new Error('Menu management permission is required to remove a local Bar recipe.')
+        const recipe = recipes.find((row) => row.id === id)
+        if (!recipe) throw new Error('The local recipe changed or was removed. Refresh before continuing.')
+        const api = createBarLocalRecipesApi(window.api?.barLocal, { businessId: String(settings?.id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(access?.user?.id || '') })
+        await api.save(window.localStorage, { product_id: String(id), expected_version: Number(recipe.version), lines: [] })
+        setNotice('Recipe removed from the local Bar catalogue.')
+        await loadData()
+        return
+      }
+      const result = /** @type {RestaurantRecipeMutationResultView} */ (await window.api.pos.deleteRecipe(id));
       if (result?.success === false)
         throw new Error(result.error || "Could not delete recipe.");
       setNotice("Recipe deleted.");
       await loadData();
     } catch (err) {
       console.error("Failed to delete recipe:", err);
-      setError(err.message || "Could not delete recipe.");
+      setError((/** @type {RestaurantRecipeErrorReadView} */ (err)).message || "Could not delete recipe.");
     }
   }
 
@@ -285,15 +311,16 @@ export default function RestaurantRecipes() {
       <div className="restaurant-native-hero">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">
-            Recipes & Costing
+            {localAuthority ? 'Bar Recipes & Costing' : 'Recipes & Costing'}
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Create, edit, and cost recipes
+            {localAuthority ? 'Build each Bar product recipe from counted local stock and cost it from the local snapshot.' : 'Create, edit, and cost recipes'}
           </p>
         </div>
         <div className="flex gap-2">
           <button
             onClick={openNew}
+            disabled={localAuthority && !canManageLocal}
             className="bb-btn-primary text-sm flex items-center gap-1.5"
           >
             <Plus size={14} /> New Recipe
@@ -413,7 +440,7 @@ export default function RestaurantRecipes() {
                       )}
                     </div>
                     <div className="flex gap-1">
-                      <button
+                    {!localAuthority || canManageLocal ? <button
                         onClick={() => openEdit(recipe)}
                         className="text-gray-400 hover:text-blue-600 p-1"
                       >
@@ -503,7 +530,7 @@ export default function RestaurantRecipes() {
                   {error}
                 </ErrorNotice>
               )}
-              <div>
+              {!localAuthority && <div>
                 <label className="text-xs font-medium text-gray-600">
                   Recipe Name *
                 </label>
@@ -513,7 +540,7 @@ export default function RestaurantRecipes() {
                   className="bb-input w-full mt-1"
                   placeholder="e.g. Classic Burger"
                 />
-              </div>
+              </div>}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-medium text-gray-600">
@@ -521,12 +548,14 @@ export default function RestaurantRecipes() {
                   </label>
                   <select
                     value={form.menu_item_id}
-                    onChange={(e) =>
-                      setForm({ ...form, menu_item_id: e.target.value })
-                    }
+                    required={localAuthority}
+                    onChange={(e) => {
+                      const item = menuItems.find((row) => row.id === e.target.value)
+                      setForm({ ...form, menu_item_id: e.target.value, ...(localAuthority ? { name: item?.name || '' } : {}) })
+                    }}
                     className="bb-input w-full mt-1"
                   >
-                    <option value="">None</option>
+                    <option value="" disabled={localAuthority}>{localAuthority ? 'Choose a Bar product…' : 'None'}</option>
                     {menuItems.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
@@ -534,7 +563,7 @@ export default function RestaurantRecipes() {
                     ))}
                   </select>
                 </div>
-                <div>
+                {!localAuthority && <div>
                   <label className="text-xs font-medium text-gray-600">
                     Serving Size
                   </label>
@@ -549,7 +578,7 @@ export default function RestaurantRecipes() {
                     className="bb-input w-full mt-1"
                     placeholder="1"
                   />
-                </div>
+                </div>}
               </div>
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -564,9 +593,9 @@ export default function RestaurantRecipes() {
                   </button>
                 </div>
                 <p className="mb-2 text-xs leading-5 text-gray-500">
-                  Add the stock used for one serving. <strong>Waste %</strong>{" "}
-                  is optional—for example, enter 5 when roughly 5% is lost
-                  during preparation.
+                  {localAuthority
+                    ? 'Enter the stock quantity and unit cost used for one serving. Local Bar recipes use the stock unit configured in the catalogue.'
+                    : <>Add the stock used for one serving. <strong>Waste %</strong>{" "}is optional—for example, enter 5 when roughly 5% is lost during preparation.</>}
                 </p>
                 {localAuthority && (
                   <p className="mb-2 text-xs leading-5 text-gray-500">
@@ -600,7 +629,7 @@ export default function RestaurantRecipes() {
                             <option value="">Choose stock item…</option>
                             {inventoryItems.map((item) => (
                               <option key={item.id} value={item.id}>
-                                {item.name}
+                                {item.name}{localAuthority ? ` · ${item.unit} · current cost ${item.latest_unit_cost ?? 'not available'}` : ''}
                               </option>
                             ))}
                           </select>
@@ -619,7 +648,7 @@ export default function RestaurantRecipes() {
                             placeholder="e.g. 0.25"
                           />
                         </label>
-                        <label className="text-xs font-medium text-gray-600">
+                        {!localAuthority && <label className="text-xs font-medium text-gray-600">
                           Unit
                           <select
                             value={ing.unit}
@@ -638,8 +667,20 @@ export default function RestaurantRecipes() {
                               ),
                             )}
                           </select>
-                        </label>
-                        <label className="text-xs font-medium text-gray-600">
+                        </label>}
+                        {localAuthority && <label className="text-xs font-medium text-gray-600">
+                          Unit cost per {inventoryItems.find((item) => item.id === ing.inventory_item_id)?.unit || 'stock unit'}
+                          <input
+                            value={ing.unit_cost || inventoryItems.find((item) => item.id === ing.inventory_item_id)?.latest_unit_cost || ''}
+                            onChange={(e) => updateIngredient(i, 'unit_cost', e.target.value)}
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className="bb-input mt-1 w-full"
+                            placeholder="0.00"
+                          />
+                        </label>}
+                        {!localAuthority && <label className="text-xs font-medium text-gray-600">
                           Waste %{" "}
                           <span className="font-normal text-gray-400">
                             optional
@@ -704,7 +745,7 @@ export default function RestaurantRecipes() {
               </button>
               <button
                 onClick={saveRecipe}
-                disabled={!form.name.trim() || saving}
+                disabled={(!localAuthority && !form.name.trim()) || (localAuthority && !form.menu_item_id) || saving}
                 className="bb-btn-primary flex-1"
               >
                 {saving

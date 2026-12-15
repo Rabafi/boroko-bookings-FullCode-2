@@ -19,12 +19,23 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** Error and API read views below document consumer shapes; cloud IPC values remain unvalidated. */
+/** @typedef {{message: string}} CaughtErrorMessageReadView */
+/** @typedef {{id: string, name?: string, cash_model?: string|null}} MyShiftOutletReadView */
+/** @typedef {{id: string, status?: string|null, cashier_name?: string|null, opened_at?: string|null, opening_float?: unknown, outlet_id?: string|null, outlet_name?: string|null, cashier_id?: string|null, business_date?: string|null, version?: number}} MyShiftReadView */
+/** @typedef {{status?: string|null}} MyShiftCashupSubmissionReadView */
+/** @typedef {{id: string, staff_id?: string, clock_in?: string|null}} MyShiftAttendanceReadView */
+/** @typedef {{status?: string|null}} MyShiftDailyOpeningReadView */
+/** @typedef {{salesCount: number, salesReady: boolean, tabs: Array<{name: string, waiter: string}>|null, tabsReady: boolean, wasteText: string, wasteReady: boolean}} MyShiftHandoverView */
+
+/** @param {string|number|null|undefined} value */
 function formatTime(value) {
   if (!value) return '—'
   return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function MyStaffPinCard() {
+/** @param {{localAuthority?: boolean, outletId?: string|null, staffId?: string|null}} props */
+function MyStaffPinCard(props = {}) {
   const { user } = useAuth()
   const { settings } = useSettings()
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
@@ -93,7 +104,7 @@ function MyStaffPinCard() {
       setHasPin(self ? self.has_pin !== false : null)
     }).catch(() => { if (active) setHasPin(null) })
     return () => { active = false }
-  }, [user?.id])
+  }, [localAuthority, user?.id])
 
   useEffect(() => {
     if (String(window.location.hash || '').includes('my-staff-pin')) {
@@ -105,6 +116,7 @@ function MyStaffPinCard() {
     return undefined
   }, [])
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitPin = async (event) => {
     event.preventDefault()
     if (savingPin) return
@@ -143,7 +155,7 @@ function MyStaffPinCard() {
       setHasPin(true)
       setPinNotice('Your Staff PIN was updated. Use the new PIN at the Till from now on.')
     } catch (pinSaveError) {
-      setPinError(pinSaveError?.message || 'Could not change your Staff PIN.')
+      setPinError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (pinSaveError))?.message || 'Could not change your Staff PIN.')
     } finally {
       setSavingPin(false)
     }
@@ -173,16 +185,22 @@ function MyStaffPinCard() {
         <label style={{ display: 'grid', gap: '7px', color: '#613e36', fontSize: '13px', fontWeight: 800 }}><span>New PIN (4–{localAuthority ? 12 : 6} digits)</span><input type="password" inputMode="numeric" autoComplete="new-password" value={newPin} onChange={(event) => setNewPin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))} disabled={savingPin} placeholder="New PIN" style={{ minHeight: '48px', border: '1px solid rgba(104,66,74,.2)', borderRadius: '11px', background: '#fff', padding: '0 12px', fontSize: '18px', letterSpacing: '.14em', textAlign: 'center' }} /></label>
         <label style={{ display: 'grid', gap: '7px', color: '#613e36', fontSize: '13px', fontWeight: 800 }}><span>Confirm new PIN</span><input type="password" inputMode="numeric" autoComplete="new-password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))} disabled={savingPin} placeholder="Repeat new PIN" style={{ minHeight: '48px', border: '1px solid rgba(104,66,74,.2)', borderRadius: '11px', background: '#fff', padding: '0 12px', fontSize: '18px', letterSpacing: '.14em', textAlign: 'center' }} /></label>
       </div>
-      <HposButton tone="primary" type="submit" icon={KeyRound} disabled={savingPin || !newPin || !confirmPin || (hasPin !== false && !currentPin)}>{savingPin ? 'Saving…' : hasPin === false ? 'Set my PIN' : 'Change my PIN'}</HposButton>
-      <small style={{ color: '#7f6e76', fontSize: '11px', lineHeight: 1.5 }}>Your PIN is checked by the server and never stored on this screen. Changing it here does not change anyone else’s PIN.</small>
+      <HposButton tone="primary" type="submit" icon={KeyRound} disabled={savingPin || !newPin || !confirmPin || (hasPin !== false && !currentPin)}>{savingPin ? 'Saving…' : pendingPinOperationId ? 'Retry saved PIN change' : hasPin === false ? 'Set my PIN' : 'Change my PIN'}</HposButton>
+      <small style={{ color: '#7f6e76', fontSize: '11px', lineHeight: 1.5 }}>Your PIN is verified and stored by the local Bar service. PINs are never included in audit entries.</small>
     </form>
   </section>
 }
 
-export default function HposMyShift() {
+export default function HposMyShift({ localAuthority: localAuthorityProp = false }) {
   const { user } = useAuth()
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
+  const localAuthority = localAuthorityProp || settings?.authority_mode === 'bar_local'
+  const localScopeKey = JSON.stringify([localAuthority ? 'bar_local' : 'cloud', settings?.business_id || settings?.businessId || settings?.id || settings?.lodge_id || user?.lodge_id || '', settings?.outlet_id || '', user?.id || '', settings?.device_id || ''])
+  const localScopeRef = useRef(localScopeKey)
+  localScopeRef.current = localScopeKey
+  const clearedScopeRef = useRef(localScopeKey)
+  const refreshRequestRef = useRef(0)
   const access = useAccess()
   const canManagePos = canAccessCapability(access, 'pos.manage')
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
@@ -217,24 +235,40 @@ export default function HposMyShift() {
   const [notice, setNotice] = useState('')
   // Errors render above the cards while the action buttons sit below them:
   // bring a new error into view and focus so it is never missed off-screen.
-  const errorAnchorRef = useRef(null)
+  const errorAnchorRef = useRef(/** @type {HTMLDivElement|null} */ (null))
   useEffect(() => {
     if (!error || !errorAnchorRef.current) return
     try { errorAnchorRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' }) } catch { /* best-effort */ }
     try { errorAnchorRef.current.focus?.({ preventScroll: true }) } catch { /* best-effort */ }
   }, [error])
-  const [dailyOpening, setDailyOpening] = useState(null)
+  const [dailyOpening, setDailyOpening] = useState(/** @type {MyShiftDailyOpeningReadView|null} */ (null))
   const [feedback, setFeedback] = useState({ rating: '5', channel: 'in_store', message: '' })
   const [feedbackSaving, setFeedbackSaving] = useState(false)
   // Handover at a glance for the open shift. Counts and names only: blind
   // cash-up hides expected takings from the operator, so money never
   // appears here. Every figure fails soft to Unavailable, never estimates.
-  const [handover, setHandover] = useState(null)
+  const [handover, setHandover] = useState(/** @type {MyShiftHandoverView|null} */ (null))
   const canHandoverWaste = canAccessCapability(access, 'inventory.view')
 
+  useEffect(() => {
+    if (clearedScopeRef.current === localScopeKey) return
+    clearedScopeRef.current = localScopeKey
+    setOutlets([]); setOutletId(''); setShift(null); setCashupSubmission(null); setAttendance(null)
+    setAttendancePending(null); setAttendanceState(localAuthority && !canViewPos ? 'restricted' : 'checking')
+    setAttendanceError(''); setHandover(null); setDailyOpening(null); setOpeningFloat('')
+    setError(''); setNotice('')
+  }, [canViewPos, localAuthority, localScopeKey])
+
   const refresh = useCallback(async (preferredOutletId = outletId) => {
+    const requestId = ++refreshRequestRef.current
+    const requestScopeKey = localScopeKey
+    const isCurrentRequest = () => requestId === refreshRequestRef.current && requestScopeKey === localScopeRef.current
     setLoading(true)
     setError('')
+    if (localAuthority) {
+      setAttendanceState(canViewPos ? 'checking' : 'restricted')
+      setAttendanceError('')
+    }
     try {
       if (localAuthority && !localShiftApi) throw new Error('Your local Bar shift service is unavailable. Sign in again to this Bar and refresh; no cloud shift data was used.')
       if (localShiftApi) {
@@ -271,6 +305,7 @@ export default function HposMyShift() {
         return
       }
       const rows = await window.api?.outlets?.getAll?.() || []
+      if (!isCurrentRequest()) return
       const nextOutlets = Array.isArray(rows) ? rows : []
       const nextOutletId = preferredOutletId && nextOutlets.some((outlet) => outlet.id === preferredOutletId)
         ? preferredOutletId
@@ -278,22 +313,36 @@ export default function HposMyShift() {
       setOutlets(nextOutlets)
       setOutletId(nextOutletId)
       const nextShift = nextOutletId ? await window.api?.pos?.getCurrentShift?.(nextOutletId, user?.id || null) : null
+      if (!isCurrentRequest()) return
       setShift(nextShift)
-      setCashupSubmission(nextShift ? (await window.api?.pos?.getMyCashupSubmission?.(nextShift.id))?.submission || null : null)
+      const cashupResult = nextShift ? await window.api?.pos?.getMyCashupSubmission?.(nextShift.id) : null
+      if (!isCurrentRequest()) return
+      setCashupSubmission(cashupResult?.submission || null)
       const active = await window.api?.pos?.getActiveShifts?.() || []
+      if (!isCurrentRequest()) return
       const activeAttendance = (Array.isArray(active) ? active : []).find((row) => row.staff_user_id === user?.id) || null
       setAttendance(activeAttendance)
+      setAttendancePending(null)
+      setAttendanceState('verified')
       if (canManagePos && !barOnly) {
         const checklists = await window.api?.pos?.getChecklists?.() || []
+        if (!isCurrentRequest()) return
         const today = new Date().toLocaleDateString('en-CA')
         setDailyOpening((Array.isArray(checklists) ? checklists : []).find((row) => String(row.checklist_type || row.type || '') === 'daily_opening' && new Date(row.checklist_date || row.created_at || 0).toLocaleDateString('en-CA') === today) || null)
       }
     } catch (loadError) {
-      setError(loadError?.message || 'Could not load your shift. Refresh and try again.')
+      if (!isCurrentRequest()) return
+      if (localAuthority) {
+        setShift(null); setCashupSubmission(null); setAttendance(null); setAttendanceState(canManageAttendance ? 'unavailable' : 'restricted')
+        setAttendancePending(null)
+        setAttendanceError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (loadError))?.message || '')
+        setOutlets([]); setOutletId('')
+      }
+      setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (loadError))?.message || 'Could not load your shift. Refresh and try again.')
     } finally {
-      setLoading(false)
+      if (isCurrentRequest()) setLoading(false)
     }
-  }, [barOnly, canManagePos, outletId, user?.id])
+  }, [barOnly, canManageAttendance, canManagePos, canViewPos, localAuthority, localScopeKey, outletId, settings?.cash_model, settings?.lodge_id, settings?.id, settings?.outlet_id, settings?.outlet_name, user?.id, user?.lodge_id])
 
   useEffect(() => { refresh() }, [refresh])
 
@@ -303,6 +352,10 @@ export default function HposMyShift() {
 
   useEffect(() => {
     if (!shift?.id) { setHandover(null); return }
+    if (localAuthority) {
+      setHandover({ salesCount: 0, salesReady: false, tabs: null, tabsReady: false, wasteText: '', wasteReady: false })
+      return
+    }
     let active = true
     const openedAt = shift.opened_at || null
     const openDate = String(openedAt || '').slice(0, 10) || new Date().toLocaleDateString('en-CA')
@@ -386,9 +439,11 @@ export default function HposMyShift() {
     })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shift])
+  }, [localAuthority, shift])
 
+  /** @param {string} nextOutletId */
   const changeOutlet = async (nextOutletId) => {
+    if (localAuthority) return
     setOutletId(nextOutletId)
     setLoading(true)
     setError('')
@@ -412,6 +467,8 @@ export default function HposMyShift() {
     setSaving(true)
     setError('')
     setNotice('')
+    let localAttemptStorageKey = null
+    let localAttemptRaw = null
     try {
       if (localAuthority && !localShiftApi) throw new Error('Your local Bar shift service is unavailable. Sign in again to this Bar and retry; no cloud shift was started.')
       if (localShiftApi) {
@@ -469,7 +526,8 @@ export default function HposMyShift() {
       setOpeningFloat('')
       setNotice(result?.already_open ? 'Your shift was already open.' : result?.offline ? 'Attendance and Till shift are saved on this device. You can take payments offline; they remain provisional until sync.' : 'Attendance and Till shift started. You can now take payments in Till.')
     } catch (saveError) {
-      setError(saveError?.message || 'Could not start your shift.')
+      if (localAuthority && saveError?.outcome === 'refused' && localAttemptStorageKey && localStorage.getItem(localAttemptStorageKey) === localAttemptRaw) localStorage.removeItem(localAttemptStorageKey)
+      setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (saveError))?.message || 'Could not start your shift.')
     } finally {
       setSaving(false)
     }
@@ -495,13 +553,65 @@ export default function HposMyShift() {
     if (shift && activeOutlet?.cash_model !== 'shared_drawer' && !['submitted', 'approved'].includes(cashupSubmission?.status)) { setError('Submit My Cash-up before clocking out. A manager can review it after your attendance is closed.'); return }
     setSaving(true); setError(''); setNotice('')
     try {
+      if (localAuthority) {
+        if (!canViewPos) throw new Error('Your local POS permission could not be verified. No attendance change was sent.')
+        if (cashupSubmission?.status === 'rejected') {
+          throw new Error('A manager returned your Till cash-up. Correct and resubmit it in My Cash-up before clocking out.')
+        }
+        const workforceApi = createLocalWorkforceAttendanceApi()
+        await workforceApi.clockOutSelf(window.localStorage, attendance.id, { pin: attendancePin })
+        setAttendance(null); setAttendancePin(''); setAttendanceState('verified')
+        setAttendancePending(null)
+        setNotice('The local Bar recorded your clock-out after checking your Staff PIN. Till cash-up remains a separate reconciliation step.')
+        await refresh(outletId)
+        return
+      }
       const result = await window.api?.pos?.clockOutStaff?.({ shiftId: attendance.id })
       if (result?.success === false) throw new Error(result.error || 'Could not clock out.')
       setAttendance(null)
       setNotice('You are clocked out of attendance. Cash-up remains a separate Till reconciliation step.')
-    } catch (clockOutError) { setError(clockOutError?.message || 'Could not clock out. Refresh and try again.') } finally { setSaving(false) }
+    } catch (clockOutError) {
+      if (localAuthority && canViewPos) {
+        try { setAttendancePending(await createLocalWorkforceAttendanceApi().pending(window.localStorage)) } catch { /* preserve the visible error; protected recovery remains untouched */ }
+      }
+      setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (clockOutError))?.message || 'Could not clock out. Refresh and retry the saved attendance operation.')
+    } finally { setSaving(false) }
   }
 
+  const clockInAttendance = async () => {
+    if (!localAuthority || !canViewPos || attendanceState !== 'verified' || attendance || saving) return
+    setSaving(true); setError(''); setNotice('')
+    try {
+      await createLocalWorkforceAttendanceApi().clockInSelf(window.localStorage, {
+        pin: attendancePin,
+        tradingShiftId: shift?.id || null
+      })
+      setAttendancePin('')
+      setAttendancePending(null)
+      setNotice('Your attendance was recorded by the local Bar database after your Staff PIN was verified.')
+      await refresh(outletId)
+    } catch (clockInError) {
+      try { setAttendancePending(await createLocalWorkforceAttendanceApi().pending(window.localStorage)) } catch { /* preserve the error and encrypted operation record */ }
+      setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (clockInError))?.message || 'Could not clock in. Retry only the saved attendance operation.')
+    } finally { setSaving(false) }
+  }
+
+  const retryAttendance = async () => {
+    if (!localAuthority || !canViewPos || !attendancePending || saving) return
+    setSaving(true); setError(''); setNotice('')
+    try {
+      const workforceApi = createLocalWorkforceAttendanceApi()
+      await workforceApi.retry(window.localStorage, { pin: attendancePin, staffId: user?.id })
+      setAttendancePending(null); setAttendancePin(''); setAttendanceState('verified')
+      setNotice('The saved attendance operation was confirmed by the local Bar database.')
+      await refresh(outletId)
+    } catch (retryError) {
+      try { setAttendancePending(await createLocalWorkforceAttendanceApi().pending(window.localStorage)) } catch { /* leave protected recovery intact */ }
+      setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (retryError))?.message || 'The saved attendance result is still unknown. Keep its exact details and retry again.')
+    } finally { setSaving(false) }
+  }
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitFeedback = async (event) => {
     event.preventDefault()
     if (localAuthority) { setError('Guest feedback cannot be sent from a local Bar. Your message was not sent.'); return }
@@ -512,7 +622,7 @@ export default function HposMyShift() {
       if (!result?.success) throw new Error(result?.error || 'Could not submit guest feedback.')
       setFeedback({ rating: '5', channel: 'in_store', message: '' })
       setNotice('Guest feedback has been sent to management for follow-up.')
-    } catch (submitError) { setError(submitError?.message || 'Could not submit guest feedback.') }
+    } catch (submitError) { setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (submitError))?.message || 'Could not submit guest feedback.') }
     finally { setFeedbackSaving(false) }
   }
 
@@ -537,8 +647,8 @@ export default function HposMyShift() {
   return <div className="hpos-my-shift">
     <HposPageHero
       eyebrow="My service shift"
-      title={shift || attendance ? 'You are on shift' : 'Start your shift'}
-      description={shift ? 'Your Till payments are being attributed to this open shift.' : attendance ? 'Your attendance is still active. Clock out here when your work is finished.' : 'Record your opening float before taking payments so cash-up stays accurate.'}
+      title={shift ? 'Till shift open' : attendance ? 'Attendance active' : localAuthority && attendanceState === 'restricted' ? 'Your Till shift' : 'Start your shift'}
+      description={shift ? 'Your Till payments are being attributed to this open shift.' : attendance ? 'Attendance and the Till shift are separate. Open your Till shift when you are ready; complete any required cash-up before clocking out.' : localAuthority && attendanceState === 'restricted' ? 'Your local attendance status is managed from the existing Staff attendance board.' : localAuthority && attendanceState === 'unavailable' ? 'Your Till shift is available, but attendance could not be verified.' : 'Record your opening float before taking payments so cash-up stays accurate.'}
       actions={<HposButton icon={RefreshCw} onClick={() => refresh(outletId)} disabled={loading || saving}>Refresh</HposButton>}
     />
     {error && <div ref={errorAnchorRef} tabIndex={-1} data-testid="my-shift-error-anchor"><HposNotice tone="error">{error}</HposNotice></div>}
@@ -547,13 +657,28 @@ export default function HposMyShift() {
     <section className="hpos-my-shift-card">
       <div className="hpos-my-shift-status">
         <span className={shift || attendance ? 'is-open' : ''}><Clock3 size={24} /></span>
-        <div><p>{shift ? 'Till shift open' : attendance ? 'Attendance active' : 'Not clocked in'}</p><h2>{user?.name || user?.email || 'Service team member'}</h2></div>
-        <HposStatusBadge tone={shift || attendance ? 'success' : 'neutral'}>{shift ? 'Ready for service' : attendance ? 'Clock out when finished' : 'Start before payments'}</HposStatusBadge>
+        <div><p>{localAuthority && attendanceState === 'checking' ? 'Checking attendance' : shift ? 'Till shift open' : attendance ? 'Attendance active' : localAuthority && attendanceState === 'restricted' ? 'Attendance manager view' : localAuthority && attendanceState === 'unavailable' ? 'Attendance unavailable' : 'Not clocked in'}</p><h2>{user?.name || user?.email || 'Service team member'}</h2></div>
+        <HposStatusBadge tone={localAuthority && attendanceState === 'checking' ? 'warning' : shift || attendance ? 'success' : localAuthority && attendanceState !== 'verified' ? 'warning' : 'neutral'}>{localAuthority && attendanceState === 'checking' ? 'Checking attendance' : shift ? 'Till shift open' : attendance ? (localAuthority && shift ? 'Close Till shift first' : 'Clock out when finished') : localAuthority && attendanceState === 'restricted' ? 'Check with manager' : localAuthority && attendanceState === 'unavailable' ? 'Refresh attendance' : 'Start before payments'}</HposStatusBadge>
       </div>
       <label className="hpos-my-shift-outlet"><Store size={17}/><span>Service outlet</span><select value={outletId} onChange={(event) => changeOutlet(event.target.value)} disabled={loading || saving || Boolean(shift)}>{outlets.map((outlet) => <option key={outlet.id} value={outlet.id}>{outlet.name}</option>)}</select></label>
       {!outlets.length && !loading && <div className="hpos-my-shift-warning">No service outlet is assigned to this account. Ask an administrator to assign one in Staff Management.</div>}
       {shift || (!localAuthority && attendance) ? <div className="hpos-my-shift-open-details"><div><small>Started</small><strong>{formatTime(shift?.opened_at || attendance?.clock_in)}</strong></div><div><small>Opening float</small><strong>{shift ? Number(shift.opening_float || 0).toFixed(2) : '—'}</strong></div><div><small>Outlet</small><strong>{activeOutlet?.name || shift?.outlet_name || 'Assigned outlet'}</strong></div>{workAction?.finishBlockers?.length>0 && <div className="hpos-my-shift-manager-note">Before finishing: {({ 'unresolved-payment': 'resolve the previous payment result', 'unsettled-basket': 'settle the current basket', 'open-tabs': 'settle or transfer open tabs', 'returned-count': 'correct the returned cash-up', 'handover-with-attendance': 'hand over with your attendance' })[workAction.finishBlockers[0]] || workAction.finishBlockers[0]}{workAction.finishBlockers.length>1?` (+${workAction.finishBlockers.length-1} more)`:''}.</div>}<div className="hpos-my-shift-manager-note">{shift ? cashupSubmission?.status === 'submitted' ? 'Cash-up submitted. You can clock out attendance while a manager reviews the handover.' : activeOutlet?.cash_model === 'shared_drawer' ? 'This outlet counts one shared drawer — no personal cash-up is needed. Record handovers in Staff shift close.' : 'Submit My Cash-up before clocking out. A supervisor or manager reviews it later.' : 'Your Till shift is closed. You can now clock out of attendance.'}</div>{shift && <><HposButton tone="primary" icon={ArrowRight} onClick={() => { window.location.hash = '/hpos/pos' }}>Go to Till</HposButton><HposButton icon={ShieldAlert} onClick={() => { window.location.hash = '/hpos/sale-correction' }}>Request sale correction</HposButton>{activeOutlet?.cash_model === 'shared_drawer' ? <HposButton icon={WalletCards} onClick={() => { window.location.hash = '/hpos/shift-close' }}>Go to Staff shift close</HposButton> : <HposButton icon={WalletCards} onClick={() => { window.location.hash = '/hpos/my-cashup' }}>Go to My Cash-up</HposButton>}</>}{attendance && <span style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>{localAuthority && <input type="password" inputMode="numeric" autoComplete="off" value={clockOutPin} onChange={(event) => setClockOutPin(event.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Staff PIN" maxLength={12} disabled={saving} style={{ minHeight: '40px', width: '110px', border: '1px solid rgba(104,66,74,.2)', borderRadius: '10px', padding: '0 10px', textAlign: 'center', letterSpacing: '.12em' }} />}<HposButton icon={LogOut} onClick={clockOut} disabled={saving}>{saving ? 'Clocking out…' : 'Clock out attendance'}</HposButton></span>}</div> : localAuthority && workAction?.action === 'check-status' ? <div className="hpos-my-shift-warning">Your {workAction.failedSections.join(' and ')} status could not be verified. Refresh — nothing was started, and a failed read is never treated as “not clocked in”.</div> : localAuthority && workAction?.action === 'resolve-recount' ? <div className="hpos-my-shift-start"><p>The shared drawer count was returned for correction. Resolve the recount before starting work under it.</p><HposButton tone="primary" icon={WalletCards} onClick={() => { window.location.hash = '/hpos/shift-close' }}>Go to Staff shift close</HposButton></div> : sharedDrawerOutlet ? <div className="hpos-my-shift-start"><p>This outlet counts one shared drawer — there is no personal opening float to enter here. The first authorized opener counts the float and opens the shared drawer in Staff shift close; afterwards your own till shift resumes under the open period when you unlock Sell.</p><HposButton tone="primary" icon={WalletCards} onClick={() => { window.location.hash = '/hpos/shift-close' }}>Go to Staff shift close</HposButton></div> : <div className="hpos-my-shift-start">{workAction?.attendanceAction === 'clock-in-then-start' && <label><KeyRound size={18}/><span>Staff PIN to clock in first</span><input type="password" inputMode="numeric" autoComplete="off" value={startPin} onChange={(event) => setStartPin(event.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Your PIN" disabled={loading || saving} /><small>Attendance is recorded first, then your Till shift starts. If starting fails afterwards, you stay clocked in and can retry selling.</small></label>}<label><CircleDollarSign size={18}/><span>Opening cash float</span><input type="number" min="0" step="0.01" inputMode="decimal" value={openingFloat} onChange={(event) => setOpeningFloat(event.target.value)} placeholder="0.00" disabled={loading || saving || !outletId}/></label><p>Enter the float explicitly each shift — type 0.00 when you have no cash float. You cannot take payment until this shift is open.</p><HposButton tone="primary" icon={LogIn} onClick={startShift} disabled={loading || saving || !outletId || String(openingFloat ?? '').trim() === ''}>{saving ? 'Starting shift…' : workAction?.action === 'start-selling' ? 'Start selling' : 'Start my shift'}</HposButton></div>}
     </section>
+    {localAuthority && attendance && !shift && cashupSubmission?.status === 'rejected' && <section className="hpos-my-shift-card" aria-label="Returned Till cash-up">
+      <div className="hpos-my-shift-manager-note">Your previous Till cash-up was returned for correction. Resolve it before opening another Till shift.</div>
+      <HposButton tone="primary" icon={WalletCards} onClick={() => { window.location.hash = '/hpos/my-cashup' }}>Open My Cash-up</HposButton>
+    </section>}
+    {localAuthority && attendance && !shift && cashupSubmission?.status !== 'rejected' && <section className="hpos-my-shift-card" aria-label="Start Till shift">
+      <div className="hpos-my-shift-manager-note">Your attendance is active. Open your Till shift when you are ready to accept payments; attendance and the Till cash drawer are recorded separately.</div>
+      <label className="hpos-my-shift-outlet"><CircleDollarSign size={18}/><span>Opening cash float</span><input type="number" min="0" step="0.01" inputMode="decimal" value={openingFloat} onChange={(event) => setOpeningFloat(event.target.value)} placeholder="0.00" disabled={loading || saving || !outletId}/></label>
+      <p>Enter the float explicitly for this Till shift. Type 0.00 when you have no cash float.</p>
+      <HposButton tone="primary" icon={LogIn} onClick={startShift} disabled={loading || saving || !outletId || String(openingFloat ?? '').trim() === ''}>{saving ? 'Starting shift…' : 'Start my shift'}</HposButton>
+    </section>}
+    {localAuthority && attendanceState === 'verified' && !attendance && !attendancePending && canViewPos && <section className="hpos-my-shift-card" aria-label="My attendance">
+      <div className="hpos-my-shift-manager-note">Clocking into attendance records your work time under your signed-in local staff account. It is separate from opening the Till and uses your own PIN.</div>
+      <label className="hpos-my-shift-outlet"><ShieldCheck size={17}/><span>Your Staff PIN</span><input type="password" inputMode="numeric" autoComplete="off" value={attendancePin} onChange={(event) => setAttendancePin(event.target.value.replace(/\D/g, '').slice(0, 12))} disabled={saving} placeholder="4–12 digit PIN" /></label>
+      <HposButton tone="primary" icon={LogIn} onClick={clockInAttendance} disabled={saving || !/^\d{4,12}$/.test(attendancePin)}>{saving ? 'Clocking in…' : 'Clock in for attendance'}</HposButton>
+    </section>}
     {shift && <section className="hpos-my-shift-card" aria-label="Shift handover">
       <div className="hpos-my-shift-open-details">
         <div><small>Sales completed</small><strong>{handover ? (handover.salesReady ? handover.salesCount : 'Unavailable') : '…'}</strong></div>
@@ -567,6 +692,6 @@ export default function HposMyShift() {
       <div><span><MessageSquareHeart size={20}/></span><div><p>Guest voice</p><h2>Log guest feedback</h2><small>Send a compliment, concern or request to the manager follow-up queue.</small></div></div>
       <form onSubmit={submitFeedback}><label>Rating<select value={feedback.rating} onChange={(event) => setFeedback({ ...feedback, rating: event.target.value })}>{[5, 4, 3, 2, 1].map((rating) => <option key={rating} value={rating}>{rating} / 5</option>)}</select></label><label>Channel<select value={feedback.channel} onChange={(event) => setFeedback({ ...feedback, channel: event.target.value })}>{['in_store', 'phone', 'online', 'delivery_platform'].map((channel) => <option key={channel} value={channel}>{channel.replaceAll('_', ' ')}</option>)}</select></label><label className="is-wide">What did the guest say?<textarea required rows="3" value={feedback.message} onChange={(event) => setFeedback({ ...feedback, message: event.target.value })} placeholder="Keep it factual so the manager can follow up." /></label><HposButton tone="primary" type="submit" disabled={feedbackSaving || !feedback.message.trim()}>{feedbackSaving ? 'Sending…' : 'Send to manager'}</HposButton></form>
     </section>}
-    <MyStaffPinCard />
+    <MyStaffPinCard localAuthority={localAuthority} outletId={settings?.outlet_id || settings?.outletId || null} staffId={user?.id || null} />
   </div>
 }

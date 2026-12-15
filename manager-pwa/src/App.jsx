@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, lazy, Suspense, createContext, useContext, useMemo } from 'react'
+import { Component, useEffect, useRef, useState, lazy, Suspense, createContext, useContext, useMemo } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { Bell, Download, Moon, RefreshCw, Sun, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
@@ -7,12 +7,14 @@ import { InboxProvider, useInbox } from './contexts/InboxContext'
 import { getSubscriptionPlan, normalizeSubscriptionPlan } from '@shared/subscriptionPlans'
 import { supabase } from './lib/supabase'
 import BottomNav from './components/BottomNav'
+import BarLocalProjectionBoundary from './components/BarLocalProjectionBoundary'
 import { flushOfflineQueue, getQueueStatus } from './lib/api'
 import { dismissPwaNotification, getNotificationSettings, getPwaQueueHealth, getRuntimeMeta, getUnreadOperationalNotificationCount, listPwaNotifications, markPwaNotificationRead, publishPwaHealth, subscribeRuntimeEvent } from './lib/runtime'
 import { shortDateTime } from './lib/format'
 import { normalizeSupportMessages, supportMessageSide, supportSenderMeta, supportSenderName } from '@shared/supportThreads'
 import { playNotificationSound, vibratePulse } from './lib/notificationSound'
 import { serviceWorkerUrl, shortBuildId } from './lib/buildInfo'
+import BarOwnerProjection from './components/BarOwnerProjection'
 import {
   applyAppUpdate,
   checkForAppUpdate,
@@ -25,7 +27,7 @@ import {
 
 import Login from './pages/Login'
 import ResetPassword from './pages/ResetPassword'
-import { getPwaShellConfig, isPwaRouteAllowed, isRestaurantProductFamily } from './lib/productShell'
+import { getPwaAuthenticatedShellConfig, isPwaRouteAllowed, isRestaurantProductFamily } from './lib/productShell'
 import { getPwaProductLogo } from './lib/productLogos'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))

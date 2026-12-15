@@ -277,7 +277,7 @@ export async function getAllCompanies() {
   const data = await loadCompanySettingsRows(db);
   return sortCompaniesByUpdatedAt((data || [])
     .map(normalizeCompanySettingsRow)
-    .filter((company) => company.lodge_id));
+    .filter((/** @type {NormalizedCompanySettingsExpectedData} */ company) => company.lodge_id));
 }
 
 // CC07/CC08 wrappers: paging + evidence core lives in companyDirectory.js
@@ -639,14 +639,13 @@ export async function updateCompanyUserPwaAccess(targetLodgeId, userId, payload 
 /** @param {string|null} targetLodgeId @param {string|null} targetLodgeName @param {string} action @param {AdminExpectedRecordView} [details] */
 export async function logAdminActivity(targetLodgeId, targetLodgeName, action, details = {}) {
   if (!state.isOnline || !state.adminDb) return { recorded: false, reason: 'audit_service_unavailable' };
-  const actor = state.currentUser || {};
   const { entity_type, entity_id, ...rest } = details;
   const { error } = await state.adminDb.rpc('log_admin_audit', {
     p_lodge_id: targetLodgeId,
     p_lodge_name: targetLodgeName || null,
     p_action: action,
-    p_actor_id: actor.id || null,
-    p_actor_email: actor.email || null,
+    p_actor_id: state.currentUser?.id || null,
+    p_actor_email: state.currentUser?.email || null,
     p_entity_type: entity_type || null,
     p_entity_id: entity_id || null,
     p_details: rest
@@ -746,7 +745,13 @@ export async function getCompanyStats(targetLodgeId) {
   ])
   const queryFailures = statsQueries.filter(([, result]) => result?.error)
   if (queryFailures.length > 0) {
-    throw new Error(`Company statistics are unavailable: ${queryFailures.map(([label, result]) => `${label}: ${result.error.message}`).join('; ')}`);
+    throw new Error(`Company statistics are unavailable: ${queryFailures.map(([label, result]) => {
+      // The preceding filter selects results with a truthy error; this view does not alter that existing path.
+      // Supabase's query result is the concrete producer of this expected error shape.
+      const failedResult = /** @type {{error: {message: string}}} */ (result);
+      const queryError = failedResult.error;
+      return `${label}: ${queryError.message}`;
+    }).join('; ')}`);
   }
   const expenseTotal = (expenses.data || []).reduce((sum, e) => sum + Number(e.amount || 0), 0);
   const latestBookingCreatedAt = latestCreatedBooking?.data?.[0]?.created_at || null;
@@ -778,7 +783,8 @@ export async function getCompanyStats(targetLodgeId) {
     },
     warning: buildUsageWarning(usageSummary),
     recommendation: usageSummary.recommendation,
-    next_recommended_plan: usageSummary.recommendation?.recommendedPlan || getNextSubscriptionPlan(plan),
+    // buildUsageSummary delegates recommendation construction to getPlanRecommendation.
+    next_recommended_plan: (/** @type {{recommendedPlan?: string}|null} */ (usageSummary.recommendation))?.recommendedPlan || getNextSubscriptionPlan(plan),
     monthly_reset_copy: MONTHLY_USAGE_RESET_COPY,
     expenses_30d: expenseTotal,
     open_maintenance: maintenance.count || 0,
@@ -1273,7 +1279,8 @@ export async function createSupportTicket({ lodge_id, lodge_name, title, descrip
   const targetLodgeId = lodge_id || state.lodgeId;
   const author = getSupportAuthor('desktop');
   if (!state.adminDb) {
-    const { data, error } = await state.supabase.rpc('create_support_ticket', {
+    // initDatabase creates the client before its online probe; resetState clears both client and online state.
+    const { data, error } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('create_support_ticket', {
       payload: {
         lodge_id: targetLodgeId,
         lodge_name: lodge_name || null,
@@ -1329,7 +1336,7 @@ export async function createSupportTicket({ lodge_id, lodge_name, title, descrip
 /** @param {number} [limit] */
 export async function getLodgeSupportTickets(limit = 20) {
   if (!state.isOnline) return [];
-  const { data, error } = await state.supabase.rpc('get_lodge_support_tickets', {
+  const { data, error } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('get_lodge_support_tickets', {
     p_lodge_id: state.lodgeId,
     p_limit: Math.min(Math.max(Number(limit) || 20, 1), 100)
   });
@@ -1347,7 +1354,7 @@ export async function getLodgeSupportTicketById(id) {
 /** @param {string} id @param {string} [audience] @param {string|null} [messageId] */
 export async function markLodgeSupportTicketRead(id, audience = 'front_desk', messageId = null) {
   if (!state.isOnline) throw new Error('Requires internet connection');
-  const { data, error } = await state.supabase.rpc('mark_lodge_support_ticket_read', {
+  const { data, error } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('mark_lodge_support_ticket_read', {
     p_ticket_id: id,
     p_lodge_id: state.lodgeId,
     p_audience: audience,
@@ -1361,7 +1368,7 @@ export async function markLodgeSupportTicketRead(id, audience = 'front_desk', me
 /** @param {string} id @param {AdminExpectedRecordView} [updates] */
 export async function updateLodgeSupportTicket(id, updates = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
-  const { data, error } = await state.supabase.rpc('update_lodge_support_ticket', {
+  const { data, error } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('update_lodge_support_ticket', {
     p_ticket_id: id,
     p_lodge_id: state.lodgeId,
     p_status: updates.status || null,
@@ -1370,7 +1377,7 @@ export async function updateLodgeSupportTicket(id, updates = {}) {
     null
   });
   if ((error?.message || data?.error || '').toLowerCase().includes('invalid request status') && String(updates.status || '').toLowerCase() === 'closed') {
-    const retry = await state.supabase.rpc('update_lodge_support_ticket', {
+    const retry = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('update_lodge_support_ticket', {
       p_ticket_id: id,
       p_lodge_id: state.lodgeId,
       p_status: 'resolved',
@@ -1391,7 +1398,7 @@ export async function updateLodgeSupportTicket(id, updates = {}) {
 export async function addLodgeSupportTicketMessage(id, payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const author = getSupportAuthor('desktop');
-  const { data, error } = await state.supabase.rpc('add_lodge_support_ticket_message', {
+  const { data, error } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('add_lodge_support_ticket_message', {
     p_ticket_id: id,
     p_lodge_id: state.lodgeId,
     p_body: payload.body || payload.message || '',
@@ -1404,7 +1411,7 @@ export async function addLodgeSupportTicketMessage(id, payload = {}) {
     p_status: payload.status || null
   });
   if ((error?.message || data?.error || '').toLowerCase().includes('invalid request status') && String(payload.status || '').toLowerCase() === 'closed') {
-    const retry = await state.supabase.rpc('add_lodge_support_ticket_message', {
+    const retry = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).rpc('add_lodge_support_ticket_message', {
       p_ticket_id: id,
       p_lodge_id: state.lodgeId,
       p_body: payload.body || payload.message || '',
@@ -1601,7 +1608,7 @@ export async function getBroadcasts() {
 export async function getActiveBroadcasts() {
   if (!state.isOnline) return [];
   const now = new Date().toISOString();
-  const { data } = await state.supabase.
+  const { data } = await (/** @type {NonNullable<typeof state.supabase>} */ (state.supabase)).
   from('broadcasts').
   select('id, title, message, is_active, expires_at, created_at, updated_at').
   eq('is_active', true).
@@ -1807,7 +1814,7 @@ export async function clearLodgeFeature(targetLodgeId, featureName) {
     if (isMissingEntitlementRpcError(error)) {
       throw new Error('The authoritative feature-override contract is unavailable. No feature change was made. Deploy the required migration before retrying.');
     }
-    throw new Error(error.message);
+    throw new Error((/** @type {{message?: string}} */ (error)).message);
   }
   const audit = await logAdminActivity(targetLodgeId, null, 'feature_override_cleared', {
     entity_type: 'feature',

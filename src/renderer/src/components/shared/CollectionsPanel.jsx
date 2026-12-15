@@ -17,11 +17,25 @@ import {
 import { localToday } from '../../utils/localDate'
 import { ErrorNotice } from './ErrorNotice'
 
+/**
+ * @typedef {{booking_id: string, guest: string, room_number?: string|number|null, amount: number, bucket: string}} CollectionItemExpectedView
+ * @typedef {{success: boolean, total: number, count: number, skipped?: number, method: string, high_value?: boolean, high_value_threshold?: number, items: CollectionItemExpectedView[], error?: string|null}} CollectionPreviewExpectedView
+ * @typedef {{booking_id?: string, guest?: string, amount?: number, status: string, error?: string|null}} CollectionExecutionRowExpectedView
+ * @typedef {{success?: boolean, error?: string|null, success_count?: number, skip_count?: number, error_count?: number, results?: CollectionExecutionRowExpectedView[]}} CollectionBatchResultExpectedView
+ * @typedef {{type: 'started', total: number}|{type: 'processing', index: number, booking_id?: string, guest: string, amount: number, total: number}|{type: 'success'|'skipped', index: number, booking_id?: string, guest: string, amount?: number, reason?: string}|{type: 'error', index: number, booking_id?: string, guest: string, amount?: number, error: string}|{type: 'complete', success_count?: number, error_count?: number, skip_count?: number}} CollectionProgressExpectedView
+ * @typedef {{message?: string}|null|undefined} CollectionsCaughtMessageExpectedView
+ * @typedef {{currency?: string, onSendToChat?: (message: string)=>unknown}} CollectionsPanelProps
+ * @typedef {{preview: CollectionPreviewExpectedView, currency: string, onConfirm: ()=>void, onAdjust: ()=>void, onCancel: ()=>void, executing: boolean}} PaymentPreviewModalProps
+ * @typedef {{log: CollectionProgressExpectedView[], total: number, currency: string}} ExecutionFeedProps
+ * @typedef {{result: CollectionBatchResultExpectedView, currency: string, onRetryFailed: ()=>void, onDismiss: ()=>void}} BatchResultSummaryProps
+ */
+/** @param {string} currency @param {unknown} val */
 function fmt(currency, val) {
   return `${currency} ${Number(val || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
 // ─── PaymentPreviewModal ──────────────────────────────────────────────────────
+/** @param {PaymentPreviewModalProps} props */
 function PaymentPreviewModal({ preview, currency, onConfirm, onAdjust, onCancel, executing }) {
   const isHighValue = preview?.high_value
   const [hvConfirmed, setHvConfirmed] = useState(false)
@@ -126,8 +140,9 @@ function PaymentPreviewModal({ preview, currency, onConfirm, onAdjust, onCancel,
 }
 
 // ─── ExecutionFeed ────────────────────────────────────────────────────────────
+/** @param {ExecutionFeedProps} props */
 function ExecutionFeed({ log, total, currency }) {
-  const endRef = useRef(null)
+  const endRef = useRef(/** @type {HTMLDivElement|null} */ (null))
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [log])
 
   return (
@@ -169,6 +184,7 @@ function ExecutionFeed({ log, total, currency }) {
 }
 
 // ─── BatchResultSummary ───────────────────────────────────────────────────────
+/** @param {BatchResultSummaryProps} props */
 function BatchResultSummary({ result, currency, onRetryFailed, onDismiss }) {
   const failed = (result?.results || []).filter(r => r.status === 'error')
   const hasErrors = failed.length > 0
@@ -218,32 +234,33 @@ function BatchResultSummary({ result, currency, onRetryFailed, onDismiss }) {
 }
 
 // ─── CollectionsCard (main export) ───────────────────────────────────────────
+/** @param {CollectionsPanelProps} props */
 export default function CollectionsCard({ currency = 'P', onSendToChat }) {
-  const [summary, setSummary] = useState(null)
+  const [summary, setSummary] = useState(/** @type {CollectionPreviewExpectedView|null} */ (null))
   const [loadBusy, setLoadBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [expanded, setExpanded] = useState(false)
-  const [selectedIds, setSelectedIds] = useState([])
+  const [selectedIds, setSelectedIds] = useState(/** @type {string[]} */ ([]))
   const [method, setMethod] = useState('cash')
 
   // Preview flow state
-  const [phase, setPhase] = useState('idle') // idle | previewing | executing | done
-  const [preview, setPreview] = useState(null)
+  const [phase, setPhase] = useState(/** @type {'idle'|'previewing'|'executing'|'done'} */ ('idle'))
+  const [preview, setPreview] = useState(/** @type {CollectionPreviewExpectedView|null} */ (null))
   const [previewBusy, setPreviewBusy] = useState(false)
   const [previewError, setPreviewError] = useState('')
-  const [execLog, setExecLog] = useState([])
-  const [batchResult, setBatchResult] = useState(null)
+  const [execLog, setExecLog] = useState(/** @type {CollectionProgressExpectedView[]} */ ([]))
+  const [batchResult, setBatchResult] = useState(/** @type {CollectionBatchResultExpectedView|null} */ (null))
 
   const load = useCallback(async () => {
     setLoadBusy(true)
     setLoadError('')
     try {
-      const res = await window.api.ai.collections.preview({ booking_ids: [], method })
+      const res = /** @type {CollectionPreviewExpectedView} */ (await window.api.ai.collections.preview({ booking_ids: [], method }))
       if (!res?.success) throw new Error(res?.error || 'Failed.')
       setSummary(res)
       setSelectedIds((res.items || []).map(i => i.booking_id))
     } catch (e) {
-      setLoadError(e?.message || 'Failed to load.')
+      setLoadError((/** @type {CollectionsCaughtMessageExpectedView} */ (e))?.message || 'Failed to load.')
     } finally {
       setLoadBusy(false)
     }
@@ -254,9 +271,11 @@ export default function CollectionsCard({ currency = 'P', onSendToChat }) {
   // Subscribe to progress events
   useEffect(() => {
     const unsub = window.api.ai.collections.onProgress((data) => {
-      setExecLog(prev => [...prev, data])
+      setExecLog(prev => [...prev, /** @type {CollectionProgressExpectedView} */ (data)])
     })
-    return unsub
+    // The preload cleanup deliberately returns ipcRenderer.off's value; React
+    // calls it as a destructor and ignores that value, matching the original.
+    return /** @type {import('react').EffectCallback} */ (() => unsub())
   }, [])
 
   const handleCollectAll = async () => {
@@ -264,12 +283,12 @@ export default function CollectionsCard({ currency = 'P', onSendToChat }) {
     setPreviewBusy(true)
     setPreviewError('')
     try {
-      const res = await window.api.ai.collections.preview({ booking_ids: selectedIds, method })
+      const res = /** @type {CollectionPreviewExpectedView} */ (await window.api.ai.collections.preview({ booking_ids: selectedIds, method }))
       if (!res?.success) throw new Error(res?.error || 'Preview failed.')
       setPreview(res)
       setPhase('previewing')
     } catch (e) {
-      setPreviewError(e?.message || 'Preview failed.')
+      setPreviewError((/** @type {CollectionsCaughtMessageExpectedView} */ (e))?.message || 'Preview failed.')
     } finally {
       setPreviewBusy(false)
     }
@@ -280,15 +299,15 @@ export default function CollectionsCard({ currency = 'P', onSendToChat }) {
     setPhase('executing')
     setExecLog([])
     try {
-      const res = await window.api.ai.collections.execute({
+      const res = /** @type {CollectionBatchResultExpectedView} */ (await window.api.ai.collections.execute({
         items: preview.items,
         method: preview.method
-      })
+      }))
       setBatchResult(res)
       setPhase('done')
       await load()
     } catch (e) {
-      setBatchResult({ success: false, error: e?.message })
+      setBatchResult({ success: false, error: (/** @type {CollectionsCaughtMessageExpectedView} */ (e))?.message })
       setPhase('done')
     }
   }
@@ -307,7 +326,7 @@ export default function CollectionsCard({ currency = 'P', onSendToChat }) {
       setPhase('done')
       await load()
     } catch (e) {
-      setBatchResult({ success: false, error: e?.message })
+      setBatchResult({ success: false, error: (/** @type {CollectionsCaughtMessageExpectedView} */ (e))?.message })
     }
   }
 

@@ -1,18 +1,30 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Pencil, Trash2, X, Package } from 'lucide-react';
 
+/** @typedef {{id: string, name: string, category?: string|null, price?: number|string|null, barcode?: string|null, inventory_item_id?: string|null, depletion_qty?: number|string|null, is_available?: boolean, outlet_id?: string|null}} MenuItemExpectedView */
+/** @typedef {{id: string, name: string, category?: string|null, selling_price?: number|string|null, price?: number|string|null, unit_price?: number|string|null, barcode?: string|null, outlet_id?: string|null, current_stock?: number|string|null}} MenuInventoryItemExpectedView */
+/** @typedef {{id: string|null, name: string}} MenuOutletExpectedView */
+/** @typedef {{name: string, category: string, price: string|number, barcode: string, inventory_item_id: string, depletion_qty: string|number, is_available: boolean, outlet_id: string}} MenuFormExpectedView */
+/** @typedef {{inventory_item_id: string, pack_size: string, enabled: boolean}} MenuPackTemplateExpectedView */
+/** @typedef {{user?: unknown, settings?: unknown, isOnline: boolean}} MenuManagementPropsExpectedView */
+/** @param {unknown} cause @param {string} fallback */
+function errorMessage(cause, fallback) {
+  const errorView = /** @type {{message?: unknown}|null|undefined} */ (cause);
+  return /** @type {string} */ (errorView?.message || fallback);
+}
+/** @param {MenuManagementPropsExpectedView} props */
 export default function MenuManagement({ user, settings, isOnline }) {
-  const [menuItems, setMenuItems] = useState([]);
-  const [inventoryItems, setInventoryItems] = useState([]);
+  const [menuItems, setMenuItems] = useState(/** @type {MenuItemExpectedView[]} */ ([]));
+  const [inventoryItems, setInventoryItems] = useState(/** @type {MenuInventoryItemExpectedView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [editingItem, setEditingItem] = useState(null);
-  const [form, setForm] = useState({ name: '', category: 'Food', price: '', barcode: '', inventory_item_id: '', depletion_qty: '1', is_available: true, outlet_id: '' });
-  const [outlets, setOutlets] = useState([]);
+  const [editingItem, setEditingItem] = useState(/** @type {MenuItemExpectedView|null} */ (null));
+  const [form, setForm] = useState(/** @type {MenuFormExpectedView} */ ({ name: '', category: 'Food', price: '', barcode: '', inventory_item_id: '', depletion_qty: '1', is_available: true, outlet_id: '' }));
+  const [outlets, setOutlets] = useState(/** @type {MenuOutletExpectedView[]} */ ([]));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [showPackTemplate, setShowPackTemplate] = useState(false);
-  const [packTemplate, setPackTemplate] = useState({ inventory_item_id: '', pack_size: '', enabled: false });
+  const [packTemplate, setPackTemplate] = useState(/** @type {MenuPackTemplateExpectedView} */ ({ inventory_item_id: '', pack_size: '', enabled: false }));
 
   const loadMenu = useCallback(async () => {
     try {
@@ -21,19 +33,23 @@ export default function MenuManagement({ user, settings, isOnline }) {
         window.api.pos.getOutlets().catch(() => []),
         window.api.pos.getInventory().catch(() => [])
       ]);
-      setMenuItems(items || []);
-      setOutlets(outs || []);
-      setInventoryItems(inv || []);
+      // Expected row views from main's RPC/cache handlers; the renderer does not validate those returned values.
+      setMenuItems(/** @type {MenuItemExpectedView[]} */ (items || []));
+      setOutlets(/** @type {MenuOutletExpectedView[]} */ (outs || []));
+      setInventoryItems(/** @type {MenuInventoryItemExpectedView[]} */ (inv || []));
     } catch (e) { console.error('Failed to load menu:', e); }
     finally { setLoading(false); }
   }, []);
 
   useEffect(() => { loadMenu(); }, [loadMenu]);
 
-  const emptyForm = { name: '', category: 'Food', price: '', barcode: '', inventory_item_id: '', depletion_qty: '1', is_available: true, outlet_id: '' };
+  const emptyForm = /** @type {MenuFormExpectedView} */ ({ name: '', category: 'Food', price: '', barcode: '', inventory_item_id: '', depletion_qty: '1', is_available: true, outlet_id: '' });
+  /** @param {MenuInventoryItemExpectedView|null|undefined} item */
   const inventoryCategory = (item) => String(item?.category || '').toLowerCase().includes('bar') ? 'Drinks' : (item?.category || 'Drinks');
+  /** @param {MenuInventoryItemExpectedView|null|undefined} item */
   const inventoryPrice = (item) => item?.selling_price || item?.price || item?.unit_price || '';
   const openCreate = () => { setEditingItem(null); setForm(emptyForm); setShowForm(true); setError(''); };
+  /** @param {MenuInventoryItemExpectedView} inventoryItem */
   const openCreateFromInventory = (inventoryItem) => {
     setEditingItem(null);
     setForm({
@@ -49,6 +65,7 @@ export default function MenuManagement({ user, settings, isOnline }) {
     setShowForm(true);
     setError('');
   };
+  /** @param {MenuItemExpectedView} item */
   const openEdit = (item) => {
     setEditingItem(item);
     setForm({
@@ -72,14 +89,15 @@ export default function MenuManagement({ user, settings, isOnline }) {
       if (editingItem) await window.api.pos.updateMenuItem(editingItem.id, form);
       else await window.api.pos.createMenuItem(form);
       setShowForm(false); await loadMenu();
-    } catch (e) { setError(e?.message || 'Save failed.'); }
+    } catch (e) { setError(errorMessage(e, 'Save failed.')); }
     finally { setSaving(false); }
   };
 
+  /** @param {string} id */
   const handleDelete = async (id) => {
     if (!confirm('Delete this menu item?')) return;
     try { await window.api.pos.deleteMenuItem(id); await loadMenu(); }
-    catch (e) { alert(e?.message || 'Delete failed.'); }
+    catch (e) { alert(errorMessage(e, 'Delete failed.')); }
   };
 
   const handleSavePackTemplate = async () => {
@@ -88,7 +106,7 @@ export default function MenuManagement({ user, settings, isOnline }) {
       await window.api.pos.setBarPackTemplate({ ...packTemplate, pack_size: Number(packTemplate.pack_size) });
       setShowPackTemplate(false);
       alert('Pack template saved.');
-    } catch (e) { alert(e?.message || 'Failed to save pack template.'); }
+    } catch (e) { alert(errorMessage(e, 'Failed to save pack template.')); }
   };
 
   const categories = [...new Set(menuItems.map((i) => i.category || 'Other'))];
@@ -246,7 +264,8 @@ export default function MenuManagement({ user, settings, isOnline }) {
                 <label className="text-xs font-medium text-slate-500">Outlet</label>
                 <select value={form.outlet_id} onChange={(e) => setForm({ ...form, outlet_id: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
                   <option value="">All outlets</option>
-                  {outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                  {/* Preserve null from the unvalidated RPC/cache view at React's string-valued select boundary. */}
+                  {outlets.map((o) => <option key={o.id} value={/** @type {string} */ (o.id)}>{o.name}</option>)}
                 </select>
               </div>
               <label className="flex items-center gap-2 text-sm">
@@ -278,7 +297,7 @@ export default function MenuManagement({ user, settings, isOnline }) {
                   <option key={i.id} value={i.id}>{i.name}{i.outlet_id ? ` (${outlets.find((o) => o.id === i.outlet_id)?.name || 'Bar'})` : ''}</option>
                 ))}
                 {inventoryItems.length === 0 && menuItems.filter((i) => i.inventory_item_id).map((i) => (
-                  <option key={i.inventory_item_id} value={i.inventory_item_id}>{i.name} (via menu)</option>
+                  <option key={i.inventory_item_id} value={/** @type {string} */ (i.inventory_item_id)}>{i.name} (via menu)</option>
                 ))}
               </select>
               {inventoryItems.length === 0 && (

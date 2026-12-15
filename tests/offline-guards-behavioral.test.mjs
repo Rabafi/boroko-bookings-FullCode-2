@@ -196,9 +196,10 @@ test('roomAttributes fail closed offline with reconnect guidance', () => {
   }
 })
 
-test('dayUseConfig offline save reports device-only persistence', () => {
-  assert.ok(dayUseConfigSrc.includes("persistence: 'device_only'"), 'offline save must report device-only persistence')
-  assert.ok(dayUseConfigSrc.includes('retryRequired'), 'operator must get a recovery step')
+test('dayUseConfig offline save fails closed with reconnect guidance', () => {
+  assert.ok(dayUseConfigSrc.includes('!state.isOnline'), 'setup save must gate on offline before writing')
+  assert.ok(dayUseConfigSrc.includes('Activity setup needs an internet connection'), 'operator must get reconnect guidance')
+  assert.ok(dayUseConfigSrc.includes("persistence: 'remote'"), 'a setup save may only report server persistence')
   assert.ok(dayUseConfigSrc.includes('includeMeta'), 'meta envelope must be opt-in so cache rows stay clean')
   const mainIndex = readFileSync(resolve(ROOT, 'src/main/index.js'), 'utf8')
   assert.ok(mainIndex.includes("db.saveDayUseConfig(data, { includeMeta: true })"), 'IPC must request the meta envelope')

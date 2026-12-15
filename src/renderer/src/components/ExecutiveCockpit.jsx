@@ -5,6 +5,7 @@ import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/saf
 import { groupAmountsByCurrency, recurringLinesText, summarizeLicenseRecurring } from '../utils/adminMetrics'
 import { summarizeLeads } from '../utils/commandCentralCards'
 
+/** @param {string|number|null|undefined} dt */
 function fmt(dt) {
   if (!dt) return '—'
   return new Date(dt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -18,6 +19,8 @@ function moneyLinesText(grouped) {
   return grouped.lines.map((line) => line.text).join(' · ')
 }
 
+/** @typedef {{label: string, value: import('react').ReactNode, color?: string, icon?: import('react').ElementType, sub?: import('react').ReactNode, trend?: number|null}} StatCardProps */
+/** @param {StatCardProps} props */
 function StatCard({ label, value, color = 'text-white', icon: Icon, sub, trend }) {
   return (
     <div className="bg-gray-800 rounded-xl p-4">
@@ -39,6 +42,8 @@ function StatCard({ label, value, color = 'text-white', icon: Icon, sub, trend }
   )
 }
 
+/** @typedef {{label: string, current: number, max: number, color?: string}} MiniBarProps */
+/** @param {MiniBarProps} props */
 function MiniBar({ label, current, max, color = 'bg-purple-500' }) {
   const pct = max > 0 ? Math.min(100, (current / max) * 100) : 0
   return (
@@ -52,16 +57,31 @@ function MiniBar({ label, current, max, color = 'bg-purple-500' }) {
   )
 }
 
+/**
+ * These views match the values passed by AdminCentral and the existing finance,
+ * marketing, and fleet IPC producers. They are expected-data assertions only;
+ * IPC rows remain unvalidated.
+ * @typedef {{status?: string|null, trial_started_at?: string|null}} ExecutiveCompanyExpectedView
+ * @typedef {{lodge_id: string|null, subscription_plan: string, is_active: boolean|null}} ExecutiveLicenseExpectedView
+ * @typedef {{status: string|null, priority: string|null}} ExecutiveTicketExpectedView
+ * @typedef {{lodge_id: string|null, created_at: string}} ExecutiveActivityExpectedView
+ * @typedef {{status: string, amount: unknown, paid_date?: string|null, updated_at?: string|null}} ExecutiveInvoiceExpectedView
+ * @typedef {{date?: string|null, created_at?: string|null, amount: unknown}} ExecutiveExpenseExpectedView
+ * @typedef {{status: string}} ExecutiveLeadExpectedView
+ * @typedef {{leads?: ExecutiveLeadExpectedView[]}} ExecutiveLeadEnvelopeExpectedView
+ * @typedef {{stale_devices?: number|string|null, failed_devices?: number|string|null, total_devices?: number|string|null, healthy_devices?: number|string|null}} ExecutiveFleetSummaryExpectedView
+ * @typedef {{companies: ExecutiveCompanyExpectedView[], licenses: ExecutiveLicenseExpectedView[], tickets: ExecutiveTicketExpectedView[], activityLogs: ExecutiveActivityExpectedView[]}} ExecutiveCockpitProps
+ */
+/** @param {ExecutiveCockpitProps} props */
 export default function ExecutiveCockpit({ companies, licenses, tickets, activityLogs }) {
-  // Existing Array.isArray checks prove only container shape; row values stay unknown.
-  const [invoices, setInvoices] = useState(/** @type {unknown[]} */ ([]))
-  const [expenses, setExpenses] = useState(/** @type {unknown[]} */ ([]))
-  // The leads fallback accepts any truthy `leadData.leads` value without a guard.
-  const [leads, setLeads] = useState(/** @type {unknown} */ ([]))
-  const [fleetSummary, setFleetSummary] = useState(/** @type {unknown} */ (null))
+  // These IPC views are expected data, not runtime validation.
+  const [invoices, setInvoices] = useState(/** @type {ExecutiveInvoiceExpectedView[]} */ ([]))
+  const [expenses, setExpenses] = useState(/** @type {ExecutiveExpenseExpectedView[]} */ ([]))
+  const [leads, setLeads] = useState(/** @type {ExecutiveLeadExpectedView[]} */ ([]))
+  const [fleetSummary, setFleetSummary] = useState(/** @type {ExecutiveFleetSummaryExpectedView|null} */ (null))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
-  const [loadWarnings, setLoadWarnings] = useState(null)
+  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [loadWarnings, setLoadWarnings] = useState(/** @type {string|null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -70,20 +90,23 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
     try {
       const { data, errors } = await safeLoadAll(
         window.api.admin.getInvoices?.({}) || Promise.resolve([]),
-        window.api.admin.getExpenses?.({}) || Promise.resolve([]),
+        window.api.admin.getExpenses?.() || Promise.resolve([]),
         window.api.admin.getMarketingLeads?.({}) || Promise.resolve([]),
         window.api.admin.getFleetHealthSummary?.() || Promise.resolve(null)
       )
       const [invData, expData, leadData, fleet] = data
-      setInvoices(Array.isArray(invData) ? invData : [])
-      setExpenses(Array.isArray(expData) ? expData : [])
-      setLeads(Array.isArray(leadData) ? leadData : (leadData?.leads || []))
-      setFleetSummary(fleet)
+      setInvoices(Array.isArray(invData) ? /** @type {ExecutiveInvoiceExpectedView[]} */ (invData) : [])
+      setExpenses(Array.isArray(expData) ? /** @type {ExecutiveExpenseExpectedView[]} */ (expData) : [])
+      // Preserve the existing truthy `.leads` fallback without validating it.
+      setLeads(Array.isArray(leadData)
+        ? /** @type {ExecutiveLeadExpectedView[]} */ (leadData)
+        : (/** @type {ExecutiveLeadEnvelopeExpectedView|null|undefined} */ (leadData))?.leads || [])
+      setFleetSummary(/** @type {ExecutiveFleetSummaryExpectedView|null} */ (fleet))
       if (hasPartialFailures(errors)) {
         setLoadWarnings(getFailureSummary(errors, ['Invoices', 'Expenses', 'Leads', 'Fleet Health']))
       }
     } catch (err) {
-      setError(err?.message || 'Failed to load cockpit data')
+      setError((/** @type {{message?: string}|null|undefined} */ (err))?.message || 'Failed to load cockpit data')
     } finally {
       setLoading(false)
     }
@@ -150,6 +173,7 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
   const recentLogs = activityLogs.filter(l => new Date(l.created_at) >= thirtyDaysAgo)
 
   // ── Attention needed ─────────────────────────────────────────────────────
+  /** @type {Array<{icon: import('react').ElementType, color: string, label: string, sub: string}>} */
   const attention = []
   if (overdueCount > 0) attention.push({ icon: DollarSign, color: 'text-red-400', label: `${overdueCount} overdue invoice${overdueCount !== 1 ? 's' : ''}`, sub: `Total: ${moneyLinesText(overdueGrouped)}` })
   if (trialsEndingSoon.length > 0) attention.push({ icon: Clock, color: 'text-amber-400', label: `${trialsEndingSoon.length} trial${trialsEndingSoon.length !== 1 ? 's' : ''} ending soon`, sub: 'Within 7 days' })

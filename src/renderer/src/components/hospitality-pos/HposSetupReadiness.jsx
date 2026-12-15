@@ -576,6 +576,16 @@ export default function HposSetupReadiness() {
   };
 
   const barStageByKey = useMemo(() => new Map(stages.map((stage) => [stage[0], stage])), [stages]);
+  const readinessBlockerCodes = localReadiness?.blockers.map((blocker) => blocker.code) || [];
+  const localServiceFaultCodes = ['authority_not_commissioned', 'authority_read_only', 'durable_storage_settings_required', 'authority_fenced', 'local_database_unavailable'];
+  // Setup blockers are known only after the authenticated readiness query has
+  // succeeded. Unknown future blockers stay visibly blocked instead of being
+  // mistaken for a connected service with merely incomplete trading setup.
+  const hasLocalServiceFault = readinessBlockerCodes.some((code) =>
+    !['empty_catalogue', 'no_active_staff'].includes(code) || localServiceFaultCodes.includes(code)
+  );
+  const needsFirstProductOnly = readinessBlockerCodes.length === 1 && readinessBlockerCodes[0] === 'empty_catalogue';
+  const localTradingSetupOnly = readinessBlockerCodes.length > 0 && readinessBlockerCodes.every((code) => ['empty_catalogue', 'no_active_staff'].includes(code));
   let barStageNumber = 0;
 
   return <div className="hpos-page-frame hpos-setup-readiness-page">
@@ -648,5 +658,6 @@ export default function HposSetupReadiness() {
           ))
         : stages.map((stage, index) => renderStage(stage, index))}
     </section>
+    </>}
   </div>;
 }

@@ -1,0 +1,30 @@
+[
+  {
+    "path": "supabase/migrations/20260526101632_baseline_20260526_remote_schema.sql",
+    "sha256": "c4a4ff60327bf7cfc8269145603ac3d6b71ab3bc071fd2195dabbc1414002734"
+  },
+  {
+    "path": "supabase/migrations/20260618200000_pwa_schema_contract_repair.sql",
+    "sha256": "67a312551ea120423329108a38eeb8a593898cfdefc5a4ef2c89a1d05cfb9edc"
+  },
+  {
+    "path": "supabase/migrations/20260619120000_fix_refund_retained_fee_reporting.sql",
+    "sha256": "f982edc38f454b438b5d6ddf69a60ec04acd0c0f97e332fd0c9e48efb8b21b3f"
+  },
+  {
+    "path": "supabase/migrations/20260812050000_shared_report_finality.sql",
+    "sha256": "df10a7e7993fc127af33b5068c283ced078ee5007d8dd8ac6b97a79598b02eca"
+  },
+  {
+    "path": "supabase/migrations/20260618130000_financial_mutation_idempotency_and_booking_audit.sql",
+    "sha256": "b35b3ec0c0692d2a1bc3dd0ec4292ebd42f9810d00b43220bdd3962b2b198b26"
+  },
+  {
+    "path": "docs/engineering/day-use/proposed/20261113085000_day_use_billing_guard.sql",
+    "sha256": "20ffe07b5d82e4d3c2abcbd0b63b7902316a91778125c8d15ce312a8330fe35a"
+  },
+  {
+    "path": "docs/engineering/day-use/proposed/20261113090000_day_use_billing_and_reporting.sql",
+    "sha256": "33d29286812dc083423f812781859975eea419a2f8770f0f614c4a306f02a09e"
+  }
+]

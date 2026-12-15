@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { businessDate } from '../lib/format'
 import { Link, useSearchParams } from 'react-router'
 import { useAuth } from '../contexts/AuthContext'
 import { useFeatures } from '../contexts/FeaturesContext'
@@ -114,7 +115,7 @@ export default function Alerts({ onCountChange }) {
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError('')
-    const lid = user.lodge_id
+    const lid = manager.lodge_id
 
     try {
       const [bookingResult, maintenanceResult, stockResult, blockedRes] = await Promise.all([
@@ -159,11 +160,11 @@ export default function Alerts({ onCountChange }) {
       ].filter(Boolean)).sort()
       setLastUpdated(cacheTimes.at(-1) || new Date().toISOString())
     } catch (error) {
-      setLoadError(error?.message || 'Alerts could not load.')
+      setLoadError(/** @type {AlertCaughtErrorExpectedView} */ (error)?.message || 'Alerts could not load.')
     } finally {
       setLoading(false)
     }
-  }, [user.lodge_id, today, isEnabled, onCountChange])
+  }, [manager.lodge_id, today, isEnabled, onCountChange])
 
   useEffect(() => { load() }, [load])
 
@@ -175,7 +176,7 @@ export default function Alerts({ onCountChange }) {
       const body = data.overdue.length > 0
         ? `${data.overdue.length} overdue checkout${data.overdue.length === 1 ? '' : 's'} need attention`
         : `${urgentCount} urgent issue${urgentCount === 1 ? '' : 's'} need attention`
-      upsertPwaNotification(user.lodge_id, {
+      upsertPwaNotification(manager.lodge_id, {
         sourceKey: 'urgent-alerts',
         title: 'Urgent lodge attention needed',
         message: body,
@@ -184,7 +185,7 @@ export default function Alerts({ onCountChange }) {
         href: '/alerts'
       })
     } else {
-      removePwaNotification(user.lodge_id, 'urgent-alerts')
+      removePwaNotification(manager.lodge_id, 'urgent-alerts')
     }
     previousCountRef.current = urgentCount
   }, [data, settingsView.urgentAlerts, user.lodge_id])
@@ -200,7 +201,7 @@ export default function Alerts({ onCountChange }) {
         href: '/alerts'
       })
     } else {
-      removePwaNotification(user.lodge_id, 'balances')
+      removePwaNotification(manager.lodge_id, 'balances')
     }
     if (settingsView.maintenance !== false && data.maintenance.length > 0) {
       upsertPwaNotification(user.lodge_id, {
@@ -212,7 +213,7 @@ export default function Alerts({ onCountChange }) {
         href: '/alerts'
       })
     } else {
-      removePwaNotification(user.lodge_id, 'maintenance')
+      removePwaNotification(manager.lodge_id, 'maintenance')
     }
   }, [data.maintenance, data.unpaid.length, settingsView.balances, settingsView.maintenance, user.lodge_id])
 
@@ -242,7 +243,7 @@ export default function Alerts({ onCountChange }) {
   const requestFollowUp = useCallback(async ({ kind, title, description, priority = 'Normal', referenceId }) => {
     try {
       const result = await sendFrontDeskRequest({
-        user,
+        user: manager,
         title,
         description,
         priority,
@@ -259,14 +260,14 @@ export default function Alerts({ onCountChange }) {
     } catch (error) {
       showToast({
         title: 'Request was not sent',
-        message: error?.message || 'Please try again.',
+        message: /** @type {AlertCaughtErrorExpectedView} */ (error)?.message || 'Please try again.',
         tone: 'error'
       })
       return false
     }
-  }, [showToast, user])
+  }, [showToast, manager])
 
-  const blockedByRoom = data.blockedDemand.reduce((acc, attempt) => {
+  const blockedByRoom = data.blockedDemand.reduce(/** @param {Record<string, BlockedBookingExpectedView[]>} acc @param {BlockedBookingExpectedView} attempt */ (acc, attempt) => {
     const key = attempt.room_id || 'unknown'
     if (!acc[key]) acc[key] = []
     acc[key].push(attempt)

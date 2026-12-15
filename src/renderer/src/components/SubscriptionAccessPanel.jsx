@@ -395,6 +395,7 @@ export default function SubscriptionAccessPanel() {
   }, [activeAddonKeys, currentCommercialPackageKey, operatingProfile])
   const commercialEntitlement = licenseStatus || access?.entitlement || null
 
+  /** @param {typeof APP_FEATURES[number]} featureName */
   const isFeatureEnabled = (featureName) => {
     if (entitlementExpired) return false
     if (IS_POS_PRODUCT && !isCommercialFeatureIncluded(

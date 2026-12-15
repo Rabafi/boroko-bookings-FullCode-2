@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useRef, useEffect, useState } from 'react'
 import { WalletCards, ChevronRight, RefreshCw, X } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { getHotelFolioLines, listHotelFolios } from '../lib/api'
@@ -7,6 +7,10 @@ import DataFreshness from '../components/DataFreshness'
 import EmptyState from '../components/EmptyState'
 import MobileBoundaryNotice from '../components/MobileBoundaryNotice'
 
+/** @typedef {{id: string, folio_number?: string | null, balance: number | string, label?: string | null, guest_name?: string | null, folio_type?: string | null, status?: string | null}} HotelFolioExpectedView */
+/** @typedef {{id: string, description?: string | null, line_type?: string | null, created_at?: string | null, amount: number | string}} HotelFolioLineExpectedView */
+
+/** @param {{folio: HotelFolioExpectedView, lines: HotelFolioLineExpectedView[], loading: boolean, onClose: () => void}} props */
 function FolioDetail({ folio, lines, loading, onClose }) {
   return (
     <div className="fixed inset-0 z-[80] flex items-end bg-black/60" onClick={onClose}>
@@ -37,23 +41,27 @@ function FolioDetail({ folio, lines, loading, onClose }) {
 }
 
 export default function HotelFolios() {
-  const { user } = useAuth()
-  const [folios, setFolios] = useState([])
-  const [selected, setSelected] = useState(null)
-  const [lines, setLines] = useState([])
+  // AppShell renders this route only after its authenticated-user guard.
+  const { user } = /** @type {{user: NonNullable<ReturnType<typeof useAuth>['user']>}} */ (useAuth())
+  const [query, setQuery] = useState('')
+  const [folios, setFolios] = useState(/** @type {HotelFolioExpectedView[]} */ ([]))
+  const [selected, setSelected] = useState(/** @type {HotelFolioExpectedView | null} */ (null))
+  const [lines, setLines] = useState(/** @type {HotelFolioLineExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [lineLoading, setLineLoading] = useState(false)
   const [error, setError] = useState('')
-  const [updatedAt, setUpdatedAt] = useState(null)
+  const [updatedAt, setUpdatedAt] = useState(/** @type {string | null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      setFolios(await listHotelFolios(user.lodge_id))
+      // RPC rows are consumed as their existing folio view; no JSON validation
+      // is added at this page boundary.
+      setFolios(/** @type {HotelFolioExpectedView[]} */ (await listHotelFolios(user.lodge_id)))
       setUpdatedAt(new Date().toISOString())
     } catch (loadError) {
-      setError(loadError?.message || 'Hotel folios could not load.')
+      setError((/** @type {{message?: string} | null | undefined} */ (loadError))?.message || 'Hotel folios could not load.')
     } finally {
       setLoading(false)
     }
@@ -61,16 +69,22 @@ export default function HotelFolios() {
 
   useEffect(() => { load() }, [load])
 
+  const detailRequest = useRef(0)
+  /** @param {HotelFolioExpectedView} folio */
   const openFolio = async (folio) => {
+    const version = ++detailRequest.current
+    setError('')
     setSelected(folio)
     setLines([])
     setLineLoading(true)
     try {
-      setLines(await getHotelFolioLines(user.lodge_id, folio.id))
+      const loaded = await getHotelFolioLines(user.lodge_id, folio.id)
+      if (version === detailRequest.current) setLines(/** @type {HotelFolioLineExpectedView[]} */ (loaded))
     } catch (lineError) {
-      setError(lineError?.message || 'Folio lines could not load.')
+      if (version !== detailRequest.current) return
+      setError((/** @type {{message?: string} | null | undefined} */ (lineError))?.message || 'Folio lines could not load.')
     } finally {
-      setLineLoading(false)
+      if (version === detailRequest.current) setLineLoading(false)
     }
   }
 
@@ -80,7 +94,7 @@ export default function HotelFolios() {
       <main className="space-y-3 px-4 py-4">
         {error ? <div className="rounded-2xl border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-200">{error}</div> : null}
         {!loading && folios.length === 0 ? <EmptyState icon={WalletCards} title="No active folios" message="Guest folios appear here after the hotel front-desk workflow opens them." /> : null}
-        {folios.map((folio) => (
+        <label className="block text-xs text-gray-300">Find a folio<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-1 block w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-white" /></label>{folios.filter((item) => [item.guest_name, item.folio_number].some((value) => String(value || "").toLowerCase().includes(query.trim().toLowerCase()))).map((folio) => (
           <button key={folio.id} type="button" onClick={() => openFolio(folio)} className="flex w-full items-center gap-3 rounded-2xl bg-gray-800 px-3 py-3 text-left active:scale-[0.99]">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-950/50 text-amber-300"><WalletCards size={18} /></div>
             <div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-3"><p className="truncate text-sm font-semibold text-white">{folio.folio_number || 'Folio'}</p><p className="shrink-0 text-sm font-bold text-amber-200">{money(folio.balance)}</p></div><p className="mt-1 truncate text-xs text-gray-500">{folio.label || titleCase(folio.folio_type || 'guest')} · {titleCase(folio.status || 'open')}</p></div>

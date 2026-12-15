@@ -119,7 +119,7 @@ function testDayUseReportNormalization() {
 }
 
 function testDayUseReportFallbacks() {
-  assert.equal(getDayUseActivityLabel({ activity_type: 'facility' }), 'Facility chill')
+  assert.equal(getDayUseActivityLabel({ activity_type: 'facility' }), 'Facility Access')
   assert.equal(getDayUseAccessSummary({ includes_pool: true, includes_facility_access: true }), 'Pool, Facility')
   assert.equal(summarizeDayUseExtras([{ name: 'Firewood', quantity: 0 }, { name: 'Meat', quantity: 3 }]), 'Meat x3')
 
@@ -130,8 +130,14 @@ function testDayUseReportFallbacks() {
   })
   assert.equal(fallbackRow.date, '2026-05-20')
   assert.equal(fallbackRow.guest, 'Walk-in Guest')
-  assert.equal(fallbackRow.activityLabel, 'Pool access')
+  // A row with no activity_type and no include flags is genuinely ambiguous.
+  // It must not claim pool access that was never recorded.
+  assert.equal(fallbackRow.activityLabel, 'Day use')
   assert.equal(fallbackRow.total, 120)
+  // Legacy rows that do carry activity_type keep their historical label
+  // because the include flags are absent, not explicitly false.
+  assert.equal(getDayUseActivityLabel({ activity_type: 'pool' }), 'Pool access')
+  assert.equal(getDayUseActivityLabel({ activity_type: 'pool', includes_pool: false }), 'Day use')
 }
 
 function testDayUsePricingHelpers() {

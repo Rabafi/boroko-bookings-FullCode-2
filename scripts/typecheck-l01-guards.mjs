@@ -173,4 +173,10 @@ const nodeFiles = nodeProgram.getSourceFiles().map((sourceFile) => sourceFile.fi
 mustReject('ambient-node-provenance', 'Node declarations entered the browser program', () => {
   assertNoNodeAmbientProvenance(nodeFiles, root, 'probe')
 })
+mustReject('nested-ambient-node-provenance', 'Node declarations entered the browser program', () => {
+  assertNoNodeAmbientProvenance([
+    ...programFiles,
+    path.join(root, 'manager-pwa', 'node_modules', '@types', 'node', 'index.d.ts'),
+  ], root, 'nested probe')
+})
 console.log('[typecheck-l01-guards] PASS: strict-option, ambient-provenance, browser-global, source-check and actual-program inventory guards exercised')

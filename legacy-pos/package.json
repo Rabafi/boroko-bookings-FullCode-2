@@ -8,6 +8,8 @@
   },
   "main": "out/main/index.cjs",
   "scripts": {
+    "legacy:open": "node ../scripts/open-legacy-pos.mjs",
+    "test:login-ui": "node tests/company-login-ui.mjs",
     "prepare:config": "node ./scripts/prepare-runtime-config.mjs",
     "dev": "npm run prepare:config && electron-vite dev",
     "build": "npm run prepare:config && electron-vite build",

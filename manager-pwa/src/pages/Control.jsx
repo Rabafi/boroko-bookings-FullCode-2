@@ -79,7 +79,7 @@ function ConversationRow({ request, onSelect }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
           <p className={`truncate text-sm font-semibold ${isUnread ? 'text-white' : 'text-gray-300'}`}>{request.title || 'Conversation'}</p>
-          <span className="shrink-0 text-[10px] text-gray-500">{shortDateTime(conversationTimestamp(request))}</span>
+          <span className="shrink-0 text-[10px] text-gray-500">{shortDateTime(/** @type {string|number|null|undefined} */ (conversationTimestamp(request)))}</span>
         </div>
         <p className={`mt-0.5 truncate text-xs ${isUnread ? 'text-gray-300' : 'text-gray-500'}`}>
           {latestSender}: {latest?.body || request.description || 'No messages yet'}
@@ -95,7 +95,7 @@ function ConversationRow({ request, onSelect }) {
 /** @param {{message: InboxMessageView, request: InboxConversationView, isPending?: boolean}} props */
 function ChatBubble({ message, request, isPending }) {
   const isManager = supportMessageSide(message) === 'manager'
-  const isQueued = message.metadata?.queued === true || isPending
+  const isQueued = /** @type {{queued?: boolean}|null|undefined} */ (message.metadata)?.queued === true || isPending
   const messages = normalizeSupportMessages(request)
   const readMessageId = request?.front_desk_read_message_id
   const isRead = isManager && !isQueued && readMessageId && (() => {
@@ -124,7 +124,7 @@ function ChatBubble({ message, request, isPending }) {
               </p>
             ) : null}
           </div>
-          <span className="shrink-0 text-[10px] opacity-70">{shortDateTime(message.created_at)}</span>
+          <span className="shrink-0 text-[10px] opacity-70">{shortDateTime(/** @type {string|number|null|undefined} */ (message.created_at))}</span>
         </div>
         <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{message.body}</p>
         {isManager && (
@@ -176,7 +176,9 @@ export default function Control() {
   const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
   const { features } = useFeatures()
   const { showToast } = useToast()
-  const { conversations, loading: inboxLoading, error: inboxError, refreshFresh, updateConversation } = useInbox()
+  // InboxProvider filters fetched rows with isFrontDeskConversation and the shared
+  // support normalizer supplies the displayed message/request fields below.
+  const { conversations, loading: inboxLoading, error: inboxError, refreshFresh, updateConversation } = /** @type {{conversations: SupportRequestExpectedView[], loading: boolean, error: string, refreshFresh: () => void, updateConversation: (ticketId: string, updates: Partial<SupportRequestExpectedView>) => void}} */ (useInbox())
   const [loadError, setLoadError] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [startingNew, setStartingNew] = useState(false)
@@ -222,17 +224,17 @@ export default function Control() {
     const queue = /** @type {PendingOperationView[]} */ (getOfflineQueue(authenticatedUser.lodge_id))
     if (!activeRequest) return queue.filter((item) => item.type === 'support/create')
     return queue.filter((item) => item.type === 'support/message' && item.payload?.ticket_id === activeRequest.id)
-  }, [user?.lodge_id, activeRequest])
+  }, [manager?.lodge_id, activeRequest])
 
   const pendingNewConversations = useMemo(() => {
     if (!user?.lodge_id || activeRequest) return []
     // Persisted queue data is intentionally not validated before this view.
     const queue = /** @type {PendingOperationView[]} */ (getOfflineQueue(authenticatedUser.lodge_id))
     return queue.filter((item) => item.type === 'support/create')
-  }, [user?.lodge_id, activeRequest])
+  }, [manager?.lodge_id, activeRequest])
 
   const load = useCallback(async () => {
-    if (pwaDisabled || !user?.lodge_id) return
+    if (pwaDisabled || !manager?.lodge_id) return
     try {
       setLoadError('')
       const health = getPwaQueueHealth(authenticatedUser.lodge_id)
@@ -245,7 +247,7 @@ export default function Control() {
     } catch (error) {
       setLoadError(supportErrorMessage(error) || 'Inbox could not load.')
     }
-  }, [pwaDisabled, user?.lodge_id])
+  }, [pwaDisabled, manager?.lodge_id])
 
   useEffect(() => {
     if (pwaDisabled) return undefined
@@ -259,7 +261,7 @@ export default function Control() {
   }, [load, pwaDisabled])
 
   useEffect(() => {
-    if (!activeRequest?.id || !user?.lodge_id || activeRequest.manager_has_unread === false) return
+    if (!activeRequest?.id || !manager?.lodge_id || activeRequest.manager_has_unread === false) return
     const latestDeskMessage = [...activeMessages].reverse().find((message) => supportMessageSide(message) === 'desk')
     if (!latestDeskMessage?.id) return
 
@@ -282,7 +284,7 @@ export default function Control() {
       .catch(() => {
         acknowledgedMessagesRef.current.delete(acknowledgementKey)
       })
-  }, [activeMessages, activeRequest, updateConversation, user?.lodge_id])
+  }, [activeMessages, activeRequest, updateConversation, manager?.lodge_id])
 
   useEffect(() => {
     if (activeRequest) {
@@ -306,7 +308,7 @@ export default function Control() {
 
   /** @param {string} [source] @returns {Record<string, unknown>} */
   function buildRequestAuthorPayload(source = 'manager_pwa') {
-    const author = buildSupportAuthorFromUser(user, 'manager_pwa')
+    const author = buildSupportAuthorFromUser(manager, 'manager_pwa')
     return {
       source,
       ...author,
@@ -338,7 +340,7 @@ export default function Control() {
         title: result?.queued ? 'Message saved offline' : 'Message sent',
         message: result?.queued
           ? 'It will appear in the inbox when the device reconnects.'
-          : 'Front desk can now see this conversation.',
+          : `${supportTeam} can now see this conversation.`,
         tone: result?.queued ? 'queued' : 'success'
       })
       refreshFresh()
@@ -373,8 +375,8 @@ export default function Control() {
       showToast({
         title: result?.queued ? 'Reply saved offline' : 'Reply sent',
         message: result?.queued
-          ? 'It will reach front desk automatically when the internet returns.'
-          : 'Front desk can now see your latest message.',
+          ? `It will reach ${supportTeam.toLowerCase()} when the internet returns.`
+          : `${supportTeam} can now see your latest message.`,
         tone: result?.queued ? 'queued' : 'success'
       })
       refreshFresh()
@@ -390,15 +392,21 @@ export default function Control() {
   }
 
   async function syncNow() {
+    if (barOnly) {
+      showToast({ title: 'Bar sync unavailable', message: 'The verified local Bar upload is not connected. Queued messages have been left untouched.', tone: 'error' })
+      return
+    }
     try {
       const result = /** @type {{processed: number}} */ (await flushOfflineQueue(authenticatedUser.lodge_id))
       refreshFresh()
       showToast({
-        title: 'Sync finished',
+        title: Number(result?.remaining || 0) > 0 ? 'Sync needs review' : 'Sync finished',
         message: result?.processed > 0
-          ? `Sent ${result.processed} saved message${result.processed === 1 ? '' : 's'}.`
-          : 'There was nothing waiting to send.',
-        tone: 'success'
+          ? `Sent ${result.processed} saved item${result.processed === 1 ? '' : 's'}.${Number(result?.remaining || 0) > 0 ? ' ' + result.remaining + ' still need review.' : ''}`
+          : Number(result?.remaining || 0) > 0
+            ? `${result.remaining} saved item${Number(result.remaining) === 1 ? '' : 's'} still need review. Keep them in the queue and export a copy before making a replacement.`
+            : 'There was nothing waiting to send.',
+        tone: Number(result?.remaining || 0) === 0 ? 'success' : 'error'
       })
     } catch (error) {
       showToast({
@@ -477,7 +485,7 @@ export default function Control() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-white">{activeRequest.title}</p>
                     <p className="text-[10px] text-gray-500">
-                      {activeRequest.requester_name ? `${activeRequest.requester_name} · ` : ''}{shortDateTime(conversationTimestamp(activeRequest))}
+                      {activeRequest.requester_name ? `${activeRequest.requester_name} · ` : ''}{shortDateTime(/** @type {string|number|null|undefined} */ (conversationTimestamp(activeRequest)))}
                     </p>
                   </div>
                 ) : null}
@@ -496,7 +504,7 @@ export default function Control() {
                 <div className="text-center text-sm text-gray-500">
                   <MessageCircle size={28} className="mx-auto text-gray-600 mb-3" />
                   <p className="font-semibold text-white mb-1">Start a new conversation</p>
-                  <p className="text-xs">Write your first message below. Front desk will see it on desktop.</p>
+                  <p className="text-xs">Write your first message below. {supportTeam} will see it on desktop.</p>
                 </div>
               </div>
               <div className="border-t border-white/10 bg-gray-900 p-3">
@@ -648,7 +656,7 @@ export default function Control() {
               <div className="text-center py-12">
                 <MessageCircle size={28} className="mx-auto text-gray-600 mb-3" />
                 <p className="text-sm font-semibold text-white">No chats yet</p>
-                <p className="text-xs text-gray-500 mt-1 mb-4">Start a message and front desk will see it on desktop.</p>
+                <p className="text-xs text-gray-500 mt-1 mb-4">Start a message and {supportTeam} will see it on desktop.</p>
                 <button
                   type="button"
                   onClick={() => { setStartingNew(true); setSelectedId(''); }}
@@ -703,9 +711,26 @@ export default function Control() {
                       onClick={clearBlocked}
                       className="rounded-xl border border-white/10 bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-200"
                     >
-                      Clear blocked ({queueHealth.blockedCount})
+                      Clear blocked ({queueHealth?.blockedCount})
                     </button>
                   )}
+                </div>
+              )}
+              {queueHealth != null && (queueHealth.deadLetterCount || 0) > 0 && (
+                <div className="mt-3 space-y-2 rounded-xl border border-amber-800 bg-amber-950/30 p-3" role="alert">
+                  <p className="text-xs font-semibold text-amber-200">{queueHealth.deadLetterCount} saved item{queueHealth.deadLetterCount === 1 ? '' : 's'} need review on this device.</p>
+                  {queueHealth.unresolvedItems.map((item) => (
+                    <div key={item.id || item.type} className="border-t border-amber-900 pt-2">
+                      <p className="text-xs font-medium text-white">{item.label}</p>
+                      <p className="mt-1 text-[11px] text-amber-100">
+                        {item.manualReviewRequired && item.lastErrorCode === 'DAY_USE_CREATE_DELETED'
+                          ? 'The original Day Use entry was deleted. Check the booking ledger before creating a replacement.'
+                          : item.manualReviewRequired
+                            ? 'This saved item is parked for manual review. Keep it in the queue and export a copy before acting.'
+                            : 'This saved item could not sync. Keep it in the queue and export a copy before clearing it.'}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>

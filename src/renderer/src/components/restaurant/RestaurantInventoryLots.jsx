@@ -75,11 +75,29 @@ export default function RestaurantInventoryLots() {
   const [expiryForm, setExpiryForm] = useState({ expires_on: '', reason: '' })
   const [writeOffForm, setWriteOffForm] = useState({ quantity: '', reason: '', idempotency_key: '' })
   const [writeOffError, setWriteOffError] = useState('')
+  const [pendingLotWaste, setPendingLotWaste] = useState(/** @type {InventoryPendingLotIntentExpectedView|null} */ (null))
+  const [pendingLotRegistration, setPendingLotRegistration] = useState(/** @type {InventoryPendingLotIntentExpectedView|null} */ (null))
+  const [pendingExpiryCorrection, setPendingExpiryCorrection] = useState(/** @type {InventoryPendingLotIntentExpectedView|null} */ (null))
+  const [pendingLiquorCount, setPendingLiquorCount] = useState(/** @type {InventoryPendingLotIntentExpectedView|null} */ (null))
+  const [unitConversions, setUnitConversions] = useState(/** @type {InventoryUnitConversionExpectedView[]} */ ([]))
+  const [pendingUnitConversion, setPendingUnitConversion] = useState(/** @type {InventoryPendingProtectedIntentExpectedView|null} */ (null))
+  const [pendingCaseReceipt, setPendingCaseReceipt] = useState(/** @type {InventoryPendingProtectedIntentExpectedView|null} */ (null))
+  const [conversionForm, setConversionForm] = useState({ product_id: '', base_per_bottle: '', bottles_per_case: '', base_per_pour: '', apply_to_existing_lots: false, reason: '', manager_pin: '' })
+  const [caseForm, setCaseForm] = useState({ product_id: '', case_quantity: '', case_unit_cost: '', supplier_reference: '', lot_code: '', expires_on: '', reason: '' })
+  const [countingLot, setCountingLot] = useState(/** @type {InventoryExpiryLotExpectedView|null} */ (null))
+  const [countLotSearch, setCountLotSearch] = useState('')
+  const countPickerDetailsRef = useRef(/** @type {HTMLDetailsElement|null} */ (null))
+  const [countForm, setCountForm] = useState(/** @type {{counted_quantity: string, counted_bottles?: string, counted_pours?: string, disposition_code: string, reason: string, manager_pin: string}} */ ({ counted_quantity: '', disposition_code: 'unexplained', reason: '', manager_pin: '' }))
+  const [countError, setCountError] = useState('')
   const [message, setMessage] = useState('')
   const [messageTone, setMessageTone] = useState('info')
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
   const [horizon, setHorizon] = useState(14)
+  const [showExpiryBalances, setShowExpiryBalances] = useState(false)
+  const [localBusinessDate, setLocalBusinessDate] = useState('')
+  const [stockSnapshotWatermark, setStockSnapshotWatermark] = useState(/** @type {number|null} */ (null))
+  const [unallocatedStock, setUnallocatedStock] = useState(/** @type {number|null} */ (null))
 
   const loadLossEvidence = async () => {
     const sequence = ++evidenceSequence.current
@@ -174,7 +192,7 @@ export default function RestaurantInventoryLots() {
       const stockItems = Array.isArray(stock) ? stock : []
       const itemNames = new Map(stockItems.map((item) => [item.id, item.name]))
       setItems(stockItems)
-      setExpiring((Array.isArray(expiry) ? expiry : []).map((row) => ({
+      setExpiring((Array.isArray(expiry) ? /** @type {InventoryExpiryLotExpectedView[]} */ (expiry) : []).map((row) => ({
         ...row,
         inventory_item_name: row.inventory_item_name || row.item_name || itemNames.get(row.inventory_item_id) || 'Inventory item'
       })))
@@ -316,34 +334,77 @@ export default function RestaurantInventoryLots() {
     finally { setSaving(false) }
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const save = async (event) => {
     event.preventDefault(); setSaving(true); setMessage('')
     try {
-      const result = await window.api.pos.recordInventoryLot(lot)
+      if (localAuthority) {
+        if (!localStockApi) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
+        await localStockApi.inventory.registerLot(window.localStorage, {
+          product_id: lot.inventory_item_id, lot_code: lot.lot_code,
+          quantity: lot.received_quantity, unit_cost: lot.unit_cost,
+          expires_on: lot.expires_on, sale_eligible: lot.sale_eligible === true,
+          reason: 'Manual lot registration for traceability'
+        }, lot.manager_pin)
+        setLot({ inventory_item_id: '', lot_code: '', received_quantity: '', unit_cost: '', expires_on: '', sale_eligible: true, manager_pin: '' })
+        setPendingLotRegistration(null)
+        setMessageTone('success'); setMessage('Lot registered in the local Bar database for traceability only. On-hand stock and FEFO allocation are unchanged.')
+        await load({ preserveMessage: true })
+        return
+      }
+      const result = /** @type {InventoryLotMutationExpectedView|null|undefined} */ (await window.api.pos.recordInventoryLot(lot))
       if (!result?.success) throw new Error(result?.error || 'Could not register lot.')
-      setLot({ inventory_item_id: '', lot_code: '', received_quantity: '', unit_cost: '', expires_on: '' })
+      setLot({ inventory_item_id: '', lot_code: '', received_quantity: '', unit_cost: '', expires_on: '', sale_eligible: true, manager_pin: '' })
       setMessageTone('success'); setMessage('Lot registered. Stock is unchanged; this records its batch and expiry traceability.')
       await load({ preserveMessage: true })
-    } catch (error) { setMessageTone('error'); setMessage(error.message || 'Could not register lot.') }
-    finally { setSaving(false) }
+    } catch (error) {
+      if (localAuthority && localStockApi) {
+        try { setPendingLotRegistration(localStockApi.inventory.pendingLotRegistration(window.localStorage)) } catch {}
+      }
+      setMessageTone('error'); setMessage((/** @type {InventoryLotErrorExpectedView} */ (error)).message || 'Could not register lot.')
+    }
+    finally { setSaving(false); setLot((form) => ({ ...form, manager_pin: '' })) }
   }
 
+  /** @param {InventoryExpiryLotExpectedView} row */
   const openExpiryEdit = (row) => {
-    setEditingLot(row); setExpiryForm({ expires_on: row.expires_on || '', reason: '' }); setMessage('')
+    setEditingLot(row); setExpiryForm({ expires_on: row.expires_on || '', reason: '', manager_pin: '' }); setMessage('')
   }
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const saveExpiryEdit = async (event) => {
     event.preventDefault(); setSaving(true); setMessage('')
     try {
-      const result = await window.api.pos.updateInventoryLotExpiry(editingLot.id, expiryForm)
+      if (localAuthority) {
+        if (!localStockApi) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
+        const result = await localStockApi.inventory.correctLotExpiry(window.localStorage, {
+          lot_id: /** @type {InventoryExpiryLotExpectedView} */ (editingLot).lot_id, expected_version: /** @type {InventoryExpiryLotExpectedView} */ (editingLot).version,
+          expires_on: expiryForm.expires_on, reason: expiryForm.reason
+        }, expiryForm.manager_pin)
+        // update_restaurant_inventory_lot_expiry in migration 20260715009000
+        // returns the optional unchanged flag; this expected field stays unvalidated.
+        const expiryReply = /** @type {{unchanged?: unknown}|null|undefined} */ (result?.result)
+        setEditingLot(null); setPendingExpiryCorrection(null)
+        setMessageTone('success'); setMessage(expiryReply?.unchanged ? 'Expiry date was already correct.' : 'Expiry date corrected in the local Bar database. The old/new dates and reason are in the audit trail; on-hand stock is unchanged.')
+        await load({ preserveMessage: true })
+        return
+      }
+      const result = /** @type {InventoryLotMutationExpectedView|null|undefined} */ (await window.api.pos.updateInventoryLotExpiry(/** @type {InventoryExpiryLotExpectedView} */ (editingLot).id, expiryForm))
       if (!result?.success) throw new Error(result?.error || 'Could not correct the expiry date.')
       setEditingLot(null); setMessageTone('success'); setMessage(result?.unchanged ? 'Expiry date was already correct.' : 'Expiry date corrected and the reason was recorded for audit.')
       await load({ preserveMessage: true })
-    } catch (error) { setMessageTone('error'); setMessage(error.message || 'Could not correct the expiry date.') }
-    finally { setSaving(false) }
+    } catch (error) {
+      if (localAuthority && localStockApi) {
+        try { setPendingExpiryCorrection(localStockApi.inventory.pendingExpiryCorrection(window.localStorage)) } catch {}
+      }
+      setMessageTone('error'); setMessage((/** @type {InventoryLotErrorExpectedView} */ (error)).message || 'Could not correct the expiry date.')
+    }
+    finally { setSaving(false); setExpiryForm((form) => ({ ...form, manager_pin: '' })) }
   }
+  /** @param {InventoryExpiryLotExpectedView} row */
   const openWriteOff = (row) => {
-    setWritingOffLot(row); setWriteOffForm({ quantity: String(row.remaining_quantity ?? 0), reason: '', idempotency_key: crypto.randomUUID() }); setWriteOffError(''); setMessage('')
+    setWritingOffLot(row); setWriteOffForm({ quantity: String(row.remaining_quantity ?? 0), reason: '', idempotency_key: globalThis.crypto?.randomUUID?.() || '', manager_pin: '' }); setWriteOffError(''); setMessage('')
   }
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const saveWriteOff = async (event) => {
     event.preventDefault()
     const quantity = Number(writeOffForm.quantity)
@@ -351,14 +412,219 @@ export default function RestaurantInventoryLots() {
     if (!writeOffForm.reason.trim()) { setWriteOffError('Enter the reason for this write-off before confirming it.'); return }
     setSaving(true); setWriteOffError(''); setMessage('')
     try {
-      const result = await window.api.pos.writeOffExpiredInventoryLot(writingOffLot.id, writeOffForm)
+      if (localAuthority) {
+        if (!localStockApi) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
+        await localStockApi.inventory.writeOffLot(window.localStorage, {
+          lot_id: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).lot_id, product_id: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).inventory_item_id,
+          expected_version: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).version, quantity: writeOffForm.quantity,
+          reason: writeOffForm.reason, remaining_quantity: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).remaining_quantity,
+          expires_on: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).expires_on, business_date: localBusinessDate
+        }, writeOffForm.manager_pin)
+        setWritingOffLot(null); setPendingLotWaste(null); setMessageTone('success'); setMessage(`Expired lot written off. ${writeOffForm.quantity} was removed from stock and recorded in the local movement ledger.`)
+        await load({ preserveMessage: true })
+        return
+      }
+      const result = /** @type {InventoryLotMutationExpectedView|null|undefined} */ (await window.api.pos.writeOffExpiredInventoryLot(/** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).id, writeOffForm))
       if (!result?.success) throw new Error(result?.error || 'Could not write off the expired lot.')
       setWritingOffLot(null); setMessageTone('success'); setMessage(result?.duplicate ? 'This expiry write-off was already recorded; stock was not changed again.' : `Expired lot written off. ${Number(result?.quantity_written_off || 0).toFixed(2)} was removed from stock and recorded in the movement ledger.`)
       await load({ preserveMessage: true })
-    } catch (error) { const detail = error.message || 'Could not write off the expired lot.'; setWriteOffError(detail); setMessageTone('error'); setMessage(detail) }
-    finally { setSaving(false) }
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView} */ (error)).message || 'Could not write off the expired lot.'
+      if (localAuthority && localStockApi) {
+        try { setPendingLotWaste(localStockApi.inventory.pendingLotWaste(window.localStorage)) } catch {}
+      }
+      setWriteOffError(detail); setMessageTone('error'); setMessage(detail)
+    }
+    finally { setSaving(false); setWriteOffForm((form) => ({ ...form, manager_pin: '' })) }
   }
-  const today = localDateKey()
+  /** @param {InventoryExpiryLotExpectedView} row */
+  const openBlindCount = (row) => {
+    if (!localAuthority || pendingLiquorCount) return
+    if (!Number.isSafeInteger(row.version) || !Number.isSafeInteger(row.stock_version) || row.stock_version < 0 ||
+        !Number.isSafeInteger(row.product_version) || row.product_version < 1) {
+      setMessageTone('error'); setMessage('The lot, product or outlet stock version is unavailable. Refresh before starting a blind count.'); return
+    }
+    setShowExpiryBalances(false)
+    setCountingLot(row)
+    setCountForm({ counted_quantity: '', counted_bottles: '', counted_pours: '', disposition_code: 'unexplained', reason: '', manager_pin: '' })
+    setCountError(''); setMessage('')
+  }
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  const saveBlindCount = async (event) => {
+    event.preventDefault()
+    if (!countingLot || !localStockApi) return
+    const conversion = countingLot.conversion && Number(countingLot.conversion_version) > 0 ? countingLot.conversion : null
+    const quantityText = String(countForm.counted_quantity || '').trim()
+    const bottleCount = String(countForm.counted_bottles || '').trim()
+    const pourCount = String(countForm.counted_pours || '').trim()
+    if (conversion
+      ? (!/^(?:0|[1-9]\d{0,11})$/.test(bottleCount) || !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(pourCount))
+      : !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(quantityText)) {
+      setCountError(conversion
+        ? 'Enter a whole number of full bottles and a non-negative measured-pour count. The service converts these with the lot’s saved factor.'
+        : 'Enter a non-negative quantity in the stock item’s configured base unit.'); return
+    }
+    if (!countForm.reason.trim() || countForm.reason.trim().length > 500) { setCountError('Enter a manager disposition reason of 1 to 500 characters.'); return }
+    if (!/^\d{4,12}$/.test(countForm.manager_pin)) { setCountError('A different authorised manager’s 4–12 digit PIN is required.'); return }
+    setSaving(true); setCountError(''); setMessage('')
+    try {
+      const result = await localStockApi.inventory.recordLiquorBlindCount(window.localStorage, {
+        product_id: countingLot.inventory_item_id, lot_id: countingLot.lot_id,
+        expected_product_version: countingLot.product_version,
+        expected_lot_version: countingLot.version, expected_stock_version: countingLot.stock_version,
+        ...(conversion ? {
+          expected_conversion_version: countingLot.conversion_version,
+          counted_bottles: bottleCount, counted_pours: pourCount
+        } : { counted_quantity: quantityText }),
+        disposition_code: countForm.disposition_code, reason: countForm.reason.trim()
+      }, countForm.manager_pin)
+      const saved = /** @type {InventoryBlindCountCommittedExpectedView} */ (result?.result || {})
+      if (result?.outcome !== 'committed_local') throw new Error('The blind count has no confirmed local result. Keep the exact saved operation and retry it before recounting.')
+      const variance = Number(saved.variance_quantity)
+      const quantityNote = Number.isFinite(variance) ? `Difference: ${variance.toFixed(3)} ${countingLot.unit || 'unit'}.` : 'The service recorded the count; refresh the count history for the variance.'
+      const costNote = saved.cost_complete === true && Number.isFinite(Number(saved.variance_value))
+        ? ` Frozen lot cost difference: ${currency} ${Number(saved.variance_value).toFixed(2)}.`
+        : ' Frozen lot cost is unavailable for this batch; no cost was estimated.'
+      setCountingLot(null); setPendingLiquorCount(null); setMessageTone('success')
+      setMessage(`Blind count saved and approved. ${quantityNote}${costNote} Manager disposition: ${dispositionLabel(saved.disposition_code || countForm.disposition_code)}.`)
+      await load({ preserveMessage: true })
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'Could not record the blind count.'
+      setCountError(detail); setMessageTone('error'); setMessage(detail)
+      try { setPendingLiquorCount(localStockApi.inventory.pendingLiquorCount(window.localStorage)) } catch {}
+    } finally { setSaving(false); setCountForm((form) => ({ ...form, manager_pin: '' })) }
+  }
+  const retryPendingLiquorCount = async () => {
+    if (!localStockApi || saving) return
+    setSaving(true); setCountError(''); setMessage('')
+    try {
+      const result = await localStockApi.inventory.retryLiquorCount(window.localStorage)
+      if (result?.outcome !== 'committed_local') throw new Error('The saved count is not confirmed. Keep it pending and retry the same operation.')
+      // recordLiquorBlindCount validates these committed fields before resolving a retry.
+      const saved = /** @type {InventoryBlindCountCommittedExpectedView} */ (result?.result || {})
+      setPendingLiquorCount(null); setMessageTone('success')
+      setMessage(`The exact blind count is confirmed. Difference ${saved.variance_quantity ?? 'unavailable'} ${countLots.find((row) => row.lot_id === saved.lot_id)?.unit || 'unit'}; frozen-cost value ${saved.cost_complete === true ? `${currency} ${Number(saved.variance_value).toFixed(2)}` : 'unavailable'}.`)
+      await load({ preserveMessage: true })
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'The saved blind count remains unresolved.'
+      setCountError(detail); setMessageTone('error'); setMessage(detail)
+      try { setPendingLiquorCount(localStockApi.inventory.pendingLiquorCount(window.localStorage)) } catch {}
+    } finally { setSaving(false) }
+  }
+  const retryPendingUnitConversion = async () => {
+    if (!localStockApi || saving) return
+    setSaving(true); setMessage('')
+    try {
+      const result = await localStockApi.inventory.retryUnitConversion()
+      if (result?.outcome !== 'committed_local') throw new Error('The saved conversion is not confirmed. Keep it pending and retry that same operation.')
+      setPendingUnitConversion(null); setMessageTone('success'); setMessage('The exact approved bottle/case/pour conversion was confirmed.')
+      await load({ preserveMessage: true })
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'The saved conversion remains unresolved.'
+      setMessageTone('error'); setMessage(detail)
+      try { setPendingUnitConversion(await localStockApi.inventory.pendingUnitConversion()) } catch {}
+    } finally { setSaving(false); setConversionForm(form => ({ ...form, manager_pin: '' })) }
+  }
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  const saveUnitConversion = async (event) => {
+    event.preventDefault()
+    if (!localAuthority || !localStockApi) return
+    const selected = unitConversions.find(row => row.product_id === conversionForm.product_id)
+    if (!selected) { setMessageTone('error'); setMessage('Refresh and select a verified active stock item before saving its conversion.'); return }
+    const hasOnHand = Number(selected.stock_quantity) > 0
+    if (Number(selected.conversion_version) > 0 && hasOnHand) {
+      setMessageTone('error'); setMessage('This product still has stock on hand. Finish counts and clear the active lots before changing a saved conversion; existing lot measurements cannot be rewritten.'); return
+    }
+    setSaving(true); setMessage('')
+    try {
+      const result = await localStockApi.inventory.updateUnitConversion({
+        product_id: selected.product_id, expected_product_version: selected.product_version,
+        expected_conversion_version: selected.conversion_version,
+        base_per_bottle: conversionForm.base_per_bottle, bottles_per_case: conversionForm.bottles_per_case,
+        base_per_pour: conversionForm.base_per_pour,
+        apply_to_existing_lots: conversionForm.apply_to_existing_lots,
+        reason: conversionForm.reason
+      }, conversionForm.manager_pin)
+      if (result?.outcome !== 'committed_local') throw new Error('The conversion has no confirmed local result. Keep the exact approved operation and retry before submitting another conversion.')
+      const saved = result.result || {}
+      setPendingUnitConversion(null); setMessageTone('success')
+      setMessage(`Conversion version ${saved.conversion_version} saved and independently approved for ${selected.product_name}. Existing stock assigned: ${saved.assigned_existing_lots ?? 0} lots.`)
+      setConversionForm({ product_id: '', base_per_bottle: '', bottles_per_case: '', base_per_pour: '', apply_to_existing_lots: false, reason: '', manager_pin: '' })
+      await load({ preserveMessage: true })
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'Could not save the bottle conversion.'
+      setMessageTone('error'); setMessage(detail)
+      try { setPendingUnitConversion(await localStockApi.inventory.pendingUnitConversion()) } catch {}
+    } finally { setSaving(false); setConversionForm(form => ({ ...form, manager_pin: '' })) }
+  }
+  const retryPendingCaseReceipt = async () => {
+    if (!localStockApi || saving) return
+    setSaving(true); setMessage('')
+    try {
+      const result = await localStockApi.inventory.retryCaseReceipt()
+      if (result?.outcome !== 'committed_local') throw new Error('The saved case receipt is not confirmed. Keep it pending and retry that same operation.')
+      const saved = result.result || {}
+      setPendingCaseReceipt(null); setMessageTone('success')
+      setMessage(`The exact case receipt was confirmed: ${saved.case_quantity} case(s), ${saved.base_quantity} ${saved.base_unit} recorded to the lot ledger.`)
+      await load({ preserveMessage: true })
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'The saved case receipt remains unresolved.'
+      setMessageTone('error'); setMessage(detail)
+      try { setPendingCaseReceipt(await localStockApi.inventory.pendingCaseReceipt()) } catch {}
+    } finally { setSaving(false) }
+  }
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  const receiveCase = async (event) => {
+    event.preventDefault()
+    if (!localAuthority || !localStockApi) return
+    const selected = unitConversions.find(row => row.product_id === caseForm.product_id)
+    if (!selected || Number(selected.conversion_version) < 1 || !['ml', 'l'].includes(selected.base_unit)) {
+      setMessageTone('error'); setMessage('Select a product with a saved, verified bottle/case/pour conversion.'); return
+    }
+    setSaving(true); setMessage('')
+    try {
+      const result = await localStockApi.inventory.receiveCase({
+        product_id: selected.product_id, expected_product_version: selected.product_version,
+        expected_stock_version: selected.stock_version, expected_conversion_version: selected.conversion_version,
+        ...caseForm
+      })
+      if (result?.outcome !== 'committed_local') throw new Error('The case receipt has no confirmed local result. Keep the exact saved operation and retry before receiving another delivery.')
+      const saved = result.result || {}
+      setPendingCaseReceipt(null); setMessageTone('success')
+      setMessage(`${saved.case_quantity} case(s) received as ${saved.base_quantity} ${saved.base_unit} across ${saved.bottle_quantity} bottles (${saved.equivalent_pours} measured pours). Frozen total cost ${currency} ${saved.total_cost}.`)
+      setCaseForm({ product_id: '', case_quantity: '', case_unit_cost: '', supplier_reference: '', lot_code: '', expires_on: '', reason: '' })
+      await load({ preserveMessage: true })
+    } catch (error) {
+      const detail = (/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'Could not receive the converted case.'
+      setMessageTone('error'); setMessage(detail)
+      try { setPendingCaseReceipt(await localStockApi.inventory.pendingCaseReceipt()) } catch {}
+    } finally { setSaving(false) }
+  }
+  const loadRecipeVariance = async () => {
+    if (!localAuthority || recipeVarianceLoading) return
+    if (!localStockApi) { setRecipeVarianceError('Local outlet scope is unavailable. Sign in again before loading recipe evidence.'); return }
+    const revision = ++recipeRevision.current
+    const to = localBusinessDate || localDateKey()
+    const fromDate = new Date(`${to}T00:00:00.000Z`)
+    if (Number.isNaN(fromDate.getTime())) { setRecipeVarianceError('The local business date is unavailable. Refresh before loading recipe evidence.'); return }
+    fromDate.setUTCDate(fromDate.getUTCDate() - 29)
+    setRecipeVarianceLoading(true); setRecipeVarianceError('')
+    try {
+      const result = await localStockApi.inventory.getLiquorSalesLossReconciliation(fromDate.toISOString().slice(0, 10), to)
+      if (revision !== recipeRevision.current) return
+      if (!Array.isArray(result.rows) || !Array.isArray(result.preparation_losses) || result.complete !== true || result.snapshot_watermark !== stockSnapshotWatermark) {
+        throw new Error('The recipe and sales evidence is incomplete or does not match the displayed lot and count snapshot. Refresh before relying on it.')
+      }
+      setRecipeVarianceRows(result.rows)
+      setPreparationLossRows(result.preparation_losses)
+      setRecipeVarianceLoaded(true)
+    } catch (error) {
+      if (revision !== recipeRevision.current) return
+      setRecipeVarianceRows([]); setPreparationLossRows([]); setRecipeVarianceLoaded(false)
+      setRecipeVarianceError((/** @type {InventoryLotErrorExpectedView|null|undefined} */ (error))?.message || 'Recipe and sales evidence is unavailable. Refresh and retry.')
+    } finally { if (revision === recipeRevision.current) setRecipeVarianceLoading(false) }
+  }
+  const today = localAuthority ? localBusinessDate || localDateKey() : localDateKey()
   const expiredCount = expiring.filter((row) => row.expires_on && row.expires_on < today).length
   const todayCount = expiring.filter((row) => row.expires_on === today).length
   const unexplainedShortages = lossEvidence.countRows.filter((row) => row.disposition_code === 'unexplained' && (scaledDecimal(row.variance_quantity, 6) ?? 0n) < 0n)

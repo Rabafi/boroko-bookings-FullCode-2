@@ -51,6 +51,8 @@ import tsaBonnoLodgingLogo from '../assets/tsa-bonno-lodgingos-logo-color.png'
  * @typedef {{data: T|null, error: PublicRpcErrorView|null}} PublicRpcResponse
  */
 
+/** @template T @typedef {{data: T|null, error: PublicRpcErrorView|null}} PublicRpcResponse */
+
 function SkeletonCard() {
   return (
     <article className="surface-card flex h-full flex-col overflow-hidden rounded-[28px]">
@@ -186,7 +188,7 @@ export default function LodgePage() {
       }, 120)
     }
 
-    if (hasCachedShell) {
+    if (cachedShell?.found) {
       setLodge({ ...cachedShell, ...(cachedMedia || {}) })
       setLodgeError(null)
       setLoadingLodge(false)
@@ -219,7 +221,7 @@ export default function LodgePage() {
       if (error || !data?.found) {
         if (!hasCachedShell) {
           setLoadingLodge(false)
-          setLodgeError(data?.error || /** @type {string} */ (error?.message) || 'This lodge could not be found.')
+          setLodgeError((/** @type {(PublicLodgeProfileResponse & {error?: string})|null} */ (data))?.error || /** @type {string} */ (error?.message) || 'This lodge could not be found.')
         }
         captureException(error || new Error('Lodge shell not found'), { slug: slug })
         return
@@ -324,7 +326,7 @@ export default function LodgePage() {
     if (error || !data?.success) {
       setLoadingRooms(false)
       if (!hasCachedRooms) {
-        setRoomError(data?.error || /** @type {string} */ (error?.message) || 'Could not load available rooms or campsites. Please try again.')
+        setRoomError((/** @type {(PublicRoomSearchResponse & {error?: string})|null} */ (data))?.error || /** @type {string} */ (error?.message) || 'Could not load available rooms or campsites. Please try again.')
       }
       captureException(error || new Error('Room search failed'), { slug: slug, checkIn, checkOut })
       return
@@ -416,11 +418,13 @@ export default function LodgePage() {
     )
   }
 
+  // This page reaches its result view only after the lodge-profile RPC succeeds.
+  const lodgeView = /** @type {PublicLodgeProfile} */ (lodge)
   const location = [lodge?.city, lodge?.country].filter(Boolean).join(', ')
   const websiteUrl = sanitizeWebsiteUrl(lodge?.website)
   const hasContact = lodge?.phone || lodge?.email || websiteUrl || lodge?.whatsapp_number
   const whatsappUrl = buildWhatsAppUrl(lodge?.whatsapp_number)
-  const enabledOffers = offers?.offers || {}
+  const enabledOffers = /** @type {Partial<PublicBookingOfferFlags>} */ (offers?.offers || {})
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-transparent">
@@ -669,7 +673,7 @@ export default function LodgePage() {
                     <RoomCard
                       key={site.id}
                       room={site}
-                      currency={lodge.currency}
+                      currency={lodgeView.currency}
                       nights={nights}
                       onBook={handleBook}
                       variant="campsite"
@@ -762,7 +766,7 @@ export default function LodgePage() {
                   )}
                   <RoomCard
                     room={room}
-                    currency={lodge.currency}
+                    currency={lodgeView.currency}
                     nights={nights}
                     onBook={handleBook}
                   />

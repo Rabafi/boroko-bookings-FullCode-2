@@ -162,7 +162,7 @@ async function run() {
   assert.match(syncShared, /next\.data\.p_expected_updated_at = null/)
   assert.match(syncShared, /next\.table === 'update_booking_status'[\s\S]{0,240}startsWith\('booking-'\)/)
   assert.match(database, /function isBenignBookingDriftFault\(fault = \{\}\)/)
-  assert.match(database, /parsed\.filter\(\(fault\) => !isBenignBookingDriftFault\(fault\)\)/)
+  assert.match(database, /parsed\.filter\(\((?:\/\*\*\s*@type \{unknown\}\s*\*\/\s*)?fault\)\s*=>\s*!isBenignBookingDriftFault\(fault\)\)/)
   assert.match(mainIndex, /ipcMain\.handle\('sync:getStatus'/)
   assert.doesNotMatch(mainIndex, /sync:getStatus'[\s\S]{0,140}requireCapability\('system\.health'\)/)
   assert.match(mainIndex, /ipcMain\.handle\('sync:getDetails'/)
@@ -362,7 +362,8 @@ async function run() {
 
   // Long-outage normal operations: every non-admin lodge workflow added here
   // must remain queued, locally visible, mesh-shareable, and idempotent on replay.
-  assert.match(database, /queueOperation\('rpc', 'add_booking_charge', \{/)
+  assert.match(database, /queueOperation\('rpc', 'add_booking_charge', chargeRpcData/)
+  assert.match(database, /queueRpcGraph\(\[\s*\{ table: 'add_booking_charge', data: chargeRpcData/)
   assert.match(database, /queueOperation\('rpc', 'delete_booking_charge', \{/)
   assert.match(database, /writeCache\('booking-charges'/)
   assert.match(database, /patchCachedBookingFinancialEstimate/)
@@ -468,10 +469,10 @@ async function run() {
   assert.match(database, /FINANCIAL_SYNC_TABLES[\s\S]*'update_event_payment'/)
   assert.match(database, /FINANCIAL_SYNC_TABLES[\s\S]*'cancel_event_booking'/)
   assert.match(database, /'create_event_booking'[\s\S]*'update_event_booking'[\s\S]*'update_event_payment'[\s\S]*'cancel_event_booking'[\s\S]*shouldRefreshConference = true/)
-  assert.match(conferenceUi, /window\.api\.conference\.getAll\(start, end\)/)
+  assert.match(conferenceUi, /window\.api\.events\.getAll\(start, end\)/)
   assert.match(conferenceUi, /window\.api\.conference\.create\(payload\)/)
   assert.match(conferenceUi, /window\.api\.conference\.update\(editing\.id, payload\)/)
-  assert.match(conferenceUi, /window\.api\.conference\.delete\(id\)/)
+  assert.match(conferenceUi, /window\.api\.events\.cancel\(id, reason, true\)/)
 
   // Pool / day use: offline create/delete stay queued and UI refreshes on sync.
   assert.match(database, /queueOperation\('rpc', 'add_pool_day_use', \{ payload \}/)

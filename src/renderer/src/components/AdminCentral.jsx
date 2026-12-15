@@ -1737,7 +1737,7 @@ function FeatureFlags({ companies, licenses }) {
     setSaving(true)
     /** @type {string[]} */
     const errors = []
-    await Promise.all(ALL_FEATURES.map(async (/** @type {AdminFeatureName} */ featureName) => {
+    await Promise.all((/** @type {AdminFeatureName[]} */ (ALL_FEATURES)).map(async (featureName) => {
       try {
         const isBaseValue = flags[featureName] === baseFlags[featureName]
         if (isBaseValue) {
@@ -1892,9 +1892,9 @@ function Broadcasts({ companies = [] } = {}) {
     try {
       const data = await window.api.admin.getBroadcasts()
       if (!Array.isArray(data)) throw new Error('Broadcast response was not authoritative')
-      setBroadcasts(data)
+      setBroadcasts(/** @type {AdminBroadcastExpectedView[]} */ (data))
     } catch (error) {
-      setLoadError(error?.message || 'Announcements are unavailable.')
+      setLoadError(/** @type {string} */ ((/** @type {AdminCaughtErrorMessageReadView} */ (error))?.message || 'Announcements are unavailable.'))
     } finally {
       setLoading(false)
     }
@@ -2631,8 +2631,8 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
 // SECTION: Activity Log
 // ════════════════════════════════════════════════════════════════════
 function ActivityLog({ companies, onOpenCompany }) {
-  const [logs, setLogs] = useState([])
-  const [summary, setSummary] = useState([])
+  const [logs, setLogs] = useState(/** @type {AdminAuditLogExpectedView[]} */ ([]))
+  const [summary, setSummary] = useState(/** @type {AdminAuditSummaryExpectedView[]} */ ([]))
   const [filter, setFilter] = useState({ lodge_id: '', start: '', end: '' })
   const [limit, setLimit] = useState(200)
   const [logSearch, setLogSearch] = useState('')
@@ -3287,7 +3287,7 @@ const STATUS_COLORS = {
 
 /** @param {{companies: AdminCompanyRecord[]}} props */
 function Bookkeeping({ companies }) {
-  const toast = useToast()
+  const toast = /** @type {AdminToastApi} */ (useToast())
   const [subTab, setSubTab] = useState('invoices')
   const [invoices, setInvoices] = useState(/** @type {CommercialInvoiceRow[]} */ ([]))
   const [loading, setLoading] = useState(true)
@@ -3342,13 +3342,13 @@ function Bookkeeping({ companies }) {
     // Expected view of admin_list_commercial_invoices rows after its existing
     // container guard; neither IPC nor individual rows are runtime-validated.
     if (invoicesResult.status === 'fulfilled' && Array.isArray((/** @type {CommercialInvoiceListExpected} */ (invoicesResult.value))?.rows)) setInvoices(/** @type {CommercialInvoiceRow[]} */ ((/** @type {CommercialInvoiceListExpected} */ (invoicesResult.value)).rows))
-    else errors.push(`invoices: ${invoicesResult.reason?.message || 'unavailable'}`)
+    else errors.push(`invoices: ${(/** @type {AdminRejectedErrorMessageExpectedView} */ ('reason' in invoicesResult ? invoicesResult.reason : undefined))?.message || 'unavailable'}`)
     // Expected view of the SQL-backed summary; the IPC value is not validated.
     if (summaryResult.status === 'fulfilled') setSummary(/** @type {CommercialBillingSummary} */ (summaryResult.value))
-    else errors.push(`summary: ${summaryResult.reason?.message || 'unavailable'}`)
+    else errors.push(`summary: ${(/** @type {AdminRejectedErrorMessageExpectedView} */ ('reason' in summaryResult ? summaryResult.reason : undefined))?.message || 'unavailable'}`)
     // The existing array guard is retained; cache rows are not normalized or validated.
     if (expensesResult.status === 'fulfilled' && Array.isArray(expensesResult.value)) setExpenses(/** @type {AdminExpenseRow[]} */ (expensesResult.value))
-    else errors.push(`expenses: ${expensesResult.reason?.message || 'unavailable'}`)
+    else errors.push(`expenses: ${(/** @type {AdminRejectedErrorMessageExpectedView} */ (/** @type {PromiseSettledResult<unknown>&{reason?: unknown}} */ (expensesResult).reason))?.message || 'unavailable'}`)
     setLoadError(errors.length > 0 ? `Authoritative bookkeeping data is unavailable (${errors.join('; ')}).` : '')
     setLoading(false)
   }, [])
@@ -5570,7 +5570,7 @@ export default function AdminCentral() {
   const refreshReauthStatus = useCallback(async () => {
     setReauthNowMs(Date.now())
     try {
-      const status = await window.api.admin.getCommandCentralReauthStatus()
+      const status = /** @type {AdminCommandCentralReauthStatusExpected} */ (await window.api.admin.getCommandCentralReauthStatus())
       setReauthVerified(status?.verified === true)
       setReauthExpiresAt(status?.expires_at || null)
     } catch {
@@ -5585,12 +5585,13 @@ export default function AdminCentral() {
     return () => clearInterval(interval)
   }, [refreshReauthStatus])
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitReauth = async (event) => {
     event.preventDefault()
     setReauthLoading(true)
     setReauthError('')
     try {
-      const result = await window.api.admin.reauthenticateCommandCentral(reauthPassword)
+      const result = /** @type {AdminCommandCentralReauthResultExpected} */ (await window.api.admin.reauthenticateCommandCentral(reauthPassword))
       if (!result?.ok) throw new Error(result?.error || 'Master password was not accepted')
       setReauthVerified(true)
       setReauthExpiresAt(result.expires_at || null)
@@ -5598,7 +5599,7 @@ export default function AdminCentral() {
       setReauthPassword('')
       setShowReauth(false)
     } catch (error) {
-      setReauthError(error?.message || 'Could not unlock sensitive changes')
+      setReauthError(/** @type {string} */ ((/** @type {AdminCaughtErrorMessageReadView} */ (error))?.message || 'Could not unlock sensitive changes'))
     } finally {
       setReauthLoading(false)
     }

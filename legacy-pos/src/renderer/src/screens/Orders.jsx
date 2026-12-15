@@ -1,19 +1,31 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Clock, Search, RefreshCw, XCircle, RotateCcw, Eye, EyeOff } from 'lucide-react';
 
+/** @typedef {{id?: string, item_name?: string, name?: string, menu_item_name?: string, quantity?: number, unit_price?: number, returnQty?: number, [key: string]: unknown}} OrderItemExpectedView */
+/** @typedef {OrderItemExpectedView & {quantity: number, returnQty: number}} ReturnOrderItemExpectedView */
+/** @typedef {{id: string, status?: string, created_at?: string, walk_in_name?: string, table_name?: string, cashier_name?: string, outlet_id?: string|null, total?: number|string|null, payment_breakdown?: unknown, pos_order_items?: OrderItemExpectedView[], items?: OrderItemExpectedView[], _pending_sync?: boolean, _sync_state?: string, _financial_complete?: boolean, _pending_void?: boolean}} OrderExpectedView */
+/** @typedef {Omit<OrderExpectedView, 'id'> & {id?: string}} OrderSummaryExpectedView */
+/** @typedef {{id: string, status?: string}} ShiftExpectedView */
+/** @typedef {{id: string, outlet_id?: string|null, pos_order_items?: OrderItemExpectedView[]}} SelectedOrderExpectedView */
+/** @typedef {{id: string, outlet_id?: string|null}} OrderActionExpectedView */
+
 const CURRENCY = 'P';
+/** @param {unknown} v */
 const fmt = (v) => Number(v || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** @param {OrderSummaryExpectedView} [order] @returns {OrderItemExpectedView[]} */
 function getOrderItems(order = {}) {
   if (Array.isArray(order.pos_order_items)) return order.pos_order_items;
   if (Array.isArray(order.items)) return order.items;
   return [];
 }
 
+/** @param {OrderItemExpectedView} [item] */
 function getItemName(item = {}) {
   return item.item_name || item.name || item.menu_item_name || 'Item';
 }
 
+/** @param {OrderSummaryExpectedView} [order] */
 function formatOrderItems(order = {}) {
   const items = getOrderItems(order);
   if (items.length === 0) return 'No items saved';
@@ -24,6 +36,7 @@ function formatOrderItems(order = {}) {
   }).join(', ');
 }
 
+/** @param {OrderSummaryExpectedView} [order] @returns {number|null} */
 function getDisplayOrderTotal(order = {}) {
   const status = String(order.status || '').trim().toLowerCase();
   if (order._pending_sync || ['pending', 'failed', 'manual_review_required'].includes(String(order._sync_state || '').toLowerCase())) return null;
@@ -33,6 +46,7 @@ function getDisplayOrderTotal(order = {}) {
   return Number.isFinite(total) ? total : null;
 }
 
+/** @param {OrderSummaryExpectedView} [order] */
 function getOrderTenderLabel(order = {}) {
   let rows = Array.isArray(order.payment_breakdown) ? order.payment_breakdown : [];
   if (typeof order.payment_breakdown === 'string') {
@@ -43,6 +57,7 @@ function getOrderTenderLabel(order = {}) {
   return methods.length > 1 ? 'Split tender' : methods[0] || 'tender unavailable';
 }
 
+/** @param {OrderSummaryExpectedView} [order] */
 function getOrderStatusLabel(order = {}) {
   const status = String(order.status || '').trim().toLowerCase();
   if (order._pending_sync || status === 'pending' || order._sync_state === 'pending') return 'Syncing';
@@ -53,6 +68,7 @@ function getOrderStatusLabel(order = {}) {
   return 'Needs review';
 }
 
+/** @param {{value: string, onChange: (value: string) => void, autoFocus?: boolean}} props */
 function PinInput({ value, onChange, autoFocus = false }) {
   const [showPin, setShowPin] = useState(false);
   return (
@@ -79,6 +95,7 @@ function PinInput({ value, onChange, autoFocus = false }) {
   );
 }
 
+/** @param {{title: string, onClose: () => void, onConfirm: (pin: string, reason: string) => void, submitting: boolean}} props */
 function PINModal({ title, onClose, onConfirm, submitting }) {
   const [pin, setPin] = useState('');
   const [reason, setReason] = useState('');
@@ -109,14 +126,17 @@ function PINModal({ title, onClose, onConfirm, submitting }) {
   );
 }
 
+/** @param {{order: SelectedOrderExpectedView, onClose: () => void, onConfirm: (items: OrderItemExpectedView[], pin: string, reason: string) => void, submitting: boolean}} props */
 function ReturnModal({ order, onClose, onConfirm, submitting }) {
   const [items, setItems] = useState(
+    /** @type {ReturnOrderItemExpectedView[]} */
     (order.pos_order_items || []).map((item) => ({ ...item, returnQty: 0 }))
   );
   const [pin, setPin] = useState('');
   const [reason, setReason] = useState('');
   const currency = 'P';
 
+  /** @param {number} idx */
   const toggleItem = (idx) => {
     setItems((prev) => prev.map((item, i) => i === idx ? { ...item, returnQty: item.returnQty > 0 ? 0 : item.quantity } : item));
   };
@@ -165,18 +185,35 @@ function ReturnModal({ order, onClose, onConfirm, submitting }) {
   );
 }
 
+/** @param {{user: {id: string, name?: string|null, email?: string|null}, settings?: {currency?: string}|null, isOnline: boolean, barOnly?: boolean}} props */
 export default function Orders({ user, settings, isOnline, barOnly = false }) {
-  const [orders, setOrders] = useState([]);
+  const [orders, setOrders] = useState(
+    /** @type {OrderExpectedView[]} */
+    ([])
+  );
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState(() => new Date().toISOString().slice(0, 10));
-  const [voidModal, setVoidModal] = useState(null);
-  const [returnModal, setReturnModal] = useState(null);
+  const [voidModal, setVoidModal] = useState(
+    /** @type {OrderActionExpectedView|null} */
+    (null)
+  );
+  const [returnModal, setReturnModal] = useState(
+    /** @type {SelectedOrderExpectedView|null} */
+    (null)
+  );
   const [submitting, setSubmitting] = useState(false);
-  const [copiedId, setCopiedId] = useState(null);
-  const [currentShift, setCurrentShift] = useState(null);
+  const [copiedId, setCopiedId] = useState(
+    /** @type {string|null} */
+    (null)
+  );
+  const [currentShift, setCurrentShift] = useState(
+    /** @type {ShiftExpectedView|null} */
+    (null)
+  );
   const currency = settings?.currency || CURRENCY;
 
+  /** @param {string} id */
   const copyOrderId = (id) => {
     navigator.clipboard.writeText(String(id)).catch(() => {});
     setCopiedId(id);
@@ -186,7 +223,8 @@ export default function Orders({ user, settings, isOnline, barOnly = false }) {
   const loadOrders = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await window.api.pos.getOrders({ startDate: dateFilter, endDate: dateFilter });
+      // The main handler returns queried rows merged with its persisted cache; keep this as an expected-data view, not runtime validation.
+      const data = /** @type {OrderExpectedView[]} */ (await window.api.pos.getOrders({ startDate: dateFilter, endDate: dateFilter }));
       setOrders(data || []);
     } catch (e) {
       console.error('Failed to load orders:', e);
@@ -198,7 +236,7 @@ export default function Orders({ user, settings, isOnline, barOnly = false }) {
   useEffect(() => { loadOrders(); }, [loadOrders]);
   useEffect(() => {
     window.api.pos.getShifts()
-      .then((rows) => setCurrentShift((rows || []).find((shift) => shift.status === 'open') || null))
+      .then((rows) => setCurrentShift((/** @type {ShiftExpectedView[]} */ (rows || [])).find((shift) => shift.status === 'open') || null))
       .catch(() => setCurrentShift(null));
   }, []);
 
@@ -214,9 +252,12 @@ export default function Orders({ user, settings, isOnline, barOnly = false }) {
     );
   });
 
+  /** @param {OrderExpectedView} order */
   const canVoid = (order) => order.status === 'completed' && !order._pending_void;
+  /** @param {OrderExpectedView} order */
   const canReturn = (order) => order.status === 'completed' && !order._pending_sync;
 
+  /** @param {string} pin @param {string} reason */
   const handleVoidConfirm = async (pin, reason) => {
     setSubmitting(true);
     try {
@@ -236,6 +277,7 @@ export default function Orders({ user, settings, isOnline, barOnly = false }) {
     }
   };
 
+  /** @param {OrderItemExpectedView[]} returnItems @param {string} pin @param {string} reason */
   const handleReturnConfirm = async (returnItems, pin, reason) => {
     setSubmitting(true);
     try {

@@ -1012,7 +1012,7 @@ function RoomsTab() {
                 P {Number((activeRateByRoom[selectedRoom.id]?.rate_per_night ?? selectedRoom.rate_per_night) || 0).toFixed(2)}
               </p>
               {activeRateByRoom[selectedRoom.id]?.name && (
-                <p className="mt-1 text-xs font-semibold text-emerald-700">{activeRateByRoom[selectedRoom.id].name}</p>
+                <p className="mt-1 text-xs font-semibold text-emerald-700">{activeRateByRoom[selectedRoom.id]?.name}</p>
               )}
             </div>
             {meshLocksByRoom.has(String(selectedRoom.id)) && (
@@ -1059,16 +1059,16 @@ function RoomsTab() {
 
 function AvailabilityRulesTab() {
   const { settings } = useSettings()
-  const [rooms, setRooms] = useState([])
-  const [rateOverrides, setRateOverrides] = useState([])
+  const [rooms, setRooms] = useState(/** @type {RoomReadExpectedData[]} */ ([]))
+  const [rateOverrides, setRateOverrides] = useState(/** @type {RoomRateOverrideExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-  const [rateForm, setRateForm] = useState(null)
-  const [editingRate, setEditingRate] = useState(null)
+  const [rateForm, setRateForm] = useState(/** @type {RoomRateFormExpectedView | null} */ (null))
+  const [editingRate, setEditingRate] = useState(/** @type {RoomRateOverrideExpectedView | null} */ (null))
   const [rateSaving, setRateSaving] = useState(false)
   const [rateError, setRateError] = useState('')
-  const [confirmDialog, setConfirmDialog] = useState(null)
+  const [confirmDialog, setConfirmDialog] = useState(/** @type {RoomConfirmDialogExpectedView | null} */ (null))
 
   const load = async () => {
     setLoading(true)
@@ -1077,10 +1077,12 @@ function AvailabilityRulesTab() {
         window.api.rooms.getAll(),
         window.api.rateOverrides.getAll().catch(() => [])
       ])
-      setRooms(Array.isArray(roomData) ? roomData : [])
-      setRateOverrides(Array.isArray(overrides) ? overrides : [])
+      // Same rooms:getAll producer and expected-data boundary as RoomsTab.
+      setRooms(Array.isArray(roomData) ? /** @type {RoomReadExpectedData[]} */ (roomData) : [])
+      const overrideRows = /** @type {RoomRateOverrideExpectedView[]} */ (/** @type {unknown} */ (overrides || []))
+      setRateOverrides(Array.isArray(overrideRows) ? overrideRows : [])
     } catch (err) {
-      setError(err?.message || 'Failed to load availability rules')
+      setError((/** @type {{message?: string} | null | undefined} */ (/** @type {unknown} */ (err)))?.message || 'Failed to load availability rules')
     } finally {
       setLoading(false)
     }
@@ -1109,6 +1111,7 @@ function AvailabilityRulesTab() {
     })
   }
 
+  /** @param {RoomRateOverrideExpectedView} rateOverride */
   const openRateEdit = (rateOverride) => {
     setEditingRate(rateOverride)
     setRateError('')
@@ -1125,12 +1128,14 @@ function AvailabilityRulesTab() {
   }
 
   const handleRateSave = async () => {
+    // The rendered save control exists only while the rate form is open.
+    const currentRateForm = /** @type {RoomRateFormExpectedView} */ (rateForm)
     setRateSaving(true)
     setRateError('')
     try {
-      const applyScope = rateForm.apply_scope || 'single'
-      const pricingMode = rateForm.pricing_mode || 'fixed'
-      const selectedRoom = rooms.find((room) => room.id === String(rateForm.room_id || '').trim())
+      const applyScope = currentRateForm.apply_scope || 'single'
+      const pricingMode = currentRateForm.pricing_mode || 'fixed'
+      const selectedRoom = rooms.find((room) => room.id === String(currentRateForm.room_id || '').trim())
       const targetRooms = editingRate || applyScope === 'single'
         ? (selectedRoom ? [selectedRoom] : [])
         : rooms
@@ -1139,8 +1144,8 @@ function AvailabilityRulesTab() {
         throw new Error('Choose at least one room for this special.')
       }
 
-      const fixedRate = parseFloat(rateForm.rate_per_night)
-      const percentageOff = parseFloat(rateForm.percentage_off)
+      const fixedRate = parseFloat(currentRateForm.rate_per_night)
+      const percentageOff = parseFloat(currentRateForm.percentage_off)
       if (pricingMode === 'fixed' && !Number.isFinite(fixedRate)) {
         throw new Error('Enter a valid special rate.')
       }
@@ -1148,22 +1153,23 @@ function AvailabilityRulesTab() {
         throw new Error('Enter a percentage discount between 0 and 100.')
       }
 
+      /** @param {RoomReadExpectedData} room */
       const buildPayloadForRoom = (room) => {
         const computedRate = pricingMode === 'percent'
           ? Number((Number(room.rate_per_night || 0) * (1 - (percentageOff / 100))).toFixed(2))
           : fixedRate
         return {
           room_id: String(room.id || '').trim(),
-          start_date: rateForm.start_date,
-          end_date: rateForm.end_date,
-          name: rateForm.name,
+          start_date: currentRateForm.start_date,
+          end_date: currentRateForm.end_date,
+          name: currentRateForm.name,
           rate_per_night: computedRate
         }
       }
 
       const results = editingRate
-        ? [await window.api.rateOverrides.update(editingRate.id, buildPayloadForRoom(targetRooms[0]))]
-        : await Promise.all(targetRooms.map((room) => window.api.rateOverrides.create(buildPayloadForRoom(room))))
+        ? [/** @type {RoomRateMutationExpectedView} */ (/** @type {unknown} */ (await window.api.rateOverrides.update(editingRate.id, buildPayloadForRoom(targetRooms[0]))))]
+        : await Promise.all(targetRooms.map((room) => /** @type {Promise<RoomRateMutationExpectedView>} */ (/** @type {unknown} */ (window.api.rateOverrides.create(buildPayloadForRoom(room))))))
 
       const failed = results.find((result) => !result?.success)
       if (failed) {
@@ -1178,12 +1184,13 @@ function AvailabilityRulesTab() {
         setSuccess('One or more rate overrides were saved locally because the server save is currently unavailable.')
       }
     } catch (error) {
-      setRateError(error?.message || 'Could not save rate override.')
+      setRateError((/** @type {{message?: string} | null | undefined} */ (/** @type {unknown} */ (error)))?.message || 'Could not save rate override.')
     } finally {
       setRateSaving(false)
     }
   }
 
+  /** @param {string} id */
   const handleRateDelete = async (id) => {
     setConfirmDialog({
       title: 'Delete rate override?',
@@ -1352,21 +1359,26 @@ function AvailabilityRulesTab() {
   )
 }
 
+/** @param {{room: RoomReadExpectedData, activeRate: {rate_per_night: number | string, name: string} | null, meshLocks?: unknown[], compact?: boolean, onSelect: () => void, onEdit: (room: RoomReadExpectedData) => void, onDelete: (room: RoomReadExpectedData) => void}} props */
 function RoomCard({ room, activeRate, meshLocks = [], compact = false, onSelect, onEdit, onDelete }) {
   const coverPhoto = (Array.isArray(room.photos) && room.photos[0]) || room.photo || null
   const showingOverride = activeRate && Number(activeRate.rate_per_night) !== Number(room.rate_per_night)
   const isHeld = meshLocks.length > 0
   const kindLabel = getAccommodationKindLabel(room.accommodation_kind)
+  const roomLabel = String(room.room_number || '').trim()
+  const hasKindPrefix = roomLabel.toLowerCase() === kindLabel.toLowerCase() ||
+    roomLabel.toLowerCase().startsWith(`${kindLabel.toLowerCase()} `)
+  const displayLabel = hasKindPrefix ? roomLabel : `${kindLabel} ${roomLabel}`.trim()
   const campsite = isCampsiteUnit(room)
   return (
     <div className="bb-card overflow-hidden transition-shadow hover:shadow-[0_18px_45px_rgba(15,23,42,0.12)]">
       {coverPhoto && (
-        <img src={coverPhoto} alt={`${kindLabel} ${room.room_number}`} className="w-full h-32 object-cover" />
+        <img src={coverPhoto} alt={displayLabel} className="w-full h-32 object-cover" />
       )}
       <div className={compact ? 'p-4' : 'p-5'}>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
-          <p className="text-lg font-bold tracking-[-0.02em] text-slate-800">{kindLabel} {room.room_number}</p>
+          <p className="text-lg font-bold tracking-[-0.02em] text-slate-800">{displayLabel}</p>
           <p className="text-sm text-slate-500">{room.room_type}</p>
           <div className="mt-1 flex flex-wrap gap-1">
             {campsite && (
@@ -1461,6 +1473,7 @@ function RoomCard({ room, activeRate, meshLocks = [], compact = false, onSelect,
   )
 }
 
+/** @param {{label: string, required?: boolean, helper?: string, children: import('react').ReactNode}} props */
 function Field({ label, required, helper, children }) {
   return (
     <div>
@@ -1473,6 +1486,7 @@ function Field({ label, required, helper, children }) {
   )
 }
 
+/** @param {{label: string, value: string | number, tone: string}} props */
 function SummaryPill({ label, value, tone }) {
   const styles = {
     emerald: 'border-emerald-200 bg-emerald-50 text-emerald-700',

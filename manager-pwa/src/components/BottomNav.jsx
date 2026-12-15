@@ -25,7 +25,9 @@ export default function BottomNav({ alertCount = 0, inboxUnreadCount = 0, inboxE
     '/pos',
     '/restaurant-owner',
     '/rooms',
-    '/bookings'
+    '/bookings', '/folios', '/calendar', '/roomgrid', '/housekeeping', '/maintenance',
+    '/restaurant/service', '/restaurant/cash-close', '/checkin-workflow', '/night-audit-enterprise',
+    '/restaurant/floor', '/restaurant/kitchen-workspace', '/restaurant/menu-production', '/prepayments', '/hotel-revenue', '/supplies'
   ])
 
   // Primary destinations for the active product should not force Menu active state.

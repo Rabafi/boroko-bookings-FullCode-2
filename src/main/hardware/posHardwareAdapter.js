@@ -18,6 +18,7 @@ const DEFAULT_NETWORK_PORT = 9100
 const DEFAULT_TIMEOUT_MS = 8000
 
 /** @typedef {Record<string, unknown>} HardwareRecord */
+/** @typedef {Record<string, unknown> | import('../../shared/desktopIpcContracts.js').PosHardwareSettings} HardwareSettingsInput */
 
 /** @param {unknown} value @param {boolean} [fallback] @returns {boolean} */
 function toBool(value, fallback = false) {
@@ -186,7 +187,7 @@ function inferRawTarget(settings) {
   return null
 }
 
-/** @param {Record<string, unknown>} [settings] */
+/** @param {HardwareSettingsInput} [settings] */
 export function normalizePosHardwareSettings(settings = {}) {
   const escposEnabled = toBool(settings.escpos_enabled, false)
   const receiptPrintMode = String(settings.receipt_print_mode || (escposEnabled ? 'escpos' : 'windows')).toLowerCase()
@@ -297,7 +298,7 @@ function recordedMoney(value) {
 
 /** @param {HardwareRecord} [item] */
 function recordedItemAmount(item = {}) {
-  for (const key of ['net_subtotal', 'subtotal', 'gross_subtotal']) {
+  for (const key of ['receipt_amount', 'net_subtotal', 'subtotal', 'gross_subtotal']) {
     const amount = recordedMoney(item?.[key])
     if (amount !== null) return amount
   }
@@ -352,6 +353,9 @@ export function buildEscPosReceipt(order = {}, business = {}, settings = {}, opt
   for (const line of [business.company_name, business.address, business.city, business.country].filter(Boolean)) {
     for (const wrapped of wrapText(line, width)) pushText(buffers, wrapped)
   }
+  if (options.includeWebsite === true && business.website) {
+    for (const wrapped of wrapText(business.website, width)) pushText(buffers, wrapped)
+  }
   if (business.phone || business.email) {
     for (const wrapped of wrapText([business.phone, business.email].filter(Boolean).join(' / '), width)) pushText(buffers, wrapped)
   }
@@ -393,10 +397,17 @@ export function buildEscPosReceipt(order = {}, business = {}, settings = {}, opt
   }
 
   pushRule(buffers, width)
+  const localBarAuthority = order._authority_mode === 'bar_local' || order.authority_mode === 'bar_local'
+  const inclusiveTax = localBarAuthority && order.tax_mode === 'inclusive'
+  const taxLabel = inclusiveTax
+    ? 'Tax included'
+    : localBarAuthority && order.tax_mode !== 'exclusive'
+      ? 'Recorded tax (mode unavailable)'
+      : 'Tax/VAT'
   const totals = [
-    ['Gross', order.gross_total],
+    [inclusiveTax ? 'Items before discount' : 'Gross', order.gross_total],
     ['Discount', recordedMoney(order.discount_total) !== null && Number(order.discount_total) > 0 ? -Math.abs(Number(order.discount_total)) : null],
-    ['Tax/VAT', order.tax_total],
+    [taxLabel, order.tax_total],
     ['Tip', order.tip_total]
   ].filter(([, value]) => recordedMoney(value) !== null && Number(value) !== 0)
   for (const [label, value] of totals) {
@@ -504,8 +515,8 @@ function sendPath(targetPath, payload) {
   })
 }
 
-/** @param {{order?: HardwareRecord, business?: HardwareRecord, settings?: Record<string, unknown>, openDrawer?: boolean}} [input] */
-export async function printEscPosReceipt({ order = {}, business = {}, settings = {}, openDrawer = false } = {}) {
+/** @param {{order?: HardwareRecord, business?: HardwareRecord, settings?: Record<string, unknown>, openDrawer?: boolean, includeWebsite?: boolean, defaultFooter?: boolean}} [input] */
+export async function printEscPosReceipt({ order = {}, business = {}, settings = {}, openDrawer = false, includeWebsite = false, defaultFooter = true } = {}) {
   if (!order?.receipt_number && order?._pending_sync !== true) {
     return { success: false, error: 'Printing is blocked until the server-issued receipt number is available.' }
   }
@@ -514,7 +525,9 @@ export async function printEscPosReceipt({ order = {}, business = {}, settings =
     ? normalized.cash_drawer_open_timing
     : null
   const receipt = buildEscPosReceipt(order, business, normalized, {
-    openDrawer: drawerTiming === 'before_receipt' ? 'before' : null
+    openDrawer: drawerTiming === 'before_receipt' ? 'before' : null,
+    includeWebsite,
+    defaultFooter
   })
   const payload = drawerTiming === 'after_payment'
     ? Buffer.concat([receipt, buildCashDrawerPulse(normalized)])
@@ -565,7 +578,7 @@ export async function printBarcodeLabels({ labels = [], settings = {} } = {}) {
   return result.success ? { ...result, printed: validRows.length, message: 'Barcode labels sent to the verified printer output path.' } : result
 }
 
-/** @param {Record<string, unknown>} [settings] */
+/** @param {HardwareSettingsInput} [settings] */
 export async function openCashDrawer(settings = {}) {
   const normalized = normalizePosHardwareSettings(settings)
   if (!normalized.cash_drawer_enabled) {
@@ -580,7 +593,7 @@ export async function openCashDrawer(settings = {}) {
     : result
 }
 
-/** @param {string} [kind] @param {Record<string, unknown>} [settings] @param {HardwareRecord} [business] */
+/** @param {string} [kind] @param {HardwareSettingsInput} [settings] @param {HardwareRecord} [business] */
 export async function testPosHardwareDevice(kind = 'receipt', settings = {}, business = {}) {
   const normalized = normalizePosHardwareSettings(settings)
   if (kind === 'drawer') return openCashDrawer(normalized)
@@ -711,7 +724,7 @@ function terminalReservationIncompleteField(reservation) {
 /**
  * `data` is supplied by existing POS callers; this expectation type does not
  * validate provider responses or alter the bridge's existing JSON handling.
- * @param {Record<string, unknown>} [settings]
+ * @param {HardwareSettingsInput} [settings]
  * @param {{amount?: unknown, test?: unknown, currency?: unknown, reference?: unknown, request_id?: unknown, id?: unknown, metadata?: unknown}} [data]
  */
 export async function sendPaymentTerminalTotal(settings = {}, data = {}) {

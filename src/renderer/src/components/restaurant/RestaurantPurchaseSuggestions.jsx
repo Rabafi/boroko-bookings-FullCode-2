@@ -175,6 +175,7 @@ export default function RestaurantPurchaseSuggestions() {
     setSelectedIds([...selectedIds, ...additions.map((row) => String(row.inventory_item_id))])
   }
   const assignSupplier = async (row, supplierId) => {
+    if (localAuthority) { setMessageTone('info'); setMessage('Preferred supplier assignment is not connected to local Bar yet. No hosted request was made.'); return }
     if (!supplierId) return
     const scopeAtStart = localScopeKey
     setSaving(true); setMessage('')
@@ -229,6 +230,17 @@ export default function RestaurantPurchaseSuggestions() {
     }
     catch (err) { if (localAuthority && scopeAtStart !== currentScopeKey.current) return; if (localAuthority) { try { setPendingOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {} }; setMessageTone('error'); setMessage(err?.message || 'Could not create the purchase order.') }
     finally { setSaving(false) }
+  }
+  const retryPendingPurchase = async () => {
+    try {
+      setSaving(true); setMessage('')
+      await createBarLocalPurchasingApi(window.api?.barLocal, localScope).retry(window.localStorage)
+      setPendingPurchase(null); setMessageTone('success'); setMessage('The saved local purchasing operation was confirmed. Refreshing stock suggestions.')
+      await loadSuggestions({ preserveMessage: true })
+    } catch (err) {
+      try { setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage)) } catch {}
+      setMessageTone('error'); setMessage(err?.message || 'The saved purchasing operation remains unresolved.')
+    } finally { setSaving(false) }
   }
 
   const retryPending = async () => {

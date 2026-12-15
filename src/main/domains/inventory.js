@@ -68,6 +68,72 @@ const INVENTORY_ITEM_LEGACY_SELECT = 'id, name, category, unit, current_stock, r
 const INVENTORY_PURCHASE_SELECT = 'id, item_id, quantity_purchased, unit_cost, total_cost, supplier, date, notes, lodge_id, created_at, updated_at';
 const INVENTORY_PURCHASE_EVIDENCE_SELECT = `${INVENTORY_PURCHASE_SELECT}, operation_id, payload_hash, source_document_type, source_document_id, lot_id, valuation_method, evidence_ref`;
 
+// Online inventory operations use the already initialized Supabase client;
+// the erased assertions below document this existing lifecycle invariant and
+// leave query/RPC values as expected, unvalidated data.
+
+/**
+ * Expected inventory movement shape written by this module and selected from
+ * `inventory_movements`. Cache JSON is not runtime-validated before use.
+ * @typedef {Object} InventoryMovementExpectedData
+ * @property {unknown} id
+ * @property {unknown} lodge_id
+ * @property {unknown} item_id
+ * @property {unknown} movement_type
+ * @property {unknown} quantity
+ * @property {unknown} unit_cost
+ * @property {unknown} total_cost
+ * @property {unknown} notes
+ * @property {unknown} [reference_type]
+ * @property {unknown} [reference_id]
+ * @property {unknown} [operation_id]
+ * @property {unknown} [source_document_type]
+ * @property {unknown} [source_document_id]
+ * @property {unknown} [valuation_method]
+ * @property {unknown} [payload_hash]
+ * @property {unknown} [quantity_before]
+ * @property {unknown} [quantity_after]
+ * @property {unknown} [expected_qty]
+ * @property {unknown} [actual_qty]
+ * @property {unknown} [reason_code]
+ * @property {unknown} source
+ * @property {unknown} [created_by]
+ * @property {unknown} [created_by_name]
+ * @property {unknown} created_at
+ * @property {unknown} [date]
+ * @property {unknown} [_pending_sync]
+ * @property {unknown} [_sync_state]
+ */
+
+/**
+ * @typedef {Object} InventoryMovementInput
+ * @property {unknown} item_id
+ * @property {string} movement_type
+ * @property {string} [id]
+ * @property {unknown} [quantity]
+ * @property {unknown} [unit_cost]
+ * @property {unknown} [total_cost]
+ * @property {unknown} [notes]
+ * @property {string | null} [reference_type]
+ * @property {string | null} [reference_id]
+ * @property {string | null} [operation_id]
+ * @property {string | null} [source_document_type]
+ * @property {string | null} [source_document_id]
+ * @property {string} [valuation_method]
+ * @property {string | null} [payload_hash]
+ * @property {unknown} [quantity_before]
+ * @property {unknown} [quantity_after]
+ * @property {unknown} [expected_qty]
+ * @property {unknown} [actual_qty]
+ * @property {string | null} [reason_code]
+ * @property {string} [source]
+ * @property {string | null} [created_by]
+ * @property {string | null} [created_by_name]
+ * @property {string} [created_at]
+ * @property {boolean} [_pending_sync]
+ * @property {string} [_sync_state]
+ */
+
 /**
  * Expected inventory movement shape written by this module and selected from
  * `inventory_movements`. Cache JSON is not runtime-validated before use.
@@ -157,7 +223,10 @@ function isMissingInventoryCompatibilityColumnError(error) {
 }
 
 async function selectInventoryItems(selectColumns = INVENTORY_ITEM_SELECT, from = 0, pageSize = 500) {
-  return state.supabase.
+  // This private query helper is called only from _getInventoryItems' online
+  // branch. Runtime initialization creates the client before connectivity can
+  // mark the app online; preserve the existing access/failure behavior here.
+  return /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
   from('inventory_items').
   select(selectColumns).
   eq('lodge_id', state.lodgeId).
@@ -227,7 +296,7 @@ function filterMovementsByDate(rows = [], startDate, endDate) {
   });
 }
 
-/** @param {InventoryMovementExpectedData | Record<string, undefined>} [row] */
+/** @param {Partial<InventoryMovementExpectedData>} [row] */
 function movementIdentity(row = {}) {
   if (row.reference_type && row.reference_id && row.item_id && row.movement_type) {
     return `${row.reference_type}:${row.reference_id}:${row.item_id}:${row.movement_type}`;
@@ -241,11 +310,31 @@ function readInventoryMovementsCache() {
   return Array.isArray(rows) ? /** @type {InventoryMovementExpectedData[]} */ (rows) : [];
 }
 
+/**
+ * Expected row view for existing inventory-item cache consumers. The cache
+ * remains unvalidated; this preserves the module's existing expected-shape
+ * reads without claiming that parsed cache data has been checked.
+ * @returns {InventoryItemCacheMutationExpectedData[]}
+ */
+function readInventoryItemCacheExpectedData() {
+  return /** @type {InventoryItemCacheMutationExpectedData[]} */ (readCache('inventory-items'));
+}
+
+/**
+ * Expected purchase-cache rows consumed by this module. Cache JSON is returned
+ * unchanged; this view does not validate the parsed data.
+ * @returns {InventoryPurchaseReadExpectedData[]}
+ */
+function readInventoryPurchaseCacheExpectedData() {
+  return /** @type {InventoryPurchaseReadExpectedData[]} */ (readCache('inventory-purchases'));
+}
+
 /** @param {InventoryMovementExpectedData[]} [rows] */
 function writeInventoryMovementsCache(rows = []) {
   writeCache(INVENTORY_MOVEMENTS_CACHE, rows.slice(0, 1000));
 }
 
+/** @param {string} id */
 function removeInventoryDraftFromQueues(id) {
   const activeQueue = readSyncQueue();
   const nextActive = removeQueuedInventoryDraft(activeQueue, id);
@@ -299,11 +388,13 @@ export function upsertLocalInventoryMovement(entry = {}) {
   return row;
 }
 
+/** @param {InventoryItemsReadOptions} [options] */
 async function _getInventoryItems(options = {}) {
   const exportAll = options?.export_all === true || options?.exportAll === true;
   const pageSize = exportAll ? 1000 : 500;
   const maxRows = exportAll ? 100000 : pageSize;
   if (state.isOnline) {
+    /** @type {InventoryItemSelectRowExpectedData[]} */
     const liveRows = [];
     let error = null;
     let legacyShape = false;
@@ -341,9 +432,13 @@ async function _getInventoryItems(options = {}) {
           return withReadMetadata(cached.filter((row) => row?._deleted_offline !== true), 'cache', false);
         }
       }
-      const liveRows = applyQueuedDayUseInventoryReservations(applyQueuedPosInventoryReservations(data || []));
+      // Both local reservation projections preserve their input array and map
+      // its rows; the selects above provide this concrete list input.
+      const liveRows = /** @type {InventoryItemSelectRowExpectedData[]} */ (applyQueuedDayUseInventoryReservations(applyQueuedPosInventoryReservations(data || [])));
       // Merge with local state to preserve any pending-sync or failed items
-      const merged = mergeRemoteInventoryWithLocalState(liveRows);
+      // Merge output may include unvalidated cache rows; this projection records
+      // only the fields this module subsequently reads and validates nothing.
+      const merged = /** @type {InventoryItemCacheMutationExpectedData[]} */ (mergeRemoteInventoryWithLocalState(liveRows));
       writeCache('inventory-items', merged);
       return withReadMetadata(
         merged,
@@ -353,7 +448,7 @@ async function _getInventoryItems(options = {}) {
     }
     const cached = readInventoryItemsCache();
     if (cached.length > 0) {
-      console.warn('getInventoryItems falling back to cache:', error.message);
+      console.warn('getInventoryItems falling back to cache:', /** @type {InventoryItemErrorMessageExpectedView} */ (error).message);
       return withReadMetadata(cached.filter((row) => row?._deleted_offline !== true), 'cache', false);
     }
     throw new Error(error.message);
@@ -361,6 +456,7 @@ async function _getInventoryItems(options = {}) {
   return withReadMetadata(readInventoryItemsCache().filter((row) => row?._deleted_offline !== true), 'offline-cache', false);
 }
 
+/** @param {InventoryItemsReadOptions} [options] */
 export function getInventoryItems(options = {}) {
   const exportAll = options?.export_all === true || options?.exportAll === true;
   return dedupePromise(`getInventoryItems:${exportAll ? 'export' : 'screen'}`, () => _getInventoryItems(options));
@@ -374,7 +470,10 @@ export function getInventoryItems(options = {}) {
  */
 export async function getBarStockAging(outletId = null) {
   if (!state.isOnline) throw new Error('Stock aging requires an online connection.');
-  const { data, error } = await state.supabase.rpc('get_bar_stock_aging', {
+  // initializeInfrastructure creates state.supabase before connectivity can
+  // mark the app online; this assertion follows the guard above without
+  // changing the existing RPC failure behavior.
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_bar_stock_aging', {
     p_lodge_id: state.lodgeId,
     p_outlet_id: outletId || null
   });
@@ -502,7 +601,7 @@ export async function updateInventoryItem(id, data) {
   }
 
   if (state.isOnline) {
-    const { data: result, error } = await state.supabase.rpc('update_inventory_item', {
+    const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('update_inventory_item', {
       p_id: id,
       p_lodge_id: state.lodgeId,
       payload: update
@@ -510,7 +609,7 @@ export async function updateInventoryItem(id, data) {
     if (error) throw new Error(error.message);
     if (!result?.success) throw new Error(result?.error || 'Could not update inventory item');
     if (unitCost !== undefined) {
-      const { data: costResult, error: costError } = await state.supabase.rpc('set_inventory_unit_cost', {
+      const { data: costResult, error: costError } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('set_inventory_unit_cost', {
         p_item_id: id, p_lodge_id: state.lodgeId, p_unit_cost: unitCost
       });
       if (costError) throw new Error(costError.message);
@@ -539,6 +638,7 @@ export async function updateInventoryItem(id, data) {
   return { success: true, offline: true, queued: true };
 }
 
+/** @param {string} id */
 export async function deleteInventoryItem(id) {
   if (!state.isOnline) {
     const cached = readInventoryItemsCache();
@@ -751,7 +851,7 @@ export async function getAllInventoryPurchases() {
       range(from, from + 499);
       /** @type {{data: unknown, error: unknown}} */
       let { data, error } = await query;
-      if (error && !legacyShape && /column|schema cache|PGRST/i.test(String(error.message || error))) {
+      if (error && !legacyShape && /column|schema cache|PGRST/i.test(String((/** @type {{message?: unknown}} */ (error)).message || error))) {
         legacyShape = true;
         const legacyResult = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('inventory_purchases').select(INVENTORY_PURCHASE_SELECT).eq('lodge_id', state.lodgeId).order('date', { ascending: false }).range(from, from + 499);
         data = legacyResult.data;
@@ -785,6 +885,7 @@ export async function getAllInventoryPurchases() {
   }
 }
 
+/** @param {string} itemId @param {unknown} delta @param {unknown} notes @param {string|null} [operationId] */
 export async function adjustInventoryStock(itemId, delta, notes, operationId = null) {
   const numericDelta = Number(delta);
   if (!Number.isFinite(numericDelta) || numericDelta === 0) {
@@ -832,7 +933,7 @@ export async function adjustInventoryStock(itemId, delta, notes, operationId = n
     return { success: true, new_stock: newStock, offline: true };
   }
 
-  const { data: result, error } = await state.supabase.rpc('adjust_inventory_stock', {
+  const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('adjust_inventory_stock', {
     p_item_id: itemId,
     p_lodge_id: state.lodgeId,
     p_delta: numericDelta,
@@ -866,6 +967,7 @@ export async function adjustInventoryStock(itemId, delta, notes, operationId = n
   return { success: true, new_stock: result?.new_stock };
 }
 
+/** @param {InventoryBarBatchLineReadView[]} [lines] @param {'count'|'delivery'} [mode] @returns {InventoryNormalizedBarBatchLine[]} */
 function normalizeBarStockBatchLines(lines = [], mode = 'count') {
   if (!Array.isArray(lines) || lines.length === 0) throw new Error('At least one stock line is required.')
   if (lines.length > 500) throw new Error('A stock operation cannot contain more than 500 lines.')
@@ -905,7 +1007,9 @@ function markLocalBarBatchPending(operationId, mode, lines, outletId = null) {
     const line = lineById.get(item?.id)
     if (!line) return item
     const current = normalizeStockNumber(item.current_stock)
-    const nextStock = mode === 'count' ? line.actual_qty : current + line.quantity
+    // The preceding normalizer validates and returns numeric quantities for
+    // the selected mode; these erased assertions preserve that mode contract.
+    const nextStock = mode === 'count' ? /** @type {number} */ (line.actual_qty) : current + /** @type {number} */ (line.quantity)
     return {
       ...item,
       current_stock: nextStock,
@@ -921,8 +1025,8 @@ function markLocalBarBatchPending(operationId, mode, lines, outletId = null) {
   for (const line of lines) {
     const item = items.find((row) => row?.id === line.item_id)
     if (!item) continue
-    const expected = mode === 'count' ? line.expected_qty : normalizeStockNumber(item.current_stock)
-    const actual = mode === 'count' ? line.actual_qty : expected + line.quantity
+    const expected = mode === 'count' ? /** @type {number} */ (line.expected_qty) : normalizeStockNumber(item.current_stock)
+    const actual = mode === 'count' ? /** @type {number} */ (line.actual_qty) : expected + /** @type {number} */ (line.quantity)
     const delta = actual - expected
     upsertLocalInventoryMovement({
       id: `${operationId}:${line.item_id}`,
@@ -951,19 +1055,21 @@ function markLocalBarBatchPending(operationId, mode, lines, outletId = null) {
   }
 }
 
+/** @param {InventoryNormalizedBarBatchLine[]} [lines] @returns {string[]} */
 function queuedBarBatchDependencies(lines = []) {
   // A local cache row can be pending for many reasons. Only declare a
   // predecessor when its actual create operation is present in the queue;
   // otherwise a batch would wait forever on an invented dependency.
   const queuedCreates = new Set(readSyncQueue()
-    .filter((item) => item?.type === 'rpc' && item?.table === 'create_inventory_item')
-    .map((item) => String(item?._queue_id || '').trim())
+    .filter((/** @type {{type?: unknown, table?: unknown, _queue_id?: unknown}|null|undefined} */ item) => item?.type === 'rpc' && item?.table === 'create_inventory_item')
+    .map((/** @type {{_queue_id?: unknown}|null|undefined} */ item) => String(item?._queue_id || '').trim())
     .filter(Boolean))
   return lines
     .map((line) => `inventory-item-${line.item_id}`)
     .filter((dependency) => queuedCreates.has(dependency))
 }
 
+/** @param {{outlet_id?: string|null, operation_id?: string|null, lines?: InventoryBarBatchLineReadView[], notes?: unknown}|undefined} [options] */
 export async function postBarPhysicalCount({ outlet_id: outletId = null, operation_id: operationId = null, lines = [], notes = null } = {}) {
   const stableOperationId = operationId || randomUUID()
   const normalizedLines = normalizeBarStockBatchLines(lines, 'count')
@@ -986,13 +1092,14 @@ export async function postBarPhysicalCount({ outlet_id: outletId = null, operati
     })
     return { success: true, operation_id: stableOperationId, offline: true, queued: true, server_complete: false }
   }
-  const { data: result, error } = await state.supabase.rpc('post_bar_physical_count', payload)
+  const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('post_bar_physical_count', payload)
   if (error) throw new Error(error.message)
   if (!result?.success) throw new Error(result?.error || 'Could not post the physical count.')
   await getInventoryItems().catch(() => {})
   return result
 }
 
+/** @param {{outlet_id?: string|null, operation_id?: string|null, lines?: InventoryBarBatchLineReadView[], notes?: unknown}|undefined} [options] */
 export async function postBarSimpleDelivery({ outlet_id: outletId = null, operation_id: operationId = null, lines = [], notes = null } = {}) {
   const stableOperationId = operationId || randomUUID()
   const normalizedLines = normalizeBarStockBatchLines(lines, 'delivery')
@@ -1015,19 +1122,20 @@ export async function postBarSimpleDelivery({ outlet_id: outletId = null, operat
     })
     return { success: true, operation_id: stableOperationId, offline: true, queued: true, server_complete: false }
   }
-  const { data: result, error } = await state.supabase.rpc('post_bar_simple_delivery', payload)
+  const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('post_bar_simple_delivery', payload)
   if (error) throw new Error(error.message)
   if (!result?.success) throw new Error(result?.error || 'Could not receive the delivery.')
   await getInventoryItems().catch(() => {})
   return result
 }
 
+/** @param {unknown} [outletId] @param {number} [limit] */
 export async function getBarStockCountHistory(outletId = null, limit = 200) {
   if (!state.isOnline) {
-    const rows = readInventoryMovementsCache().filter((row) => ['bar_physical_count', 'bar_simple_delivery'].includes(row?.reference_type))
+    const rows = readInventoryMovementsCache().filter((row) => /** @type {unknown[]} */ (['bar_physical_count', 'bar_simple_delivery']).includes(row?.reference_type))
     return { rows: rows.slice(0, Math.max(1, Math.min(500, Number(limit || 200)))), source: 'cache', complete: false }
   }
-  const { data, error } = await state.supabase.rpc('get_bar_stock_count_history', {
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_bar_stock_count_history', {
     p_lodge_id: state.lodgeId,
     p_outlet_id: outletId || null,
     p_limit: Math.max(1, Math.min(500, Number(limit || 200)))
@@ -1040,11 +1148,12 @@ export async function getBarStockCountHistory(outletId = null, limit = 200) {
   }
 }
 
+/** @param {unknown} barcode @param {unknown} [outletId] */
 export async function findInventoryItemByBarcode(barcode, outletId = null) {
   const value = normalizeBarcode(String(barcode || '').trim())
   if (!value) return null
   if (state.isOnline) {
-    const { data, error } = await state.supabase.from('inventory_items').select(INVENTORY_ITEM_SELECT).eq('lodge_id', state.lodgeId).eq('barcode', value).limit(10)
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('inventory_items').select(INVENTORY_ITEM_SELECT).eq('lodge_id', state.lodgeId).eq('barcode', value).limit(10)
     if (error) throw new Error(error.message)
     const rows = (data || []).filter((item) => !outletId || String(item.outlet_id || '') === String(outletId))
     if (rows.length > 1) throw new Error('This barcode matches more than one stock item. Resolve the duplicate barcode before receiving.')
@@ -1165,7 +1274,7 @@ export async function getInventoryMovements(filters = {}) {
     try {
       const liveRows = [];
       for (let from = 0; from < maxRows; from += pageSize) {
-        let query = state.supabase.
+        let query = /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
         from('inventory_movements').
         select('*, inventory_items(name, unit, category, outlet_id)').
         eq('lodge_id', state.lodgeId).
@@ -1189,8 +1298,8 @@ export async function getInventoryMovements(filters = {}) {
         liveRows.length < maxRows && decoratedRows.every((row) => row.operation_id && row.source_document_type && row.payload_hash && row.valuation_method !== 'unknown_legacy')
       );
     } catch (error) {
-      if (!/inventory_movements|does not exist|schema cache|PGRST/i.test(String(error?.message || error))) {
-        console.warn('[INVENTORY] Movement ledger query failed; using derived history:', error?.message || error);
+      if (!/inventory_movements|does not exist|schema cache|PGRST/i.test(String((/** @type {InventoryPurchaseErrorMessageReadView|null|undefined} */ (error))?.message || error))) {
+        console.warn('[INVENTORY] Movement ledger query failed; using derived history:', (/** @type {InventoryPurchaseErrorMessageReadView|null|undefined} */ (error))?.message || error);
       }
     }
   }
@@ -1264,10 +1373,11 @@ function buildLocalInventoryStocktakeLines(stocktakeId, outletId = null) {
     }));
 }
 
+/** @param {number} [limit] */
 export async function getInventoryStocktakes(limit = 12) {
   const cached = readInventoryStocktakeHeaders();
   if (!state.isOnline) return cached.slice(0, Number(limit || 12));
-  const { data, error } = await state.supabase.
+  const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
   from('inventory_stocktakes').
   select('*, outlets(name, type)').
   eq('lodge_id', state.lodgeId).
@@ -1286,14 +1396,14 @@ export async function getInventoryStocktakes(limit = 12) {
 /** @param {InventoryStocktakeCreateExpectedData} [data] */
 export async function createInventoryStocktakeSession(data = {}) {
   const id = data.id || randomUUID();
-  const payload = {
+  const payload = /** @type {Record<string, unknown>} */ ({
     id,
     lodge_id: state.lodgeId,
     outlet_id: data.outlet_id || null,
     title: data.title || null,
     notes: data.notes || null,
     created_by: state.currentUser?.id || null
-  };
+  });
   if (!state.isOnline) {
     const now = new Date().toISOString();
     const header = {
@@ -1314,7 +1424,7 @@ export async function createInventoryStocktakeSession(data = {}) {
     });
     return { success: true, id, stocktake_id: id, offline: true, queued: true };
   }
-  const { data: result, error } = await state.supabase.rpc('create_inventory_stocktake_session', { payload });
+  const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('create_inventory_stocktake_session', { payload });
   if (error) throw new Error(error.message);
   if (!result?.success) throw new Error(result?.error || 'Could not start inventory stock take');
   return result;
@@ -1493,7 +1603,7 @@ export async function postInventoryStocktakeSession(stocktakeId, notes) {
     });
     return { success: true, offline: true, queued: true };
   }
-  const { data: result, error } = await state.supabase.rpc('post_inventory_stocktake_session', {
+  const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('post_inventory_stocktake_session', {
     p_stocktake_id: stocktakeId,
     p_lodge_id: state.lodgeId,
     p_notes: notes || null
@@ -1504,10 +1614,11 @@ export async function postInventoryStocktakeSession(stocktakeId, notes) {
   return result;
 }
 
+/** @param {string|null} startDate @param {string|null} endDate @param {string} [outletId] */
 export async function getInventorySpend(startDate, endDate, outletId = 'all') {
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_inventory_spend_summary', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_inventory_spend_summary', {
         p_lodge_id: state.lodgeId,
         p_start_date: startDate,
         p_end_date: endDate,

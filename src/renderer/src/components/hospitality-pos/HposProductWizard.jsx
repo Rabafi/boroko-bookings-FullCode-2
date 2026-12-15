@@ -17,6 +17,7 @@ import { createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
  * quantity leads to Count/Receive actions instead. Recipe products get a
  * read-only recovery panel (no casual conversion).
  */
+/** @param {string} [initialBarcode] */
 const emptyForm = (initialBarcode = "") => ({
   mode: "product",
   name: "",
@@ -89,6 +90,18 @@ const SERVER_RECIPE_FORCED_CATEGORIES = Object.freeze([
   "breakfast", "starters", "mains", "sides", "desserts", "cocktails", "food",
 ]);
 
+/** @typedef {Record<string, unknown> & {id: string, sku?: string, name: string, category: string, price: number|string|null, barcode?: string|null, inventory_item_id?: string|null, stock_method?: string|null, depletion_qty?: number|string|null, available?: boolean, is_available?: boolean, product_version?: number, updated_at?: string|null, tax_rate?: number|string|null, track_stock?: boolean, archived_at?: string|null}} HposWizardProductExpectedView */
+/** @typedef {Record<string, unknown> & {id: string, unit?: string|null, outlet_id?: string|null, reorder_level?: number|string|null, latest_unit_cost?: number|string|null, selling_price?: number|string|null, stock_version?: number, updated_at?: string|null}} HposWizardStockExpectedView */
+/** Retry IPC may be absent from an older preload/API object; this expected view preserves that undefined result. */
+/** @typedef {{success: true, publication?: string, error?: string}|{success: false, error?: string}|undefined} HposWizardRetryExpectedView */
+/** @typedef {{pack6?: boolean, pack12?: boolean, pack24?: boolean, pack6Barcode?: string|null, pack12Barcode?: string|null, pack24Barcode?: string|null}} HposWizardPacksExpectedView */
+/** @typedef {{id: string, name: string, applies_to_categories: string[], min_selections: number, max_selections: number, options: {name: string, price_delta: number}[], active?: boolean}} HposWizardModifierGroupExpectedView */
+/** @typedef {ReturnType<typeof emptyForm>} HposWizardForm */
+/** @typedef {HposWizardForm & {pack6: boolean, pack12: boolean, pack24: boolean, pack6Barcode: string, pack12Barcode: string, pack24Barcode: string}} HposWizardFormState */
+/** @typedef {Record<string, unknown> & {id: string|number, name?: string, barcode?: string|null, is_active?: boolean, current_stock?: number|string, unit?: string|null, outlet_id?: string|null, type?: string|null}} HposWizardInventoryExpectedView */
+/** @typedef {Record<string, unknown> & {id: string|number|null, name: string, type?: string|null, is_active?: boolean}} HposWizardOutletExpectedView */
+/** @typedef {{success?: boolean, code?: string, barcode?: string}} HposWizardScanExpectedView */
+/** @param {{initialBarcode?: string, initialProduct?: HposWizardProductExpectedView|null, initialStock?: HposWizardStockExpectedView|null, initialPacks?: HposWizardPacksExpectedView|null, initialAvailable?: boolean, hasRecipe?: boolean, modifierGroups?: HposWizardModifierGroupExpectedView[], onManageModifiers?: (() => void)|null, onEditExisting?: ((duplicate: HposWizardProductExpectedView) => void)|null, onClose?: (() => void)|null, onSaved?: ((result: {success: true}, options: {addAnother: boolean}) => void)|null}} props */
 export default function HposProductWizard({
   initialBarcode = "",
   initialProduct = null,
@@ -119,7 +132,7 @@ export default function HposProductWizard({
   }, [localAuthority, settings?.outlet_id, user?.lodge_id]);
   const currency = settings?.currency || '';
   const editing = Boolean(initialProduct?.id);
-  const [form, setForm] = useState(() => {
+  const [form, setForm] = useState(/** @type {HposWizardFormState} */ (() => {
     const base = emptyForm(initialBarcode);
     // Template mode (W09): create-only, built from emptyForm with an
     // explicit allowlist — category, verified unit, pack layout toggles
@@ -189,7 +202,7 @@ export default function HposProductWizard({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [publicationNotice, setPublicationNotice] = useState("");
-  const [scanTarget, setScanTarget] = useState(null);
+  const [scanTarget, setScanTarget] = useState(/** @type {'barcode'|'pack6Barcode'|'pack12Barcode'|'pack24Barcode'|null} */ (null));
   const [scanStatus, setScanStatus] = useState("");
   const [unknownOutcome, setUnknownOutcome] = useState(false);
   const [localListsVerified, setLocalListsVerified] = useState(!localAuthority);
@@ -200,10 +213,12 @@ export default function HposProductWizard({
   // corrected values need a fresh key (no overwrite collisions).
   const failedRef = useRef(false);
   const lastSubmittedRef = useRef(null);
+  /** @param {HposWizardForm} values */
   const businessKey = (values) => {
     const { operationKey: _ignored, ...rest } = values || {};
     return JSON.stringify(rest);
   };
+  /** @param {Partial<HposWizardForm>} patch */
   const set = (patch) => {
     if (localAuthority && (unknownOutcome || localSaveInFlight.current)) return;
     setForm((current) => {
@@ -304,8 +319,10 @@ export default function HposProductWizard({
   useEffect(() => {
     if (!scanTarget) return undefined;
     const decoder = createBarcodeScannerDecoder();
+    /** @type {number | ReturnType<typeof setTimeout> | null} */
     let idleTimer = null;
-    const finish = (result = {}) => {
+    /** @param {HposWizardScanExpectedView} [result] */
+    const finish = (/** @type {HposWizardScanExpectedView} */ result = {}) => {
       setScanTarget(null);
       if (!result.success) {
         setScanStatus(`Barcode scan failed: ${result.code || "invalid_scan"}.`);
@@ -314,6 +331,7 @@ export default function HposProductWizard({
       set({ [scanTarget]: result.barcode });
       setScanStatus(`Barcode captured: ${result.barcode}`);
     };
+    /** @param {KeyboardEvent} event */
     const onKeyDown = (event) => {
       const key = String(event.key || "");
       if (!(key.length === 1 || key === "Enter" || key === "NumpadEnter" || key === "Tab")) return;
@@ -478,6 +496,7 @@ export default function HposProductWizard({
       prep_route_version: initialProduct?.prep_route_version ?? null,
     } : {}),
     stock_mode: form.stockChoice === "link" ? "link" : "create",
+    track_stock: form.stockChoice !== "none",
     stock_name: String(form.stockName || "").trim() || form.name.trim(),
     stock_category: form.category.trim() || "Beer",
     stock_unit: form.unit,
@@ -670,7 +689,9 @@ export default function HposProductWizard({
       // sweeps its outlets, and marks the request, so the notice always
       // agrees with the Products banner. Sweeping the form outlet directly
       // could report success without touching the request's outlets.
-      const result = await window.api?.pos?.retryProductRequest?.(form.operationKey);
+      const result = localAuthority
+        ? /** @type {HposWizardRetryExpectedView} */ (/** @type {unknown} */ (await window.api.barLocal.retryHposBarProduct(form.operationKey)))
+        : /** @type {HposWizardRetryExpectedView} */ (/** @type {unknown} */ (await window.api?.pos?.retryProductRequest?.(form.operationKey)));
       if (!result?.success) throw new Error(result?.error || "Publication is still pending.");
       if (result?.publication === "published") {
         setPublicationNotice("Catalog published.");
@@ -684,6 +705,7 @@ export default function HposProductWizard({
     }
   };
 
+  /** @param {'barcode'|'pack6Barcode'|'pack12Barcode'|'pack24Barcode'} key @param {string} label @param {string} placeholder */
   const barcodeField = (key, label, placeholder) => (
     <label>
       {label}

@@ -19,6 +19,7 @@ const TABS = [
 ]
 
 const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'proposal', 'lost', 'won']
+/** @type {Record<string, string>} */
 const LEAD_COLORS = { new: 'bg-blue-50 text-blue-700', contacted: 'bg-amber-50 text-amber-700', qualified: 'bg-purple-50 text-purple-700', proposal: 'bg-indigo-50 text-indigo-700', lost: 'bg-red-50 text-red-700', won: 'bg-emerald-50 text-emerald-700' }
 const SUPPLIER_STATUSES = ['pending', 'confirmed', 'arrived', 'completed', 'cancelled']
 const MILESTONE_STATUSES = ['pending', 'paid', 'waived', 'overdue']
@@ -52,7 +53,8 @@ function money(amount, currency = 'P') {
 
 /** @param {string} status @param {Record<string, unknown>|null|undefined} [colors] @param {string} [label] */
 function statusPill(status, colors, label) {
-  const c = colors?.[status] || 'text-slate-600 bg-slate-50'
+  // Type-only view: JavaScript still coerces nullish keys as it did before.
+  const c = colors?.[/** @type {string} */ (status)] || 'text-slate-600 bg-slate-50'
   return <span className={`ht-status-pill ${c}`}>{label || status}</span>
 }
 
@@ -94,10 +96,10 @@ export default function VenueManagement() {
   const [supplierModal, setSupplierModal] = useState(/** @type {SupplierCoordinationForm|null} */ (null))
   const [milestoneModal, setMilestoneModal] = useState(/** @type {VenueDepositMilestoneFormExpectedView|null} */ (null))
   const [settlementForm, setSettlementForm] = useState({ final_total: 0, adjustment_amount: 0, adjustment_type: '', adjustment_reason: '', notes: '' })
-  const [settlementResult, setSettlementResult] = useState(null)
+  const [settlementResult, setSettlementResult] = useState(/** @type {VenueSettlementResultExpectedView|null} */ (null))
   const [settling, setSettling] = useState(false)
-  const [settlementKey, setSettlementKey] = useState(null)
-  const [confirmAction, setConfirmAction] = useState(null)
+  const [settlementKey, setSettlementKey] = useState(/** @type {string|null} */ (null))
+  const [confirmAction, setConfirmAction] = useState(/** @type {unknown} */ (null))
   const [filterStatus, setFilterStatus] = useState('')
   const [supplierFilterEvent, setSupplierFilterEvent] = useState('')
   const [depositFilterEvent, setDepositFilterEvent] = useState('')
@@ -118,24 +120,25 @@ export default function VenueManagement() {
     const warn = []
     /** @param {string} label @param {Promise<unknown>|undefined} promise */
     const settle = async (label, promise) => {
-      try { return await promise } catch (e) { warn.push(`${label}: ${e?.message || 'failed'}`); return null }
+      try { return await promise } catch (e) { warn.push(`${label}: ${/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'failed'}`); return null }
     }
     try {
-      const [evts, lds, rpts] = await Promise.all([
-        settle('Events', window.api.venueManagement?.getEventLeads ? window.api.events.getAll(null, null) : Promise.resolve([])),
+      const [evts, lds, rpts] = /** @type {[unknown, unknown, VenueProfitabilityReportResultExpectedView|null|undefined]} */ (await Promise.all([
+        settle('Events', Boolean(window.api.venueManagement?.getEventLeads) ? window.api.events.getAll(null, null) : Promise.resolve([])),
         settle('Leads', window.api.venueManagement?.getEventLeads?.()),
         settle('VenueReport', window.api.venueManagement?.getVenueProfitabilityReport?.(monthStart, monthEnd))
-      ])
+      ]))
       if (warn.length && !evts && !lds) {
         setError(warn.join(' · ') || 'Could not load venue management data.')
         return
       }
       setWarnings(warn)
       if (evts) setEvents(Array.isArray(evts) ? /** @type {VenueEventOptionExpectedView[]} */ (evts) : [])
-      if (lds) setLeads(Array.isArray(lds) ? lds : [])
-      if (rpts?.data) setVenueReport(rpts.data)
+      // These are consumer-expected IPC row views only; Array.isArray does not validate row fields.
+      if (lds) setLeads(Array.isArray(lds) ? /** @type {VenueLeadExpectedView[]} */ (lds) : [])
+      if ((/** @type {VenueProfitabilityReportResultExpectedView|null|undefined} */ (rpts))?.data) setVenueReport(/** @type {VenueProfitabilityReportRowExpectedView[]} */ ((/** @type {VenueProfitabilityReportResultExpectedView} */ (rpts)).data))
     } catch (e) {
-      setError(e?.message || 'Failed to load venue management')
+      setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load venue management')
     } finally { setLoading(false) }
   }, [monthStart, monthEnd])
 
@@ -180,7 +183,7 @@ export default function VenueManagement() {
         await window.api.venueManagement.createEventLead(leadModal)
       }
       setLeadModal(null); loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save lead') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save lead') }
   }
 
   /** @param {string} leadId */
@@ -189,15 +192,16 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.convertLeadToBooking(leadId)
       if (result?.success === false) { setError(result.error || 'Conversion failed'); return }
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to convert lead') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to convert lead') }
   }
 
   // ── Availability handlers ────────────────────────────────────────────────
   const handleLoadAvailability = async () => {
     try {
       const rules = await window.api.venueManagement.getVenueAvailabilityRules(availResourceKey || null)
-      setAvailabilityRules(Array.isArray(rules) ? rules : [])
-    } catch (e) { setError(e?.message || 'Failed to load availability rules') }
+      // The guard confirms an array container; it does not validate rule fields.
+      setAvailabilityRules(Array.isArray(rules) ? /** @type {VenueAvailabilityRuleExpectedView[]} */ (rules) : [])
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load availability rules') }
   }
 
   /** @param {VenueAvailabilityRuleExpectedView} rule */
@@ -214,7 +218,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.upsertVenueAvailabilityRule(payload)
       if (result?.success === false) { setError(result.error || 'Failed to update'); return }
       handleLoadAvailability()
-    } catch (e) { setError(e?.message || 'Failed to toggle availability') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to toggle availability') }
   }
 
   const handleLoadCalendar = async () => {
@@ -225,19 +229,20 @@ export default function VenueManagement() {
       const data = await window.api.venueManagement.getVenueAvailabilityCalendar(
         availResourceKey, availCalendarDate, end.toISOString().slice(0, 10)
       )
-      setAvailabilityCalendar(data)
-    } catch (e) { setError(e?.message || 'Failed to load calendar') }
+      // Local consumer view only: the calendar RPC result is not runtime-validated.
+      setAvailabilityCalendar(/** @type {VenueAvailabilityCalendarExpectedView|null} */ (data))
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load calendar') }
   }
 
   // ── Run Sheet handlers ───────────────────────────────────────────────────
   /** @param {string} eventBookingId */
   const handleLoadRunSheet = async (eventBookingId) => {
     try {
-      const data = await window.api.venueManagement.getRunSheet(eventBookingId)
+      const data = /** @type {RunSheetReadResult|null} */ (await window.api.venueManagement.getRunSheet(eventBookingId))
       const existing = data?.id ? data : null
       setRunSheetModal(existing || { event_booking_id: eventBookingId, title: '', event_date: today, setup_notes: '', timeline: [], catering_notes: '', audio_visual_notes: '', floor_plan_notes: '', special_instructions: '', status: 'draft' })
       return existing
-    } catch (e) { setError(e?.message || 'Failed to load run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load run sheet') }
   }
 
   const handleSaveRunSheet = async () => {
@@ -249,23 +254,25 @@ export default function VenueManagement() {
         await window.api.venueManagement.createRunSheet(runSheetModal)
       }
       setRunSheetModal(null); loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save run sheet') }
   }
 
+  /** @param {string} id */
   const handleFinalizeRunSheet = async (id) => {
     try {
       const result = await window.api.venueManagement.finalizeRunSheet(id)
       if (result?.success === false) { setError(result.error || 'Failed to finalize'); return }
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to finalize run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to finalize run sheet') }
   }
 
+  /** @param {string} id */
   const handleExecuteRunSheet = async (id) => {
     try {
       const result = await window.api.venueManagement.executeRunSheet(id)
       if (result?.success === false) { setError(result.error || 'Failed to execute'); return }
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to execute run sheet') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to execute run sheet') }
   }
 
   const handleAddTimelineItem = () => {
@@ -279,14 +286,16 @@ export default function VenueManagement() {
   /** @param {number} idx @param {'time'|'task'|'assignee'|'notes'} field @param {string} value */
   const handleUpdateTimelineItem = (idx, field, value) => {
     const t = [...(runSheetModal.timeline || [])]
-    if (t[idx]) { t[idx] = { ...t[idx], [field]: value }; setRunSheetModal({ ...runSheetModal, timeline: t }) }
+    // This callback is rendered only inside the truthy run sheet modal branch.
+    if (t[idx]) { t[idx] = { ...t[idx], [field]: value }; setRunSheetModal({ .../** @type {RunSheetForm} */ (runSheetModal), timeline: t }) }
   }
 
   /** @param {number} idx */
   const handleRemoveTimelineItem = (idx) => {
     const t = [...(runSheetModal.timeline || [])]
     t.splice(idx, 1)
-    setRunSheetModal({ ...runSheetModal, timeline: t })
+    // This callback is rendered only inside the truthy run sheet modal branch.
+    setRunSheetModal({ .../** @type {RunSheetForm} */ (runSheetModal), timeline: t })
   }
 
   // ── Supplier handlers ────────────────────────────────────────────────────
@@ -297,7 +306,7 @@ export default function VenueManagement() {
     try {
       const data = await window.api.venueManagement.getEventSuppliers(eventBookingId)
       setSuppliers(Array.isArray(data) ? /** @type {SupplierCoordinationExpectedView[]} */ (data) : [])
-    } catch (e) { setError(e?.message || 'Failed to load suppliers') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load suppliers') }
   }
 
   const handleSaveSupplier = async () => {
@@ -310,7 +319,7 @@ export default function VenueManagement() {
       }
       setSupplierModal(null)
       if (supplierFilterEvent) handleLoadSuppliers(supplierFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to save supplier') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save supplier') }
   }
 
   /** @param {string} id @param {string} status @param {number|null} actualAmount */
@@ -319,7 +328,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.updateSupplierStatus(id, status, actualAmount)
       if (result?.success === false) { setError(result.error || 'Failed to update status'); return }
       if (supplierFilterEvent) handleLoadSuppliers(supplierFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to update supplier status') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to update supplier status') }
   }
 
   // ── Deposit handlers ─────────────────────────────────────────────────────
@@ -329,8 +338,9 @@ export default function VenueManagement() {
     setDepositFilterEvent(eventBookingId)
     try {
       const data = await window.api.venueManagement.getDepositMilestones(eventBookingId)
-      setMilestones(Array.isArray(data) ? data : [])
-    } catch (e) { setError(e?.message || 'Failed to load deposit milestones') }
+      // The guard confirms an array container; it does not validate milestone fields.
+      setMilestones(Array.isArray(data) ? /** @type {VenueMilestoneExpectedView[]} */ (data) : [])
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load deposit milestones') }
   }
 
   const handleSaveMilestone = async () => {
@@ -339,7 +349,7 @@ export default function VenueManagement() {
       await window.api.venueManagement.createDepositMilestone(milestoneModal)
       setMilestoneModal(null)
       if (depositFilterEvent) handleLoadDeposits(depositFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to save milestone') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to save milestone') }
   }
 
   /** @param {string} id @param {string|null|undefined} paidDate @param {string|null|undefined} method @param {string|null|undefined} reference */
@@ -348,7 +358,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.markMilestonePaid(id, paidDate || today, method || 'cash', reference || '')
       if (result?.success === false) { setError(result.error || 'Failed to mark paid'); return }
       if (depositFilterEvent) handleLoadDeposits(depositFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to mark milestone paid') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to mark milestone paid') }
   }
 
   /** @param {string} id */
@@ -357,7 +367,7 @@ export default function VenueManagement() {
       const result = await window.api.venueManagement.waiveMilestone(id, prompt('Reason for waiving:') || '')
       if (result?.success === false) { setError(result.error || 'Failed to waive'); return }
       if (depositFilterEvent) handleLoadDeposits(depositFilterEvent)
-    } catch (e) { setError(e?.message || 'Failed to waive milestone') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to waive milestone') }
   }
 
   const depositProgress = useMemo(() => {
@@ -390,16 +400,17 @@ export default function VenueManagement() {
         setError(result.error || 'Settlement failed')
         return
       }
-      setSettlementResult(result)
+      // Expected UI view only; the settlement RPC result is not runtime-validated here.
+      setSettlementResult(/** @type {VenueSettlementResultExpectedView} */ (result))
       setSettlementKey(null)
       loadAll()
     } catch (e) {
-      if (e?.message?.includes('already settled')) {
+      if (/** @type {VenueThrownErrorExpectedView} */ (e)?.message?.includes('already settled')) {
         setSettlementResult({ success: true, message: 'Already settled' })
         setSettlementKey(null)
         loadAll()
       } else {
-        setError(e?.message || 'Settlement failed')
+        setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Settlement failed')
       }
     } finally {
       setSettling(false)
@@ -412,9 +423,10 @@ export default function VenueManagement() {
     if (!eventBookingId) return
     try {
       const data = await window.api.venueManagement.getEventProfitability(eventBookingId)
-      setProfitability(data)
+      // This is the existing component's expected view; the RPC result is not validated.
+      setProfitability(/** @type {VenueProfitabilityExpectedView|null} */ (data))
       setSelectedEvent(events.find((e) => e.id === eventBookingId) || { id: eventBookingId })
-    } catch (e) { setError(e?.message || 'Failed to load profitability') }
+    } catch (e) { setError(/** @type {VenueThrownErrorExpectedView} */ (e)?.message || 'Failed to load profitability') }
   }
 
   if (loading && !events.length && !leads.length) {
@@ -739,11 +751,13 @@ export default function VenueManagement() {
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button type="button" className="ht-text-btn" onClick={() => setRunSheetModal(null)}>Cancel</button>
+              {/* The finalize button's callback is rendered only while the id is truthy. */}
               {runSheetModal.id && runSheetModal.status === 'draft' && (
-                <button type="button" className="ht-text-btn" onClick={() => handleFinalizeRunSheet(runSheetModal.id)}><Check size={14} /> Finalize</button>
+                <button type="button" className="ht-text-btn" onClick={() => handleFinalizeRunSheet(/** @type {string} */ (runSheetModal.id))}><Check size={14} /> Finalize</button>
               )}
+              {/* The execute button's callback is rendered only while the id is truthy. */}
               {runSheetModal.id && runSheetModal.status === 'final' && (
-                <button type="button" className="ht-text-btn" onClick={() => handleExecuteRunSheet(runSheetModal.id)}><CheckCircle size={14} /> Execute</button>
+                <button type="button" className="ht-text-btn" onClick={() => handleExecuteRunSheet(/** @type {string} */ (runSheetModal.id))}><CheckCircle size={14} /> Execute</button>
               )}
               <button type="button" className="ht-text-btn primary" onClick={handleSaveRunSheet}><Save size={14} /> {runSheetModal.id ? 'Update' : 'Create'} Run Sheet</button>
             </div>

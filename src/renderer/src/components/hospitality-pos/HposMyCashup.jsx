@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, LogOut, RefreshCw, Send, WalletCards, XCircle } from 'lucide-react'
 import { useAuth, useSettings } from '../../app-context'
 import { HposButton, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'

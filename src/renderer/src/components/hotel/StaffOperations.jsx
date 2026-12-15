@@ -202,7 +202,7 @@ export default function StaffOperations() {
       }
       setDeptModal(null)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save department') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to save department') }
   }
 
   /** @param {string} id */
@@ -212,7 +212,7 @@ export default function StaffOperations() {
       if (result?.success === false) { setError(result.error || 'Cannot delete department'); return }
       setConfirmDelete(null)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to delete department') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to delete department') }
   }
 
   // ── Template handlers ──────────────────────────────────────────────────────
@@ -226,7 +226,7 @@ export default function StaffOperations() {
       }
       setTemplateModal(null)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save template') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to save template') }
   }
 
   // ── Task handlers ──────────────────────────────────────────────────────────
@@ -240,7 +240,7 @@ export default function StaffOperations() {
       }
       setTaskModal(null)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to save task') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to save task') }
   }
 
   /** @param {string} id @param {string} notes */
@@ -248,7 +248,7 @@ export default function StaffOperations() {
     try {
       await window.api.staffOperations.completeTaskAssignment(id, notes)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to complete task') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to complete task') }
   }
 
   // ── Training handler ───────────────────────────────────────────────────────
@@ -258,17 +258,17 @@ export default function StaffOperations() {
       await window.api.staffOperations.recordTrainingCompletion(trainingModal.staff_id, trainingModal.checklist_id, trainingModal.notes)
       setTrainingModal(null)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to record training') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to record training') }
   }
 
   // ── Handover handler ───────────────────────────────────────────────────────
   const handleSaveHandover = async () => {
-    if (!handoverModal.from_staff_id || !handoverModal.to_staff_id) return
+    if (!(/** @type {StaffHandoverDraft} */ (handoverModal)).from_staff_id || !(/** @type {StaffHandoverDraft} */ (handoverModal)).to_staff_id) return
     try {
       await window.api.staffOperations.createShiftHandover(handoverModal)
       setHandoverModal(false)
       loadAll()
-    } catch (e) { setError(e?.message || 'Failed to create handover') }
+    } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Failed to create handover') }
   }
 
   if (loading && !departments.length && !tasks.length) {
@@ -946,7 +946,7 @@ export default function StaffOperations() {
             </div>
             <div className="flex gap-2">
               <button onClick={() => setConfirmDelete(null)} className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors">Cancel</button>
-              <button onClick={() => confirmDelete.type === 'department' ? handleDeleteDepartment(confirmDelete.id) : (async () => { try { await window.api.staffOperations.deleteShiftTemplate(confirmDelete.id); setConfirmDelete(null); loadAll() } catch (e) { setError(e?.message || 'Delete failed') } })()} className="flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 transition-colors">Delete</button>
+              <button onClick={() => confirmDelete.type === 'department' ? handleDeleteDepartment(confirmDelete.id) : (async () => { try { await window.api.staffOperations.deleteShiftTemplate(confirmDelete.id); setConfirmDelete(null); loadAll() } catch (e) { setError(/** @type {StaffThrownMessageExpectedView|null|undefined} */ (e)?.message || 'Delete failed') } })()} className="flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 transition-colors">Delete</button>
             </div>
           </div>
         </div>

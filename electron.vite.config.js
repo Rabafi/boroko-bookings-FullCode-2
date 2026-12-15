@@ -40,7 +40,12 @@ const makeConfig = (development) => defineConfig({
         '@renderer': resolve('src/renderer/src')
       }
     },
-    plugins: [react()],
+    plugins: [react(), {
+      name: 'startup-product-style',
+      transformIndexHtml(html) {
+        return html.replace('<html>', `<html data-startup-product="${productId}">`)
+      }
+    }],
     build: {
       outDir: `out/${productId}/renderer`,
       rollupOptions: {

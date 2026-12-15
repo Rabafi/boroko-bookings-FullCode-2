@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Banknote,
@@ -175,7 +176,9 @@ function TransactionDetail({ transaction, onClose, financialReady }) {
 }
 
 export default function PosSales() {
-  const { user } = useAuth()
+  const { user: routeUser } = useAuth()
+  /** AppShell's authenticated route guard establishes a non-null session here; the source view remains nullable and this assertion does not validate its contents. @type {NonNullable<typeof routeUser>} */
+  const user = /** @type {NonNullable<typeof routeUser>} */ (routeUser)
   const [startDate, setStartDate] = useState(dateBefore(6))
   const [endDate, setEndDate] = useState(localDate())
   const [outletId, setOutletId] = useState('')
@@ -285,8 +288,8 @@ export default function PosSales() {
           ))}
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
-          <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
+          <input aria-label="From date" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
+          <input aria-label="Through date" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs text-white" />
         </div>
         <select value={outletId} onChange={(event) => setOutletId(event.target.value)} className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2.5 text-sm text-white">
           <option value="">All outlets</option>
@@ -323,7 +326,7 @@ export default function PosSales() {
           <section className="rounded-2xl bg-gray-800 p-4">
             <p className="text-sm font-semibold text-white">Sales by outlet</p>
             <div className="mt-3 space-y-2">
-              {snapshot.by_outlet.map((row) => (
+              {(snapshot.by_outlet || []).map((row) => (
                 <div key={row.outlet_id || 'unassigned'} className="rounded-xl bg-gray-900 px-3 py-3">
                   <div className="flex justify-between gap-3"><span className="text-sm font-medium text-white">{row.outlet_name}</span><span className="text-sm font-semibold text-green-300">{money(row.net_sales)}</span></div>
                   <p className="mt-1 text-xs text-gray-500">{row.sale_count} sales · {row.return_count} returns</p>
@@ -337,7 +340,7 @@ export default function PosSales() {
           <section className="rounded-2xl bg-gray-800 p-4">
             <p className="text-sm font-semibold text-white">Top items</p>
             <div className="mt-3 space-y-2">
-              {snapshot.top_items.slice(0, 6).map((row) => (
+              {(snapshot.top_items || []).slice(0, 6).map((row) => (
                 <div key={row.item_name} className="flex items-center justify-between rounded-xl bg-gray-900 px-3 py-3">
                   <div><p className="text-sm text-white">{row.item_name}</p><p className="mt-1 text-xs text-gray-500">{Number(row.quantity || 0)} sold</p></div>
                   <span className="text-sm font-semibold text-white">{money(row.net_sales)}</span>

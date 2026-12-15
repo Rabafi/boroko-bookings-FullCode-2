@@ -9,10 +9,27 @@ import { useSettings } from '../app-context'
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
+/**
+ * These are expected views for the unchanged main/preload IPC and cache results.
+ * The component does not validate row contents; nullable columns follow the
+ * source SQL schema in 20260705110000_rate_calendar_advanced.sql.
+ * @typedef {{id: string, name: string}} RateCalendarRoomTypeExpectedData
+ * @typedef {{date: string, rate_amount: number | null, currency: string | null, is_override: boolean | null}} RateCalendarEntryExpectedData
+ * @typedef {{date: string, stop_sell: boolean | null, closed_to_arrival: boolean | null}} RateCalendarRestrictionExpectedData
+ * @typedef {{entries: RateCalendarEntryExpectedData[], restrictions: RateCalendarRestrictionExpectedData[]}} RateCalendarExpectedData
+ * @typedef {{date: string, count: number}[]} RateCalendarDailyConflictExpectedData
+ * @typedef {{multiple_entries_per_day: RateCalendarDailyConflictExpectedData, days_without_restrictions: string[]}} RateCalendarConflictsExpectedData
+ * @typedef {{id: string, code: string, description: string | null, discount_type: 'percentage' | 'flat', discount_value: number, valid_from: string | null, valid_to: string | null, usage_limit: number | null, usage_count: number | null, active: boolean | null}} RateCalendarPromoExpectedData
+ * @typedef {{id: string, name: string, color: string | null, start_date: string, end_date: string}} RateCalendarSeasonExpectedData
+ * @typedef {{message?: string}} RateCalendarCaughtErrorExpectedView
+ */
+
+/** @param {unknown} amount @param {string} [currency] */
 function formatCurrency(amount, currency = 'P') {
   return `${currency}${Number(amount || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+/** @param {number} year @param {number} month @returns {(number | null)[]} */
 function getCalendarGrid(year, month) {
   const firstDay = new Date(year, month, 1)
   const lastDay = new Date(year, month + 1, 0)
@@ -29,22 +46,23 @@ export default function RateCalendar() {
   const now = new Date()
   const [viewYear, setViewYear] = useState(now.getFullYear())
   const [viewMonth, setViewMonth] = useState(now.getMonth())
-  const [roomTypes, setRoomTypes] = useState([])
+  const [roomTypes, setRoomTypes] = useState(/** @type {RateCalendarRoomTypeExpectedData[]} */ ([]))
   const [selectedRoomType, setSelectedRoomType] = useState('')
-  const [calendarData, setCalendarData] = useState({ entries: [], restrictions: [] })
-  const [seasonLabels, setSeasonLabels] = useState([])
-  const [promoCodes, setPromoCodes] = useState([])
-  const [conflicts, setConflicts] = useState(null)
+  const [calendarData, setCalendarData] = useState(/** @type {RateCalendarExpectedData} */ ({ entries: [], restrictions: [] }))
+  const [seasonLabels, setSeasonLabels] = useState(/** @type {RateCalendarSeasonExpectedData[]} */ ([]))
+  const [promoCodes, setPromoCodes] = useState(/** @type {RateCalendarPromoExpectedData[]} */ ([]))
+  const [conflicts, setConflicts] = useState(/** @type {RateCalendarConflictsExpectedData | null} */ (null))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-  const [editCell, setEditCell] = useState(null)
+  const [editCell, setEditCell] = useState(/** @type {string | null} */ (null))
   const [editAmount, setEditAmount] = useState('')
   const [showSeasonModal, setShowSeasonModal] = useState(false)
   const [showPromoPanel, setShowPromoPanel] = useState(false)
   const [seasonForm, setSeasonForm] = useState({ name: '', color: '#6366f1', start_date: '', end_date: '' })
   const [saving, setSaving] = useState(false)
 
+  /** @param {number | null | undefined} d */
   const dateStr = (d) => d ? `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}` : ''
 
   const load = useCallback(async () => {
@@ -59,12 +77,20 @@ export default function RateCalendar() {
         window.api.seasonLabels.getAll().catch(() => []),
         window.api.promoCodes.getAll().catch(() => [])
       ])
-      setCalendarData(cal || { entries: [], restrictions: [] })
-      setSeasonLabels(Array.isArray(seasons) ? seasons : [])
-      setPromoCodes(Array.isArray(codes) ? codes : [])
-      window.api.rateCalendar.getConflicts(selectedRoomType, startDate, endDate).then(setConflicts).catch(() => null)
+      // The main domain forwards the RPC/cache envelope unchanged; this view
+      // describes expected fields and does not validate the response.
+      const calendarExpected = /** @type {RateCalendarExpectedData | null | undefined} */ (cal)
+      setCalendarData(calendarExpected || { entries: [], restrictions: [] })
+      // Existing array guards check only the outer containers, not their rows.
+      setSeasonLabels(Array.isArray(seasons) ? /** @type {RateCalendarSeasonExpectedData[]} */ (seasons) : [])
+      setPromoCodes(Array.isArray(codes) ? /** @type {RateCalendarPromoExpectedData[]} */ (codes) : [])
+      window.api.rateCalendar.getConflicts(selectedRoomType, startDate, endDate)
+        .then((value) => setConflicts(/** @type {RateCalendarConflictsExpectedData} */ (value)))
+        .catch(() => null)
     } catch (err) {
-      setError(err?.message || 'Failed to load rate calendar')
+      // The existing catch already reads this producer's message field; this
+      // expected view adds no runtime validation or error rewriting.
+      setError((/** @type {RateCalendarCaughtErrorExpectedView | null | undefined} */ (err))?.message || 'Failed to load rate calendar')
     } finally {
       setLoading(false)
     }
@@ -74,8 +100,11 @@ export default function RateCalendar() {
 
   useEffect(() => {
     window.api.roomTypes.getAll().then((data) => {
-      setRoomTypes(Array.isArray(data) ? data : [])
-      if (!selectedRoomType && data?.length > 0) setSelectedRoomType(data[0].id)
+      // This assertion records the database/cache row expectation only; the
+      // existing Array.isArray call remains a container check.
+      const roomTypeExpected = /** @type {RateCalendarRoomTypeExpectedData[] | null | undefined} */ (data)
+      setRoomTypes(Array.isArray(roomTypeExpected) ? roomTypeExpected : [])
+      if (!selectedRoomType && roomTypeExpected != null && roomTypeExpected.length > 0) setSelectedRoomType(roomTypeExpected[0].id)
     }).catch(() => setRoomTypes([]))
   }, [])
 
@@ -88,6 +117,7 @@ export default function RateCalendar() {
   const prevMonth = () => { if (viewMonth === 0) { setViewYear((y) => y - 1); setViewMonth(11) } else { setViewMonth((m) => m - 1) } }
   const nextMonth = () => { if (viewMonth === 11) { setViewYear((y) => y + 1); setViewMonth(0) } else { setViewMonth((m) => m + 1) } }
 
+  /** @param {number | null | undefined} day */
   const handleCellClick = (day) => {
     if (!day) return
     const entry = calendarData.entries?.find((e) => {
@@ -108,12 +138,13 @@ export default function RateCalendar() {
       load()
       setSuccess('Rate updated.')
     } catch (err) {
-      setError(err?.message || 'Failed to save rate')
+      setError((/** @type {RateCalendarCaughtErrorExpectedView | null | undefined} */ (err))?.message || 'Failed to save rate')
     } finally {
       setSaving(false)
     }
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleSaveSeason = async (e) => {
     e.preventDefault()
     if (!seasonForm.name.trim() || !seasonForm.start_date || !seasonForm.end_date) {
@@ -127,15 +158,18 @@ export default function RateCalendar() {
       load()
       setSuccess('Season label created.')
     } catch (err) {
-      setError(err?.message || 'Failed to create season label')
+      setError((/** @type {RateCalendarCaughtErrorExpectedView | null | undefined} */ (err))?.message || 'Failed to create season label')
     } finally {
       setSaving(false)
     }
   }
 
   const grid = getCalendarGrid(viewYear, viewMonth)
+  /** @param {number | null | undefined} day */
   const getEntryForDay = (day) => day ? calendarData.entries?.find((e) => (typeof e.date === 'string' ? e.date.split('T')[0] : e.date) === dateStr(day)) : null
+  /** @param {number | null | undefined} day */
   const getRestrictionForDay = (day) => day ? calendarData.restrictions?.find((r) => (typeof r.date === 'string' ? r.date.split('T')[0] : r.date) === dateStr(day)) : null
+  /** @param {number | null | undefined} day */
   const getSeasonForDay = (day) => {
     if (!day) return null
     const ds = dateStr(day)
@@ -206,7 +240,8 @@ export default function RateCalendar() {
                   {entry?.is_override && <span className="text-[8px] text-amber-600 font-semibold">OVERRIDE</span>}
                   {restriction?.stop_sell && <span className="block text-[8px] text-red-600 font-semibold">STOP SELL</span>}
                   {restriction?.closed_to_arrival && <span className="block text-[8px] text-orange-600 font-semibold">CTA</span>}
-                  {season && <span className="block text-[8px] mt-0.5 font-medium" style={{ color: season.color }}>{season.name}</span>}
+                  {/* React DOM clears null inline style values; this cast is erased and keeps the nullable SQL value unchanged. */}
+                  {season && <span className="block text-[8px] mt-0.5 font-medium" style={{ color: /** @type {string | undefined} */ (season.color) }}>{season.name}</span>}
                 </div>
               )
             })}

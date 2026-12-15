@@ -78,7 +78,8 @@ export function InboxProvider({ children }) {
       if (!Array.isArray(rows)) {
         throw new Error('Unexpected response from server.')
       }
-      const filtered = rows.filter(isFrontDeskConversation)
+      // API/cache rows remain unvalidated; this view names only fields consumed by the current inbox.
+      const filtered = /** @type {InboxConversationExpectedView[]} */ (rows).filter(isFrontDeskConversation)
       filtered.sort((left, right) => String(conversationTimestamp(right)).localeCompare(String(conversationTimestamp(left))))
 
       const currentUnreadVersions = new Map()

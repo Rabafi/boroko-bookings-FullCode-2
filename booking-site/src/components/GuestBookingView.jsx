@@ -63,7 +63,7 @@ export default function GuestBookingView() {
   if (error) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }

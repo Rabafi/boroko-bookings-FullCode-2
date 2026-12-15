@@ -1,3 +1,4 @@
+// @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { AlertTriangle, BellRing, CalendarClock, CreditCard, FileText, MessageSquare, Package, RefreshCw, ShoppingCart, TrendingUp, Utensils, Wrench } from 'lucide-react'
@@ -10,6 +11,11 @@ import { readCacheEntry } from '../lib/runtime'
 import DataFreshness from '../components/DataFreshness'
 import MobileBoundaryNotice from '../components/MobileBoundaryNotice'
 import { isBarHospitalityMode, isRestaurantProductFamily } from '../lib/productShell'
+
+/** @typedef {{id: string|number, check_in: string, check_out: string, status: string, source?: string|null, guest_name?: string|null, customer_name?: string|null, balance?: number|null}} DashboardBookingExpectedView */
+/** @typedef {{id: string|number, name?: string|null, current_stock?: number|null, quantity?: number|null, reorder_level?: number|null}} DashboardInventoryExpectedView */
+/** @typedef {Partial<Omit<import('../lib/api').DashboardSnapshotExpectedData, 'topBalances'|'lowStock'|'lowStockCount'>> & {topBalances?: unknown[], lowStock?: unknown[], posComplete?: boolean, posError?: string, posRevenue?: number|null, todayOrderCount?: number|null, openCheckCount?: number|null, lowStockCount?: number|null, asOf?: string|null}} DashboardDataExpectedView */
+/** @typedef {{id: string, icon: import('react').ComponentType<import('lucide-react').LucideProps>, tone: keyof typeof TONE, label: string, title: string, sub: string, to: string}} AttentionItem */
 
 const TONE = {
   red: 'bg-red-950/50 text-red-300',
@@ -103,8 +109,17 @@ export default function Dashboard() {
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError('')
+    if (barOnly) {
+      const message = 'This Bar is not linked to a verified local sync projection yet. No cloud POS or stock records are shown here.'
+      setData({ posComplete: false, posError: message, posRevenue: null, todayOrderCount: null, openCheckCount: null, lowStockCount: null, lowStock: [], asOf: null })
+      setBookings([])
+      setLastUpdated(null)
+      setLoadError(message)
+      setLoading(false)
+      return
+    }
     try {
-      const [snapshot, bookingRows] = restaurantMode
+      const [snapshotResult, bookingRows] = restaurantMode
         ? await Promise.all([
             Promise.allSettled([
               getManagerPosSnapshot(authenticatedUser.lodge_id),
@@ -209,7 +224,7 @@ export default function Dashboard() {
         icon: Wrench,
         tone: 'red',
         label: 'Maintenance',
-        title: `${data.urgentMaintenanceCount} urgent maintenance issue${data.urgentMaintenanceCount === 1 ? '' : 's'}`,
+        title: `${data?.urgentMaintenanceCount} urgent maintenance issue${data?.urgentMaintenanceCount === 1 ? '' : 's'}`,
         sub: 'Open Alerts to review priority work.',
         to: '/alerts?filter=maintenance'
       })
@@ -228,7 +243,7 @@ export default function Dashboard() {
     }
 
     if (!restaurantMode) {
-      ;(data?.topBalances || []).slice(0, 1).forEach((booking) => {
+      ;(/** @type {DashboardBookingExpectedView[]} */ (data?.topBalances || [])).slice(0, 1).forEach((booking) => {
         items.push({
           id: `balance-${booking.id}`,
           icon: CreditCard,
@@ -241,7 +256,7 @@ export default function Dashboard() {
       })
     }
 
-    ;(data?.lowStock || []).slice(0, 1).forEach((item) => {
+      ;(/** @type {DashboardInventoryExpectedView[]} */ (data?.lowStock || [])).slice(0, 1).forEach((item) => {
       items.push({
         id: `stock-${item.id}`,
         icon: Package,
@@ -319,25 +334,25 @@ export default function Dashboard() {
                   label="POS Sales Today"
                   value={data?.posComplete ? money(data.posRevenue) : 'Unavailable'}
                   accent="text-green-300"
-                  to="/pos"
+                  to={barOnly ? undefined : '/pos'}
                 />
                 <KpiCard
                   label="Orders Today"
                   value={data?.posComplete ? data.todayOrderCount : 'Unavailable'}
                   sub={data?.posComplete ? 'Completed sales' : 'Server confirmation required'}
-                  to="/pos"
+                  to={barOnly ? undefined : '/pos'}
                 />
                 <KpiCard
                   label={barOnly ? 'Open tabs' : 'Open checks'}
                   value={data?.posComplete ? data.openCheckCount : 'Unavailable'}
                   accent={data?.posComplete && Number(data?.openCheckCount || 0) > 0 ? 'text-yellow-300' : 'text-green-300'}
-                  to={barOnly ? '/restaurant/service' : '/restaurant/floor'}
+                  to={barOnly ? undefined : '/restaurant/floor'}
                 />
                 <KpiCard
                   label="Low Stock"
                   value={data?.lowStockCount === null ? 'Unavailable' : data?.lowStockCount}
                   sub="Items below reorder level"
-                  to="/alerts?filter=stock"
+                  to={barOnly ? undefined : '/alerts?filter=stock'}
                 />
               </>
             ) : (
@@ -371,12 +386,12 @@ export default function Dashboard() {
 
         <div className="grid grid-cols-2 gap-2">
           <QuickLink to="/alerts?filter=all" icon={AlertTriangle} label="Alerts" sub={`${openAlertCount} open`} />
-          <QuickLink to="/money?focus=outstanding" icon={TrendingUp} label="Money" sub="Balances and audit" />
-          {can('pos.reports') && isEnabled('pos') && <QuickLink to="/pos" icon={ShoppingCart} label="POS Sales" sub="Live sales and history" />}
+          {!barOnly && <QuickLink to="/money?focus=outstanding" icon={TrendingUp} label="Money" sub="Balances and audit" />}
+          {can('pos.reports') && isEnabled('pos') && !barOnly && <QuickLink to="/pos" icon={ShoppingCart} label="POS Sales" sub="Live sales and history" />}
           {restaurantMode && (!barOnly || features?.owner_mobile_view === true) && <QuickLink to="/restaurant-owner" icon={Utensils} label={barOnly ? 'Bar Owner' : 'Owner View'} sub="Today's overview" />}
           {pwaEnabled && <QuickLink to="/control" icon={MessageSquare} label="Inbox" sub={inboxUnreadCount > 0 ? `${inboxUnreadCount} unread` : restaurantMode ? 'Manager chat' : 'Front desk chat'} />}
           {restaurantMode ? (
-            <QuickLink to="/inventory" icon={Package} label={barOnly ? 'Bar Stock' : 'Inventory'} sub={barOnly ? 'Drinks, packs and low stock' : 'Stock and menu items'} />
+            !barOnly && <QuickLink to="/inventory" icon={Package} label="Inventory" sub="Stock and menu items" />
           ) : can('reports.view') ? (
             <QuickLink to="/reports" icon={FileText} label="Reports" sub="Full snapshot" />
           ) : (
@@ -386,7 +401,7 @@ export default function Dashboard() {
 
         <MobileBoundaryNotice compact>
           {restaurantMode
-            ? 'Mobile is for visibility and alerts. POS and stock changes are managed on the main terminal.'
+            ? (barOnly ? 'Only records received from a verified local Bar sync will appear here. Trading remains on the Bar computer.' : 'Mobile is for visibility and alerts. POS and stock changes are managed on the main terminal.')
             : 'Mobile is for visibility and requests. Front desk still executes booking and money changes on desktop.'
           }
         </MobileBoundaryNotice>

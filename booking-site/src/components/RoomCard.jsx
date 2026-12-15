@@ -27,9 +27,9 @@ function buildRoomHighlights(room) {
   if (text.includes('shower')) tags.push('Hot shower')
   if (text.includes('family')) tags.push('Family friendly')
   if (text.includes('workspace') || text.includes('desk')) tags.push('Work desk')
-  if (room?.max_occupancy >= 4) tags.push('Good for groups')
+  if (room?.max_occupancy !== null && room?.max_occupancy >= 4) tags.push('Good for groups')
   if (tags.length === 0) {
-    tags.push(room?.max_occupancy >= 3 ? 'Spacious stay' : 'Comfort stay')
+    tags.push(room?.max_occupancy !== null && room?.max_occupancy >= 3 ? 'Spacious stay' : 'Comfort stay')
   }
   return tags.slice(0, 4)
 }
@@ -40,19 +40,19 @@ function buildRoomHighlights(room) {
  */
 /** @param {string|null|undefined} url @param {number} width @returns {string|null|undefined} */
 export function optimizeImageUrl(url, width) {
-  if (!url || typeof url !== 'string') return url
+  if (!url || typeof url !== 'string') return /** @type {T extends string ? string : T} */ (url)
   try {
     const parsed = new URL(url)
     // Supabase Storage transformer endpoint
     if (parsed.pathname.includes('/storage/v1/object/')) {
       parsed.searchParams.set('width', String(width))
       parsed.searchParams.set('format', 'webp')
-      return parsed.toString()
+      return /** @type {T extends string ? string : T} */ (parsed.toString())
     }
   } catch {
     // ignore malformed URLs
   }
-  return url
+  return /** @type {T extends string ? string : T} */ (url)
 }
 
 /** @param {{photos: string[], startIdx: number, roomName: string|null, onClose: () => void}} props */

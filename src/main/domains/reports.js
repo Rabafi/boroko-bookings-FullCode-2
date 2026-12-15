@@ -1,4 +1,5 @@
 import { state } from '../state.js'
+import { isDayUseChargedToBooking, isDayUseRevenueProjectionEligible } from '../../shared/dayUseReporting.js'
 import {
   LOCAL_TIME_ZONE,
   getLocalDateKey,
@@ -134,7 +135,7 @@ export async function getOccupancyReport(startDate, endDate) {
   let bookings = [];
   let bookingsSource = 'server';
   try {
-    const { data, error } = await state.supabase.
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('bookings').
     select('room_id, check_in, check_out, total_amount, charges_total, is_exclusive_event, status').
     eq('lodge_id', state.lodgeId).
@@ -207,19 +208,20 @@ async function getRevenueReportLocal(startDate, endDate) {
       { data: paymentRows, error: paymentError },
       { data: refundRows, error: refundError }
     ] = await Promise.all([
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('bookings').
     select('id, total_amount, charges_total, amount_paid, status, payment_status, check_in, check_out, is_exclusive_event, notes, event_daily_rate, vat_enabled, vat_rate').
     eq('lodge_id', state.lodgeId).
     gte('check_in', startDate).
     lte('check_in', endDate),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('payments').
     select('booking_id, amount, method, type, paid_at').
     eq('lodge_id', state.lodgeId).
+    is('voided_at', null).
     gte('paid_at', paymentWindowStart).
     lte('paid_at', paymentWindowEnd),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('refund_approval_log').
     select('booking_id, retained_amount, created_at').
     eq('lodge_id', state.lodgeId).
@@ -271,14 +273,14 @@ async function getRevenueReportLocal(startDate, endDate) {
     const match = b.notes?.match(/\[GROUP:([^\]]+)\]/);
     const groupId = match?.[1] || b.check_in;
     if (!eventGroupMap[groupId]) {
-      const nights = Math.ceil((new Date(b.check_out) - new Date(b.check_in)) / 86400000);
+      const nights = Math.ceil((new Date(b.check_out).getTime() - new Date(b.check_in).getTime()) / 86400000);
       eventGroupMap[groupId] = {
         group_id: groupId,
         check_in: b.check_in,
         check_out: b.check_out,
         nights,
         daily_rate: b.event_daily_rate || 0,
-        total: (b.event_daily_rate || 0) * nights,
+        total: Number(b.event_daily_rate || 0) * nights,
         charges_total: 0, // accumulated below from all room-rows
         room_count: 0,
         status: b.status,
@@ -293,7 +295,7 @@ async function getRevenueReportLocal(startDate, endDate) {
     // E5 FIX: sum charges_total across all rooms in this event group
     eventGroupMap[groupId].charges_total = addExpectedAmount(eventGroupMap[groupId].charges_total, b.charges_total || 0);
   });
-  const uniqueEvents = Object.values(eventGroupMap);
+  const uniqueEvents = /** @type {RevenueEventGroupExpectedData[]} */ (Object.values(eventGroupMap));
   // E5 FIX: event group revenue = base (daily_rate*nights) + accumulated folio charges
   const eventRevenue = uniqueEvents.reduce((sum, e) => addExpectedAmount(addExpectedAmount(sum, e.total), e.charges_total), INITIAL_EXPECTED_AMOUNT);
   // Include charges_total in revenue; || 0 guards against null/undefined on older rows
@@ -358,7 +360,7 @@ async function getRevenueReportLocal(startDate, endDate) {
     event_count: uniqueEvents.length,
     event_bookings: uniqueEvents,
     total_bookings: allUnits.length,
-    avg_booking_value: allUnits.length > 0 ? totalRevenue / allUnits.length : 0,
+    avg_booking_value: allUnits.length > 0 ? Number(totalRevenue) / allUnits.length : 0,
     confirmed_count: allUnits.filter((b) => b.status === 'confirmed').length,
     checked_in_count: allUnits.filter((b) => b.status === 'checked_in').length,
     checked_out_count: allUnits.filter((b) => b.status === 'checked_out').length,
@@ -373,12 +375,12 @@ async function getRevenueReportLocal(startDate, endDate) {
     amount_paid_snapshot: totalPaid,
     retained_revenue: retainedRevenue,
     retained_count: cancelledRetained.length,
-    outstanding_amount: totalRevenue - totalPaid,
+    outstanding_amount: Number(totalRevenue) - Number(totalPaid),
     vat_enabled: vatRatesInUse.size > 0,
     vat_rate: vatRate,
     vat_mixed: vatRatesInUse.size > 1,
     vat_amount: vatAmount,
-    net_revenue: +(totalRevenue - vatAmount).toFixed(2),
+    net_revenue: +(Number(totalRevenue) - vatAmount).toFixed(2),
     booking_payment_by_method: bookingPaymentByMethod
   };
 }
@@ -388,7 +390,7 @@ export async function getRevenueReport(startDate, endDate) {
   if (!startDate || !endDate) throw new Error('Revenue report requires a start date and end date.');
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_revenue_report', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_revenue_report', {
         p_lodge_id: state.lodgeId,
         p_start_date: startDate,
         p_end_date: endDate
@@ -444,20 +446,21 @@ export async function getTodayBookingPaymentMix(dateValue = null) {
   if (!state.isOnline) {
     return {
       total_collected: 0,
-      by_method: {},
+      by_method: /** @type {Record<string, number>} */ ({}),
       payment_count: 0,
       date: dayStart.toISOString().slice(0, 10)
     };
   }
 
   const [{ data, error }, { data: creditRows, error: creditError }] = await Promise.all([
-  state.supabase.
+  /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
   from('payments').
   select('amount, method, type, paid_at').
   eq('lodge_id', state.lodgeId).
+  is('voided_at', null).
   gte('paid_at', dayStart.toISOString()).
   lte('paid_at', dayEnd.toISOString()),
-  state.supabase.rpc('get_customer_credit_cash_flow', {
+  /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_customer_credit_cash_flow', {
     p_lodge_id: state.lodgeId,
     p_start_at: dayStart.toISOString(),
     p_end_at: dayEnd.toISOString()
@@ -528,7 +531,7 @@ async function getProfitLossLocal(start, end) {
   getSupplySpend(start, end),
   getConferenceRevenueSummary(start, end),
   getPoolRevenueSummary(start, end),
-  getMaintenanceRowsForPeriod(start, end)]
+  /** @type {Promise<MaintenanceReportRowExpectedData[]>} */ (getMaintenanceRowsForPeriod(start, end))]
   );
   const bookingRevenue = rev.total_revenue || 0;
   const posRevenue = pos?.direct_revenue || 0;
@@ -619,7 +622,7 @@ export async function getProfitLoss(start, end) {
   if (!start || !end) throw new Error('Profit and loss report requires a start date and end date.');
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_profit_loss_summary', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_profit_loss_summary', {
         p_lodge_id: state.lodgeId,
         p_start_date: start,
         p_end_date: end
@@ -628,7 +631,7 @@ export async function getProfitLoss(start, end) {
       if (data && typeof data === 'object') {
         const normalized = { ...data };
         if (typeof normalized.maintenanceCosts === 'undefined') {
-          const maintenanceRows = await getMaintenanceRowsForPeriod(start, end);
+          const maintenanceRows = /** @type {MaintenanceReportRowExpectedData[]} */ (await getMaintenanceRowsForPeriod(start, end));
           normalized.maintenanceCosts = (maintenanceRows || []).reduce((sum, row) => sum + Number(row.total_cost || 0), 0);
         }
         let retainedRevenue = normalized.retainedRevenue;
@@ -674,7 +677,7 @@ export async function getProfitLoss(start, end) {
     };
   } catch (error) {
     recordCriticalError('reports.profit_loss.local', error, { start, end }, { level: 'error', limit: 120 });
-    throw new Error(`Profit and loss report could not be generated for ${start} to ${end}: ${error?.message || 'Unknown error'}`);
+    throw new Error(`Profit and loss report could not be generated for ${start} to ${end}: ${(/** @type {CaughtReportErrorView} */ (error))?.message || 'Unknown error'}`);
   }
 }
 
@@ -686,7 +689,7 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
 
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_reports_snapshot', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_reports_snapshot', {
         p_lodge_id: state.lodgeId,
         p_today: today
       });
@@ -701,7 +704,7 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
       };
       throw new Error('Reports snapshot was empty.');
     } catch (error) {
-      console.warn('[Reports] Shared snapshot unavailable, using local fallback:', error?.message || error);
+      console.warn('[Reports] Shared snapshot unavailable, using local fallback:', (/** @type {CaughtReportErrorView} */ (error))?.message || error);
     }
   }
 
@@ -766,12 +769,13 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
   const paymentsAvailable = Array.isArray(payments) && payments.length > 0;
   const monthRetained = retainedForRange(monthStart, monthEnd);
   const lastMonthRetained = retainedForRange(lastMonthStart, lastMonthEnd);
+  /** @param {string} start @param {string} end */
   const overlapNights = (start, end) => bookings.
   filter((booking) => booking?.status !== 'cancelled' && booking?.check_in < end && booking?.check_out > start).
   reduce((sum, booking) => {
     const overlapStart = booking.check_in > start ? booking.check_in : start;
     const overlapEnd = booking.check_out < end ? booking.check_out : end;
-    return sum + Math.max(0, Math.ceil((new Date(`${overlapEnd}T00:00:00`) - new Date(`${overlapStart}T00:00:00`)) / 86400000));
+    return sum + Math.max(0, Math.ceil((new Date(`${overlapEnd}T00:00:00`).getTime() - new Date(`${overlapStart}T00:00:00`).getTime()) / 86400000));
   }, 0);
 
   const monthDays = new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0).getDate();
@@ -804,7 +808,10 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
       .filter((order) => order?.status !== 'voided' && String(order?.payment_method || '').toLowerCase() !== 'folio' && inRange(order.created_at, monthStart, monthEnd))
       .reduce((sum, order) => sum + Number(order.total || 0), 0),
     conferenceRevenue: conferenceBookings.filter((booking) => String(booking?.payment_status || '').toLowerCase() !== 'cancelled' && inRange(booking.booking_date, monthStart, monthEnd)).reduce((sum, booking) => sum + Number(booking.total_amount || 0), 0),
-    poolRevenue: poolDayUse.filter((entry) => inRange(entry.date, monthStart, monthEnd)).reduce((sum, entry) => sum + Number(entry.total || 0), 0),
+    // Day-use entries charged to a booking are revenue in the booking ledger.
+    // Exclude them here to avoid double counting (same rule as the POS
+    // `folio` precedent and getPoolRevenueSummary below).
+    poolRevenue: poolDayUse.filter((entry) => inRange(entry.date, monthStart, monthEnd) && isDayUseRevenueProjectionEligible(entry) && !isDayUseChargedToBooking(entry)).reduce((sum, entry) => sum + Number(entry.total || 0), 0),
     source: state.isOnline ? 'fallback' : 'offline',
     as_of: today,
     last_synced_at: lastSyncedAt
@@ -824,7 +831,7 @@ function getOutletProfitLossBucket(outletRow) {
 export async function getOutletProfitLoss(startDate, endDate) {
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_outlet_profit_loss_summary', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_outlet_profit_loss_summary', {
         p_lodge_id: state.lodgeId,
         p_start_date: startDate,
         p_end_date: endDate
@@ -859,13 +866,14 @@ export async function getOutletProfitLoss(startDate, endDate) {
   const inventoryMap = new Map(/** @type {Array<{id: string, outlet_id?: string|null|undefined}>} */ (readCache('inventory-items')).map((item) => [item.id, item]));
   const cachedPurchaseRows = /** @type {ReportInventoryPurchaseExpectedData[]} */ (readCache('inventory-purchases')).
   filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate)).
-  map((row) => ({
-    ...row,
-    inventory_items: inventoryMap.get(row.item_id) ?
-    { outlet_id: inventoryMap.get(row.item_id).outlet_id || null } :
-    null
-  }));
-  const cachedSupplyTotal = readCache('supply-purchases').
+  map((row) => {
+    const inventoryItem = inventoryMap.get(row.item_id);
+    return {
+      ...row,
+      inventory_items: inventoryItem ? { outlet_id: inventoryItem.outlet_id || null } : null
+    };
+  });
+  const cachedSupplyTotal = (/** @type {OutletReportSupplyPurchaseExpectedData[]} */ (readCache('supply-purchases'))).
   filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate)).
   reduce((sum, row) => sum + Number(row.total_cost || 0), 0);
   const cachedExpenseRows = /** @type {ReportExpenseExpectedData[]} */ (readCache('expenses')).
@@ -895,24 +903,24 @@ export async function getOutletProfitLoss(startDate, endDate) {
     livePoolResult,
     liveSupplyResult] =
     await Promise.all([
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('outlets').
     select('id, name, type').
     eq('lodge_id', state.lodgeId),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('pos_orders').
     select('total, outlet_id, payment_method').
     eq('lodge_id', state.lodgeId).
     eq('status', 'completed').
     gte('created_at', `${startDate}T00:00:00`).
     lte('created_at', `${endDate}T23:59:59`),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('inventory_purchases').
     select('total_cost, inventory_items(outlet_id)').
     eq('lodge_id', state.lodgeId).
     gte('date', startDate).
     lte('date', endDate),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('expenses').
     select('amount, outlet_id').
     eq('lodge_id', state.lodgeId).
@@ -938,14 +946,14 @@ export async function getOutletProfitLoss(startDate, endDate) {
     poolResult = livePoolResult || { total: 0 };
     supResult = liveSupplyResult || { total: cachedSupplyTotal };
   } catch (error) {
-    outletRows = cachedOutlets.length > 0 ? cachedOutlets : await getOutlets().catch(() => []);
+    outletRows = cachedOutlets.length > 0 ? cachedOutlets : /** @type {OutletReportOutletExpectedData[]} */ (await getOutlets().catch(() => []));
     posRows = cachedPosRows;
     purchaseRows = cachedPurchaseRows;
     expenseRows = cachedExpenseRows;
     bookingResult = await getRevenueReport(startDate, endDate).catch(() => null);
     supResult = { total: cachedSupplyTotal };
     if (!outletRows.length && !posRows.length && !purchaseRows.length && !expenseRows.length && state.isOnline) {
-      throw new Error(error?.message || 'Failed to load outlet profit and loss report');
+      throw new Error(/** @type {string} */ ((/** @type {CaughtReportErrorView} */ (error))?.message || 'Failed to load outlet profit and loss report'));
     }
   }
 
@@ -953,7 +961,7 @@ export async function getOutletProfitLoss(startDate, endDate) {
   const outletMap = {};
   (outletRows || []).forEach((o) => {
     const key = getOutletProfitLossBucket(o);
-    outletMap[o.id] = { key, name: o.name, type: o.type || null };
+    outletMap[reportObjectKey(o.id)] = { key, name: o.name, type: o.type || null };
   });
 
   // B. Initialize buckets — always present, even if zero
@@ -968,8 +976,8 @@ export async function getOutletProfitLoss(startDate, endDate) {
   // C–F: Fetch all raw data in parallel
   // C. POS revenue grouped by outlet
 ;(posRows || []).forEach((o) => {
-    const info = outletMap[o.outlet_id];
-    const key = info?.key || 'unassigned';
+    const info = outletMap[reportObjectKey(o.outlet_id)];
+    const key = /** @type {OutletProfitBucketKey} */ (info?.key || 'unassigned');
     buckets[key].posRevenue += Number(o.total || 0);
   });
 
@@ -985,21 +993,23 @@ export async function getOutletProfitLoss(startDate, endDate) {
 
   // E. Inventory cost grouped by outlet (JS-side — same pattern as getInventorySpend)
 ;(purchaseRows || []).forEach((p) => {
-    const info = outletMap[p.inventory_items?.outlet_id];
-    const key = info?.key || 'unassigned';
+    // A joined relation can arrive as an object or an array. Keep the existing
+    // `.outlet_id` property read (arrays yield undefined) without validating it.
+    const info = outletMap[reportObjectKey((/** @type {{outlet_id?: string|null}|null|undefined} */ (p.inventory_items))?.outlet_id)];
+    const key = /** @type {OutletProfitBucketKey} */ (info?.key || 'unassigned');
     buckets[key].inventoryCost += Number(p.total_cost || 0);
   })
 
   // F. Expenses grouped by outlet
 ;(expenseRows || []).forEach((e) => {
-    const info = outletMap[e.outlet_id];
-    const key = info?.key || 'unassigned';
+    const info = outletMap[reportObjectKey(e.outlet_id)];
+    const key = /** @type {OutletProfitBucketKey} */ (info?.key || 'unassigned');
     buckets[key].expenses += Number(e.amount || 0);
   })
 
   // G. Room-based maintenance is a Front Desk cost; property-wide work stays Unassigned.
 ;(maintenanceRows || []).forEach((row) => {
-    const key = row.room_id || row.room_number ? 'front_desk' : 'unassigned';
+    const key = /** @type {OutletProfitBucketKey} */ (row.room_id || row.room_number ? 'front_desk' : 'unassigned');
     buckets[key].maintenanceCost += Number(row.total_cost || 0);
   });
 
@@ -1039,7 +1049,7 @@ export async function getDashboardStats() {
 
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_manager_dashboard_snapshot', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_manager_dashboard_snapshot', {
         p_lodge_id: state.lodgeId,
         p_today: today
       });
@@ -1051,7 +1061,7 @@ export async function getDashboardStats() {
           checkins_today: (/** @type {DashboardArrivalExpectedData[]} */ (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : [])).filter((booking) => booking?.check_in === today).length,
           checkouts_today: (/** @type {DashboardArrivalExpectedData[]} */ (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : [])).filter((booking) => booking?.check_out === today).length,
           revenue_month: Number(data.monthRevenue || 0),
-          upcoming_bookings: (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : []).length,
+          upcoming_bookings: (Array.isArray(data.upcomingArrivals) ? /** @type {ManagerDashboardArrivalExpectedData[]} */ (data.upcomingArrivals) : []).length,
           outstanding_total: Number(data.outstandingTotal || 0),
           unpaid_count: Number(data.unpaidCount || 0)
         };
@@ -1059,7 +1069,7 @@ export async function getDashboardStats() {
     } catch (error) {
       if (!dashboardSnapshotWarningShown) {
         dashboardSnapshotWarningShown = true;
-        const message = String(error?.message || error || '');
+        const message = String((/** @type {CaughtReportErrorView} */ (error))?.message || error || '');
         if (/column "charges_total" does not exist/i.test(message)) {
           console.warn('[Dashboard] Remote dashboard snapshot is still on an older schema; using legacy stats fallback.');
         } else {
@@ -1079,24 +1089,24 @@ export async function getDashboardStats() {
 
       const [roomsRes, occupiedRes, todayRes, revenueRes, upcomingRes] = await Promise.all([
       // count only — HEAD request, no rows transferred
-      state.supabase.from('rooms').select('id', { count: 'exact', head: true }).eq('lodge_id', state.lodgeId),
-      state.supabase.from('bookings').select('id', { count: 'exact', head: true }).
+      /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('rooms').select('id', { count: 'exact', head: true }).eq('lodge_id', state.lodgeId),
+      /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select('id', { count: 'exact', head: true }).
       eq('lodge_id', state.lodgeId).
       in('status', ['confirmed', 'checked_in']).
       lte('check_in', today).
       gt('check_out', today),
       // today's arrivals + departures only — 2 columns
-      state.supabase.from('bookings').select('check_in, check_out').
+      /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select('check_in, check_out').
       eq('lodge_id', state.lodgeId).
       neq('status', 'cancelled').
       or(`check_in.eq.${today},check_out.eq.${today}`),
       // this month's revenue — total_amount only (charges_total may not exist as column yet)
-      state.supabase.from('bookings').select('total_amount').
+      /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select('total_amount').
       eq('lodge_id', state.lodgeId).
       neq('status', 'cancelled').
       gte('check_in', monthStart).
       lt('check_in', nextMonthStart),
-      state.supabase.from('bookings').select('id', { count: 'exact', head: true }).
+      /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select('id', { count: 'exact', head: true }).
       eq('lodge_id', state.lodgeId).
       eq('status', 'confirmed').
       gt('check_in', today)]
@@ -1119,7 +1129,7 @@ export async function getDashboardStats() {
         upcoming_bookings: upcomingRes.count ?? 0
       };
     } catch (fallbackError) {
-      console.warn('[Dashboard] Legacy stats fallback also failed, returning minimal stats:', fallbackError?.message || fallbackError);
+      console.warn('[Dashboard] Legacy stats fallback also failed, returning minimal stats:', (/** @type {CaughtReportErrorView} */ (fallbackError))?.message || fallbackError);
       return { total_rooms: 0, occupied_today: 0, checkins_today: 0, checkouts_today: 0, revenue_month: 0, upcoming_bookings: 0 };
     }
   }
@@ -1147,7 +1157,7 @@ export async function getTodayActivity() {
 
   if (state.isOnline) {
     // Previously fetched all bookings. Now filters to only today/tomorrow rows.
-    const { data } = await state.supabase.
+    const { data } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('bookings').
     select('id, customer_id, room_id, check_in, check_out, adults, children, total_amount, status, payment_status, amount_paid, charges_total, notes, is_exclusive_event, invoice_number, created_at, updated_at, created_by, payment_method').
     eq('lodge_id', state.lodgeId).
@@ -1200,22 +1210,22 @@ export async function getUpcomingCheckins() {
 
   if (state.isOnline) {
     const [{ data: roomData }, { data: confData }, { data: poolData }] = await Promise.all([
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('bookings').
     select('id, customer_id, room_id, check_in, check_out, adults, children, total_amount, status, payment_status, amount_paid, charges_total, notes, is_exclusive_event, invoice_number, created_at, updated_at, created_by, payment_method, customers(name, phone, email), rooms(room_number, room_type)').
     eq('lodge_id', state.lodgeId).
     in('check_in', upcomingDates).
     neq('status', 'cancelled').
     limit(100),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('conference_bookings').
     select('id, booking_date, start_time, end_time, client_name, company, attendees, setup_type, room_name, includes_catering, catering_notes, total_amount, deposit_paid, payment_status, payment_method, notes, created_at, updated_at, lodge_id').
     eq('lodge_id', state.lodgeId).
     in('booking_date', upcomingDates).
     limit(50),
-    state.supabase.
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('pool_day_use').
-    select('id, date, resource_key, resource_name, start_time, end_time, status, total, adults, children, notes, created_at, updated_at, deposit_amount, balance_due, fee_per_adult, fee_per_child, flat_fee, hourly_rate, package_fee, pricing_mode, created_by').
+    select('id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by').
     eq('lodge_id', state.lodgeId).
     in('date', upcomingDates).
     limit(50)]
@@ -1223,11 +1233,11 @@ export async function getUpcomingCheckins() {
 
     roomBookings = (/** @type {ReportUpcomingRoomBookingExpectedData[]} */ (roomData || [])).map((b) => ({
       ...b,
-      customer_name: b.customers?.name,
-      customer_phone: b.customers?.phone,
-      customer_email: b.customers?.email,
-      room_number: b.rooms?.room_number,
-      room_type: b.rooms?.room_type,
+      customer_name: (/** @type {{name?: unknown, phone?: unknown, email?: unknown}|null|undefined} */ (b.customers))?.name,
+      customer_phone: (/** @type {{name?: unknown, phone?: unknown, email?: unknown}|null|undefined} */ (b.customers))?.phone,
+      customer_email: (/** @type {{name?: unknown, phone?: unknown, email?: unknown}|null|undefined} */ (b.customers))?.email,
+      room_number: (/** @type {{room_number?: unknown, room_type?: unknown}|null|undefined} */ (b.rooms))?.room_number,
+      room_type: (/** @type {{room_number?: unknown, room_type?: unknown}|null|undefined} */ (b.rooms))?.room_type,
       booking_type: 'room'
     }));
 
@@ -1327,7 +1337,7 @@ export async function getForecast(days = 30) {
   const [roomsData, bookingsData] = await Promise.all([
   getAllRooms(),
   state.isOnline ?
-  state.supabase.from('bookings').select('check_in, check_out, status').
+  /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select('check_in, check_out, status').
   eq('lodge_id', state.lodgeId).
   neq('status', 'cancelled').
   lte('check_in', futureStr).
@@ -1354,7 +1364,7 @@ export async function getForecast(days = 30) {
 export async function getRoomProfitabilityReport(startDate, endDate) {
   if (state.isOnline) {
     try {
-      const { data, error } = await state.supabase.rpc('get_room_profitability_summary', {
+      const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_room_profitability_summary', {
         p_lodge_id: state.lodgeId,
         p_start_date: startDate,
         p_end_date: endDate
@@ -1383,10 +1393,11 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
     }
   }
 
-  const rooms = await getAllRooms();
-  const occupancy = await getOccupancyReport(startDate, endDate);
+  const rooms = /** @type {OccupancyRoomExpectedData[]} */ (await getAllRooms());
+  const occupancy = /** @type {OccupancyReportRowExpectedData[] & ReadMetadataRows} */ (await getOccupancyReport(startDate, endDate));
   const occupancyByRoom = new Map((occupancy || []).map((row) => [row.id, row]));
 
+  /** @type {RoomSupplyAllocationExpectedData[]} */
   let supplyRows = [];
   try {
     const movementRows = /** @type {ReportRoomSupplyExpectedData[]} */ (await getRoomSupplyAllocations(startDate, endDate));
@@ -1401,17 +1412,19 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
 
   const maintenanceRows = /** @type {ReportMaintenanceExpectedData[]} */ (await getMaintenanceRowsForPeriod(startDate, endDate));
 
+  /** @type {Record<string, {cost: number, units: number}>} */
   const supplyByRoom = {};
   for (const row of supplyRows) {
-    const key = row.room_id;
+    const key = reportObjectKey(row.room_id);
     if (!supplyByRoom[key]) supplyByRoom[key] = { cost: 0, units: 0 };
     supplyByRoom[key].cost += Number(row.total_cost || 0);
     supplyByRoom[key].units += Number(row.units_used || 0);
   }
 
+  /** @type {Record<string, {count: number, open: number, cost: number}>} */
   const maintenanceByRoom = {};
   for (const row of maintenanceRows) {
-    const key = row.room_id;
+    const key = reportObjectKey(row.room_id);
     if (!maintenanceByRoom[key]) maintenanceByRoom[key] = { count: 0, open: 0, cost: 0 };
     maintenanceByRoom[key].count += 1;
     if ((row.status || '') !== 'resolved') maintenanceByRoom[key].open += 1;
@@ -1419,7 +1432,7 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
   }
 
   const result = rooms.map((room) => {
-    const occ = occupancyByRoom.get(room.id) || {};
+    const occ = /** @type {OccupancyReportRowExpectedData} */ (occupancyByRoom.get(room.id) || {});
     const supply = supplyByRoom[room.id] || { cost: 0, units: 0 };
     const maintenance = maintenanceByRoom[room.id] || { count: 0, open: 0, cost: 0 };
     const revenue = Number(occ.actual_revenue || 0);
@@ -1461,7 +1474,7 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
 async function getConferenceRevenueSummary(startDate, endDate) {
   if (!state.isOnline) return { total: 0, collected: 0, count: 0 };
   try {
-    const { data, error } = await state.supabase.
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('conference_bookings').
     select('total_amount, deposit_paid, payment_status').
     eq('lodge_id', state.lodgeId).
@@ -1483,14 +1496,14 @@ async function getConferenceRevenueSummary(startDate, endDate) {
 async function getPoolRevenueSummary(startDate, endDate) {
   if (!state.isOnline) return { total: 0, count: 0 };
   try {
-    const { data, error } = await state.supabase.
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).
     from('pool_day_use').
-    select('total').
+    select('total, payment_method, status').
     eq('lodge_id', state.lodgeId).
     gte('date', startDate).
     lte('date', endDate);
     if (error) throw error;
-    const rows = data || [];
+    const rows = (data || []).filter((row) => isDayUseRevenueProjectionEligible(row) && !isDayUseChargedToBooking(row));
     return {
       total: rows.reduce((s, r) => s + Number(r.total || 0), 0),
       count: rows.length
@@ -1509,13 +1522,13 @@ export async function getNightAudit(date) {
   /** @param {NightAuditBookingExpectedData} booking */
   const mapAuditBooking = (booking) => ({
     ...booking,
-    customer_name: booking?.customer_name || booking?.customers?.name || '',
-    room_number: booking?.room_number || booking?.rooms?.room_number || '',
-    room_type: booking?.room_type || booking?.rooms?.room_type || ''
+     customer_name: booking?.customer_name || (/** @type {{name?: unknown}|null|undefined} */ (booking?.customers))?.name || '',
+     room_number: booking?.room_number || (/** @type {{room_number?: unknown, room_type?: unknown}|null|undefined} */ (booking?.rooms))?.room_number || '',
+     room_type: booking?.room_type || (/** @type {{room_number?: unknown, room_type?: unknown}|null|undefined} */ (booking?.rooms))?.room_type || ''
   });
 
   try {
-    const { data, error } = await state.supabase.rpc('get_night_audit_summary', {
+    const { data, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('get_night_audit_summary', {
       p_lodge_id: state.lodgeId,
       p_audit_date: date
     });
@@ -1531,7 +1544,7 @@ export async function getNightAudit(date) {
       };
     }
   } catch (rpcError) {
-    console.warn('[NightAudit] Server summary unavailable, using legacy fallback:', rpcError?.message || rpcError);
+    console.warn('[NightAudit] Server summary unavailable, using legacy fallback:', (/** @type {CaughtReportErrorView} */ (rpcError))?.message || rpcError);
   }
 
   try {
@@ -1542,15 +1555,15 @@ export async function getNightAudit(date) {
     { data: posOrders },
     { data: outstanding }] =
     await Promise.all([
-    state.supabase.from('bookings').select(bookingAuditSelect).
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select(bookingAuditSelect).
     eq('lodge_id', state.lodgeId).eq('check_in', date).neq('status', 'cancelled').order('check_in'),
-    state.supabase.from('bookings').select(bookingAuditSelect).
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select(bookingAuditSelect).
     eq('lodge_id', state.lodgeId).eq('check_out', date).neq('status', 'cancelled').order('check_out'),
-    state.supabase.from('bookings').select(bookingAuditSelect).
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select(bookingAuditSelect).
     eq('lodge_id', state.lodgeId).gte('created_at', dayStart).lte('created_at', dayEnd).order('created_at', { ascending: false }),
-    state.supabase.from('pos_orders').select('*, pos_order_items(*)').
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('pos_orders').select('*, pos_order_items(*)').
     eq('lodge_id', state.lodgeId).eq('status', 'completed').gte('created_at', dayStart).lte('created_at', dayEnd).order('created_at', { ascending: false }),
-    state.supabase.from('bookings').select(bookingAuditSelect).
+    /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).from('bookings').select(bookingAuditSelect).
     eq('lodge_id', state.lodgeId).in('status', ['confirmed', 'checked_in']).neq('payment_status', 'paid').order('check_in')]
     );
 
@@ -1571,6 +1584,6 @@ export async function getNightAudit(date) {
       outstanding_total: outstandingTotal
     };
   } catch (error) {
-    throw new Error(error?.message || 'Night audit could not be loaded.');
+    throw new Error(/** @type {string} */ ((/** @type {CaughtReportErrorView} */ (error))?.message || 'Night audit could not be loaded.'));
   }
 }

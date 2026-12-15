@@ -175,6 +175,119 @@ test('modifier trigger is narrow and reversal-safe', () => {
   assert.match(sql, /for each row execute function public\.enforce_pos_tab_modifier_requirements/)
 })
 
+test('unmet minimums are found per line without guessing', () => {
+  const bare = { item_name: 'Steak', category: 'Mains', modifiers: [] };
+  const unmet = findUnmetModifierGroups(bare, GROUPS)
+  assert.equal(unmet.length, 1)
+  assert.equal(unmet[0].name, 'Steak temperature')
+  const filled = {
+    ...bare,
+    modifiers: [{ id: 'o-rare', group_id: 'g-temp', name: 'Rare', price_delta: 0 }],
+  };
+  assert.deepEqual(findUnmetModifierGroups(filled, GROUPS), [])
+  // Optional groups never block, inactive groups never apply.
+  assert.deepEqual(findUnmetModifierGroups({ ...bare, category: 'Drinks', modifiers: [] }, GROUPS), [])
+})
+
+test('unknown applicability fails closed instead of passing', () => {
+  const lines = [{ item_name: 'Steak', category: 'Mains', modifiers: [] }]
+  const unknown = validateSaleModifierRequirements(lines, GROUPS, false)
+  assert.equal(unknown.ok, false)
+  assert.equal(unknown.known, false)
+  const blocked = validateSaleModifierRequirements(lines, GROUPS, true)
+  assert.equal(blocked.ok, false)
+  assert.match(blocked.error, /Complete required choices: Steak temperature/)
+  const ok = validateSaleModifierRequirements(
+    [{ ...lines[0], modifiers: [{ id: 'o-rare', group_id: 'g-temp' }] }],
+    GROUPS,
+    true,
+  )
+  assert.equal(ok.ok, true)
+  assert.equal(selectionsInModifierGroup([{ id: 'o-soda' }], GROUPS[1]).length, 1)
+})
+
+test('atomic product+stock migration keeps one-transaction guarantees', () => {
+  const sql = migrations('20260909000000_bar_atomic_product_with_stock.sql')
+  assert.match(sql, /create or replace function public\.save_bar_product_with_stock\(payload jsonb\)/)
+  assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\('bar-catalog:'/)
+  assert.match(sql, /payload_hash<>v_payload_hash[\s\S]{0,120}23505/)
+  assert.match(sql, /request_payload jsonb/)
+  assert.match(sql, /entity_ids jsonb/)
+  // Expected-version conflict checks for concurrent edits.
+  assert.match(sql, /expected_menu_version/)
+  assert.match(sql, /expected_stock_version/)
+  assert.match(sql, /changed underneath this edit/)
+  // Early outlet/pack validation before any mutation.
+  assert.match(sql, /Packs require the stock item to sit in an active Bar outlet/)
+  // Barcode conflicts name the existing record with a recovery hint.
+  assert.match(sql, /Use the existing product instead/)
+  // Wizard stock skips the auto-menu sync by design (documented).
+  assert.match(sql, /No sync_inventory_item_to_pos here/)
+  // Publication jobs are created inside the same transaction.
+  assert.match(sql, /insert into public\.catalog_publication_jobs/)
+  assert.match(sql, /nextval\('public\.catalog_publication_version_seq'\)/)
+  // Edit versions are mandatory and checked under row locks.
+  assert.match(sql, /Editing a product requires its loaded version/)
+  assert.match(sql, /Linking stock requires its loaded version/)
+  assert.match(sql, /for update;/)
+  // Disabled packs that do not exist are skipped (no spurious outlet
+  // failures); nested auto-menu singles minted mid-transaction are removed.
+  assert.match(sql, /v_pack_exists/)
+  assert.match(sql, /coalesce\(auto_from_inventory,false\)=true/)
+  // Opening stock carries an audited ledger movement, exactly once.
+  assert.match(sql, /movement_type, quantity/)
+  assert.match(sql, /'opening_stock'/)
+  // Operator outlet authorization is enforced server-side.
+  assert.match(sql, /app_require_pos_outlet_access/)
+  assert.match(sql, /grant execute on function public\.save_bar_product_with_stock\(jsonb\) to authenticated,service_role/)
+  // Desktop/POS clients call via the anon key (session is validated
+  // server-side inside the RPC), so the follow-up migration must re-grant
+  // anon execute after the original migration revoked it.
+  const grants = migrations('20260910000000_fix_save_bar_product_with_stock_grants.sql')
+  assert.match(grants, /grant execute on function public\.save_bar_product_with_stock\(jsonb\) to anon,\s*authenticated,\s*service_role/)
+})
+
+test('publication worker contract uses token plus unexpired lease', () => {
+  const sql = migrations('20260909010000_catalog_publication_jobs.sql')
+  assert.match(sql, /create or replace function public\.claim_catalog_publication_job/)
+  assert.match(sql, /create or replace function public\.complete_catalog_publication_job/)
+  assert.match(sql, /create or replace function public\.fail_catalog_publication_job/)
+  assert.doesNotMatch(sql, /fail_catalog_publication_job\(uuid,uuid,text\) from/)
+  // Atomic claim of pending rows or expired claims, highest version first.
+  assert.match(sql, /state='pending' or \(state='claimed' and lease_expires_at < now\(\)\)/)
+  assert.match(sql, /for update skip locked/)
+  assert.match(sql, /order by version desc/)
+  // Completion requires BOTH token and unexpired lease.
+  assert.match(sql, /claim_token=p_claim_token/)
+  assert.match(sql, /lease_expires_at > now\(\)/)
+  // Older versions never overwrite newer catalogs.
+  assert.match(sql, /superseded/)
+  assert.match(sql, /applied_version/)
+  // Tenant and outlet access enforced server-side.
+  assert.match(sql, /app_require_lodge_role/)
+  assert.match(sql, /app_require_pos_outlet_access/)
+})
+
+test('modifier trigger is narrow and reversal-safe', () => {
+  const sql = migrations('20260909020000_pos_modifier_requirements.sql')
+  assert.match(sql, /before insert on public\.pos_order_items/)
+  assert.match(sql, /for each row execute function public\.enforce_pos_modifier_requirements/)
+  assert.match(sql, /coalesce\(NEW\.quantity, 0\) <= 0/)
+  // Malformed values are rejected, not exempted.
+  assert.match(sql, /Sale line modifiers must be a JSON array/)
+  assert.match(sql, /Held tab items must be a JSON array/)
+  assert.match(sql, /Held tab line modifiers must be a JSON array/)
+  // Distinct attributed selections are counted (no per-option overcount).
+  assert.match(sql, /select count\(\*\) into v_selected/)
+  assert.match(sql, /Complete required choices/)
+  assert.match(sql, /errcode='P0001'/)
+  // Authoritative tab-save coverage for every holder, not just checkout.
+  // Deliberately INSERT-only: server transfer/split rewrites of
+  // pre-existing tabs must not be blocked by later requirements.
+  assert.match(sql, /before insert on public\.pos_tabs/)
+  assert.match(sql, /for each row execute function public\.enforce_pos_tab_modifier_requirements/)
+})
+
 test('stock-readiness read discloses outcome only', () => {
   const sql = migrations('20260909030000_pos_menu_stock_readiness.sql')
   assert.match(sql, /create or replace function public\.get_pos_menu_stock_readiness/)

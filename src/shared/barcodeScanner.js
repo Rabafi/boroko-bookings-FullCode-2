@@ -90,9 +90,9 @@ export function createBarcodeScannerDecoder(config = {}) {
     lastAt = 0;
   };
 
-  /** @param {unknown} event @returns {number} */
+  /** @param {BarcodeScannerKeyEventLike | null | undefined} event @returns {number} */
   const nowFrom = (event) => {
-    const candidate = Number((/** @type {Record<string, unknown> | null | undefined} */ (event))?.timeStamp);
+    const candidate = Number(event?.timeStamp);
     return Number.isFinite(candidate) && candidate >= 0 ? candidate : Date.now();
   };
 

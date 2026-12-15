@@ -9,6 +9,7 @@ import SeoMeta from '../components/SeoMeta.jsx'
 
 const SUCCESS_BOOKING_KEY = 'success-booking-data'
 
+/** @param {{text: string}} props */
 function CopyButton({ text }) {
   const [copied, setCopied] = useState(false)
 
@@ -37,7 +38,7 @@ function CopyButton({ text }) {
 export default function SuccessPage() {
   const { slug } = useParams()
   const { state } = useLocation()
-  const headingRef = useRef(null)
+  const headingRef = useRef(/** @type {HTMLHeadingElement|null} */ (null))
 
   const [booking, setBooking] = useState(() => {
     // Prefer React Router state
@@ -48,7 +49,7 @@ export default function SuccessPage() {
 
   useEffect(() => {
     if (booking?.booking_id) {
-      trackBookingRequest(slug, booking.room_id, booking.booking_id, booking.total_amount)
+      trackBookingRequest(/** @type {string} */ (slug), booking.room_id, booking.booking_id, booking.total_amount)
     }
   }, [slug, booking])
 

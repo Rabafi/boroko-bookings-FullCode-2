@@ -1,5 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useAccess, useAuth, useSettings } from '../../app-context'
+import { canAccessCapability } from '../../../../shared/accessControl.js'
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useAuth, useSettings } from '../../app-context'
 import { ErrorNotice } from '../shared/ErrorNotice'
@@ -40,6 +42,7 @@ export default function BarWorkforceSchedule() {
   const [weekStart, setWeekStart] = useState(() => mondayOf(iso(new Date())))
   const [rows, setRows] = useState([])
   const [staff, setStaff] = useState([])
+  const [pending, setPending] = useState(null)
   const [form, setForm] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -147,9 +150,17 @@ export default function BarWorkforceSchedule() {
       return
     }
     if (!window.confirm(`Remove ${row.staff_name || 'this staff member'} from ${row.schedule_date}?`)) return
+    const cancelReason = localAuthority ? window.prompt('Why is this roster shift being cancelled?') : ''
+    if (localAuthority && (cancelReason === null || !cancelReason.trim())) return
     setSaving(true)
     setError('')
     try {
+      if (localAuthority) {
+        if (!canManageLocal || !localApi) throw new Error('Your local staff-management permission or session could not be verified.')
+        await localApi.cancel(window.localStorage, row, cancelReason)
+        await load()
+        return
+      }
       const result = await window.api.staffScheduling.deleteEntry(row.id)
       if (result?.success === false) throw new Error(result.error || 'The roster entry could not be removed.')
       await load()
@@ -158,6 +169,14 @@ export default function BarWorkforceSchedule() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const retryPending = async () => {
+    if (!localAuthority || !localApi || !pending || saving) return
+    setSaving(true); setError('')
+    try { await localApi.retry(window.localStorage); await load() }
+    catch (cause) { setError(cause?.message || 'The same saved roster operation remains unresolved.') }
+    finally { setSaving(false) }
   }
 
   return <div className="space-y-4">
@@ -179,8 +198,8 @@ export default function BarWorkforceSchedule() {
       {days.map((date) => {
         const dayRows = rows.filter((row) => row.schedule_date === date)
         return <article key={date} className="bb-card min-h-48 p-3">
-          <div className="mb-3 flex items-start justify-between gap-2"><div><strong className="block text-sm text-slate-900">{new Date(`${date}T12:00:00`).toLocaleDateString('en-BW', { weekday: 'short' })}</strong><small className="text-slate-500">{date}</small></div><button className="rounded-lg p-1.5 text-emerald-700 hover:bg-emerald-50" onClick={() => setForm(initialForm(date))} aria-label={`Add shift on ${date}`}><Plus size={17}/></button></div>
-          {loading ? <p className="text-xs text-slate-400">Loading…</p> : dayRows.length === 0 ? <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-400">No one rostered.</p> : <div className="space-y-2">{dayRows.map((row) => <div key={row.id} className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs"><div className="flex items-start justify-between gap-2"><strong className="text-slate-800">{row.staff_name}</strong><button className="text-slate-400 hover:text-red-600" onClick={() => remove(row)} disabled={saving} aria-label="Remove roster entry"><Trash2 size={13}/></button></div><p className="mt-1 font-semibold text-emerald-700">{String(row.start_time || '').slice(0,5)}–{String(row.end_time || '').slice(0,5)}</p><p className="mt-1 text-slate-500">{row.role_at_shift || row.shift_label || 'Bar shift'}</p></div>)}</div>}
+          <div className="mb-3 flex items-start justify-between gap-2"><div><strong className="block text-sm text-slate-900">{new Date(`${date}T12:00:00`).toLocaleDateString('en-BW', { weekday: 'short' })}</strong><small className="text-slate-500">{date}</small></div>{(!localAuthority || canManageLocal) && <button className="rounded-lg p-1.5 text-emerald-700 hover:bg-emerald-50" onClick={() => setForm(initialForm(date))} aria-label={`Add shift on ${date}`} disabled={Boolean(pending)}><Plus size={17}/></button>}</div>
+          {loading ? <p className="text-xs text-slate-400">Loading…</p> : dayRows.length === 0 ? <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-400">No one rostered.</p> : <div className="space-y-2">{dayRows.map((row) => <div key={row.id} className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs"><div className="flex items-start justify-between gap-2"><strong className="text-slate-800">{row.staff_name}</strong>{(!localAuthority || canManageLocal) && <button className="text-slate-400 hover:text-red-600" onClick={() => remove(row)} disabled={saving || Boolean(pending)} aria-label="Remove roster entry"><Trash2 size={13}/></button>}</div><p className="mt-1 font-semibold text-emerald-700">{String(row.start_time || '').slice(0,5)}–{String(row.end_time || '').slice(0,5)}</p><p className="mt-1 text-slate-500">{row.role_at_shift || row.shift_label || 'Bar shift'}</p></div>)}</div>}
         </article>
       })}
     </section>

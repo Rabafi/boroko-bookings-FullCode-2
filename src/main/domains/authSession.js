@@ -13,7 +13,7 @@ import {
   getBackendSession
 } from './authClients.js';
 import { readCache } from './cacheStore.js';
-import { checkOnline } from './connectivity.js';
+import { checkOnline, NETWORK_READ_TIMEOUT_MS } from './connectivity.js';
 import { touchUserPresence } from './users.js';
 import {
   normalizeStaffStatus,
@@ -282,19 +282,80 @@ function ensureActiveSessionUser(user) {
 
 const CURRENT_SESSION_NONCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const TRUSTED_SESSION_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // password-unlocked offline sessions
-const MASTER_ADMIN_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+let masterAdminExpiresAt = 0;
 
+/** @param {import('../state.js').DesktopAuthRuntimeStatus['status']} status @param {string} reason */
+function publishAuthRuntimeStatus(status, reason) {
+  const user = state.currentUser
+  const tokenPresent = !!state.backendSession?.token
+  const next = {
+    status,
+    generation: state.authSessionGeneration,
+    actorId: user?.id ? String(user.id) : null,
+    lodgeId: state.lodgeId ? String(state.lodgeId) : null,
+    reason: String(reason || 'unspecified').slice(0, 80),
+    at: new Date().toISOString(),
+    tokenPresent,
+    clientBound: Boolean(state.supabase && tokenPresent)
+  }
+  const previous = state.authRuntimeStatus
+  state.authRuntimeStatus = next
+  if (previous?.status !== next.status || previous?.reason !== next.reason || previous?.generation !== next.generation) {
+    // This diagnostic intentionally excludes tokens, hashes, passwords, and cookies.
+    console.info('[AUTH STATE]', {
+      status: next.status,
+      reason: next.reason,
+      generation: next.generation,
+      actorId: next.actorId,
+      lodgeId: next.lodgeId,
+      tokenPresent: next.tokenPresent,
+      clientBound: next.clientBound,
+      at: next.at
+    })
+  }
+  try { state.emitAuthRuntimeStatus?.({ ...next }) } catch { /* best-effort renderer notice */ }
+  return next
+}
+
+export function getAuthRuntimeStatus() {
+  getCurrentUser();
+  return { ...state.authRuntimeStatus }
+}
+
+/** Snapshot used only to prevent an old protected request from changing a newer session. */
+export function getAuthRequestContext() {
+  return {
+    generation: state.authSessionGeneration,
+    actorId: state.currentUser?.id ? String(state.currentUser.id) : null,
+    lodgeId: state.lodgeId ? normalizeLodgeId(state.lodgeId) : null
+  }
+}
+
+/** @param {{generation?: number, actorId?: string|null, lodgeId?: string|null}|null|undefined} context */
+function authRequestContextIsCurrent(context) {
+  return Boolean(context
+    && context.generation === state.authSessionGeneration
+    && context.actorId === (state.currentUser?.id ? String(state.currentUser.id) : null)
+    && context.lodgeId === (state.lodgeId ? normalizeLodgeId(state.lodgeId) : null))
+}
+
+function bumpAuthSessionGeneration() {
+  state.authSessionGeneration += 1
+  state.authSessionGenerationToken = null
+}
+
+/** @param {StoredSessionExpectedView | null | undefined} record @param {{trustedUnlock?: boolean}} [options] */
 function getStoredSessionMaxAgeMs(record, { trustedUnlock = false } = {}) {
   if (record?.isMasterAdmin) return MASTER_ADMIN_SESSION_MAX_AGE_MS;
   return trustedUnlock ? TRUSTED_SESSION_MAX_AGE_MS : CURRENT_SESSION_NONCE_MAX_AGE_MS;
 }
 
 function getSessionNoncePath() {
-  return path.join(state.cacheDir, 'session-nonce.json');
+  return path.join(/** @type {string} */ (state.cacheDir), 'session-nonce.json');
 }
 
 function getTrustedSessionsPath() {
-  return path.join(state.cacheDir, 'trusted-sessions.json');
+  return path.join(/** @type {string} */ (state.cacheDir), 'trusted-sessions.json');
 }
 
 export function readSessionNonce() {
@@ -303,9 +364,10 @@ export function readSessionNonce() {
 
 function readTrustedSessions() {
   const parsed = readSecureJson(getTrustedSessionsPath(), []);
-  return Array.isArray(parsed) ? parsed : [];
+  return Array.isArray(parsed) ? /** @type {unknown[]} */ (parsed) : [];
 }
 
+/** @param {unknown} sessions */
 function writeTrustedSessions(sessions) {
   const written = writeSecureJson(
     getTrustedSessionsPath(),
@@ -385,6 +447,9 @@ function buildTrustedSessionRecord(user, nonce, password = '') {
   };
 }
 
+/** Persisted nonce JSON is not validated; this writer stores the received value unchanged.
+ * @param {unknown} user @param {unknown} nonce @param {string} [password]
+ */
 export function writeSessionNonce(user, nonce, password = '') {
   const record = buildTrustedSessionRecord(user, nonce, password);
   const nonceWritten = writeSecureJson(getSessionNoncePath(), record);
@@ -409,10 +474,11 @@ export function writeSessionNonce(user, nonce, password = '') {
     normalizedRecord.email && normalized.email === normalizedRecord.email);
 
   });
+  const existingRecord = /** @type {StoredSessionExpectedView|null|undefined} */ (existing);
   const nextRecord = {
-    ...(existing || {}),
+    ...(existingRecord || {}),
     ...record,
-    offline_password_hash: record.offline_password_hash || existing?.offline_password_hash || null
+    offline_password_hash: record.offline_password_hash || existingRecord?.offline_password_hash || null
   };
   const next = sessions.filter((session) => {
     const normalized = normalizeTrustedSessionRecord(session);
@@ -429,6 +495,7 @@ export function clearSessionNonce() {
   removeSecureJson(getSessionNoncePath());
 }
 
+/** @param {unknown} user @param {string} [password] */
 export function createSessionNonce(user, password = '') {
   const nonce = crypto.randomBytes(32).toString('hex');
   return writeSessionNonce(user, nonce, password) ? nonce : null;
@@ -502,6 +569,7 @@ export function restoreUserSession(nonce, options = {}) {
   console.log('[AUTH] restoreSession requested');
   if (!nonce) {
     state.currentUser = null;
+    stopMeshAfterSessionChange();
     clearBackendSession();
     clearSessionNonce();
     console.log('[AUTH] restoreSession cleared current user');
@@ -509,12 +577,14 @@ export function restoreUserSession(nonce, options = {}) {
     return null;
   }
 
-  let stored = readSessionNonce();
+  // The encrypted session record is still untrusted persisted JSON. This view
+  // only documents fields read below and retains the existing rejection flow.
+  let stored = /** @type {StoredSessionExpectedView | null} */ (readSessionNonce());
   if (!stored || stored.nonce !== nonce) {
-    stored = pruneExpiredTrustedSessions().
+    stored = /** @type {StoredSessionExpectedView | null} */ (pruneExpiredTrustedSessions().
     map(normalizeTrustedSessionRecord).
-    filter(Boolean).
-    find((session) => session.nonce === nonce && (!session.lodge_id || session.lodge_id === normalizeLodgeId(state.lodgeId)));
+    filter((session) => session !== null).
+    find((session) => session.nonce === nonce && (!session.lodge_id || session.lodge_id === normalizeLodgeId(state.lodgeId))));
   }
 
   const maxAgeMs = getStoredSessionMaxAgeMs(stored, options);
@@ -563,7 +633,7 @@ export function restoreUserSession(nonce, options = {}) {
 
   if (stored.email && stored.role) {
     const trustedSessionExpiresAt = options.trustedUnlock
-      ? new Date(new Date(stored.createdAt).getTime() + TRUSTED_SESSION_MAX_AGE_MS).toISOString()
+      ? new Date(new Date(/** @type {string|number} */ (stored.createdAt)).getTime() + TRUSTED_SESSION_MAX_AGE_MS).toISOString()
       : null;
     applyBackendSession({
       token: stored.session_token || null,

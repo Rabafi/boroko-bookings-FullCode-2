@@ -105,7 +105,7 @@ export default function GuestMessages() {
   if (error && messages.length === 0) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
@@ -142,8 +142,8 @@ export default function GuestMessages() {
         <div ref={listEndRef} />
       </div>
 
-      {sendError && (
-        <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{sendError}</p>
+      {/** @type {string} */ (sendError) && (
+        <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{/* Expected display text only; this does not validate unknown error data. */}{/** @type {string} */ (sendError)}</p>
       )}
 
       <form onSubmit={handleSend} className="flex gap-3">
@@ -151,7 +151,7 @@ export default function GuestMessages() {
           ref={inputRef}
           type="text"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(/** @type {import('react').ChangeEvent<HTMLInputElement>} */ e) => setText(e.target.value)}
           placeholder="Type your message…"
           maxLength={2000}
           className="guest-input flex-1"

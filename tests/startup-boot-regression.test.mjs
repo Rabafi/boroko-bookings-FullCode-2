@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 
 // Startup boot regression: the desktop main process must not hold the window
 // hostage on a slow/dead network, and must not parse multi-MB caches
@@ -64,6 +66,19 @@ async function run() {
   // 3. The re-entry guard at the top of initDatabase() must actually latch.
   assert.match(body, /state\._initialized\s*=\s*true/,
     'initDatabase() must set state._initialized = true')
+
+  const desktopRecovery = await build({
+    entryPoints: [fileURLToPath(new URL('../src/main/bar-local/electronRuntime.js', import.meta.url))],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    metafile: true,
+    write: false
+  })
+  const desktopImports = Object.values(desktopRecovery.metafile.outputs).flatMap(output => output.imports)
+  assert.ok(desktopImports.every(({ path }) => !/^pg(?:-native)?(?:\/|$)/.test(path)),
+    'Desktop recovery must load without the local service PostgreSQL driver')
 
   console.log('startup-boot-regression: ok')
 }

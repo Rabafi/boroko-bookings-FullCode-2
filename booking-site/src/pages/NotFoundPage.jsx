@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 export default function NotFoundPage() {
-  const headingRef = useRef(null)
+  const headingRef = useRef(/** @type {HTMLHeadingElement|null} */ (null))
 
   useEffect(() => {
     if (headingRef.current) {

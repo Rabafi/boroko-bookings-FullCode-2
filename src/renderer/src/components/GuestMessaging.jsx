@@ -14,9 +14,34 @@ const CHANNELS = ['email', 'whatsapp', 'sms']
 
 const CATEGORIES = ['pre_arrival', 'checkin', 'balance', 'cancellation', 'no_show', 'post_stay', 'custom']
 
+/**
+ * Expected views for main/preload results and the source SQL. RPC results and
+ * cached JSON are not row-validated at this component boundary. The legacy
+ * `.cached` reply branches are retained as legacy consumer expectations, though
+ * current main handlers rethrow errors without forwarding that field.
+ * @typedef {'email' | 'whatsapp' | 'sms'} GuestMessagingChannelExpectedData
+ * @typedef {{id: string, template_key: string, name: string, subject_template: string, body_template: string, channel: string, variables: unknown, category: string, active: boolean}} GuestMessageTemplateExpectedData
+ * @typedef {{cached?: unknown}} GuestMessageTemplateCacheReplyExpectedData
+ * @typedef {GuestMessageTemplateExpectedData[] | GuestMessageTemplateCacheReplyExpectedData} GuestMessageTemplateReplyExpectedData
+ * @typedef {{id: string, trigger_event: string, template_id: string, delay_minutes: number, channel: string, active: boolean}} GuestMessageTriggerExpectedData
+ * @typedef {{cached?: unknown}} GuestMessageTriggerCacheReplyExpectedData
+ * @typedef {GuestMessageTriggerExpectedData[] | GuestMessageTriggerCacheReplyExpectedData} GuestMessageTriggerReplyExpectedData
+ * @typedef {{id: string, template_key: string | null, channel: string, status: string, created_at: string, display_status: string, channel_ready: boolean, readiness_note: string | null}} GuestMessageDeliveryExpectedData
+ * @typedef {{channel: string, ready: boolean, status: string, label: string, message: string}} GuestMessageChannelReadinessExpectedData
+ * @typedef {Record<GuestMessagingChannelExpectedData, GuestMessageChannelReadinessExpectedData>} GuestMessageReadinessExpectedData
+ * @typedef {{success: false, error: string | undefined} | {success: true, subject: string, body: string, template_key: string, channel: string}} GuestMessageRenderExpectedData
+ * @typedef {{template_key: string, name: string, subject_template: string, body_template: string, channel: string, variables: unknown, category: string}} GuestMessageTemplateFormState
+ * @typedef {{trigger_event: string, template_id: string, delay_minutes: number, channel: string}} GuestMessageTriggerFormState
+ * @typedef {{title: string, message: string, confirmLabel: string, onConfirm: () => Promise<void>, onCancel: () => void}} GuestMessageConfirmDialogState
+ * @typedef {{message?: string, cached?: unknown}} GuestMessageCaughtErrorExpectedView
+ */
+
+/** @type {GuestMessageTemplateFormState} */
 const emptyTemplate = { template_key: '', name: '', subject_template: '', body_template: '', channel: 'email', variables: [], category: 'custom' }
+/** @type {GuestMessageTriggerFormState} */
 const emptyTrigger = { trigger_event: 'booking_confirmed', template_id: '', delay_minutes: 0, channel: 'email' }
 
+/** @param {unknown} status */
 function statusBadgeClass(status) {
   const s = String(status || '').toLowerCase()
   if (s === 'delivered') return 'bg-emerald-100 text-emerald-700'
@@ -27,6 +52,7 @@ function statusBadgeClass(status) {
   return 'bg-slate-100 text-slate-500'
 }
 
+/** @param {GuestMessageDeliveryExpectedData} m */
 function displayDeliveryStatus(m) {
   // Never show "sent" unless channel was ready / provider confirmed.
   const raw = String(m.display_status || m.status || '').toLowerCase()
@@ -38,8 +64,8 @@ function displayDeliveryStatus(m) {
 }
 
 export default function GuestMessaging() {
-  const [templates, setTemplates] = useState(/** @type {unknown} */ ([]))
-  const [triggers, setTriggers] = useState(/** @type {unknown} */ ([]))
+  const [templates, setTemplates] = useState(/** @type {GuestMessageTemplateExpectedData[]} */ ([]))
+  const [triggers, setTriggers] = useState(/** @type {GuestMessageTriggerExpectedData[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState('templates')
   const [error, setError] = useState('')
@@ -48,23 +74,23 @@ export default function GuestMessaging() {
   const [saving, setSaving] = useState(false)
 
   const [showTemplateModal, setShowTemplateModal] = useState(false)
-  const [editingTemplate, setEditingTemplate] = useState(/** @type {unknown} */ (null))
+  const [editingTemplate, setEditingTemplate] = useState(/** @type {string | null} */ (null))
   const [templateForm, setTemplateForm] = useState(emptyTemplate)
 
   const [showTriggerModal, setShowTriggerModal] = useState(false)
-  const [editingTrigger, setEditingTrigger] = useState(/** @type {unknown} */ (null))
+  const [editingTrigger, setEditingTrigger] = useState(/** @type {string | null} */ (null))
   const [triggerForm, setTriggerForm] = useState(emptyTrigger)
 
-  const [confirmDialog, setConfirmDialog] = useState(null)
+  const [confirmDialog, setConfirmDialog] = useState(/** @type {GuestMessageConfirmDialogState | null} */ (null))
   const [showRenderModal, setShowRenderModal] = useState(false)
-  const [renderTemplateId, setRenderTemplateId] = useState(/** @type {unknown} */ (null))
+  const [renderTemplateId, setRenderTemplateId] = useState(/** @type {string | null} */ (null))
   const [renderVariables, setRenderVariables] = useState('{}')
-  const [renderResult, setRenderResult] = useState(/** @type {unknown} */ (null))
+  const [renderResult, setRenderResult] = useState(/** @type {GuestMessageRenderExpectedData | null} */ (null))
 
-  const [deliveryStatus, setDeliveryStatus] = useState(/** @type {unknown[]} */ ([]))
+  const [deliveryStatus, setDeliveryStatus] = useState(/** @type {GuestMessageDeliveryExpectedData[]} */ ([]))
   const [deliveryFilter, setDeliveryFilter] = useState('')
   const [deliveryError, setDeliveryError] = useState('')
-  const [channelReadiness, setChannelReadiness] = useState(/** @type {unknown} */ (null))
+  const [channelReadiness, setChannelReadiness] = useState(/** @type {GuestMessageReadinessExpectedData | null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -73,7 +99,8 @@ export default function GuestMessaging() {
     try {
       const readinessPromise = window.api.guestMessaging.getChannelReadiness?.()
         ?.catch((err) => {
-          setWarning(err?.message || 'Could not load channel readiness')
+          const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+          setWarning(errorView?.message || 'Could not load channel readiness')
           return null
         })
 
@@ -82,15 +109,20 @@ export default function GuestMessaging() {
         window.api.guestMessaging.getTriggers(),
         readinessPromise
       ])
-      setTemplates(Array.isArray(tpls) ? tpls : (tpls?.cached || []))
-      setTriggers(Array.isArray(trgs) ? trgs : (trgs?.cached || []))
-      if (readiness) setChannelReadiness(readiness)
+      const templateReply = /** @type {GuestMessageTemplateReplyExpectedData | null | undefined} */ (tpls)
+      const triggerReply = /** @type {GuestMessageTriggerReplyExpectedData | null | undefined} */ (trgs)
+      // The current main handlers return raw rows and do not forward `.cached`;
+      // retain the legacy truthy fallback as an unvalidated expected-data view.
+      setTemplates(Array.isArray(templateReply) ? templateReply : /** @type {GuestMessageTemplateExpectedData[]} */ (templateReply?.cached || []))
+      setTriggers(Array.isArray(triggerReply) ? triggerReply : /** @type {GuestMessageTriggerExpectedData[]} */ (triggerReply?.cached || []))
+      if (readiness) setChannelReadiness(/** @type {GuestMessageReadinessExpectedData} */ (readiness))
     } catch (err) {
-      if (err?.cached) {
-        setTemplates(Array.isArray(err.cached) ? err.cached : [])
-        setWarning(err.message || 'Showing cached messaging data')
+      const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+      if (errorView?.cached) {
+        setTemplates(Array.isArray(errorView.cached) ? /** @type {GuestMessageTemplateExpectedData[]} */ (errorView.cached) : [])
+        setWarning(errorView.message || 'Showing cached messaging data')
       } else {
-        setError(err?.message || 'Failed to load messaging data')
+        setError(errorView?.message || 'Failed to load messaging data')
       }
     } finally {
       setLoading(false)
@@ -109,18 +141,21 @@ export default function GuestMessaging() {
     if (tab === 'delivery') loadDeliveryStatus(deliveryFilter)
   }, [tab])
 
+  /** @param {string} status */
   const loadDeliveryStatus = async (status) => {
     setDeliveryError('')
     try {
       const data = await window.api.guestMessaging.getDeliveryStatus(status || '')
-      setDeliveryStatus(Array.isArray(data) ? data : [])
+      setDeliveryStatus(Array.isArray(data) ? /** @type {GuestMessageDeliveryExpectedData[]} */ (data) : [])
     } catch (err) {
       setDeliveryStatus([])
-      setDeliveryError(err?.message || 'Failed to load delivery status')
+      const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+      setDeliveryError(errorView?.message || 'Failed to load delivery status')
     }
   }
 
   const openAddTemplate = () => { setEditingTemplate(null); setTemplateForm(emptyTemplate); setError(''); setShowTemplateModal(true) }
+  /** @param {GuestMessageTemplateExpectedData} t */
   const openEditTemplate = (t) => {
     setEditingTemplate(t.id)
     setTemplateForm({
@@ -136,10 +171,12 @@ export default function GuestMessaging() {
     setShowTemplateModal(true)
   }
 
+  /** @param {string} key */
   const insertVariable = (key) => {
     setTemplateForm((f) => ({ ...f, body_template: f.body_template + '{{' + key + '}}' }))
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleSaveTemplate = async (e) => {
     e.preventDefault()
     if (!templateForm.template_key.trim()) { setError('Template key is required'); return }
@@ -156,12 +193,14 @@ export default function GuestMessaging() {
       load()
       setSuccess(editingTemplate ? 'Template updated.' : 'Template created.')
     } catch (err) {
-      setError(err?.message || 'Failed to save template')
+      const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+      setError(errorView?.message || 'Failed to save template')
     } finally {
       setSaving(false)
     }
   }
 
+  /** @param {GuestMessageTemplateExpectedData} t */
   const handleDeleteTemplate = (t) => {
     setConfirmDialog({
       title: `Delete "${t.name || t.template_key}"?`,
@@ -173,7 +212,8 @@ export default function GuestMessaging() {
           load()
           setSuccess('Template deleted.')
         } catch (err) {
-          setError(err?.message || 'Failed to delete template')
+          const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+          setError(errorView?.message || 'Failed to delete template')
         }
         setConfirmDialog(null)
       },
@@ -182,6 +222,7 @@ export default function GuestMessaging() {
   }
 
   const openAddTrigger = () => { setEditingTrigger(null); setTriggerForm(emptyTrigger); setError(''); setShowTriggerModal(true) }
+  /** @param {GuestMessageTriggerExpectedData} t */
   const openEditTrigger = (t) => {
     setEditingTrigger(t.id)
     setTriggerForm({
@@ -194,6 +235,7 @@ export default function GuestMessaging() {
     setShowTriggerModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleSaveTrigger = async (e) => {
     e.preventDefault()
     if (!triggerForm.template_id) { setError('Template is required'); return }
@@ -209,12 +251,14 @@ export default function GuestMessaging() {
       load()
       setSuccess(editingTrigger ? 'Trigger updated.' : 'Trigger created.')
     } catch (err) {
-      setError(err?.message || 'Failed to save trigger')
+      const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+      setError(errorView?.message || 'Failed to save trigger')
     } finally {
       setSaving(false)
     }
   }
 
+  /** @param {GuestMessageTriggerExpectedData} t */
   const handleDeleteTrigger = (t) => {
     setConfirmDialog({
       title: 'Delete trigger?',
@@ -226,7 +270,8 @@ export default function GuestMessaging() {
           load()
           setSuccess('Trigger deleted.')
         } catch (err) {
-          setError(err?.message || 'Failed to delete trigger')
+          const errorView = /** @type {GuestMessageCaughtErrorExpectedView | null | undefined} */ (err)
+          setError(errorView?.message || 'Failed to delete trigger')
         }
         setConfirmDialog(null)
       },
@@ -240,9 +285,10 @@ export default function GuestMessaging() {
       let vars = {}
       try { vars = JSON.parse(renderVariables) } catch { vars = {} }
       const result = await window.api.guestMessaging.renderTemplate(renderTemplateId, vars)
-      setRenderResult(result)
+      setRenderResult(/** @type {GuestMessageRenderExpectedData} */ (result))
     } catch (err) {
-      setRenderResult({ success: false, error: err.message })
+      const errorView = /** @type {GuestMessageCaughtErrorExpectedView} */ (err)
+      setRenderResult({ success: false, error: errorView.message })
     }
   }
 
@@ -278,7 +324,8 @@ export default function GuestMessaging() {
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Channel readiness</h2>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {['email', 'sms', 'whatsapp'].map((ch) => {
-              const info = channelReadiness[ch] || { ready: false, status: 'not_configured', message: 'not configured' }
+              const channel = /** @type {GuestMessagingChannelExpectedData} */ (ch)
+              const info = channelReadiness[channel] || { ready: false, status: 'not_configured', message: 'not configured' }
               return (
                 <div key={ch} className={`rounded-xl border p-3 text-sm ${info.ready ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
                   <div className="font-semibold capitalize text-slate-900">{ch}</div>

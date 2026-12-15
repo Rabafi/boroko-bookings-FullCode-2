@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSheetDismiss } from '../lib/useSheetDismiss'
 import { Link, useSearchParams } from 'react-router'
 import { ArrowRight, FileText, HandCoins, ReceiptText, RefreshCw, ScrollText, X } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -48,7 +49,7 @@ function BarMoney({ lodgeId }) {
       setUpdatedAt(result?.as_of || new Date().toISOString())
     } catch (loadError) {
       setSnapshot(null)
-      setError(loadError?.message || 'Bar money data could not be loaded from the server.')
+      setError(/** @type {MoneyCaughtErrorExpectedView} */ (loadError)?.message || 'Bar money data could not be loaded from the server.')
     } finally {
       setLoading(false)
     }
@@ -89,13 +90,14 @@ function RouteLink({ to, title, value, sub, icon: Icon }) {
 
 /** @param {{title: string, onClose: () => void, children: import('react').ReactNode}} props */
 function Sheet({ title, onClose, children }) {
+  useSheetDismiss(true, onClose)
   return (
     <div className="fixed inset-0 z-[70] flex items-end bg-black/60" onClick={onClose}>
       <div className="bg-gray-900 rounded-t-3xl p-5 pb-28 w-full max-h-[85vh] overflow-y-auto overscroll-contain" onClick={(event) => event.stopPropagation()}>
         <div className="w-10 h-1 bg-gray-700 rounded-full mx-auto mb-4" />
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold text-white">{title}</h2>
-          <button onClick={onClose} className="text-gray-500"><X size={20} /></button>
+          <button type="button" aria-label="Close details" onClick={onClose} className="text-gray-500"><X size={20} /></button>
         </div>
         {children}
       </div>
@@ -174,7 +176,7 @@ function LodgingMoney() {
         setLastUpdated(cacheTimes)
       } catch (error) {
         if (!cancelled) {
-          setLoadError(error?.message || 'Money data could not load.')
+          setLoadError(/** @type {MoneyCaughtErrorExpectedView} */ (error)?.message || 'Money data could not load.')
         }
       } finally {
         if (!silent && !cancelled) setLoading(false)
@@ -194,7 +196,7 @@ function LodgingMoney() {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', handleVisible)
     }
-  }, [user.lodge_id])
+  }, [manager.lodge_id])
 
   const currency = 'P'
   const outstanding = snapshot.invoices.reduce((sum, invoice) => sum + Number(invoice.balance_due || 0), 0)
@@ -211,10 +213,11 @@ function LodgingMoney() {
     window.setTimeout(() => balancesRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120)
   }, [loading, searchParams])
 
+  /** @param {MoneyInvoiceExpectedView} invoice */
   async function sendFollowUp(invoice) {
     try {
       const result = await sendFrontDeskRequest({
-        user,
+        user: manager,
         title: 'Balance follow-up request',
         description: `Please follow up ${invoice.customer_name || 'this guest'} about the outstanding balance of ${money(invoice.balance_due)}. Invoice: ${invoice.invoice_number}.`,
         priority: 'High',
@@ -230,7 +233,7 @@ function LodgingMoney() {
     } catch (error) {
       showToast({
         title: 'Request was not sent',
-        message: error?.message || 'Please try again.',
+        message: /** @type {MoneyCaughtErrorExpectedView} */ (error)?.message || 'Please try again.',
         tone: 'error'
       })
     }
@@ -279,10 +282,12 @@ function LodgingMoney() {
                   /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'quotations', null))?.updatedAt
                 ].filter(Boolean)).sort().at(-1) || null
                 setLastUpdated(cacheTimes)
-                setLoadError('')
-                showToast({ title: 'Money view refreshed', tone: 'success' })
+                if (!expenseReadError) {
+                  setLoadError('')
+                  showToast({ title: 'Money view refreshed', tone: 'success' })
+                }
               } catch (error) {
-                showToast({ title: 'Money view could not refresh', message: error?.message, tone: 'error' })
+                showToast({ title: 'Money view could not refresh', message: /** @type {MoneyCaughtErrorExpectedView} */ (error)?.message, tone: 'error' })
               } finally {
                 setLoading(false)
               }
@@ -357,7 +362,7 @@ function LodgingMoney() {
         <div className="grid grid-cols-2 gap-2">
           <RouteLink to="/quotations" title="Quotations" value={loading ? '\u2026' : snapshot.quotations.filter((q) => ['draft', 'sent', 'accepted'].includes(q.status)).length} sub="Open offers" icon={ScrollText} />
           <RouteLink to="/invoices" title="Invoices" value={loading ? '\u2026' : money(outstanding, currency)} sub="Outstanding" icon={ReceiptText} />
-          <RouteLink to="/expenses" title="Expenses" value={loading ? '\u2026' : money(snapshot.expenses.reduce((s, e) => s + Number(e.amount || 0), 0), currency)} sub="This month" icon={HandCoins} />
+          <RouteLink to="/expenses" title="Expenses" value={loading ? '\u2026' : loadError ? 'Unavailable' : money(snapshot.expenses.reduce((s, e) => s + Number(e.amount || 0), 0), currency)} sub="This month" icon={HandCoins} />
           <RouteLink to="/audit" title="Night Audit" value="Daily close" sub="End-of-day summary" icon={FileText} />
         </div>
 

@@ -313,11 +313,14 @@ function LodgingReports() {
             </div>
           )}
           <Section title={`Subscription Usage · ${usage.plan}`}>
+            {!usageComplete && <p role="status" className="text-xs text-amber-300">Usage counts are unavailable. Refresh to retry.</p>}
+            {usageComplete && <>
             <StatRow label={restaurantMode ? 'Orders this month' : 'Bookings this month'} value={`${usage.monthlyBookings}/${usageLimits.monthlyBookings ?? 'unlimited'}`} sub={usageLimits.monthlyBookingsGrace ? `Grace +${usageLimits.monthlyBookingsGrace}` : ''} color={usageStatus.state === 'blocked' ? 'text-rose-300' : usageStatus.state === 'critical' || usageStatus.state === 'grace' ? 'text-amber-300' : 'text-white'} />
             {!restaurantMode && <StatRow label="Rooms" value={`${usage.rooms}/${usageLimits.rooms ?? 'unlimited'}`} />}
             <StatRow label="Users" value={`${usage.users}/${usageLimits.users ?? 'unlimited'}`} />
             <p className="mt-2 text-[11px] text-gray-500">{MONTHLY_USAGE_RESET_COPY}</p>
             <p className="mt-1 text-[11px] text-blue-300">{usageRecommendation.label}</p>
+            </>}
           </Section>
           {!data ? (
             <div className="rounded-2xl bg-gray-800 px-4 py-6 text-sm text-gray-400">

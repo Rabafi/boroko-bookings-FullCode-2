@@ -15,6 +15,8 @@ import {
   HposPageHero,
   HposStatusBadge,
 } from './HposUi';
+import { loadLocalHposTeam } from './bar-local/hposTeamLocalApi.js'
+import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js'
 
 const startedAt = (shift) => shift.clock_in || shift.clock_in_at || shift.started_at;
 
@@ -28,7 +30,9 @@ function elapsedLabel(shift) {
 export default function HposTeam() {
   const navigate = useNavigate();
   const access = useAccess();
+  const { user } = useAuth();
   const { settings } = useSettings();
+  const localAuthority = settings?.authority_mode === 'bar_local'
   const barOnly = isBarOnlyMode(settings);
   const canManage = canAccessCapability(access, 'pos.manage');
   const { user } = useAuth();
@@ -71,6 +75,18 @@ export default function HposTeam() {
   const [handoverTarget, setHandoverTarget] = useState(null);
   const [handoverNote, setHandoverNote] = useState('');
   const [handoverOperationId, setHandoverOperationId] = useState('');
+  const [attendancePending, setAttendancePending] = useState(null);
+
+  const attendanceApi = useMemo(() => {
+    if (!localAuthority) return null;
+    try {
+      return createBarLocalWorkforceAttendanceApi(window.api?.barLocal, {
+        businessId: settings?.lodge_id || user?.lodge_id,
+        outletId: settings?.outlet_id,
+        staffId: user?.id,
+      });
+    } catch { return null }
+  }, [localAuthority, settings?.lodge_id, settings?.outlet_id, user?.id, user?.lodge_id]);
 
   const refreshShifts = useCallback(async () => {
     setLoading(true);
@@ -120,6 +136,7 @@ export default function HposTeam() {
 
   const saveHandoverNote = async (event) => {
     event.preventDefault();
+    if (localAuthority) { setActionError('Local staff handover notes are not enabled yet. No request was sent.'); return }
     const shift = handoverTarget;
     const note = handoverNote.trim();
     if (!shift?.id || !note || !handoverOperationId || saving) return;
@@ -145,8 +162,8 @@ export default function HposTeam() {
       setActionError('Choose the staff member who is clocking in.');
       return;
     }
-    if (!attendancePin.trim()) {
-      setActionError('The staff member must enter their private attendance PIN.');
+    if (!/^\d{4,12}$/.test(attendancePin.trim())) {
+      setActionError('The staff member must enter their own 4–12 digit attendance PIN.');
       return;
     }
     setSaving(true);
@@ -171,8 +188,13 @@ export default function HposTeam() {
       }
       setNotice(`${selected?.name || 'Staff member'} is now on shift.`);
       setClockInName(''); setClockInStaffId(''); setAttendancePin('');
-      await refreshShifts();
+      try { await refreshShifts() }
+      catch (refreshError) {
+        if (!localAuthority) throw refreshError
+        setActionError(`Clock-in was confirmed, but the active shifts could not be refreshed. Refresh this board before another attendance change. ${refreshError?.message || ''}`.trim())
+      }
     } catch (error) {
+      if (localAuthority) setAttendancePending(attendanceApi?.pending(window.localStorage) || null);
       setActionError(error?.message || 'Could not clock in this staff member.');
     } finally {
       setSaving(false);
@@ -190,8 +212,8 @@ export default function HposTeam() {
     event.preventDefault();
     const shift = clockOutTarget?.shift;
     if (!shift?.id) return;
-    if (!clockOutPin.trim()) {
-      setActionError('The staff member must enter their private attendance PIN to clock out.');
+    if (!/^\d{4,12}$/.test(clockOutPin.trim())) {
+      setActionError('The staff member must enter their own 4–12 digit attendance PIN to clock out.');
       return;
     }
     setSaving(true);
@@ -214,12 +236,34 @@ export default function HposTeam() {
       setNotice(`${shift.staff_name || shift.name || 'Staff member'} clocked out.`);
       setClockOutTarget(null);
       setClockOutPin('');
-      await refreshShifts();
+      try { await refreshShifts() }
+      catch (refreshError) {
+        if (!localAuthority) throw refreshError
+        setActionError(`Clock-out was confirmed, but the active shifts could not be refreshed. Refresh this board before another attendance change. ${refreshError?.message || ''}`.trim())
+      }
     } catch (error) {
+      if (localAuthority) setAttendancePending(attendanceApi?.pending(window.localStorage) || null);
       setActionError(error?.message || 'Could not clock out this staff member.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const retryAttendance = async () => {
+    if (!localAuthority || !attendanceApi || !attendancePending || saving) return;
+    setSaving(true); setActionError(''); setNotice('');
+    try {
+      await attendanceApi.retry(window.localStorage);
+      setAttendancePending(null);
+      setNotice('The same saved attendance operation is confirmed.');
+      try { await refreshShifts() }
+      catch (refreshError) {
+        setActionError(`The saved attendance operation was confirmed, but the active shifts could not be refreshed. Refresh this board before another attendance change. ${refreshError?.message || ''}`.trim())
+      }
+    } catch (error) {
+      setAttendancePending(attendanceApi.pending(window.localStorage) || null);
+      setActionError(error?.message || 'The same saved attendance operation remains unresolved.');
+    } finally { setSaving(false) }
   };
 
   return (
@@ -302,8 +346,8 @@ export default function HposTeam() {
             </div>
             <label>
               Staff attendance PIN
-              <input type="password" inputMode="numeric" autoComplete="one-time-code" value={attendancePin} onChange={(event) => setAttendancePin(event.target.value)} placeholder="Entered by staff member" />
-              <small className="hpos-form-help">The manager operates this board; the worker enters their own PIN. The PIN is not displayed or stored here.</small>
+              <input type="password" inputMode="numeric" autoComplete="one-time-code" value={attendancePin} onChange={(event) => setAttendancePin(event.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Entered by staff member" />
+              <small className="hpos-form-help">The selected staff member enters their own 4–12 digit PIN. In local Bar mode the local authority verifies it against this clock-in; the PIN is never saved with the recovery record.</small>
             </label>
             <HposButton type="submit" tone="primary" icon={LogIn} disabled={saving}>
               {saving ? 'Saving…' : 'Clock in'}
@@ -369,17 +413,17 @@ export default function HposTeam() {
           <form className="hpos-expense-form" onSubmit={clockOut} role="dialog" aria-modal="true" aria-labelledby="clock-out-title">
             <div className="hpos-section-heading">
               <span><LogOut size={18} /></span>
-              <div><h2 id="clock-out-title">Protect clock-out</h2><p>{clockOutTarget.shift.staff_name || clockOutTarget.shift.name || 'Staff member'} must enter their private attendance PIN.</p></div>
+              <div><h2 id="clock-out-title">Protect clock-out</h2><p>{`${clockOutTarget.shift.staff_name || clockOutTarget.shift.name || 'Staff member'} must enter their own private attendance PIN.`}</p></div>
             </div>
             {actionError && <HposNotice tone="error">{actionError}</HposNotice>}
             <label>
               Private attendance PIN
-              <input type="password" inputMode="numeric" autoComplete="one-time-code" autoFocus value={clockOutPin} onChange={(event) => setClockOutPin(event.target.value)} placeholder="Entered by staff member" />
-              <small className="hpos-form-help">The PIN is verified by the server and is not stored in this form.</small>
+              <input type="password" inputMode="numeric" autoComplete="one-time-code" autoFocus value={clockOutPin} onChange={(event) => setClockOutPin(event.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Entered by staff member" />
+              <small className="hpos-form-help">{localAuthority ? 'The local authority verifies this 4–12 digit PIN against this exact attendance record. An open Till shift must be handed over with its cash-up first.' : 'The server verifies this PIN and it is not stored in this form.'}</small>
             </label>
             <div className="hpos-device-actions">
               <HposButton type="button" onClick={() => { setClockOutTarget(null); setClockOutPin(''); }}>Cancel</HposButton>
-              <HposButton type="submit" tone="primary" icon={LogOut} disabled={saving}>{saving ? 'Verifying…' : 'Verify & clock out'}</HposButton>
+              <HposButton type="submit" tone="primary" icon={LogOut} disabled={saving}>{saving ? 'Saving…' : 'Verify & clock out'}</HposButton>
             </div>
           </form>
         </div>

@@ -7,6 +7,17 @@ import { isOpenTicketStatus } from '../utils/commandCentralCards'
 import { presentMoneyAmount } from '../utils/adminMetrics'
 import { ErrorNotice } from './shared/ErrorNotice'
 
+/** Expected read views of existing producers. IPC/RPC values are not validated here. */
+/** @typedef {{id: string, invoice_number: string|null, issued_date: string|null, created_at: string|null, amount: number|string|null, currency: string|null, status: string|null}} Client360InvoiceExpectedView */
+/** @typedef {{id: string, title: string, status: string|null, priority: string|null, created_at: string|null, lodge_id: string|null}} Client360TicketExpectedView */
+/** @typedef {{id: string, action: string, actor_email: string|null, details: unknown, created_at: string|null}} Client360ActivityExpectedView */
+/** @typedef {{device_id: string, lodge_id: string, client_type: string|null, stale: boolean, failed_queue: number, pending_queue: number, reported_at: string|null}} Client360DeviceExpectedView */
+/** @typedef {{lodge_id: string, total_revenue: number|string, total_collected: number|string, total_outstanding: number|string, unpaid_count: number|string, paid_count: number|string, partial_count: number|string}} Client360FinancialLodgeExpectedView */
+/** @typedef {{ok: boolean, lodges: Client360FinancialLodgeExpectedView[], error?: string}} Client360FinancialSummaryExpectedView */
+/** @typedef {{lodge_id: string, lodge_name: string, company_name?: string|null, status?: string|null, email?: string|null, phone?: string|null, location?: string|null, trial_started_at?: string|null}} Client360CompanyExpectedView */
+/** @typedef {{lodge_id: string|null, is_active: boolean|null, subscription_plan: string, subscription_state: string|null, payment_status: string|null, expires_at: string|null, next_due_date: string|null, license_key?: string|null}} Client360LicenseExpectedView */
+
+/** @param {string|null|undefined} dt */
 function fmt(dt) {
   if (!dt) return '—'
   return new Date(dt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -18,6 +29,7 @@ function fmtMoney(n, currency) {
   return presentMoneyAmount({ amount: n, currency }) || 'Unavailable — currency not declared by source'
 }
 
+/** @param {{title: string, icon: import('lucide-react').LucideIcon, children: import('react').ReactNode, error?: string|null, onRetry?: () => void}} props */
 function Section({ title, icon: Icon, children, error, onRetry }) {
   return (
     <div className="bg-gray-800 rounded-xl overflow-hidden">
@@ -38,10 +50,12 @@ function Section({ title, icon: Icon, children, error, onRetry }) {
   )
 }
 
+/** @param {{label: string, color: string}} props */
 function Badge({ label, color }) {
   return <span className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full ${color}`}>{label}</span>
 }
 
+/** @param {{label: string, value: import('react').ReactNode}} props */
 function Field({ label, value }) {
   return (
     <div>
@@ -51,6 +65,7 @@ function Field({ label, value }) {
   )
 }
 
+/** @param {{company: Client360CompanyExpectedView, licenses: Client360LicenseExpectedView[], onBack: () => void}} props */
 export default function Client360({ company, licenses, onBack }) {
   const [activeTab, setActiveTab] = useState('overview')
   const [evidenceBusy, setEvidenceBusy] = useState(false)

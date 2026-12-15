@@ -87,7 +87,8 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
       'inventory_advanced', 'stock_control', 'suppliers', 'purchasing', 'purchase_suggestions',
       'lots_expiry', 'recipes', 'prep', 'variance', 'wastage', 'stock_valuation',
       'advanced_margin'
-    ])
+    ]),
+    requiredAddonKeys: Object.freeze([])
   }),
   Object.freeze({
     productId: COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS,
@@ -111,7 +112,8 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     includedFeatures: Object.freeze([
       'restaurant_accounting', 'workforce_management', 'workforce_scheduling',
       'staff_performance', 'performance', 'payroll', 'tips_payouts', 'expenses'
-    ])
+    ]),
+    requiredAddonKeys: Object.freeze(['bar_stock_purchasing_pro'])
   }),
   Object.freeze({
     productId: COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS,
@@ -131,7 +133,8 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
       'bar_crm', 'customer_accounts', 'loyalty', 'promotions', 'vouchers',
       'multi_outlet_controls', 'multi_outlet_pos', 'central_menu_publishing',
       'stock_transfers', 'owner_mobile_view', 'advanced_reports'
-    ])
+    ]),
+    requiredAddonKeys: Object.freeze([])
   })
 ])
 
@@ -307,7 +310,7 @@ export const COMMERCIAL_PACKAGE_CATALOG = Object.freeze({
       displayName: 'Restaurant Service',
       internalPlan: 'Pro',
       billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_LICENSE,
-      priceBwp: 8999,
+      priceBwp: 13999,
       includedFeatures: RESTAURANT_SERVICE_FEATURES,
       excludedFeatures: ['stock_control', 'recipes', 'prep', 'variance', 'loyalty', 'multi_outlet_controls'],
       upgradeTarget: 'restaurant_control',
@@ -321,7 +324,7 @@ export const COMMERCIAL_PACKAGE_CATALOG = Object.freeze({
       displayName: 'Restaurant Control',
       internalPlan: 'Pro',
       billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_LICENSE,
-      priceBwp: 12999,
+      priceBwp: 20999,
       includedFeatures: RESTAURANT_CONTROL_FEATURES,
       excludedFeatures: ['loyalty', 'customer_accounts', 'vouchers', 'delivery_tracking', 'multi_outlet_controls'],
       upgradeTarget: 'restaurant_growth',
@@ -335,7 +338,7 @@ export const COMMERCIAL_PACKAGE_CATALOG = Object.freeze({
       displayName: 'Restaurant Growth',
       internalPlan: 'Pro',
       billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_LICENSE,
-      priceBwp: 18999,
+      priceBwp: 25999,
       includedFeatures: RESTAURANT_GROWTH_FEATURES,
       excludedFeatures: [],
       upgradeTarget: null,
@@ -375,12 +378,12 @@ export function getCommercialOffer(productId, commercialPackageKey) {
   return getCommercialOffers(productId).find((entry) => entry.commercialPackageKey === commercialPackageKey) || null
 }
 
-/** @param {string} addonKey @returns {HotelAddon | null} */
+/** @param {unknown} addonKey @returns {HotelAddon | null} */
 export function getHotelAddon(addonKey) {
   return HOTEL_ADDON_CATALOG.find((entry) => entry.addonKey === addonKey) || null
 }
 
-/** @param {CommercialProductId} productId @param {string} addonKey @returns {HotelAddon | BarPosAddon | null} */
+/** @param {CommercialProductId} productId @param {unknown} addonKey @returns {HotelAddon | BarPosAddon | null} */
 export function getCommercialAddon(productId, addonKey) {
   if (productId === COMMERCIAL_PRODUCT_IDS.HOTEL) return getHotelAddon(addonKey)
   if (productId === COMMERCIAL_PRODUCT_IDS.HOSPITALITY_POS) {

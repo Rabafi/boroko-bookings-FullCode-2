@@ -82,6 +82,8 @@ test('offline reads fail fast to cache and errors read human', () => {
   assert.match(preload, /const \{ invoke, onIpc \} = createPreloadTransport\(ipcRenderer\)/)
   assert.match(read('src/preload/transport.js'), /const invoke = \(channel, \.\.\.args\) => ipcRenderer\.invoke\(channel, \.\.\.args\)/)
   assert.doesNotMatch(preload, /cleanInvokeError/)
+  const transport = read('src/preload/transport.js')
+  assert.match(transport, /const invoke = \(channel, \.\.\.args\) => ipcRenderer\.invoke\(channel, \.\.\.args\)/)
   const helper = read('src/shared/transportErrors.js')
   assert.match(helper, /Error invoking remote method/)
   const stock = read('src/renderer/src/components/hospitality-pos/HposStock.jsx')

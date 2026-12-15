@@ -33,18 +33,20 @@ export default function RestaurantPurchasing() {
     catch (error) { return { error } }
   }, [localAuthority, localScope])
   const currency = settings?.currency || 'P'
-  const [suppliers, setSuppliers] = useState([])
-  const [inventoryItems, setInventoryItems] = useState([])
-  const [stockLocations, setStockLocations] = useState([])
-  const [orders, setOrders] = useState([])
+  const [suppliers, setSuppliers] = useState(/** @type {PurchasingSupplierExpectedView[]} */ ([]))
+  const [inventoryItems, setInventoryItems] = useState(/** @type {PurchasingInventoryItemExpectedView[]} */ ([]))
+  const [stockLocations, setStockLocations] = useState(/** @type {PurchasingStockLocationExpectedView[]} */ ([]))
+  const [orders, setOrders] = useState(/** @type {PurchasingOrderExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState('orders')
   const [showSupplierForm, setShowSupplierForm] = useState(false)
   const [showPOForm, setShowPOForm] = useState(false)
-  const [detailOrder, setDetailOrder] = useState(null)
-  const [editingOrder, setEditingOrder] = useState(null)
-  const [editingSupplier, setEditingSupplier] = useState(null)
-  const [receivingOrder, setReceivingOrder] = useState(null)
+  const [detailOrder, setDetailOrder] = useState(/** @type {PurchasingOrderExpectedView | null} */ (null))
+  const [editingOrder, setEditingOrder] = useState(/** @type {PurchasingOrderExpectedView | null} */ (null))
+  const [editingSupplier, setEditingSupplier] = useState(/** @type {PurchasingSupplierExpectedView | null} */ (null))
+  const [receivingOrder, setReceivingOrder] = useState(/** @type {PurchasingOrderExpectedView | null} */ (null))
+  const [cancellingOrder, setCancellingOrder] = useState(/** @type {PurchasingOrderExpectedView | null} */ (null))
+  const [cancelReason, setCancelReason] = useState('')
   const [receiptLocationId, setReceiptLocationId] = useState('')
   const [supplierForm, setSupplierForm] = useState({ name: '', contact_person: '', phone: '', email: '', address: '', payment_terms: '' })
   const [poForm, setPoForm] = useState({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', manager_pin: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
@@ -64,11 +66,13 @@ export default function RestaurantPurchasing() {
   }, [localScopeKey])
   useEffect(() => {
     if ((!showSupplierForm && !showPOForm && !detailOrder) || saving) return undefined
+    /** @param {KeyboardEvent} event */
     const closeOnEscape = (event) => {
       if (event.key !== 'Escape') return
       setShowSupplierForm(false)
       setShowPOForm(false)
       setDetailOrder(null)
+      setManagerPin('')
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
@@ -126,7 +130,36 @@ export default function RestaurantPurchasing() {
     }
   }
 
+  /** @param {PurchasingOrderExpectedView} order */
+  async function openOrderDetails(order) {
+    if (!localAuthority) { setDetailOrder(order); return }
+    try {
+      setActionOrderId(`details:${order.id}`); setError('')
+      const api = createBarLocalPurchasingApi(window.api?.barLocal, localScope)
+      const receipts = await api.getPurchaseOrderReceiptHistory(order)
+      setDetailOrder({ ...order, receipts })
+    } catch (err) {
+      setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'Purchase-order receipt history could not be verified.')
+    } finally { setActionOrderId('') }
+  }
+
   async function saveSupplier() {
+    if (localAuthority) {
+      if (!canManageLocal) { setError('Your local Bar role cannot manage supplier records.'); return }
+      try {
+        setSaving(true); setError(''); setNotice('')
+        const api = createBarLocalPurchasingApi(window.api?.barLocal, localScope)
+        await api.saveSupplier(window.localStorage, { ...supplierForm, id: editingSupplier?.id, version: editingSupplier?.version })
+        setShowSupplierForm(false); setEditingSupplier(null)
+        setSupplierForm({ name: '', contact_person: '', phone: '', email: '', address: '', payment_terms: '' })
+        setNotice(`${supplierForm.name.trim()} was saved in the local Bar supplier list.`)
+        await loadData()
+      } catch (err) {
+        setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage))
+        setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'Supplier could not be saved locally.')
+      } finally { setSaving(false) }
+      return
+    }
     if (!supplierForm.name.trim()) { setError('Enter the supplier name.'); return }
     const scopeAtStart = localScopeKey
     try {
@@ -164,6 +197,29 @@ export default function RestaurantPurchasing() {
   }
 
   async function savePO() {
+    if (localAuthority) {
+      if (!canManageLocal || !canApproveLocal) { setError('Your local Bar role needs purchasing and purchase-approval access to create a purchase order.'); return }
+      if (!poForm.supplier_id) { setError('Choose a supplier for this purchase order.'); return }
+      if (poForm.items.some(i => !i.inventory_item_id || !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(String(i.quantity)) || Number(i.quantity) <= 0 || !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,4})?$/.test(String(i.unit_cost)) || Number(i.unit_cost) < 0)) { setError('Choose a stock item and enter a positive quantity and non-negative unit cost on every line.'); return }
+      try {
+        setSaving(true); setError(''); setNotice('')
+        const supplier = suppliers.find((row) => row.id === poForm.supplier_id)
+        if (!supplier) throw new Error('The selected supplier changed. Refresh purchasing records and try again.')
+        const api = createBarLocalPurchasingApi(window.api?.barLocal, localScope)
+        await api.createPurchaseOrder(window.localStorage, {
+          supplier_id: supplier.id, supplier_version: supplier.version, expected_delivery: poForm.expected_delivery || null,
+          notes: poForm.notes, items: poForm.items
+        }, managerPin)
+        setManagerPin(''); setShowPOForm(false); setEditingOrder(null)
+        setPoForm({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
+        setNotice('The manager-approved purchase order was created in the local Bar database. Receive the goods only after they arrive.')
+        await loadData()
+      } catch (err) {
+        setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage))
+        setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'Purchase order could not be created locally.')
+      } finally { setSaving(false); setManagerPin('') }
+      return
+    }
     if (!poForm.supplier_id) { setError('Choose a supplier for this purchase order.'); return }
     if (!localAuthority && !poForm.stock_location_id) { setError('Choose where the goods will physically be received.'); return }
     if (!poForm.items.some(i => i.inventory_item_id)) { setError('Add at least one inventory item to the purchase order.'); return }
@@ -209,10 +265,10 @@ export default function RestaurantPurchasing() {
           unit_cost: Number(i.unit_cost) || 0
         }))
       }
-      const result = editingOrder
+      const result = /** @type {PurchasingMutationExpectedView} */ (editingOrder
         ? await window.api.pos.updatePurchaseOrderDraft(editingOrder.id, payload)
-        : await window.api.pos.createPurchaseOrder(payload)
-      if (result?.success === false) throw new Error(result.error || `Purchase order could not be ${editingOrder ? 'updated' : 'created'}.`)
+        : await window.api.pos.createPurchaseOrder(payload))
+      if (result?.success === false) throw new Error(/** @type {string} */ (result.error || `Purchase order could not be ${editingOrder ? 'updated' : 'created'}.`))
       setShowPOForm(false)
       setEditingOrder(null)
       setPoForm({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', manager_pin: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
@@ -227,6 +283,7 @@ export default function RestaurantPurchasing() {
     } finally { setSaving(false) }
   }
 
+  /** @param {string} orderId */
   async function approveOrder(orderId) {
     if (localAuthority) {
       setError('Local purchase orders are approved at creation with a different manager’s PIN. This order has no separate draft-approval command.')
@@ -234,15 +291,16 @@ export default function RestaurantPurchasing() {
     }
     try {
       setActionOrderId(orderId); setError(''); setNotice('')
-      const result = await window.api.pos.approvePurchaseOrder(orderId)
-      if (result?.success === false) throw new Error(result.error || 'Purchase order could not be approved.')
+      const result = /** @type {PurchasingMutationExpectedView} */ (await window.api.pos.approvePurchaseOrder(orderId))
+      if (result?.success === false) throw new Error(/** @type {string} */ (result.error || 'Purchase order could not be approved.'))
       setNotice('Purchase order approved. Receive it only after the goods arrive.')
       await loadData()
     } catch (err) {
-      setError(err?.message || 'Purchase order could not be approved.')
+      setError(/** @type {string} */ ((/** @type {{message?: unknown} | null | undefined} */ (err))?.message) || 'Purchase order could not be approved.')
     } finally { setActionOrderId('') }
   }
 
+  /** @param {string} orderId @param {string} stockLocationId */
   async function receiveOrder(orderId, stockLocationId) {
     const scopeAtStart = localScopeKey
     try {
@@ -293,25 +351,44 @@ export default function RestaurantPurchasing() {
     } finally { setActionOrderId('') }
   }
 
+  async function cancelOrder() {
+    if (!localAuthority || !cancellingOrder) return
+    if (!canManageLocal) { setError('Your local Bar role cannot cancel purchase orders.'); return }
+    if (!cancelReason.trim()) { setError('Enter the reason this purchase order is being cancelled.'); return }
+    try {
+      setSaving(true); setError(''); setNotice('')
+      const api = createBarLocalPurchasingApi(window.api?.barLocal, localScope)
+      await api.cancelPurchaseOrder(window.localStorage, cancellingOrder, cancelReason, managerPin)
+      setNotice(`Purchase order ${cancellingOrder.id.slice(0, 8)} was cancelled in the local Bar database with the reason recorded for audit.`)
+      setCancellingOrder(null); setCancelReason(''); setManagerPin('')
+      await loadData()
+    } catch (err) {
+      setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage))
+      setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'The purchase order could not be cancelled locally.')
+    } finally { setSaving(false); setManagerPin('') }
+  }
+
+  /** @param {string} orderId */
   async function savePurchaseOrderPdf(orderId) {
     if (localAuthority) { setError('Purchase-order PDF export is not available in the local Bar workflow. No cloud action was sent.'); return }
     try {
       setActionOrderId(`pdf:${orderId}`); setError(''); setNotice('')
-      const result = await window.api.pos.savePurchaseOrderPdf(orderId)
-      if (result?.success === false && !result?.canceled) throw new Error(result.error || 'Purchase order PDF could not be saved.')
+      const result = /** @type {PurchasingMutationExpectedView} */ (await window.api.pos.savePurchaseOrderPdf(orderId))
+      if (result?.success === false && !result?.canceled) throw new Error(/** @type {string} */ (result.error || 'Purchase order PDF could not be saved.'))
       if (result?.success) setNotice('Purchase order PDF saved. It is ready to send to the supplier.')
-    } catch (err) { setError(err?.message || 'Purchase order PDF could not be saved.') }
+    } catch (err) { setError(/** @type {string} */ ((/** @type {{message?: unknown} | null | undefined} */ (err))?.message) || 'Purchase order PDF could not be saved.') }
     finally { setActionOrderId('') }
   }
 
+  /** @param {string} orderId */
   async function emailPurchaseOrder(orderId) {
     if (localAuthority) { setError('Supplier email delivery is not available in the local Bar workflow. No cloud action was sent.'); return }
     try {
       setActionOrderId(`email:${orderId}`); setError(''); setNotice('')
-      const result = await window.api.pos.sendPurchaseOrderEmail(orderId)
-      if (result?.success === false) throw new Error(result.error || 'Purchase order email could not be sent.')
+      const result = /** @type {PurchasingMutationExpectedView} */ (await window.api.pos.sendPurchaseOrderEmail(orderId))
+      if (result?.success === false) throw new Error(/** @type {string} */ (result.error || 'Purchase order email could not be sent.'))
       setNotice('Purchase order emailed to the supplier with the PDF attached.')
-    } catch (err) { setError(err?.message || 'Purchase order email could not be sent.') }
+    } catch (err) { setError(/** @type {string} */ ((/** @type {{message?: unknown} | null | undefined} */ (err))?.message) || 'Purchase order email could not be sent.') }
     finally { setActionOrderId('') }
   }
 
@@ -334,6 +411,7 @@ export default function RestaurantPurchasing() {
   }
 
   const statusBadge = (s) => {
+    /** @type {Record<string, string>} */
     const colors = {
       draft: 'bg-gray-100 text-gray-600',
       pending: 'bg-amber-100 text-amber-700',
@@ -345,6 +423,7 @@ export default function RestaurantPurchasing() {
     return colors[s] || 'bg-gray-100 text-gray-600'
   }
 
+  /** @param {PurchasingSupplierExpectedView | null} [supplier] */
   const startSupplierForm = (supplier = null) => {
     setError('')
     setEditingSupplier(supplier)
@@ -355,8 +434,10 @@ export default function RestaurantPurchasing() {
     setShowSupplierForm(true)
   }
 
+  /** @param {PurchasingOrderExpectedView | null} [order] */
   const startPurchaseOrderForm = (order = null) => {
     setError(''); setEditingOrder(order)
+    setManagerPin('')
     setPoForm(order ? {
       supplier_id: order.supplier_id || '', stock_location_id: order.stock_location_id || '', expected_delivery: order.expected_delivery ? String(order.expected_delivery).slice(0, 10) : '', notes: order.notes || '',
       items: order.items?.length ? order.items.map((item) => ({ inventory_item_id: item.inventory_item_id || '', description: item.description || '', quantity: item.quantity ?? '', unit_cost: item.unit_cost ?? '' })) : [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }]
@@ -396,6 +477,33 @@ export default function RestaurantPurchasing() {
     }
     setReceivingOrder(order)
     setReceiptLocationId(order.stock_location_id || stockLocations.find((location) => location.is_default)?.id || '')
+    setSupplierReference('')
+    setReceiptLines((order.items || []).filter((item) => Number(item.quantity_remaining ?? item.quantity) > 0).map((item) => ({ id: item.id, quantity: String(item.quantity_remaining ?? item.quantity), receipt_unit: 'base', expected_conversion_version: null, lot_code: '', expires_on: '' })))
+    setReceiptConversions({}); setReceiptConversionError(''); setReceiptSnapshotVerified(!localAuthority)
+    if (localAuthority) {
+      setLoadingReceiptConversions(true)
+      try {
+        const api = createBarLocalPurchasingApi(window.api?.barLocal, localScope)
+        const snapshot = await api.getPurchaseReceiptConversions(order)
+        setReceiptSnapshotVerified(true)
+        const verified = /** @type {Record<string, PurchaseReceiptConversionExpectedView>} */ ({})
+        for (const [productId, conversion] of snapshot.conversions) {
+          if (conversion.conversion_version > 0) verified[productId] = conversion
+        }
+        setReceiptConversions(verified)
+        if (snapshot.conversion_error) setReceiptConversionError(snapshot.conversion_error)
+        const detailsByLine = new Map(snapshot.order_lines.map(line => [line.id, line]))
+        setReceivingOrder(current => current?.id === order.id ? {
+          ...current,
+          items: current.items.map(item => {
+            const currentLine = detailsByLine.get(item.id)
+            return currentLine ? { ...item, unit: currentLine.base_unit, quantity_remaining: currentLine.quantity_remaining } : item
+          })
+        } : current)
+      } catch (err) {
+        setReceiptConversionError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'Saved case conversions could not be verified. You can still receive in the purchase order base unit.')
+      } finally { setLoadingReceiptConversions(false) }
+    }
   }
 
   return (
@@ -406,7 +514,7 @@ export default function RestaurantPurchasing() {
           <p className="mt-1 text-sm text-white/70">Suppliers, purchase orders and receiving—kept separate from live service stock.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {tab === 'suppliers' ? (
+          {tab === 'suppliers' && (!localAuthority || canManageLocal) ? (
             <button type="button" onClick={() => startSupplierForm()} className="flex items-center gap-1.5 rounded-xl bg-[#e8994e] px-3 py-2.5 text-sm font-extrabold text-[#2a1c23] shadow-md">
               <Plus size={14} /> Add supplier
             </button>
@@ -441,7 +549,7 @@ export default function RestaurantPurchasing() {
       ) : tab === 'orders' ? (
         orders.length === 0 ? (
           <div className="rounded-[22px] border border-[#decfd0] bg-[#fffaf7] p-12 text-center shadow-[0_12px_28px_rgba(65,38,48,.08)]">
-            <Truck size={40} className="mx-auto mb-3 text-[#c8784c]" /><p className="mb-2 text-lg font-black text-[#35242c]">No purchase orders</p><p className="text-sm text-[#806d73]">Create a draft, approve it, then receive only when goods physically arrive.</p>
+            <Truck size={40} className="mx-auto mb-3 text-[#c8784c]" /><p className="mb-2 text-lg font-black text-[#35242c]">No purchase orders</p><p className="text-sm text-[#806d73]">{localAuthority ? 'Create a manager-approved order, then record each delivery only after the goods physically arrive.' : 'Create a draft, approve it, then receive only when goods physically arrive.'}</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -469,7 +577,10 @@ export default function RestaurantPurchasing() {
                     {(o.status === 'approved' || o.status === 'partially_received') && (
                       <button type="button" disabled={actionOrderId === o.id} onClick={() => startReceipt(o)} className="rounded-lg bg-[#285f4b] px-3 py-2 text-xs font-extrabold text-white disabled:opacity-55">{actionOrderId === o.id ? 'Receiving…' : 'Receive goods'}</button>
                     )}
-                    {o.status === 'received' && (
+                    {localAuthority && canManageLocal && o.status === 'approved' && (
+                      <button type="button" disabled={saving || Boolean(pendingPurchase)} onClick={() => { setCancellingOrder(o); setCancelReason(''); setManagerPin(''); setError('') }} className="rounded-lg border border-[#e3b8ad] bg-white px-3 py-2 text-xs font-extrabold text-[#8b3027] disabled:opacity-55">Cancel order</button>
+                    )}
+                    {!localAuthority && o.status === 'received' && (
                       <button type="button" disabled={actionOrderId === o.id} onClick={() => startReceipt(o)} className="rounded-lg border border-[#9ccbb3] bg-[#eef8f2] px-3 py-2 text-xs font-extrabold text-[#17613f] disabled:opacity-55">{actionOrderId === o.id ? 'Checking…' : 'Verify receipt'}</button>
                     )}
                   </div>
@@ -492,7 +603,7 @@ export default function RestaurantPurchasing() {
                     {[s.contact_person, s.phone, s.email, s.payment_terms].filter(Boolean).join(' · ')}
                   </div>
                 </div>
-                <button type="button" onClick={() => startSupplierForm(s)} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#d9b59e] bg-white px-2.5 py-1.5 text-xs font-extrabold text-[#713f35]"><Pencil size={13} /> Edit</button>
+                {(!localAuthority || canManageLocal) && <button type="button" onClick={() => startSupplierForm(s)} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#d9b59e] bg-white px-2.5 py-1.5 text-xs font-extrabold text-[#713f35]"><Pencil size={13} /> Edit</button>}
               </div>
             ))}
           </div>
@@ -508,8 +619,9 @@ export default function RestaurantPurchasing() {
               <button type="button" aria-label="Close purchase order details" onClick={() => setDetailOrder(null)} className="grid h-10 w-10 place-items-center rounded-xl border border-[#decfd0] bg-white text-[#6d565e] hover:border-[#d87945]"><X size={18} /></button>
             </div>
             <div className="mt-5 overflow-hidden rounded-xl border border-[#eadedb] bg-white">
-              {detailOrder.items?.length ? detailOrder.items.map((item) => { const recordedTotal = item.total === null || item.total === undefined || item.total === '' ? null : Number(item.total); return <div key={item.id} className="flex items-center justify-between gap-4 border-b border-[#f0e6e2] px-4 py-3 last:border-0"><div><p className="text-sm font-bold text-[#35242c]">{item.description}</p><p className="mt-0.5 text-xs text-[#806d73]">{item.quantity} {item.unit || 'units'} × {item.unit_cost === null || item.unit_cost === undefined || item.unit_cost === '' || !Number.isFinite(Number(item.unit_cost)) ? 'Unit cost unavailable' : `${currency}${Number(item.unit_cost).toFixed(2)}`}</p></div><span className="text-sm font-extrabold text-[#35242c]">{Number.isFinite(recordedTotal) ? `${currency}${recordedTotal.toFixed(2)}` : 'Amount unavailable'}</span></div> }) : <p className="px-4 py-5 text-sm text-[#806d73]">No stock lines were saved on this purchase order.</p>}
+              {detailOrder.items?.length ? detailOrder.items.map((item) => { const recordedTotal = item.total === null || item.total === undefined || item.total === '' ? null : Number(item.total); return <div key={item.id} className="flex items-center justify-between gap-4 border-b border-[#f0e6e2] px-4 py-3 last:border-0"><div><p className="text-sm font-bold text-[#35242c]">{item.description}</p><p className="mt-0.5 text-xs text-[#806d73]">{item.quantity} {item.unit || 'units'} × {item.unit_cost === null || item.unit_cost === undefined || item.unit_cost === '' || !Number.isFinite(Number(item.unit_cost)) ? 'Unit cost unavailable' : `${currency}${Number(item.unit_cost).toFixed(2)}`}</p></div><span className="text-sm font-extrabold text-[#35242c]">{Number.isFinite(/** @type {number} */ (recordedTotal)) ? `${currency}${/** @type {number} */ (recordedTotal).toFixed(2)}` : 'Amount unavailable'}</span></div> }) : <p className="px-4 py-5 text-sm text-[#806d73]">No stock lines were saved on this purchase order.</p>}
             </div>
+            {localAuthority && <section className="mt-5 rounded-xl border border-[#eadedb] bg-white p-4"><h3 className="text-sm font-extrabold text-[#35242c]">Receipt history</h3>{detailOrder.receipts?.length ? <div className="mt-3 space-y-3">{detailOrder.receipts.map(receipt => <article key={receipt.receipt_id} className="rounded-lg bg-[#fffaf7] p-3"><div className="flex flex-wrap justify-between gap-2 text-xs"><strong className="text-[#35242c]">Received {receipt.received_on}</strong><span className="text-[#604a52]">Total {currency} {receipt.total}{receipt.supplier_reference ? ` · Reference ${receipt.supplier_reference}` : ''}</span></div><div className="mt-2 space-y-2">{receipt.lines.map(line => { const item = detailOrder.items.find(row => row.id === line.purchase_order_line_id); const conversion = line.case_conversion; return <div key={line.receipt_line_id} className="border-t border-[#eadedb] pt-2"><p className="text-xs font-bold text-[#35242c]">{item?.description || 'Stock item'}</p>{conversion ? <><p className="mt-1 text-xs text-[#604a52]">{String(conversion.case_quantity)} case(s) → {String(conversion.bottle_quantity)} bottles → {String(conversion.base_quantity)} {String(conversion.base_unit)} · measured pours {String(conversion.equivalent_pours)} · conversion v{String(conversion.conversion_version)}</p><p className="mt-1 text-[11px] text-[#806d73]">Frozen base-unit cost {currency} {line.unit_cost} / {String(conversion.base_unit)} · derived case cost {currency} {String(conversion.case_unit_cost)} · stock-cost subtotal before tax {currency} {String(conversion.total_cost)}</p><p className="mt-1 break-all text-[11px] text-[#806d73]">Lot {line.lot_code || 'code not supplied'} · stock lot {String(conversion.stock_lot_id)} · movement {line.stock_movement_id}</p></> : <p className="mt-1 text-xs text-[#604a52]">Received {line.quantity} {item?.unit || 'base units'} · frozen unit cost {currency} {line.unit_cost} · lot {line.lot_code || 'code not supplied'} · movement {line.stock_movement_id}</p>}</div> })}</div></article>)}</div> : <p className="mt-2 text-xs text-[#806d73]">No receipts have been recorded for this order.</p>}</section>}
             {detailOrder.notes && <p className="mt-4 rounded-xl bg-[#f5ece8] px-3 py-2 text-sm text-[#604a52]"><span className="font-extrabold">Notes: </span>{detailOrder.notes}</p>}
             {localAuthority && localReceiptHistory.length > 0 && <section className="mt-4 rounded-xl border border-[#eadedb] bg-white p-4"><h3 className="text-sm font-extrabold text-[#35242c]">Verified local receipts</h3><div className="mt-2 space-y-2">{localReceiptHistory.map((receipt) => <div key={receipt.receipt_id} className="flex justify-between gap-3 border-t border-[#f0e6e2] pt-2 text-xs text-[#604a52]"><span>{new Date(receipt.received_on).toLocaleString()} · {receipt.lines.length} line{receipt.lines.length === 1 ? '' : 's'}</span><strong>{currency}{Number(receipt.total).toFixed(2)}</strong></div>)}</div></section>}
             <div className="mt-5 flex justify-between border-t border-[#eadedb] pt-4 text-base font-black text-[#35242c]"><span>Order total</span><span>{detailOrder.total === null || detailOrder.total === undefined || detailOrder.total === '' || !Number.isFinite(Number(detailOrder.total)) ? 'Amount unavailable' : `${currency}${Number(detailOrder.total).toFixed(2)}`}</span></div>
@@ -560,7 +672,7 @@ export default function RestaurantPurchasing() {
                   <label className="text-sm font-bold text-[#5d464e]">Email</label>
                   <input type="email" value={supplierForm.email} onChange={e => setSupplierForm({ ...supplierForm, email: e.target.value })} className={FIELD} />
                 </div>
-                <div>
+                {!localAuthority && <div>
                   <label className="text-sm font-bold text-[#5d464e]">Payment terms</label>
                   {localAuthority ? <p className="mt-1 text-xs font-semibold text-[#806d73]">Payment terms are not stored by the local Bar supplier contract.</p> : <input value={supplierForm.payment_terms} onChange={e => setSupplierForm({ ...supplierForm, payment_terms: e.target.value })} className={FIELD} placeholder="Cash on delivery, 30 days…" />}
                 </div>
@@ -581,7 +693,7 @@ export default function RestaurantPurchasing() {
           <div role="dialog" aria-modal="true" aria-labelledby="purchase-order-dialog-title" className="max-h-[86vh] w-full max-w-2xl overflow-y-auto rounded-[24px] border border-white/20 bg-[#fffaf7] p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <div><p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#a06f5c]">Controlled purchasing</p><h2 id="purchase-order-dialog-title" className="mt-1 text-xl font-black text-[#35242c]">{editingOrder ? 'Edit draft purchase order' : 'New purchase order'}</h2></div>
-              <button type="button" disabled={saving} aria-label="Close purchase order dialog" onClick={() => { setShowPOForm(false); setEditingOrder(null) }} className="grid h-10 w-10 place-items-center rounded-xl border border-[#decfd0] bg-white text-[#6d565e] hover:border-[#d87945] disabled:opacity-50"><X size={18} /></button>
+              <button type="button" disabled={saving} aria-label="Close purchase order dialog" onClick={() => { setShowPOForm(false); setEditingOrder(null); setManagerPin('') }} className="grid h-10 w-10 place-items-center rounded-xl border border-[#decfd0] bg-white text-[#6d565e] hover:border-[#d87945] disabled:opacity-50"><X size={18} /></button>
             </div>
             <div className="space-y-3">
               <div>
@@ -591,19 +703,20 @@ export default function RestaurantPurchasing() {
                   {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </div>
-              <div>
+              {!localAuthority ? <div>
                 <label className="text-sm font-bold text-[#5d464e]">Receive goods into *</label>
                 <select value={poForm.stock_location_id} onChange={e => setPoForm({ ...poForm, stock_location_id: e.target.value })} className={FIELD}>
                   <option value="">Choose physical stock location</option>
                   {stockLocations.map(location => <option key={location.id} value={location.id}>{location.name}{location.is_default ? ' (default shared stock)' : ''}</option>)}
                 </select>
                 <p className="mt-1 text-xs font-semibold text-[#806d73]">This is where the goods physically arrive. It is not the Till that will sell them.</p>
-              </div>
+              </div> : <div role="status" className="rounded-xl border border-[#d6e8db] bg-[#edf8f0] p-3 text-sm font-semibold text-[#27543a]">This purchase order is scoped to this Bar outlet. Manager approval is required before it is recorded.</div>}
               <div>
                 <label className="text-sm font-bold text-[#5d464e]">Notes</label>
                 <input value={poForm.notes} onChange={e => setPoForm({ ...poForm, notes: e.target.value })} className={FIELD} placeholder="Delivery instructions or internal reference" />
               </div>
               <div><label className="text-sm font-bold text-[#5d464e]">Expected delivery</label><input type="date" value={poForm.expected_delivery} onChange={e => setPoForm({ ...poForm, expected_delivery: e.target.value })} className={FIELD} /></div>
+              {localAuthority && <label className="block text-sm font-bold text-[#5d464e]">Approving manager PIN *<input type="password" inputMode="numeric" autoComplete="current-password" value={managerPin} onChange={event => setManagerPin(event.target.value.replace(/\D/g, '').slice(0, 12))} className={FIELD} placeholder="4–12 digits"/><span className="mt-1 block text-xs font-normal text-[#806d73]">Used once to approve this exact order. The local service will record it as an approved purchase order.</span></label>}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-sm font-bold text-[#5d464e]">Line items</label>

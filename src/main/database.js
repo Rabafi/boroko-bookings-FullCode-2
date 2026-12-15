@@ -32,7 +32,10 @@ export {
   getUserPosOutletFilter,
   setCurrentUser,
   getCurrentUser,
+  getAuthRuntimeStatus,
+  getAuthRequestContext,
   logoutCurrentUser,
+  reportAuthRequestFailure,
   restoreCurrentTrustedSession,
   restoreUserSession,
   restoreSavedTrustedSession,
@@ -605,10 +608,14 @@ export {
   updateConferenceBookingPayment,
   deleteConferenceBooking
 } from './domains/conference.js'
+export { voidDuplicateEventPayment } from './domains/eventPaymentCorrection.js'
+
 export {
   getEventBookings,
   getEventBookingById,
   getEventBookingDetails,
+  getPendingEventPaymentIntent,
+  recordEventInvoicePayment,
   createEventBooking as createEventVenueBooking,
   updateEventBooking,
   cancelEventBooking,
@@ -639,6 +646,7 @@ export {
   getDayUseConfig,
   saveDayUseConfig
 } from './domains/dayUseConfig.js'
+export { getDayUseBillingStatus, resolveDayUseBookingCharge } from './domains/dayUseBillingRecovery.js'
 export {
   getPoolDayUse,
   getPoolDayUseById,

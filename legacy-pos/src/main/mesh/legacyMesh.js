@@ -62,14 +62,15 @@ function computeBodyHash(body = '') {
 /** @param {string} method @param {string} requestPath @param {string} timestamp @param {string} nonce @param {string | Record<string, unknown>} body @param {string} secret */
 function signRequest(method, requestPath, timestamp, nonce, body, secret) {
   const input = `${String(method).toUpperCase()}\n${requestPath}\n${timestamp}\n${nonce}\n${computeBodyHash(body)}`;
-  return crypto.createHmac('sha256', secret).update(input).digest('hex');
+  // Null is intentionally passed through at the existing pre-start failure path, where createHmac throws.
+  return crypto.createHmac('sha256', /** @type {string} */ (secret)).update(input).digest('hex');
 }
 
 /** @param {unknown} value */
 function hasMachineBoundSecret(value) {
   if (Array.isArray(value)) return value.some(hasMachineBoundSecret);
   if (!value || typeof value !== 'object') return false;
-  if (value._secure_queue_secret === true) return true;
+  if ((/** @type {Record<string, unknown>} */ (value))._secure_queue_secret === true) return true;
   return Object.values(value).some(hasMachineBoundSecret);
 }
 
@@ -161,6 +162,7 @@ function isPrivateIpv4(address) {
     parts[0] === 127;
 }
 
+/** @returns {LegacyMeshInterface[]} */
 function getLocalInterfaces() {
   /** @type {LegacyMeshInterface[]} */
   const rows = [];
@@ -220,6 +222,7 @@ export function createLegacyMeshController({
   cacheDir,
   getLodgeId,
   getMeshSecret,
+  isCloudBusinessAdmitted,
   readQueue,
   importCanonicalItems,
   isCloudAdmissionAllowed,
@@ -250,6 +253,19 @@ export function createLegacyMeshController({
   let ensureTimer = null;
   /** @type {ReturnType<typeof setInterval> | null} */
   let rememberedTimer = null;
+  let ensureStartedInFlight = false;
+
+  async function cloudBusinessAdmitted() {
+    if (typeof isCloudBusinessAdmitted !== 'function') return false;
+    try { return await isCloudBusinessAdmitted() === true; }
+    catch { return false; }
+  }
+
+  function stopForAdmissionFailure() {
+    if (mesh.running) stopRuntime();
+    mesh.lastError = 'Legacy mesh is paused until this business is verified as eligible for cloud POS.';
+    publishStatus();
+  }
 
   const cloudAdmissionAllowed = () => {
     try { return isCloudAdmissionAllowed?.() !== false; } catch { return false; }
@@ -331,6 +347,7 @@ export function createLegacyMeshController({
         if (length <= 102400) chunks.push(chunk);
         });
       req.on('end', () => {
+        void (async () => {
         if (length > 102400) {
           res.writeHead(413).end();
           return;
@@ -364,6 +381,11 @@ export function createLegacyMeshController({
         }
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Route not found' }));
+        })().catch(() => {
+          if (!res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' });
+          if (!res.writableEnded) res.end(JSON.stringify({ error: 'Business admission could not be verified.' }));
+          stopForAdmissionFailure();
+        });
       });
     });
     /** @param {Error} error */
@@ -456,8 +478,12 @@ export function createLegacyMeshController({
     return peer;
   }
 
-  function broadcastBeacon() {
+  async function broadcastBeacon() {
     if (!mesh.socket || !mesh.running || !mesh.httpPort) return;
+    if (!await cloudBusinessAdmitted()) {
+      stopForAdmissionFailure();
+      return;
+    }
     const payload = Buffer.from(JSON.stringify({
       type: 'boroko_mesh_hello',
       nodeId: mesh.nodeId,
@@ -510,7 +536,7 @@ export function createLegacyMeshController({
       }
       broadcastBeacon();
     });
-    beaconTimer = setInterval(broadcastBeacon, 30_000);
+    beaconTimer = setInterval(() => { void broadcastBeacon().catch(stopForAdmissionFailure); }, 30_000);
   }
 
   /** @param {string} address @param {{manual?: boolean, discoverySource?: string}} [metadata] */
@@ -536,6 +562,10 @@ export function createLegacyMeshController({
 
   async function probeRememberedPeers() {
     if (!mesh.running) return;
+    if (!await cloudBusinessAdmitted()) {
+      stopForAdmissionFailure();
+      return;
+    }
     await Promise.all(readRememberedPeers(cacheDir).map(async (peer) => {
       try {
         await handshake(peer.nodeId || null, peer.address, Number(peer.httpPort), {
@@ -560,8 +590,13 @@ export function createLegacyMeshController({
       return;
     }
     if (!mesh.running || mesh.peers.size === 0) return;
+    if (!await cloudBusinessAdmitted()) {
+      stopForAdmissionFailure();
+      return;
+    }
     const local = canonicalQueue();
     const localIds = new Set(local.map((item) => item._queue_id));
+    /** @type {Set<unknown>} */
     const localIntents = new Set(local.map(canonicalIntent).filter(Boolean));
     for (const peer of mesh.peers.values()) {
       try {
@@ -577,8 +612,13 @@ export function createLegacyMeshController({
           const remoteRows = Array.isArray(remoteItems) ? remoteItems : [];
           const valid = remoteRows.filter((item) => validateCanonicalPosItem(item, mesh.lodgeId));
           if (valid.length > 0) {
+            if (!await cloudBusinessAdmitted()) {
+              stopForAdmissionFailure();
+              return;
+            }
+            // Authenticated mesh rows are passed in the existing main consumer's expected shape; the guard above does not validate every leaf.
             const imported = importCanonicalItems(valid.map((item) => ({
-              ...item,
+              .../** @type {LegacyCanonicalMeshItemExpectedView} */ (item),
               _mesh_imported: true,
               _mesh_source_node_id: peer.nodeId,
               _mesh_imported_at: new Date().toISOString()
@@ -586,8 +626,8 @@ export function createLegacyMeshController({
             if (imported > 0) {
               mesh.lastMergeAt = new Date().toISOString();
               for (const item of valid) {
-                localIds.add(item._queue_id);
-                const intent = canonicalIntent(item);
+                localIds.add((/** @type {LegacyCanonicalMeshWireExpectedView} */ (item))._queue_id);
+                const intent = canonicalIntent(/** @type {LegacyCanonicalMeshWireExpectedView} */ (item));
                 if (intent) localIntents.add(intent);
               }
             }
@@ -602,9 +642,9 @@ export function createLegacyMeshController({
   }
 
   function stopRuntime() {
-    clearInterval(beaconTimer);
-    clearInterval(syncTimer);
-    clearInterval(rememberedTimer);
+    if (beaconTimer !== null) clearInterval(beaconTimer);
+    if (syncTimer !== null) clearInterval(syncTimer);
+    if (rememberedTimer !== null) clearInterval(rememberedTimer);
     beaconTimer = null;
     syncTimer = null;
     rememberedTimer = null;
@@ -617,7 +657,10 @@ export function createLegacyMeshController({
     mesh.peers.clear();
   }
 
-  function ensureStarted() {
+  async function ensureStarted() {
+    if (ensureStartedInFlight) return;
+    ensureStartedInFlight = true;
+    try {
     const lodgeId = String(getLodgeId() || '').trim();
     const secret = String(getMeshSecret() || '').trim();
     if (!cloudAdmissionAllowed() || !lodgeId || !secret) {
@@ -626,6 +669,10 @@ export function createLegacyMeshController({
         ? 'POS mesh is disabled until this business has a verified Restaurant cloud profile.'
         : !lodgeId ? 'Waiting for lodge login' : 'Mesh disabled: missing lodge_mesh_secret';
       publishStatus();
+      return;
+    }
+    if (!await cloudBusinessAdmitted()) {
+      stopForAdmissionFailure();
       return;
     }
     if (mesh.running && mesh.lodgeId === lodgeId && mesh.secret === secret) return;
@@ -644,32 +691,43 @@ export function createLegacyMeshController({
     syncTimer = setInterval(syncQueues, 15_000);
     rememberedTimer = setInterval(probeRememberedPeers, 45_000);
     setTimeout(() => probeRememberedPeers().catch(() => {}), 1000);
+    } finally {
+      ensureStartedInFlight = false;
+    }
   }
 
   return {
     start() {
-      ensureStarted();
-      ensureTimer = setInterval(ensureStarted, 15_000);
+      void ensureStarted().catch(stopForAdmissionFailure);
+      ensureTimer = setInterval(() => { void ensureStarted().catch(stopForAdmissionFailure); }, 15_000);
     },
     stop() {
-      clearInterval(ensureTimer);
+      if (ensureTimer !== null) clearInterval(ensureTimer);
       ensureTimer = null;
       stopRuntime();
     },
     syncNow: syncQueues,
     refreshDiscovery: async () => {
+      if (!await cloudBusinessAdmitted()) {
+        stopForAdmissionFailure();
+        return status();
+      }
       mesh.localInterfaces = getLocalInterfaces();
       mesh.discoveryTargets = [
         MULTICAST_ADDRESS,
         '255.255.255.255',
         ...new Set(mesh.localInterfaces.map((entry) => entry.broadcast))
       ];
-      broadcastBeacon();
+      await broadcastBeacon();
       await probeRememberedPeers();
       publishStatus();
       return status();
     },
-    connectManual: async (address) => {
+    connectManual: async (/** @type {unknown} */ address) => {
+      if (!await cloudBusinessAdmitted()) {
+        stopForAdmissionFailure();
+        return { success: false, error: 'Legacy mesh is paused until this business is verified as eligible for cloud POS.', status: status() };
+      }
       const peer = await scanAddress(String(address || '').trim(), {
         manual: true,
         discoverySource: 'manual'

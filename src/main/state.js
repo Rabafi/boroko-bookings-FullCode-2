@@ -28,6 +28,7 @@
  * @property {string | undefined} cacheDir
  * @property {MainStateUser | null} currentUser
  * @property {boolean} backupIntervalStarted
+ * @property {boolean} backgroundWorkSuspended
  * @property {string | null} lodgeId
  * @property {boolean} syncInProgress
  * @property {Promise<unknown> | null} syncQueuePromise
@@ -39,6 +40,8 @@
  * @property {{ token?: unknown, expires_at?: unknown, session_type?: unknown } | null} backendSession
  * @property {number} consecutiveConnectivityFailures
  * @property {boolean} connectivityCheckInProgress
+ * @property {boolean} [historicalReplayContractAvailable]
+ * @property {number} [historicalReplayContractCheckedAt]
  * @property {{ stale: boolean, names: string[], attempts: number, lastError: string, lastFailedAt: string | number | null }} syncRefreshState
  * @property {string | null} lastSuccessfulSyncAt
  * @property {ReturnType<typeof setTimeout> | null} syncRefreshRetryTimer
@@ -62,6 +65,7 @@ export const state = {
   cacheDir: undefined,
   currentUser: null,
   backupIntervalStarted: false,
+  backgroundWorkSuspended: false,
   lodgeId: null,
   syncInProgress: false,
   syncQueuePromise: null,
@@ -101,6 +105,7 @@ export function resetState() {
   state.cacheDir = undefined
   state.currentUser = null
   state.backupIntervalStarted = false
+  state.backgroundWorkSuspended = false
   state.lodgeId = null
   state.syncInProgress = false
   state.syncQueuePromise = null

@@ -326,6 +326,7 @@ export default function RoomSupplies() {
 
   /** @param {string} lineKey @param {'counted_qty'|'notes'} field @param {number|string|null} value */
   function updateStocktakeLine(lineKey, field, value) {
+    /** @param {SupplyStocktakeView | null} current */
     const applyUpdate = (current) => {
       if (!current) return current
       const lines = (current.lines || []).map((line) => {
@@ -1105,7 +1106,7 @@ export default function RoomSupplies() {
                         <td className="px-5 py-3 text-slate-600">{item.unit}</td>
                         <td className={`px-5 py-3 text-right font-semibold ${status.warning ? 'text-red-600' : 'text-slate-800'}`}>{fmtQty(item.current_stock)} {item.unit}</td>
                         <td className="px-5 py-3 text-right text-slate-500">{Number(item.reorder_level || 0) > 0 ? `${fmtQty(item.reorder_level)} ${item.unit}` : '—'}</td>
-                        <td className="px-5 py-3 text-right">{item.latest_unit_cost > 0 ? <span className="font-semibold text-green-700">{currency} {fmt(item.latest_unit_cost, 4)}/{item.unit}</span> : <span className="text-xs text-slate-400">No purchase recorded</span>}</td>
+                        <td className="px-5 py-3 text-right">{Number(item.latest_unit_cost || 0) > 0 ? <span className="font-semibold text-green-700">{currency} {fmt(item.latest_unit_cost, 4)}/{item.unit}</span> : <span className="text-xs text-slate-400">No purchase recorded</span>}</td>
                         <td className="px-5 py-3"><div className="flex items-center justify-center gap-1"><button onClick={() => openPurchase(item)} className="rounded-lg px-2 py-1 text-xs text-green-600 transition-colors hover:bg-green-50">+ Purchase</button><button onClick={() => openAdjust(item)} className="rounded-lg px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-slate-100">Adjust</button><button onClick={() => openLoadModal({ item })} className="rounded-lg px-2 py-1 text-xs text-blue-600 transition-colors hover:bg-blue-50">Load</button><button onClick={() => openEdit(item)} className="rounded-lg p-1.5 text-blue-500 transition-colors hover:bg-blue-50"><Pencil size={13} /></button><button onClick={() => deleteItem(item)} className="rounded-lg p-1.5 text-red-400 transition-colors hover:bg-red-50"><Trash2 size={13} /></button></div></td>
                       </tr>
                     )

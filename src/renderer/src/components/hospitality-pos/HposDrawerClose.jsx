@@ -20,6 +20,22 @@ const MOVEMENT_LABELS = {
   drawer_to_pouch: 'Drawer paid to pouch',
 }
 
+const drawerRecoveryName = (command) => command === 'drawer.period.open' ? 'drawer opening'
+  : command === 'drawer.period.movement' ? 'drawer movement'
+    : command === 'drawer.period.count' ? 'handover count'
+      : command === 'drawer.period.submit' ? 'closing count'
+        : command === 'drawer.period.review' ? 'manager review'
+          : command === 'drawer.period.handover' ? 'staff shift handover' : 'drawer action'
+
+const drawerRecoveryDetail = (action, currency) => {
+  const payload = action?.payload || {}
+  if (action?.command === 'drawer.period.open') return `opening float ${money(payload.opening_float, currency)}`
+  if (action?.command === 'drawer.period.movement') return `${String(payload.movement_type || 'movement')} · ${money(payload.amount, currency)}`
+  if (['drawer.period.count', 'drawer.period.submit', 'drawer.period.handover'].includes(action?.command)) return `counted ${money(payload.counted_cash, currency)}`
+  if (action?.command === 'drawer.period.review') return `${String(payload.decision || 'review')}${payload.notes ? ` · ${String(payload.notes)}` : ''}`
+  return ''
+}
+
 // Manager surface for one shared drawer: blind closing count, then review
 // against the server-derived expectation. The count screen never shows
 // expected cash — not even to managers. Who counted and who approved are
@@ -56,6 +72,7 @@ export default function HposDrawerClose({ outletId }) {
     const requestedScopeKey = localScopeKey
     setLoading(true)
     setError('')
+    setState(null)
     try {
       const result = isLocalBar
         ? await createLocalHposDrawerApi(window.api.barLocal, { businessId: lodgeId, outletId, actorId: user?.id, deviceId: settings?.device_id }).read()
@@ -139,6 +156,29 @@ export default function HposDrawerClose({ outletId }) {
   const closeBlocker = closeEvaluation.first
   const recounting = period?.status === 'rejected'
 
+  const retrySavedDrawerAction = async (action) => {
+    if (!localAuthority || !localApi || !action || action.command === 'drawer.period.handover' || saving) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await localApi.recoverSavedAction({
+        key: action.key,
+        pin: String(recoveryPins[action.key] || '').trim(),
+        approverStaffId: user?.id || null
+      })
+      setNotice('The original saved drawer action was confirmed. No new operation was created.')
+      await refresh()
+    } catch (recoveryError) {
+      const message = recoveryError?.message || 'The original drawer action remains unresolved. Keep its saved details and retry it.'
+      try { await refresh() } catch { /* retain the unresolved action message */ }
+      setError(message)
+    } finally {
+      setRecoveryPins((current) => ({ ...current, [action.key]: '' }))
+      setSaving(false)
+    }
+  }
+
   const submit = async () => {
     if (!period || saving) return
     if (isLocalBar && (stateScopeKey !== localScopeKey || currentLocalScopeKey.current !== localScopeKey)) {
@@ -190,6 +230,7 @@ export default function HposDrawerClose({ outletId }) {
       setError(submitError?.message || 'Could not submit the drawer cash-up.')
       if (isLocalBar) await refresh()
     } finally {
+      setPin('')
       setSaving(false)
     }
   }
@@ -259,6 +300,7 @@ export default function HposDrawerClose({ outletId }) {
       setError(recoveryError?.message || 'The saved drawer outcome is still unresolved. Keep its original action and retry it only after checking the local service.')
       await refresh()
     } finally {
+      setManagerPin('')
       setSaving(false)
     }
   }
@@ -292,9 +334,37 @@ export default function HposDrawerClose({ outletId }) {
       ) : !scopedState?.success ? (
         <HposNotice tone="warning">Drawer state is unavailable. No “no period” or balanced status is assumed. Refresh after the service connection is restored.</HposNotice>
       ) : !period ? (
-        <p style={{ color: '#7f6e76', fontSize: '13px' }}>Open the drawer period from the shared terminal first — count the starting change once.</p>
+        <div className="hpos-cashup-review-list" aria-label="Open shared drawer">
+          <article>
+            <header><div><strong>Drawer not opened</strong><span>Count the starting change once to open today’s period.</span></div></header>
+            <label className="hpos-my-cashup-count"><span>Starting change counted</span><input type="number" min="0" step="0.01" value={handoverCount} onChange={(event) => setHandoverCount(event.target.value)} disabled={saving} placeholder="0.00" /></label>
+            <label className="hpos-my-cashup-notes"><span>Note (optional)</span><input value={handoverNote} onChange={(event) => setHandoverNote(event.target.value)} disabled={saving} placeholder="Float counted by…" /></label>
+            <footer className="hpos-cashup-review-actions"><HposButton icon={RefreshCw} onClick={refresh} disabled={loading || saving}>Refresh</HposButton><HposButton tone="primary" icon={CheckCircle2} onClick={openPeriod} disabled={saving || loading || hasPendingActions}>{saving ? 'Opening…' : 'Open drawer'}</HposButton></footer>
+          </article>
+        </div>
       ) : (
         <div className="hpos-cashup-review-list">
+          {period.status === 'open' && (
+            <article>
+              <header><div><strong>Drawer activity</strong><span>Money moves and counts take effect in the open period.</span></div></header>
+              <label><span>Record money moved</span>
+                <select value={movementType} onChange={(event) => setMovementType(event.target.value)} disabled={saving}>
+                  <option value="drop_to_safe">Move cash to safe</option>
+                  <option value="paid_out">Pay an expense from drawer</option>
+                  <option value="float_topup">Add change to drawer</option>
+                </select>
+              </label>
+              <label className="hpos-my-cashup-count"><span><Banknote size={17} /> Amount</span><input type="number" min="0" step="0.01" value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} disabled={saving} placeholder="0.00" /></label>
+              <label className="hpos-my-cashup-notes"><span>Why {movementType === 'paid_out' ? '(required)' : '(optional)'}</span><input value={movementReason} onChange={(event) => setMovementReason(event.target.value)} disabled={saving} placeholder="Ice, airtime…" /></label>
+              <label className="hpos-my-cashup-notes"><span><HandCoins size={17} /> Handover count (changes nothing)</span><input type="number" min="0" step="0.01" value={handoverCount} onChange={(event) => setHandoverCount(event.target.value)} disabled={saving} placeholder="Counted drawer" /></label>
+              <label className="hpos-my-cashup-notes"><span>Handover note (optional)</span><input value={handoverNote} onChange={(event) => setHandoverNote(event.target.value)} disabled={saving} placeholder="Handing to…" /></label>
+              <label className="hpos-cashup-review-pin"><span><ShieldCheck size={17} /> Operator Staff PIN</span><input type="password" inputMode="numeric" autoComplete="one-time-code" value={operatorPin} onChange={(event) => setOperatorPin(event.target.value.replace(/\D/g, '').slice(0, 12))} disabled={saving} placeholder="Proves this action" /><small>The operator’s own 4–12 digit PIN approves each movement or count and is never saved with the recovery record.</small></label>
+              <footer className="hpos-cashup-review-actions">
+                <HposButton icon={ArrowDownToLine} onClick={recordMovement} disabled={saving || loading || hasPendingActions}>{saving ? 'Recording…' : 'Record movement'}</HposButton>
+                <HposButton icon={CheckCircle2} onClick={recordHandover} disabled={saving || loading || hasPendingActions}>{saving ? 'Recording…' : 'Record handover count'}</HposButton>
+              </footer>
+            </article>
+          )}
           <article>
             <header>
               <div><strong>Period status</strong><span>{period.status === 'approved' ? 'Closed' : period.status === 'submitted' ? 'Awaiting review' : period.status === 'rejected' ? 'Returned for correction' : 'Open'}</span></div>

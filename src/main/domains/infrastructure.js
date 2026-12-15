@@ -780,14 +780,8 @@ function releaseChildrenWaitingOnCompletedParent(pending = [], parentQueueId = '
 }
 
 export async function processSyncQueue() {
-  if (state.syncQueuePromise) return state.syncQueuePromise;
-  // P0-5: Never replay queued operations before a real user session is confirmed.
-  // Offline financial RPCs carry lodge-scoped auth; replaying them before the
-  // correct Supabase client/session is restored can poison data or fail silently.
-  if (!state.replayAuthReady) {
-    console.warn('[Sync] processSyncQueue skipped — replayAuthReady is false (no authenticated session yet)');
-    writeSyncMeta({ replayAuthNotReadyAt: new Date().toISOString() });
-    return { success: false, skipped: true, error: 'No authenticated session — please log in first.' };
+  if (state.backgroundWorkSuspended) {
+    return { success: false, skipped: true, error: 'Cloud replay is paused while another business workspace is active.' };
   }
   let posBusinessAdmission = null;
   const replayActorId = String(state.currentUser?.id || '');

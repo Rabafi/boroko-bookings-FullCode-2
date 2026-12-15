@@ -1,15 +1,7 @@
 -- Commissioning, pairing, sessions and signed-entitlement custody.
-
-CREATE TYPE bar_local.session_context AS (
-  session_id uuid,
-  staff_id uuid,
-  business_id uuid,
-  outlet_id uuid,
-  role text,
-  capabilities text[],
-  display_name text,
-  device_id uuid
-);
+-- bar_local.session_context is created in 0002_core.sql (its session
+-- functions need the type); do not recreate it here or fresh bootstrap fails
+-- on the duplicate type.
 
 DROP FUNCTION IF EXISTS bar_local.commission_owner(uuid, uuid, uuid, text, text, text, text, text, integer, text, text, text);
 CREATE OR REPLACE FUNCTION bar_local.commission_owner(

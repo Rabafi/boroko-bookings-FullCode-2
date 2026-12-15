@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { resolve, dirname } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { SITES, SITE_PAGES, itemHref, siteConfig } from '../marketing-site/src/sites.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
@@ -41,8 +45,12 @@ const barHtml = read('marketing-site/bar-pos.html')
 const downloadHtml = read('marketing-site/download.html')
 const thankYouHtml = read('marketing-site/thank-you.html')
 const managerAppHtml = read('marketing-site/manager-app.html')
+const featuresHtml = read('marketing-site/features.html')
 const brochureHtml = read('marketing-site/brochure.html')
 const marketingScript = read('marketing-site/script.js')
+const marketingStyles = read('marketing-site/styles.css')
+const enterpriseQuoteScript = read('marketing-site/quote.js')
+const enterpriseComposed = enterpriseHtml + '\n' + enterpriseQuoteScript
 const netlifyToml = read('marketing-site/netlify.toml')
 
 for (const page of readdirSync(resolve(root, 'marketing-site')).filter((name) => name.endsWith('.html') && !['admin.html', '404.html'].includes(name))) {
@@ -57,6 +65,12 @@ assertIncludes(packagesHtml, 'id="restaurant-packages"', 'separate Restaurant pa
 assertIncludes(packagesHtml, 'id="bar-package"', 'separate Bar package section')
 assertIncludes(packagesHtml, 'Bar POS Base', 'Bar Base package name')
 assertIncludes(packagesHtml, 'Optional annual add-ons', 'Bar add-on disclosure')
+assertIncludes(packagesHtml, 'In-app assistant for workflow guidance', 'verified LodgingOS workflow assistant')
+assertIncludes(packagesHtml, 'Management Controls', 'Standard package benefit label')
+for (const unsupportedClaim of ['Most Popular', 'Multi-desk LAN sync', 'Built-in AI assistant', 'Positioning', 'Sales step']) {
+  assert.ok(!packagesHtml.includes(unsupportedClaim), `packages page must not use unsupported or internal copy: ${unsupportedClaim}`)
+  assert.ok(!featuresHtml.includes(unsupportedClaim), `features page must not use unsupported or internal copy: ${unsupportedClaim}`)
+}
 for (const [name, price] of [
   ['Stock &amp; Purchasing Pro', 'P2,500'],
   ['Accounting &amp; Workforce', 'P3,500'],
@@ -65,6 +79,8 @@ for (const [name, price] of [
   assertIncludes(packagesHtml, name, `${name} marketing name`)
   assertIncludes(packagesHtml, price, `${name} annual price`)
 }
+assertIncludes(packagesHtml, 'Requires Stock &amp; Purchasing Pro', 'Accounting dependency disclosure')
+assertIncludes(packagesHtml, 'P6,000/year combined', 'Accounting and Purchasing combined price')
 assertIncludes(packagesHtml, 'Manager mobile oversight', 'Bar package includes Manager mobile oversight')
 assertIncludes(packagesHtml, 'Basic Reports for today, 7-day, and 30-day views with print/PDF', 'Starter basic report boundary')
 assertIncludes(packagesHtml, 'Full Staff Management, full reports and exports', 'Standard full report boundary')
@@ -109,6 +125,82 @@ test('public Lodge package cards state the exact Starter, Standard, and Pro boun
 test('Hotel is interest-only and its pricing is absent', () => {
   assertIncludes(hotelHtml, 'Register interest', 'Hotel interest')
   assert.doesNotMatch(hotelHtml + packagesHtml + enterpriseHtml, /P37,998|37998|data-hotel-addon-builder/)
+})
+
+test('generated site shells keep product identity, navigation, and trial availability accurate', () => {
+  const output = resolve(root, '.tmp', `marketing-qa-generated-${randomUUID()}`)
+  try {
+    const built = spawnSync(process.execPath, ['scripts/build-marketing-sites.mjs'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, MARKETING_OUTPUT_DIR: output }
+    })
+    assert.equal(built.status, 0, `${built.stdout}\n${built.stderr}`)
+
+    for (const [siteId, site] of Object.entries(SITES)) {
+      const index = readFileSync(resolve(output, siteId, 'index.html'), 'utf8')
+      const config = readFileSync(resolve(output, siteId, 'site-config.js'), 'utf8')
+      assert.ok(index.includes(`<strong>${site.brand.name}</strong>`), `${siteId} header should use its product name`)
+      assert.ok(index.includes(`src="${site.brand.logo}"`), `${siteId} header should use its product logo`)
+      assert.ok(index.includes(`src="${site.brand.footerLogo}"`), `${siteId} footer should use its product logo`)
+      assert.ok(index.includes('aria-label="Main navigation"'), `${siteId} should have accessible primary navigation`)
+      assert.ok(index.includes('aria-label="Mobile navigation"'), `${siteId} should have accessible mobile navigation`)
+      assert.ok(config.includes(site.origin), `${siteId} config should retain its canonical origin`)
+    }
+
+    for (const siteId of ['lodge', 'restaurant', 'bar']) {
+      const index = readFileSync(resolve(output, siteId, 'index.html'), 'utf8')
+      assert.ok(index.includes('data-action="download"'), `${siteId} should keep its trial handoff`)
+    }
+    for (const siteId of ['hotel', 'property']) {
+      const index = readFileSync(resolve(output, siteId, 'index.html'), 'utf8')
+      assert.ok(index.includes('data-action="interest"'), `${siteId} should offer interest registration, not a trial`)
+      assert.ok(index.includes('Coming soon'), `${siteId} should state its coming-soon availability`)
+      assert.ok(!index.includes('data-action="download"'), `${siteId} must not expose a download action`)
+    }
+  } finally {
+    rmSync(output, { recursive: true, force: true })
+  }
+})
+
+test('marketing QA output refuses existing directories, links, and paths outside the workspace temp root', () => {
+  const id = randomUUID()
+  const existing = resolve(root, '.tmp', `marketing-qa-existing-${id}`)
+  const marker = resolve(existing, 'keep.txt')
+  const linkedTarget = resolve(root, '.tmp', `marketing-qa-link-target-${id}`)
+  const linkedOutput = resolve(root, '.tmp', `marketing-qa-link-${id}`)
+  const escaped = resolve(root, 'docs', 'engineering', 'marketing-site', `marketing-qa-escape-${id}`)
+
+  mkdirSync(existing)
+  writeFileSync(marker, 'preserve this QA evidence')
+  mkdirSync(linkedTarget)
+  writeFileSync(resolve(linkedTarget, 'keep.txt'), 'preserve linked evidence')
+  mkdirSync(escaped)
+  writeFileSync(resolve(escaped, 'keep.txt'), 'preserve outside-root evidence')
+
+  try {
+    symlinkSync(linkedTarget, linkedOutput, 'junction')
+
+    for (const [output, expectedMessage, evidencePath, expectedValue] of [
+      [existing, 'already exists', marker, 'preserve this QA evidence'],
+      [linkedOutput, 'already exists', resolve(linkedTarget, 'keep.txt'), 'preserve linked evidence'],
+      [escaped, 'inside the real workspace .tmp directory', resolve(escaped, 'keep.txt'), 'preserve outside-root evidence']
+    ]) {
+      const result = spawnSync(process.execPath, ['scripts/build-marketing-sites.mjs'], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, MARKETING_OUTPUT_DIR: output }
+      })
+      assert.notEqual(result.status, 0, `${output} should be rejected`)
+      assert.ok(`${result.stdout}\n${result.stderr}`.includes(expectedMessage), `${output} should explain the rejection`)
+      assert.equal(readFileSync(evidencePath, 'utf8'), expectedValue, `${output} must not erase existing evidence`)
+    }
+  } finally {
+    rmSync(linkedOutput, { recursive: true, force: true })
+    rmSync(existing, { recursive: true, force: true })
+    rmSync(linkedTarget, { recursive: true, force: true })
+    rmSync(escaped, { recursive: true, force: true })
+  }
 })
 
 const brochureMarkup = normalizeMarkup(brochureHtml)

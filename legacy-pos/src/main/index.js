@@ -175,7 +175,7 @@ function getOrderPaymentRows(order = {}) {
   // the row visible for reconciliation, but never turn the order total into
   // an invented cash/card amount in a cash-up preview.
   return breakdown
-    .map((row) => ({
+    .map((/** @type {LegacyCashupTenderInputExpectedView} */ row) => ({
       ...row,
       method: String(row?.method || row?.type || '').trim().toLowerCase(),
       amount: Number(row?.amount)
@@ -241,7 +241,9 @@ function summarizeCashupOrders(orders = [], { openingFloat = 0 } = {}) {
 
 /** @param {Record<string, unknown>} [expectedByMethod] @param {Record<string, unknown>} [countedByMethod] @param {number} [expectedCashDrawer] */
 function computeCashupVariances(expectedByMethod = {}, countedByMethod = {}, expectedCashDrawer = 0) {
+  /** @type {LegacyCashupTenderTotalsExpectedView} */
   const normalizedExpected = expectedByMethod && typeof expectedByMethod === 'object' ? expectedByMethod : {};
+  /** @type {LegacyCashupTenderTotalsExpectedView} */
   const normalizedCounted = countedByMethod && typeof countedByMethod === 'object' ? countedByMethod : {};
   const methods = new Set([...Object.keys(normalizedExpected), ...Object.keys(normalizedCounted), 'cash']);
   /** @type {Record<string, number>} */
@@ -260,6 +262,232 @@ function computeCashupVariances(expectedByMethod = {}, countedByMethod = {}, exp
   varianceByMethod.cash = cashOverShort;
   return { countedCash, cashOverShort, varianceByMethod };
 }
+
+// ── Offline Session Helpers ─────────────────────────────────────────────────
+/** @typedef {{createdAt: string, email?: string|null, userId?: string|null, name?: string|null, role?: string, lodge_id: string, lodge_name?: string|null, allowed_outlet_ids?: string[], capability_overrides?: Record<string, unknown>|null, session_token?: unknown, session_access_token?: unknown, session_refresh_token?: unknown, session_expires_at?: string|number|null, boroko_session_token?: unknown, boroko_session_expires_at?: string|null, offline_password_hash: string, [key: string]: unknown}} LegacyTrustedSessionExpectedView */
+function getTrustedSessionsPath() {
+  return path.join(app.getPath('userData'), 'trusted-sessions.json');
+}
+
+/** @returns {LegacyTrustedSessionExpectedView[]} Expected persisted record reads; JSON is not validated here. */
+function readTrustedSessions() {
+  try { return JSON.parse(fs.readFileSync(getTrustedSessionsPath(), 'utf-8')); } catch { return []; }
+}
+
+/** @param {LegacyTrustedSessionExpectedView[]} sessions */
+function writeTrustedSessions(sessions) {
+  try { fs.writeFileSync(getTrustedSessionsPath(), JSON.stringify(sessions, null, 2), 'utf-8'); } catch {}
+}
+
+/** @param {unknown} value */
+function protectSessionSecret(value) {
+  if (!value) return null;
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    return {
+      encrypted: true,
+      value: safeStorage.encryptString(String(value)).toString('base64')
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** @param {unknown} value */
+function resolveSessionSecret(value) {
+  if (!value) return null;
+  if (typeof value === 'string') return value; // Backward compatibility; rewritten after next online login.
+  try {
+    if ((/** @type {{encrypted?: unknown}} */ (value)).encrypted !== true || !safeStorage.isEncryptionAvailable()) return null;
+    return safeStorage.decryptString(Buffer.from((/** @type {{value: string}} */ (value)).value, 'base64'));
+  } catch {
+    return null;
+  }
+}
+
+/** @param {LegacyCurrentUserExpectedView & {lodge_id: string}} user @param {LegacyAuthSessionExpectedView|null} session @param {string} passwordHash @param {LegacyBorokoSessionExpectedView|null} [borokoSession] @param {LegacyBusinessClassificationExpectedView|null} [businessClassification] */
+function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = null, businessClassification = null) {
+  const appSession = normalizeBorokoSession(borokoSession);
+  return {
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    lodge_id: user.lodge_id,
+    lodge_name: user.lodge_name || null,
+    allowed_outlet_ids: user.allowed_outlet_ids || [],
+    capability_overrides: user.capability_overrides || null,
+    business_classification: businessClassification,
+    session_token: null,
+    session_access_token: protectSessionSecret(session?.access_token),
+    session_refresh_token: protectSessionSecret(session?.refresh_token),
+    session_expires_at: session?.expires_at || null,
+    boroko_session_token: protectSessionSecret(appSession?.token),
+    boroko_session_expires_at: appSession?.expires_at || null,
+    offline_password_hash: passwordHash,
+    createdAt: new Date().toISOString()
+  };
+}
+
+/** @param {string} email @param {string} password @param {string|null} [lodgeId] */
+function restoreTrustedSession(email, password, lodgeId = null) {
+  const sessions = readTrustedSessions();
+  const now = Date.now();
+  const maxAge = 14 * 24 * 60 * 60 * 1000;
+  const candidates = sessions.filter((s) => {
+    if (now - new Date(s.createdAt).getTime() > maxAge) return false;
+    return String(s.email || '').toLowerCase() === String(email || '').toLowerCase();
+  });
+  if (candidates.length === 0) return { user: null, code: 'no_session' };
+  if (!password) return { user: null, code: 'password_required' };
+  /** The selector's `ok` branch is emitted only with the matching record. */
+  /** @type {LegacyTrustedSessionExpectedView} */
+  let session;
+  try {
+    const bcrypt = require('bcryptjs');
+    // The producer returns `code: 'ok'` only when it also returns a matching
+    // session. It reads nullable lodge_name with `||`, so the persisted null
+    // form remains accepted by this existing consumer.
+    const selection = selectTrustedCompany(
+      /** @type {Parameters<typeof selectTrustedCompany>[0]} */ (candidates),
+      email,
+      password,
+      lodgeId,
+      (value, hash) => bcrypt.compareSync(value, hash)
+    );
+    if (selection.code !== 'ok') return selection;
+    session = /** @type {LegacyTrustedSessionExpectedView} */ (selection.session);
+  } catch { return { user: null, code: 'verify_failed' }; }
+  const restoredUser = {
+    id: session.userId,
+    email: session.email,
+    name: session.name,
+    role: session.role,
+    status: 'active',
+    lodge_id: session.lodge_id,
+    lodge_name: session.lodge_name || null,
+    allowed_outlet_ids: session.allowed_outlet_ids || [],
+    capability_overrides: session.capability_overrides || null
+  };
+  const accessToken = resolveSessionSecret(session.session_access_token || session.session_token);
+  const refreshToken = resolveSessionSecret(session.session_refresh_token);
+  const authSession = accessToken || refreshToken
+    ? {
+        access_token: accessToken || '',
+        refresh_token: refreshToken || '',
+        expires_at: session.session_expires_at || null
+      }
+    : null;
+  const borokoSession = normalizeBorokoSession({
+    session_token: resolveSessionSecret(session.boroko_session_token),
+    session_expires_at: session.boroko_session_expires_at
+  });
+  return { user: restoredUser, code: 'ok', authSession, borokoSession,
+    businessClassification: session.business_classification || null };
+}
+
+/** @param {LegacyCurrentUserExpectedView & {lodge_id: string}} user @param {LegacyAuthSessionExpectedView|null} session @param {string} password @param {LegacyBorokoSessionExpectedView|null} [borokoSession] @param {LegacyBusinessClassificationExpectedView|null} [businessClassification] */
+function saveTrustedSession(user, session, password, borokoSession = null, businessClassification = null) {
+  try {
+    const bcrypt = require('bcryptjs');
+    const hash = bcrypt.hashSync(password, 10);
+    const sessions = readTrustedSessions().filter((s) => s.userId !== user.id);
+    sessions.push(buildTrustedSessionRecord(user, session, hash, borokoSession, businessClassification));
+    writeTrustedSessions(sessions);
+  } catch {}
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const devLegacyRoot = path.resolve(__dirname, '..', '..');
+const devWorkspaceRoot = path.resolve(devLegacyRoot, '..');
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const USER_SELECT = 'id, auth_user_id, name, email, role, status, lodge_id, allowed_outlet_ids, capability_overrides';
+
+/** @param {string} filePath */
+function readJsonFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function loadEnvFiles() {
+  const files = app.isPackaged
+    ? [path.join(path.dirname(app.getPath('exe')), '.env')]
+    : [
+        path.join(devWorkspaceRoot, '.env'),
+        path.join(devWorkspaceRoot, '.env.local'),
+        path.join(devLegacyRoot, '.env'),
+        path.join(devLegacyRoot, '.env.local')
+      ];
+  const merged = {};
+  for (const filePath of files) {
+    try {
+      if (fs.existsSync(filePath)) Object.assign(merged, dotenv.parse(fs.readFileSync(filePath, 'utf-8')));
+    } catch {}
+  }
+  for (const [key, value] of Object.entries(merged)) {
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
+loadEnvFiles();
+
+function installFetchCompat() {
+  if (typeof globalThis.fetch === 'undefined') globalThis.fetch = fetch;
+  if (typeof globalThis.Headers === 'undefined') globalThis.Headers = Headers;
+  if (typeof globalThis.Request === 'undefined') globalThis.Request = Request;
+  if (typeof globalThis.Response === 'undefined') globalThis.Response = Response;
+  if (typeof globalThis.WebSocket === 'undefined') globalThis.WebSocket = WebSocket;
+}
+
+installFetchCompat();
+
+/** @type {InstanceType<typeof BrowserWindow>|null} */
+let mainWindow = null;
+/** @type {InstanceType<typeof BrowserWindow>|null} */
+let customerDisplayWindow = null;
+/** @type {InstanceType<typeof BrowserWindow>|null} */
+let kitchenDisplayWindow = null;
+
+/**
+ * Values collected here are runtime state, including cache and RPC payloads.
+ * This declaration describes fields already read and written below; it does
+ * not validate external or persisted values.
+ * @typedef {{id?: string|null, email?: string|null}} LegacyAuthUserInputExpectedView
+ * @typedef {{access_token: string, refresh_token: string, expires_at?: string|number|null}} LegacyAuthSessionExpectedView
+ * @typedef {{token: string, expires_at: string|null, session_type: string}} LegacyBorokoSessionExpectedView
+ * @typedef {{token?: unknown, session_token?: unknown, expires_at?: string|null, session_expires_at?: string|null, session_type?: string}} LegacyBorokoSessionInputExpectedView
+ * @typedef {{id?: string|null, auth_user_id?: string|null, name?: string|null, email?: string|null, role?: string, status?: string, lodge_id?: string|null, lodge_name?: string|null, allowed_outlet_ids?: string[], capability_overrides?: Record<string, unknown>|null, [key: string]: unknown}} LegacyCurrentUserExpectedView
+ * @typedef {{url: string, key: string, source?: string, lowResource?: Partial<ReturnType<typeof getLowResourceConfig>> & Record<string, unknown>}} LegacySupabaseConfigExpectedView
+ * @typedef {{running: boolean, peerCount: number, lastMergeAt: string|null, lastError: string}} LegacyMeshStatusExpectedView
+ * @typedef {{supabase: import('@supabase/supabase-js').SupabaseClient|null, supabaseConfig: LegacySupabaseConfigExpectedView|null, authSession: LegacyAuthSessionExpectedView|null, borokoSession: LegacyBorokoSessionExpectedView|null, pendingBorokoSession: LegacyBorokoSessionExpectedView|null, isOnline: boolean, currentUser: LegacyCurrentUserExpectedView|null, lodgeId: string|null, cacheDir: string|null, syncInProgress: boolean, localConfig: LegacySupabaseConfigExpectedView|null, runtimeConfig: LegacySupabaseConfigExpectedView|null, lowResource: ReturnType<typeof getLowResourceConfig>, financialJournalHealthy: boolean, financialJournalError: string, meshStatus: LegacyMeshStatusExpectedView}} LegacyMainStateExpectedView
+ */
+/** @type {LegacyMainStateExpectedView} */
+const state = {
+  supabase: null,
+  supabaseConfig: null,
+  authSession: null,
+  borokoSession: null,
+  pendingBorokoSession: null,
+  isOnline: false,
+  currentUser: null,
+  lodgeId: null,
+  cacheDir: null,
+  syncInProgress: false,
+  localConfig: null,
+  runtimeConfig: null,
+  lowResource: getLowResourceConfig(),
+  financialJournalHealthy: true,
+  financialJournalError: '',
+  meshStatus: { running: false, peerCount: 0, lastMergeAt: null, lastError: '' }
+};
+/** @type {ReturnType<typeof createLegacyMeshController>|null} */
+let legacyMeshController = null;
 
 // ── Offline Session Helpers ─────────────────────────────────────────────────
 /** @returns {string} */
@@ -482,11 +710,13 @@ async function enforceLegacyBarBaseTenderBoundary(payload = {}) {
   const tip = payload.tip_total === null || payload.tip_total === undefined || payload.tip_total === '' ? 0 : Number(payload.tip_total);
   if (!Number.isFinite(tip)) throw new Error('Tip tender is invalid and has been blocked.');
   if (!hasVoucher && tip === 0) return;
-  let entitlement = readObjectCacheForCurrentLodge('trial_status');
+  let entitlement = /** @type {LegacyCommercialEntitlementExpectedView|null} */ (readObjectCacheForCurrentLodge('trial_status'));
   if (state.isOnline && state.supabase && hasLodgeContext()) {
     try {
       const { data, error } = await state.supabase.rpc('get_lodge_entitlement', { p_lodge_id: requireLodgeContext() });
-      if (!error && data && typeof data === 'object') entitlement = data;
+      if (!error && data && typeof data === 'object') {
+        entitlement = /** @type {LegacyCommercialEntitlementExpectedView} */ (data);
+      }
     } catch {}
   }
   const productId = entitlement?.product_id || null;
@@ -961,7 +1191,8 @@ function readObjectCacheForCurrentLodge(name, { strict = true } = {}) {
 }
 
 function getLegacyTabScope() {
-  const settings = readObjectCacheForCurrentLodge('settings');
+  /** @typedef {{operating_profile?: {commercial_package_key?: unknown}|null, [key: string]: unknown}} LegacyTabSettingsExpectedView */
+  const settings = /** @type {LegacyTabSettingsExpectedView|null} */ (readObjectCacheForCurrentLodge('settings'));
   if (!settings) return { known: false, isBar: false };
   const operatingProfile = /** @type {Record<string, unknown> | null | undefined} */ (settings.operating_profile);
   return {
@@ -3392,11 +3623,13 @@ function registerIpcHandlers() {
   handleLegacyPosIpc('pos:get-settings', async () => {
     const withCommercialContext = async (settings) => {
       if (!settings || typeof settings !== 'object') return settings;
-      let entitlement = readObjectCacheForCurrentLodge('trial_status');
+      let entitlement = /** @type {LegacyCommercialEntitlementExpectedView|null} */ (readObjectCacheForCurrentLodge('trial_status'));
       if (state.isOnline && state.supabase && hasLodgeContext()) {
         try {
           const { data, error } = await state.supabase.rpc('get_lodge_entitlement', { p_lodge_id: requireLodgeContext() });
-          if (!error && data && typeof data === 'object') entitlement = data;
+          if (!error && data && typeof data === 'object') {
+            entitlement = /** @type {LegacyCommercialEntitlementExpectedView} */ (data);
+          }
         } catch {}
       }
       return { ...settings, commercial_entitlement: entitlement || null };

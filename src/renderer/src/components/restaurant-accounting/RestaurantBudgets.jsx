@@ -7,6 +7,23 @@ import { normalizeBudgetResponse } from './budgetResponse'
 import { createBarLocalBudgetsApi } from './barLocalBudgetsApi.js'
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** @typedef {'revenue'|'expense'} BudgetAccountTypeReadView */
+/** @typedef {{account_id: string, code: string, name: string, account_type: BudgetAccountTypeReadView, months: Record<string, number>}} BudgetMatrixRowReadView */
+/** Template identity and label are checked by normalizeBudgetResponse; nested line values are not inspected here. */
+/** @typedef {{id: string, name: string, lines: unknown[]}} BudgetTemplateReadView */
+/** @typedef {{matrix: BudgetMatrixRowReadView[], templates: BudgetTemplateReadView[], version_id?: unknown, version_status?: unknown, complete: boolean}} NormalizedBudgetDataReadView */
+/** The normalizer validates matrix rows/months and template identities before returning valid data. */
+/** @typedef {{valid: boolean, data: NormalizedBudgetDataReadView, error: string}} NormalizedBudgetResponseReadView */
+/** @typedef {{code: string, name: string, type: 'asset'|'liability'|'equity'|'revenue'|'expense', active: boolean, version: number}} LocalBudgetAccountReadView */
+/** @typedef {{id: string, name: string, period_start: unknown, period_end: unknown, active: boolean, version: number}} LocalBudgetSummaryReadView */
+/** @typedef {{account_code: string, amount: string, description: string, account_name: string, account_type: 'asset'|'liability'|'equity'|'revenue'|'expense', actual_amount: string, variance: string}} LocalBudgetActualLineReadView */
+/** Local adapter validates budget identity/period/version, lines, accounts, journal rows and snapshot watermark before returning detail. */
+/** @typedef {LocalBudgetSummaryReadView & {lines: LocalBudgetActualLineReadView[], snapshot_watermark: number}} LocalBudgetDetailReadView */
+/** `load()` returns these two validated collections plus its verified snapshot watermark. */
+/** @typedef {{budgets: LocalBudgetSummaryReadView[], accounts: LocalBudgetAccountReadView[], snapshot_watermark: number}} LocalBudgetListReadView */
+/** Initial renderer state predates the first local snapshot and therefore omits its watermark. */
+/** @typedef {Omit<LocalBudgetListReadView, 'snapshot_watermark'> & {snapshot_watermark?: number}} LocalBudgetListStateView */
 const emptyData = { matrix: [], templates: [], version_id: null, version_status: null, complete: false }
 
 function HostedRestaurantBudgets() {
@@ -15,8 +32,8 @@ function HostedRestaurantBudgets() {
   const localReadiness = local.isLocalBar ? (local.localScopeVerified ? { error: 'Budgets are not yet available on a local Bar. No cloud accounting request was made.' } : (local.localScopeError ? { error: local.localScopeError } : null)) : undefined
   const canManage = canAccessCapability(access, 'accounting.manage')
   const [year, setYear] = useState(new Date().getFullYear())
-  const [data, setData] = useState(emptyData)
-  const [draft, setDraft] = useState({})
+  const [data, setData] = useState(/** @type {NormalizedBudgetDataReadView} */ (emptyData))
+  const [draft, setDraft] = useState(/** @type {Record<string, string>} */ ({}))
   const [template, setTemplate] = useState({ name: '', description: '', accountId: '', defaultAmount: '' })
   const [apply, setApply] = useState({ templateId: '', month: new Date().getMonth() + 1 })
   const [loading, setLoading] = useState(true)
@@ -32,11 +49,12 @@ function HostedRestaurantBudgets() {
     try {
       if (local.isLocalBar) throw new Error(local.localScopeError || 'Budgets are not yet available on a local Bar. No cloud accounting request was made.')
       const response = unwrap(await accountingInvoke('getBudgets', Number(year)))
-      const normalized = normalizeBudgetResponse(response)
+      // normalizeBudgetResponse performs the checks documented by NormalizedBudgetResponseReadView; raw RPC data remains unknown until it reaches this boundary.
+      const normalized = /** @type {NormalizedBudgetResponseReadView} */ (normalizeBudgetResponse(response))
       setData(normalized.data)
       setBudgetDataValid(normalized.valid)
       setError(normalized.error)
-      const nextDraft = {}
+      const nextDraft = /** @type {Record<string, string>} */ ({})
       normalized.data.matrix.forEach((row) => {
         for (let month = 1; month <= 12; month += 1) nextDraft[`${row.account_id}:${month}`] = String(row.months[month] ?? 0)
       })
@@ -63,7 +81,7 @@ function HostedRestaurantBudgets() {
     setBusy('save')
     setError('')
     try {
-      await runIdempotent(`budget-matrix:${year}`, (key) => accountingInvoke('saveBudgets', Number(year), entries, key))
+      await runIdempotent(`budget-matrix:${year}`, (/** @type {string} */ key) => accountingInvoke('saveBudgets', Number(year), entries, key))
       setNotice(`The complete ${year} budget matrix was saved atomically.`)
       await load()
     } catch (saveError) {
@@ -88,13 +106,13 @@ function HostedRestaurantBudgets() {
     }
   }
 
-  const createTemplate = async (event) => {
+  const createTemplate = async (/** @type {import('react').FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     if (!budgetDataValid) return
     setBusy('template')
     setError('')
     try {
-      await runIdempotent(`budget-template:${template.name}`, (operationKey) => accountingInvoke('createBudgetTemplate', {
+      await runIdempotent(`budget-template:${template.name}`, (/** @type {string} */ operationKey) => accountingInvoke('createBudgetTemplate', {
         name: template.name,
         description: template.description,
         operationKey,
@@ -110,13 +128,13 @@ function HostedRestaurantBudgets() {
     }
   }
 
-  const applyTemplate = async (event) => {
+  const applyTemplate = async (/** @type {import('react').FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     if (!budgetDataValid || year < 2000 || year > 2100) return
     setBusy('apply')
     setError('')
     try {
-      await runIdempotent(`budget-template-apply:${apply.templateId}:${year}:${apply.month}`, (operationKey) => accountingInvoke('applyBudgetTemplate', {
+      await runIdempotent(`budget-template-apply:${apply.templateId}:${year}:${apply.month}`, (/** @type {string} */ operationKey) => accountingInvoke('applyBudgetTemplate', {
         templateId: apply.templateId,
         year: Number(year),
         month: Number(apply.month),

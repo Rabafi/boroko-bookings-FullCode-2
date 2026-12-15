@@ -79,7 +79,7 @@ export default function GuestDocuments() {
   if (error) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
@@ -96,8 +96,8 @@ export default function GuestDocuments() {
   return (
     <div className="space-y-3">
       {documents.map((doc, i) => {
-        const Icon = DOC_ICONS[doc.document_type] || FileText
-        const label = DOC_LABELS[doc.document_type] || doc.document_type
+        const Icon = DOC_ICONS[/** @type {string} */ (doc.document_type)] || FileText
+        const label = DOC_LABELS[/** @type {string} */ (doc.document_type)] || doc.document_type
         return (
           <div key={doc.id || i} className="surface-card rounded-[16px] border border-[var(--line)] p-4">
             <div className="flex items-center gap-4">

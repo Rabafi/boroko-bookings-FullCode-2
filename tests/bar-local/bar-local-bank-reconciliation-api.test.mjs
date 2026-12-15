@@ -361,3 +361,78 @@ test('A4 allocation review requests independent approval once and replays the sa
   }
 })
 
+test('A4 packet create freezes its payload under a stable key and packet complete uses the approval path', async () => {
+  const previousStorage = globalThis.localStorage
+  const values = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key)
+  }
+  const approvalId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const packetId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const importId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const approvalCalls = []
+  const commandCalls = []
+  let open = []
+  const api = createBarLocalBankReconciliationApi({
+    async query() { throw new Error('Not used by packet fixture') },
+    async getOpenIntents() { return open },
+    async requestApprovalForCommand(request) {
+      approvalCalls.push(request)
+      return { approval_id: approvalId }
+    },
+    async command(envelope) {
+      commandCalls.push(envelope)
+      if (envelope.command === 'accounting.bank.reconciliation.complete') {
+        open = [{ operation_id: envelope.operation_id, command: envelope.command }]
+        return { outcome: 'unknown' }
+      }
+      open = []
+      return { outcome: 'committed_local', result: { id: packetId, status: 'draft', version: 1, difference: '0.00' } }
+    },
+    async retryOperation(operationId) {
+      commandCalls.push({ operation_id: operationId, retry: true })
+      open = []
+      return { outcome: 'committed_local', result: { id: packetId, status: 'completed', version: 2 } }
+    }
+  }, scope)
+  const createPayload = {
+    bank_account_id: ids.account,
+    statement_import_id: importId,
+    statement_balance: '1015.50',
+    reconciliation_date: '2026-12-05'
+  }
+  try {
+    const created = await api.submit('accounting.bank.reconciliation.create', createPayload, `bank-packet-create:${importId}`)
+    assert.equal(created.outcome, 'committed_local')
+    assert.deepEqual(commandCalls[0].payload, createPayload)
+    assert.equal(commandCalls[0].command, 'accounting.bank.reconciliation.create')
+    // A committed create clears its frozen intent: a deliberate second create
+    // under the same key is a new operation (the server permits several
+    // packets per import; the unresolved window is the frozen-replay case
+    // covered by the statement-retry suite above).
+    const recreated = await api.submit('accounting.bank.reconciliation.create', { ...createPayload, statement_balance: '0.00' }, `bank-packet-create:${importId}`)
+    assert.equal(recreated.outcome, 'committed_local')
+    assert.equal(commandCalls.length, 2)
+    assert.notEqual(commandCalls[1].operation_id, commandCalls[0].operation_id)
+
+    const completePayload = { packet_id: packetId, expected_version: 1 }
+    await assert.rejects(
+      api.submitApproved('accounting.bank.reconciliation.complete', completePayload, `bank-packet-complete:${packetId}`, '2468'),
+      /unresolved/
+    )
+    assert.equal(approvalCalls.length, 1)
+    assert.equal(approvalCalls[0].command, 'accounting.bank.reconciliation.complete')
+    assert.equal(approvalCalls[0].pin, '2468')
+    const completed = await api.submitApproved('accounting.bank.reconciliation.complete', completePayload, `bank-packet-complete:${packetId}`, '2468')
+    assert.equal(completed.outcome, 'committed_local')
+    assert.equal(approvalCalls.length, 1, 'saved completion intent replays without re-asking the approver')
+    assert.equal(commandCalls.at(-2).payload.approval_id, approvalId)
+    assert.deepEqual(commandCalls.at(-1), { operation_id: commandCalls.at(-2).operation_id, retry: true })
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  }
+})
+

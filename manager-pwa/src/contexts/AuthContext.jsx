@@ -10,6 +10,7 @@ import {
 } from '../lib/api'
 import { clearSession, getSession, setSession } from '../lib/runtime'
 import { clearSupabaseSessionToken, setSupabaseSessionToken, signOutSupabaseAuth } from '../lib/supabase'
+import { PRODUCT_FAMILY_IDS, resolveProductFamily } from '@shared/productIdentity'
 
 /** @typedef {Awaited<ReturnType<typeof listManagerPwaMemberships>>[number]} ManagerPwaMembership */
 /** @typedef {Record<string, unknown> & {
@@ -111,7 +112,7 @@ function trustedUntil(session) {
     ? new Date(/** @type {string | number} */ (session.trusted_until)).getTime()
     : NaN
   if (Number.isFinite(explicit) && explicit > Date.now()) return session.trusted_until
-  return addDaysIso(session.started_at || session.session_expires_at || new Date().toISOString(), 365)
+  return addDaysIso(/** @type {string|number} */ (session.started_at || session.session_expires_at || new Date().toISOString()), 365)
 }
 
 /** @param {ManagerSessionInput} session */
@@ -132,10 +133,19 @@ function buildSessionRecord(row, previous = null) {
     name: row.name,
     email: row.email,
     role: row.role,
-    lodge_id: row.lodge_id,
-    lodge_display_name: row.lodge_display_name || row.lodge_name || 'Your Lodge',
-    property_type: row.property_type || previous?.property_type || null,
-    product_family: row.product_family || previous?.product_family || null,
+    // The API session normalizer emits lodge_id as a lower-case string. This
+    // expected-data view keeps existing values unchanged and does not validate
+    // a malformed persisted record.
+    lodge_id: /** @type {string} */ (row.lodge_id),
+    lodge_display_name: row.lodge_display_name || row.lodge_name || (
+      resolveProductFamily(row.product_family || row.property_type) === PRODUCT_FAMILY_IDS.HOSPITALITY_POS && String(row.hospitality_mode || '').toLowerCase() === 'bar_only'
+        ? 'Your Bar'
+        : resolveProductFamily(row.product_family || row.property_type) === PRODUCT_FAMILY_IDS.HOTEL
+          ? 'Your Hotel'
+          : 'Your Lodge'
+    ),
+    property_type: /** @type {string|null} */ (row.property_type || previous?.property_type || null),
+    product_family: /** @type {string|null} */ (row.product_family || previous?.product_family || null),
     product_family_label: row.product_family_label || previous?.product_family_label || null,
     product_id: row.product_id || previous?.product_id || null,
     commercial_package_key: row.commercial_package_key || previous?.commercial_package_key || null,
@@ -183,7 +193,7 @@ export function AuthProvider({ children }) {
       clearAuthSession()
       throw new Error('Your session has expired. Please sign in again.')
     }
-    setSupabaseSessionToken(session.session_token)
+    setSupabaseSessionToken(/** @type {string|null} */ (session.session_token))
     setSession(session)
     setUser(session)
     setPendingMemberships(null)
@@ -221,8 +231,8 @@ export function AuthProvider({ children }) {
         /** @type {ManagerSessionInput|null} */
         let profile = null
         try {
-          profile = await refreshManagerSession(saved.session_token)
-          if (!profile) profile = await validateManagerSession(saved.session_token)
+          profile = await refreshManagerSession(/** @type {string|null} */ (saved.session_token))
+          if (!profile) profile = await validateManagerSession(/** @type {string|null} */ (saved.session_token))
         } catch (error) {
           if (!trusted && !isOffline()) throw error
           profile = trusted ? saved : null
@@ -231,7 +241,9 @@ export function AuthProvider({ children }) {
 
         if (!profile && trusted) profile = saved
 
-        const mergedProfile = profile ? {
+        // These two fields are expected from the existing API/session spread;
+        // their values remain unknown and this view performs no validation.
+        const mergedProfile = profile ? /** @type {AuthMergedProfileExpectedView} */ ({
           ...saved,
           ...profile,
           // Prefer server product identity when refresh returns it; keep saved otherwise.
@@ -246,7 +258,7 @@ export function AuthProvider({ children }) {
           trusted_device: true,
           trusted_until: trustedUntil(saved),
           started_at: saved.started_at || profile.started_at || new Date().toISOString()
-        } : null
+        }) : null
 
         if (!mergedProfile?.pwa_enabled || (isSessionExpired(mergedProfile.session_expires_at) && !isTrustedSessionValid(mergedProfile))) {
           clearAuthSession()
@@ -304,7 +316,7 @@ export function AuthProvider({ children }) {
 
     const refresh = async () => {
       try {
-        const profile = await refreshManagerSession(user.session_token)
+        const profile = await refreshManagerSession(/** @type {string|null} */ (user.session_token))
         if (profile?.session_token) {
           startSession({
             ...user,
@@ -396,10 +408,10 @@ export function AuthProvider({ children }) {
     try {
       // Keep the current session active until the new session is issued. Only
       // commit the new local tenant after the old server token is revoked.
-      await logoutManagerSession(previousToken)
+      await logoutManagerSession(/** @type {string|null} */ (previousToken))
     } catch {
       // Best-effort cleanup prevents an uncommitted second active session.
-      await logoutManagerSession(nextToken).catch(() => {})
+      await logoutManagerSession(/** @type {string|null} */ (nextToken)).catch(() => {})
       throw new Error('Could not safely switch businesses. Your current session remains active.')
     }
 
@@ -411,7 +423,7 @@ export function AuthProvider({ children }) {
     const saved = /** @type {ManagerSession|null} */ (getSession())
     try {
       if (saved?.session_token) {
-        await logoutManagerSession(saved.session_token)
+        await logoutManagerSession(/** @type {string|null} */ (saved.session_token))
       }
     } catch {
       // Local cleanup still needs to happen.

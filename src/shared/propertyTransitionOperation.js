@@ -1052,6 +1052,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
      * submit when storage is missing, blocked or failing.
      * @param {CapturedPropertyTransitionOperation} op
      */
+    /** @param {CapturedPropertyTransitionOperation} op */
     ensureDurable(op) {
       const key = currentKey()
       const saved = saveStoredTransitionOp(storage, key, op)
@@ -1067,6 +1068,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
      * replacement). Mints a FRESH key; the retired key is never reused.
      * @param {PropertyTransitionDraft} [draft]
      */
+    /** @param {PropertyTransitionBeginInput} [input] */
     beginNew({ targetType, expectedPropertyType, expectedUpdatedAt, reason } = {}) {
       if (stored) {
         throw transitionError(
@@ -1352,6 +1354,7 @@ export function createTransitionController({ storage = null, api = {}, timers = 
       return { archived: true, op }
     },
     /** Scope switch (lodge/user change): memory clears, storage keys differ. */
+    /** @param {{lodgeId?: string|null, userId?: string|null}} [next] */
     setScope(next = {}) {
       epoch += 1
       if ('lodgeId' in next) scopeLodgeId = next.lodgeId == null || cleanText(next.lodgeId) === '' ? null : cleanText(next.lodgeId)

@@ -1,10 +1,22 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import tsaBonnoRestaurantLogo from '../assets/tsa-bonno-restaurant-bar-os-logo-color.png';
+import tsaBonnoHospitalityLogo from '../assets/tsa-bonno-hospitalityos-logo.png';
 
 const LEGACY_POS_REMEMBERED_EMAILS_KEY = 'boroko.legacyPos.rememberedEmails';
 const MAX_REMEMBERED_EMAILS = 8;
 
+// Expected consumer views of the concrete main/update producers; IPC payloads are not runtime-validated here.
+/** @typedef {{lodge_id: string, lodge_display_name: string, property_type?: string|null, role: string}} LoginCompanyChoiceExpectedView */
+/** @typedef {{code: 'company_selection_required', memberships: LoginCompanyChoiceExpectedView[]}|{code?: never, user: {id?: string|null, name?: string|null, email?: string|null, role?: string|null}, lodgeId: string|null}} LoginResultExpectedView */
+/** @typedef {{phase?: string, version?: string}} LoginUpdateStateExpectedView */
+/** @typedef {{blocked?: boolean, safety?: {blockers?: string[]}, state?: LoginUpdateStateExpectedView|null}} LoginUpdateActionExpectedView */
+/** @param {unknown} cause @param {string} fallback */
+function errorMessage(cause, fallback) {
+  const errorView = /** @type {{message?: unknown}|null|undefined} */ (cause);
+  return /** @type {string} */ (errorView?.message || fallback);
+}
+
+/** @param {unknown} value */
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
 }
@@ -21,6 +33,7 @@ function readRememberedEmails() {
   }
 }
 
+/** @param {string} email */
 function saveRememberedEmail(email) {
   const normalized = normalizeEmail(email);
   if (!normalized) return readRememberedEmails();
@@ -34,44 +47,49 @@ function saveRememberedEmail(email) {
   return next;
 }
 
+/** @param {{onLogin: (email: string, password: string, lodgeId?: string|null) => Promise<LoginResultExpectedView>, onOfflineUnlock?: (email: string, password: string, lodgeId?: string|null) => Promise<LoginResultExpectedView>}} props */
 export default function Login({ onLogin, onOfflineUnlock }) {
   const [rememberedEmails, setRememberedEmails] = useState(() => readRememberedEmails());
   const [email, setEmail] = useState(() => readRememberedEmails()[0] || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [companyChoices, setCompanyChoices] = useState(/** @type {LoginCompanyChoiceExpectedView[]} */ ([]));
+  const [companyMode, setCompanyMode] = useState('online');
   const [loading, setLoading] = useState(false);
-  const [configured, setConfigured] = useState(null);
+  const [configured, setConfigured] = useState(/** @type {boolean|null} */ (null));
   const [hasSavedSession, setHasSavedSession] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateInfo, setUpdateInfo] = useState(/** @type {LoginUpdateStateExpectedView|null} */ (null));
   const [updateBusy, setUpdateBusy] = useState(false);
 
   useEffect(() => {
-    window.api.pos.getConfig().then((config) => {
+    window.api.pos.getConfig().then((rawConfig) => {
+      const config = /** @type {{configured: boolean}} */ (rawConfig);
       setConfigured(config.configured);
     }).catch(() => setConfigured(false));
-    window.api.pos.updates?.getState?.().then(setUpdateInfo).catch(() => {});
+    window.api.pos.updates?.getState?.().then((state) => setUpdateInfo(/** @type {LoginUpdateStateExpectedView} */ (state))).catch(() => {});
   }, []);
 
   const handleUpdateAction = async () => {
     setUpdateBusy(true);
     try {
       const phase = updateInfo?.phase;
-      const result = phase === 'available'
+      const result = /** @type {LoginUpdateActionExpectedView} */ (phase === 'available'
         ? await window.api.pos.updates.download()
         : phase === 'ready'
           ? await window.api.pos.updates.install()
-          : await window.api.pos.updates.check();
+          : await window.api.pos.updates.check());
       if (result?.blocked) {
         setError(`Finish sync or close shifts before installing: ${(result.safety?.blockers || []).join(', ')}`);
       }
       if (result?.state) setUpdateInfo(result.state);
-      else await window.api.pos.updates?.getState?.().then(setUpdateInfo).catch(() => {});
+      else await window.api.pos.updates?.getState?.().then((state) => setUpdateInfo(/** @type {LoginUpdateStateExpectedView} */ (state))).catch(() => {});
     } finally {
       setUpdateBusy(false);
     }
   };
 
+  /** @param {string} emailValue */
   const checkTrustedSession = useCallback(async (emailValue) => {
     if (!emailValue) { setHasSavedSession(false); return; }
     try {
@@ -86,8 +104,10 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     checkTrustedSession(normalizeEmail(email));
   }, [email, checkTrustedSession]);
 
-  const handleSubmit = async (e) => {
+  /** @param {import('react').FormEvent<HTMLFormElement>|import('react').MouseEvent<HTMLButtonElement>} e @param {string|null} [lodgeId] */
+  const handleSubmit = async (e, lodgeId = null) => {
     e.preventDefault();
+    setCompanyMode('online');
     const loginEmail = normalizeEmail(email);
     if (!loginEmail || !password) {
       setError('Email and password are required.');
@@ -96,11 +116,16 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     setError('');
     setLoading(true);
     try {
-      await onLogin(loginEmail, password);
+      const result = await onLogin(loginEmail, password, lodgeId);
+      if (result?.code === 'company_selection_required') {
+        setCompanyChoices(result.memberships || []);
+        return;
+      }
+      setCompanyChoices([]);
       setEmail(loginEmail);
       setRememberedEmails(saveRememberedEmail(loginEmail));
     } catch (err) {
-      const msg = err?.message || 'Login failed.';
+      const msg = errorMessage(err, 'Login failed.');
       if (msg.includes('not configured') || msg.includes('Supabase')) {
         setError(msg);
       } else {
@@ -111,8 +136,10 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     }
   };
 
-  const handleOfflineUnlock = async (e) => {
+  /** @param {import('react').FormEvent<HTMLFormElement>|import('react').MouseEvent<HTMLButtonElement>} e @param {string|null} [lodgeId] */
+  const handleOfflineUnlock = async (e, lodgeId = null) => {
     e.preventDefault();
+    setCompanyMode('offline');
     const loginEmail = normalizeEmail(email);
     if (!loginEmail || !password) {
       setError('Email and password are required for offline unlock.');
@@ -121,15 +148,18 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     setError('');
     setLoading(true);
     try {
-      if (onOfflineUnlock) {
-        await onOfflineUnlock(loginEmail, password);
-      } else {
-        await window.api.pos.restoreSession({ email: loginEmail, password });
+      const result = onOfflineUnlock
+        ? await onOfflineUnlock(loginEmail, password, lodgeId)
+        : /** @type {LoginResultExpectedView|null} */ (await window.api.pos.restoreSession({ email: loginEmail, password, lodgeId }));
+      if (result?.code === 'company_selection_required') {
+        setCompanyChoices(result.memberships || []);
+        return;
       }
+      setCompanyChoices([]);
       setEmail(loginEmail);
       setRememberedEmails(saveRememberedEmail(loginEmail));
     } catch (err) {
-      setError(err?.message || 'Offline unlock failed.');
+      setError(errorMessage(err, 'Offline unlock failed.'));
     } finally {
       setLoading(false);
     }
@@ -151,7 +181,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
           <div className="text-center">
-            <img src={tsaBonnoRestaurantLogo} alt="Tsa Bonno Restaurant & Bar OS" className="mx-auto mb-4 h-24 w-72 max-w-full object-contain" draggable="false" />
+            <img src={tsaBonnoHospitalityLogo} alt="Tsa Bonno HospitalityOS" className="mx-auto mb-4 h-24 w-72 max-w-full object-contain" draggable="false" />
             <h1 className="text-xl font-bold text-slate-800">Tsa Bonno POS Legacy</h1>
             <p className="mt-4 text-sm text-slate-600">
               This POS terminal is not configured. Contact the system administrator.
@@ -166,7 +196,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
         <div className="text-center">
-          <img src={tsaBonnoRestaurantLogo} alt="Tsa Bonno Restaurant & Bar OS" className="mx-auto mb-4 h-24 w-72 max-w-full object-contain" draggable="false" />
+          <img src={tsaBonnoHospitalityLogo} alt="Tsa Bonno HospitalityOS" className="mx-auto mb-4 h-24 w-72 max-w-full object-contain" draggable="false" />
           <h1 className="text-xl font-bold text-slate-800">Tsa Bonno POS Legacy</h1>
           <p className="mt-1.5 text-sm text-slate-400">Sign in to your terminal</p>
         </div>
@@ -184,9 +214,9 @@ export default function Login({ onLogin, onOfflineUnlock }) {
               type="email"
               list="legacy-pos-remembered-emails"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => { setEmail(e.target.value); setCompanyChoices([]); }}
               className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-              placeholder="you@lodge.com"
+              placeholder="you@company.com"
               autoComplete="email"
               disabled={loading}
             />
@@ -205,7 +235,7 @@ export default function Login({ onLogin, onOfflineUnlock }) {
               <input
                 type={showPassword ? 'text' : 'password'}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => { setPassword(e.target.value); setCompanyChoices([]); }}
                 className="block w-full rounded-lg border border-slate-300 px-3 py-2.5 pr-11 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 placeholder="Your password"
                 autoComplete="current-password"
@@ -223,6 +253,22 @@ export default function Login({ onLogin, onOfflineUnlock }) {
               </button>
             </div>
           </div>
+
+          {companyChoices.length > 0 && (
+            <section aria-label="Choose company" className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+              <h2 className="font-semibold text-slate-800">Which company are you working in?</h2>
+              <p className="text-xs text-slate-600">{companyMode === 'offline' ? 'Choose a company previously saved on this terminal.' : 'Choose your company. Its staff permissions still apply.'}</p>
+              {companyChoices.map((company) => (
+                <button key={company.lodge_id} type="button" disabled={loading}
+                  onClick={(event) => companyMode === 'offline' ? handleOfflineUnlock(event, company.lodge_id) : handleSubmit(event, company.lodge_id)}
+                  className="block w-full rounded border border-slate-200 bg-white p-3 text-left hover:border-emerald-500 disabled:opacity-50">
+                  <span className="block font-semibold">{company.lodge_display_name}</span>
+                  <span className="block text-xs text-slate-500">{company.property_type || 'Saved company'} · {company.role}</span>
+                </button>
+              ))}
+              <button type="button" disabled={loading} onClick={() => setCompanyChoices([])} className="text-xs underline">Cancel selection</button>
+            </section>
+          )}
 
           <button
             type="submit"

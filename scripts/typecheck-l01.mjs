@@ -116,7 +116,7 @@ for (const projectPath of projects) {
       actualSourceProfiles.get(file).add(projectPath)
     }
   }
-  if (projectPath === 'manager-pwa/tsconfig.typecheck-l01.json') {
+  if (projectPath === 'manager-pwa/tsconfig.typecheck-l01.json' || projectPath === 'booking-site/tsconfig.typecheck-l01.json') {
     assertNoNodeAmbientProvenance(compilerSourceFiles.map((file) => file.fileName), root, projectPath)
   }
   if (projectPath === 'tsconfig.typecheck-l01-browser-shared.json') {

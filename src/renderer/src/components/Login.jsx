@@ -107,6 +107,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
   const [recoverySuccess, setRecoverySuccess] = useState('')
   const [updateStatus, setUpdateStatus] = useState({ checking: false, available: false, version: '', error: '' })
   const [creatingLodge, setCreatingLodge] = useState(false)
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false)
   const [companyChoices, setCompanyChoices] = useState([])
   const [adminDestinationAvailable, setAdminDestinationAvailable] = useState(false)
   const passwordRef = useRef(null)
@@ -358,6 +359,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
       setError(e.message || 'Could not open the saved trusted session.')
     } finally {
       setLoading(false)
+      if (!alreadyLocked) loginInFlightRef.current = false
     }
   }
 
@@ -385,7 +387,11 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
     setUpdateStatus({ checking: true, available: false, version: '', error: '' })
     try {
       const res = await window.api.updates.check()
-      if (res.success) {
+      if (res.success && res.dev) {
+        setUpdateStatus({ checking: false, available: false, version: '', error: 'Development builds do not check for desktop updates.' })
+      } else if (res.success && res.gated) {
+        setUpdateStatus({ checking: false, available: false, version: '', error: 'The release policy has paused desktop update checks. Try again later or contact your administrator.' })
+      } else if (res.success) {
         setUpdateStatus({
           checking: false,
           available: res.updateAvailable,
@@ -592,6 +598,8 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
           </div>
         )}
 
+        {localBarAuthority && initialLoginNotice && <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{initialLoginNotice}</div>}
+
         <div
           className={`mb-5 rounded-2xl border px-4 py-3 text-sm ${
           authStatus.online
@@ -717,9 +725,20 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
           >
             {loading ? 'Signing in…' : 'Sign in'}
           </button>
+          {localBarAuthority && consumeLocalSetupNotice && <div className="space-y-2">
+            <button
+              type="button"
+              disabled={loading || !email.trim() || !password}
+              onClick={() => void attemptLogin(null, true)}
+              className="mt-2 w-full rounded-xl border border-[#c95635] bg-white px-4 py-3 text-sm font-semibold text-[#a3452d] transition-colors hover:bg-[#fff5f0] disabled:opacity-60"
+            >
+              Owner: sign in and set up cloud recovery
+            </button>
+            <p className="text-xs text-slate-500">Use the Bar owner sign-in above. After local authentication, this opens the existing Local Recovery setup. The separate recovery account still needs a verified email and the Bar’s protected authority signature.</p>
+          </div>}
         </form>
 
-        {!authStatus.online && authStatus.hasTrustedSession && (
+        {!localBarAuthority && !authStatus.online && authStatus.hasTrustedSession && (
           <button
             type="button"
             onClick={() => void handleOpenSavedSession(selectedBusinessId)}
@@ -730,7 +749,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
           </button>
         )}
 
-        {companyChoices.length > 0 && (
+        {!localBarAuthority && companyChoices.length > 0 && (
           <div className={`mb-5 rounded-xl border p-4 ${
             IS_HOTEL ? `${HOTEL_CHROME.softPanelBorder} ${HOTEL_CHROME.softPanelBg}` : 'border-emerald-200 bg-emerald-50'
           }`}>
@@ -809,7 +828,9 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
         </div>}
 
         <p className="mt-3 text-center text-xs text-slate-400">
-          Use the email and password created for the selected {BUSINESS_NOUN}. If a staff member still cannot sign in, a manager can reset access from Team.
+            {localBarAuthority
+            ? 'Sign in with your staff email and password for this local Bar. A manager can reset staff access from Team.'
+            : `Use the email and password created for the selected ${BUSINESS_NOUN}. If a staff member still cannot sign in, a manager can reset access from Team.`}
         </p>
 
         {!localAuthority && <div className="mt-5 border-t border-slate-100 pt-4">
@@ -836,24 +857,30 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
             <div className="mt-3 rounded-xl bg-blue-50 border border-blue-200 p-4">
               <p className="text-sm font-bold text-blue-900">New version available!</p>
               <p className="text-xs text-blue-700 mt-1">Version {updateStatus.version} is ready to be installed.</p>
-              <button
-                onClick={handleInstallUpdate}
-                className="mt-3 w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
-              >
-                Install & Restart Now
-              </button>
+              {localBarAuthority ? (
+                <p className="mt-2 text-xs text-blue-700">Sign in, open Manage &gt; System Health, and install it with a manager authorisation. A signed offline package is verified locally; nothing is downloaded from a hosted feed.</p>
+              ) : (
+                <button
+                  onClick={handleInstallUpdate}
+                  className="mt-3 w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
+                >
+                  Install & Restart Now
+                </button>
+              )}
             </div>
           )}
 
           {!updateStatus.checking && !updateStatus.available && !updateStatus.error && updateStatus.version === '' && (
              <p className="mt-2 text-[10px] text-slate-400">
-               Auto-updates run in the background. Use the button above to manually check if you're missing a version.
+               {localBarAuthority
+                 ? 'Desktop updates use a signed offline package chosen by an administrator. Nothing is downloaded from a hosted release feed.'
+                 : "Auto-updates run in the background. Use the button above to manually check if you're missing a version."}
              </p>
           )}
-          
+
           {updateStatus.version && !updateStatus.available && !updateStatus.error && (
             <div className="mt-3 rounded-xl bg-green-50 border border-green-200 p-3 text-xs text-green-700">
-              ✓ You are running the latest version.
+              ✓ This computer is running the latest verified version.
             </div>
           )}
         </div>}

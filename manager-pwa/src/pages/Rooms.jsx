@@ -1,3 +1,5 @@
+// @ts-check
+import { useSheetDismiss } from '../lib/useSheetDismiss'
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { createMaintenanceTicket, normalizeMaintenanceTicket } from '../lib/maintenance'
@@ -8,6 +10,12 @@ import { useToast } from '../App'
 import DataFreshness from '../components/DataFreshness'
 import EmptyState from '../components/EmptyState'
 import MobileBoundaryNotice from '../components/MobileBoundaryNotice'
+
+/** @typedef {{id: string|number, lodge_id: string, room_number: string|number, room_type?: string|null, name?: string|null, status?: string|null, housekeeping_status?: string|null}} RoomExpectedView */
+/** @typedef {{id: string|number, room_id?: string|number|null, title?: string|null, issue?: string|null, description?: string|null, status?: string|null, priority?: string|null}} RoomMaintenanceExpectedView */
+/** @typedef {{id: string|number, room_id?: string|number|null, guest_name?: string|null, check_out: string, status: string, payment_status?: string|null}} RoomBookingExpectedView */
+/** @typedef {{room: RoomExpectedView, booking: RoomBookingExpectedView|null, maintenanceItems: RoomMaintenanceExpectedView[], status: keyof typeof STATUS_CONFIG}} RoomListItem */
+/** @typedef {'all'|'occupied'|'dirty'|'in_progress'|'out_of_service'|'maintenance'} RoomFilter */
 
 const STATUS_CONFIG = {
   clean: { label: 'Clean', bg: 'bg-green-800/60', border: 'border-green-600', dot: 'bg-green-400' },
@@ -33,7 +41,7 @@ const FILTERS = [
   ['in_progress', 'Cleaning'],
   ['out_of_service', 'OOS'],
   ['maintenance', 'Maintenance']
-]
+])
 
 /** @param {RoomItemExpectedView} item @param {RoomFilter} filter @returns {boolean} */
 function matchesRoomFilter(item, filter) {
@@ -45,6 +53,7 @@ function matchesRoomFilter(item, filter) {
 
 /** @param {RoomSheetProps} props */
 function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) {
+  useSheetDismiss(true, onClose)
   const { showToast } = useToast()
   const [maint, setMaint] = useState('')
   const [saving, setSaving] = useState(false)
@@ -97,7 +106,7 @@ function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) 
             <h2 className="text-lg font-bold text-white">Room {room.room_number}</h2>
             <p className="text-xs text-gray-400">{room.room_type || 'Room'}{room.name ? ` · ${room.name}` : ''}</p>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-500"><X size={20} /></button>
+          <button type="button" aria-label="Close details" onClick={onClose} className="p-2 text-gray-500"><X size={20} /></button>
         </div>
 
         {booking && (
@@ -183,7 +192,7 @@ export default function Rooms() {
         (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'bookings', null)))?.updatedAt,
         (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'maintenance', null)))?.updatedAt
       ].filter(Boolean).sort()
-      setLastUpdated(cacheTimes.at(-1) || null)
+      setLastUpdated(cacheTimes.length === 3 ? cacheTimes[0] ?? null : null)
     } catch (error) {
       setLoadError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Rooms could not load.')
     } finally {
@@ -195,14 +204,14 @@ export default function Rooms() {
 
   /** @type {RoomItemExpectedView[]} */
   const roomItems = useMemo(() => rooms.map((room) => {
-    const booking = bookings.find((row) => row.room_id === room.id) || null
+    const booking = bookings.find((row) => String(row.room_id || "") === String(room.id)) || null
     const maintenanceItems = maintenance.filter((ticket) => ticket.room_id === room.id || String(ticket.room_id || '') === String(room.id))
     const status = maintenanceItems.length > 0 || room.status === 'maintenance'
       ? 'maintenance'
       : booking
         ? 'occupied'
         : room.housekeeping_status || 'clean'
-    return { room, booking, maintenanceItems, status }
+    return { room, booking, maintenanceItems, status: /** @type {keyof typeof STATUS_CONFIG} */ (status) }
   }), [bookings, maintenance, rooms])
 
   const summary = useMemo(() => ({
@@ -225,7 +234,7 @@ export default function Rooms() {
       <div className="bg-gray-900 px-4 pt-12 pb-4 flex items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-white">Rooms</h1>
-          <p className="text-xs text-gray-400">{summary.total} total · {summary.occupied} occupied · {summary.maintenance} maintenance</p>
+          <p className="text-xs text-gray-400">{loading ? 'Updating room status…' : loadError ? 'Room status unverified' : `${summary.total} total · ${summary.occupied} occupied · ${summary.maintenance} maintenance`}</p>
           <DataFreshness updatedAt={lastUpdated} loading={loading} error={loadError} className="mt-1" />
         </div>
         <button onClick={load} className="p-2 text-gray-400 hover:text-white">

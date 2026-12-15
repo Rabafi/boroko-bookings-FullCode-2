@@ -355,8 +355,8 @@ const KNOWN_TOOL_NAMES = new Set(TOOL_SPECS.map((t) => t.name))
 const TOOL_SPEC_MAP = new Map(TOOL_SPECS.map((t) => [t.name, t]))
 
 /**
- * Strict JSON extraction: only accepts exactly ONE ```json fenced block.
- * No fallback loose parsing. No "repair" attempts.
+ * @param {{user: {id?: unknown, email?: unknown, role?: unknown} | null | undefined, lodgeId: unknown, event: unknown, payload: unknown}} record
+ * @param {{userDataPath: string}} paths
  */
 /** @param {string} text */
 function extractStrictToolCall(text) {

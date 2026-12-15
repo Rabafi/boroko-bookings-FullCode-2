@@ -59,7 +59,8 @@ export async function checkOnline(options = {}) {
   }
   const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : CONNECTIVITY_PROBE_TIMEOUT_MS;
   const wasOnline = state.isOnline;
-  const base = SUPABASE_URL.replace(/\/$/, '');
+  // initDatabase checks this same build-time variable and rejects startup when it is absent before connectivity probes or IPC handlers run.
+  const base = /** @type {string} */ (SUPABASE_URL).replace(/\/$/, '');
   /** @param {Response} res */
   const reachable = (res) => res && res.status > 0 && res.status < 500;
 

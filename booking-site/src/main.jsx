@@ -11,7 +11,7 @@ initErrorTracking()
 // Retry any queued confirmation emails from previous sessions
 flushPendingEmails()
 
-createRoot(document.getElementById('root')).render(
+createRoot(/** @type {HTMLElement} */ (document.getElementById('root'))).render(
   <StrictMode>
     <App />
   </StrictMode>

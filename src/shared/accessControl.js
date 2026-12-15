@@ -2,7 +2,7 @@
 import { getCommercialFeatureOverride, isCommercialFeatureIncluded } from './commercialAccess.js'
 
 /** @typedef {{label: string, description: string, accent: string, highlights: string[]}} RoleDefinition */
-/** @typedef {{role: string, roleLabel: string, capabilities: Record<string, boolean>, allowedByRole: Record<string, boolean>, effectiveCapabilities: Record<string, boolean>, blockedByFeature: Record<string, string>, capabilityOverrides: Record<string, boolean>, features: Record<string, unknown>, enabledCount: number, productId?: unknown, commercialPackageKey?: unknown, commercialAddonKeys?: unknown[]}} CapabilitySnapshot */
+/** @typedef {{role: string, roleLabel: string, capabilities: Record<string, boolean>, allowedByRole: Record<string, boolean>, effectiveCapabilities: Record<string, boolean>, blockedByFeature: Record<string, string>, capabilityOverrides: Record<string, boolean>, features: Record<string, unknown>, enabledCount: number, productId?: unknown, commercialPackageKey?: string | null, commercialAddonKeys?: unknown[]}} CapabilitySnapshot */
 
 export const APP_FEATURES = [
   'basic_reports',
@@ -173,7 +173,7 @@ export const CAPABILITY_LABELS = {
   'payment_gateway.view': 'View payment gateway settings',
   'payment_gateway.manage': 'Manage payment gateway settings',
   'lost_found.view': 'View lost & found items',
-  'lost_found.manage': 'Manage lost & found items',
+  'lost_found.manage': 'Manage lost and found',
   'channel_manager.manage': 'Manage channel mappings and sync',
   'documents.manage': 'Manage document templates',
   'documents.generate': 'Generate documents',
@@ -220,8 +220,6 @@ export const CAPABILITY_LABELS = {
   'housekeeping.assign': 'Assign housekeeping',
   'housekeeping.inspect': 'Inspect rooms',
   'linen.manage': 'Manage linen/laundry',
-  // Preserve the existing later label override and property insertion position.
-  [/** @type {string} */ ('lost_found.manage')]: 'Manage lost and found',
   'incidents.manage': 'Manage incidents',
   'visitors.manage': 'Manage visitor register',
   'emergency.view': 'View emergency/evacuation list',

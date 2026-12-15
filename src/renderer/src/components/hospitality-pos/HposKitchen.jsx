@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChefHat, Clock3, Columns3, Maximize2, RefreshCw, Settings2, Volume2, VolumeX } from 'lucide-react'
 import { useNavigate } from 'react-router'
+import { useAuth } from '../../app-context'
+import { createLocalHposKitchenApi } from './bar-local/hposKitchenApi.js'
 import { HposButton, HposEmptyState, HposNotice, HposPageHero } from './HposUi'
 
 const TICKET_STATES = {
@@ -51,6 +53,9 @@ function TicketCard({ ticket, onStatusChange, busy, collapsed, onToggle }) {
 
 export default function HposKitchen() {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localKitchenApi = useMemo(() => localAuthority ? createLocalHposKitchenApi(window.api.barLocal) : null, [localAuthority])
   const [tickets, setTickets] = useState([])
   const [stationFilter, setStationFilter] = useState('all')
   const [serviceFilter, setServiceFilter] = useState(() => localStorage.getItem('hpos:bar-board-service-filter') || 'all')
@@ -66,6 +71,7 @@ export default function HposKitchen() {
   const audioContextRef = useRef(null)
   const seenTicketIdsRef = useRef(new Set())
   const loadedOnceRef = useRef(false)
+  const ticketReadSequenceRef = useRef(0)
 
   const ticketService = (ticket) => String(ticket.tab_name ? 'tab' : (ticket.service_mode || 'counter')).toLowerCase() === 'tab' ? 'tab' : 'counter'
   const ensureAudio = async () => {
@@ -100,10 +106,14 @@ export default function HposKitchen() {
   }
 
   const loadTickets = useCallback(async ({ quiet = false } = {}) => {
+    const requestId = ++ticketReadSequenceRef.current
     if (!quiet) setLoading(true)
     setError('')
     try {
-      const data = await window.api?.pos?.getTickets?.(localDayBounds(serviceDate)) ?? []
+      const data = localAuthority
+        ? await localKitchenApi.listTickets({ from: serviceDate, to: serviceDate })
+        : (await window.api?.pos?.getTickets?.(localDayBounds(serviceDate)) ?? [])
+      if (requestId !== ticketReadSequenceRef.current) return
       const nextTickets = Array.isArray(data) ? data : []
       const nextIds = new Set(nextTickets.map((ticket) => ticket.id).filter(Boolean))
       if (loadedOnceRef.current && [...nextIds].some((id) => !seenTicketIdsRef.current.has(id))) notifyNewTicket()
@@ -111,9 +121,9 @@ export default function HposKitchen() {
       loadedOnceRef.current = true
       setTickets(nextTickets)
     } catch (loadError) {
-      setError(loadError?.message || 'Kitchen tickets could not be refreshed.')
-    } finally { if (!quiet) setLoading(false) }
-  }, [serviceDate, soundEnabled])
+      if (requestId === ticketReadSequenceRef.current) setError(loadError?.message || 'Kitchen tickets could not be refreshed.')
+    } finally { if (requestId === ticketReadSequenceRef.current && !quiet) setLoading(false) }
+  }, [serviceDate, soundEnabled, localAuthority, localKitchenApi])
 
   useEffect(() => {
     let active = true
@@ -127,6 +137,7 @@ export default function HposKitchen() {
     document.addEventListener('visibilitychange', handleVisible)
     return () => {
       active = false
+      ticketReadSequenceRef.current += 1
       clearInterval(interval)
       document.removeEventListener('visibilitychange', handleVisible)
     }
@@ -136,8 +147,11 @@ export default function HposKitchen() {
     setBusyTicketId(ticketId); setError('')
     try {
       const operationId = `board:${ticketId}:${newStatus}`
-      const result = await window.api?.pos?.updateTicketStatusWithOperation?.(ticketId, newStatus, operationId)
-        || await window.api?.pos?.updateTicketStatus?.(ticketId, newStatus)
+      const current = tickets.find((ticket) => ticket.id === ticketId)
+      const result = localAuthority
+        ? await localKitchenApi.setTicketStatus({ ticketId, status: newStatus, expectedVersion: current?.version ?? null })
+        : (await window.api?.pos?.updateTicketStatusWithOperation?.(ticketId, newStatus, operationId)
+          || await window.api?.pos?.updateTicketStatus?.(ticketId, newStatus))
       if (!result?.success) throw new Error(result?.error || 'Could not update this ticket.')
       setTickets((current) => current.map((ticket) => ticket.id === ticketId ? { ...ticket, status: newStatus } : ticket))
     } catch (updateError) { setError(updateError?.message || 'Could not update this ticket.') }

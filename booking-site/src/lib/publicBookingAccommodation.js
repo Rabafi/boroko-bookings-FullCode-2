@@ -190,7 +190,7 @@ export function buildPublicAccommodationDraft(units, form, {
   const tentsPerPricedUnit = tents === null ? null : allocateCount(tents, pricedLimits.map((limit) => limit.tents), tentMinimums)
   if (tents !== null && tentsPerPricedUnit === null && pricedIndexes.length) {
     const cap = sumCaps(pricedLimits.map((limit) => limit.tents))
-    const minimum = tentMinimums.reduce((sum, value) => sum + value, 0)
+    const minimum = tentMinimums.reduce((sum, value) => sum + value, /** @type {number} */ (0))
     errors.push(tents < minimum
       ? `Choose at least ${minimum} tents for the selected per-tent priced units.`
       : (cap === null ? 'Tents could not be assigned to the selected units.' : `Tents exceed the selected units' combined limit of ${cap}.`))
@@ -198,7 +198,7 @@ export function buildPublicAccommodationDraft(units, form, {
   const vehiclesPerPricedUnit = vehicles === null ? null : allocateCount(vehicles, pricedLimits.map((limit) => limit.vehicles), vehicleMinimums)
   if (vehicles !== null && vehiclesPerPricedUnit === null && pricedIndexes.length) {
     const cap = sumCaps(pricedLimits.map((limit) => limit.vehicles))
-    const minimum = vehicleMinimums.reduce((sum, value) => sum + value, 0)
+    const minimum = vehicleMinimums.reduce((sum, value) => sum + value, /** @type {number} */ (0))
     errors.push(vehicles < minimum
       ? `Choose at least ${minimum} vehicles for the selected per-vehicle priced units.`
       : (cap === null ? 'Vehicles could not be assigned to the selected units.' : `Vehicles exceed the selected units' combined limit of ${cap}.`))

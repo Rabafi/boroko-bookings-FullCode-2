@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus, RefreshCw, Scale, Sparkles } from 'lucide-react'
-import { useAccess } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
+import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { AccountingButton, AccountingError, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, today, unwrap, useLocalAccountingScope } from './RestaurantAccountingUi'
 import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'
 
+/** @typedef {'asset'|'liability'|'equity'|'revenue'|'expense'} RestaurantAccountType */
+/** @typedef {{id:string,code:string,name:string,account_type:RestaurantAccountType,is_active:boolean,balance:unknown,cash_flow_classification?:string|null,version?:number}} RestaurantAccountReadView */
+/** The get_restaurant_accounts RPC returns these database columns; this expected view does not validate its JSON response. @typedef {{id:string,code:string,name:string,account_type:RestaurantAccountType,is_active:boolean,balance?:unknown,ledger_balance?:unknown,cash_flow_classification?:string|null}} RestaurantAccountRpcExpectedView */
+/** The local manual-submit SQL result returns a UUID ID; the renderer still does not validate the command response. @typedef {{result?:{id?:string}|null}|null|undefined} LocalOpeningSubmissionExpectedView */
+/** @typedef {{code:string,name:string,accountType:string,parentId:string,description:string}} AccountFormView */
+/** @typedef {{accountId:string,equityAccountId:string,entryDate:string,amount:string,evidenceRef?:string}} OpeningBalanceFormView */
+/** @typedef {{command:unknown,operation_id:unknown,payload:Record<string,unknown>}} LocalAccountingPendingIntentExpectedView */
+
+/** @type {AccountFormView} */
 const blankAccount = { code: '', name: '', accountType: 'asset', parentId: '', description: '' }
+/** @type {OpeningBalanceFormView} */
 const blankOpening = { accountId: '', equityAccountId: '', entryDate: today(), amount: '' }
 
 export default function RestaurantChartOfAccounts() {
@@ -16,7 +27,8 @@ export default function RestaurantChartOfAccounts() {
     try { return createBarLocalAccountingApi(window.api.barLocal, local.localScope) } catch { return null }
   }, [local.isLocalBar, local.localScopeVerified, local.localScopeKey])
   const canManage = canAccessCapability(access, 'accounting.manage')
-  const [accounts, setAccounts] = useState([])
+  const canExport = canAccessCapability(access, 'export.manage')
+  const [accounts, setAccounts] = useState(/** @type {RestaurantAccountReadView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -41,9 +53,12 @@ export default function RestaurantChartOfAccounts() {
   }, [local.isLocalBar, localApi])
   useEffect(() => { load() }, [load])
 
-  const grouped = useMemo(() => ['asset','liability','equity','revenue','expense'].map(type => [type, accounts.filter(a => a.account_type === type)]), [accounts])
+  const grouped = useMemo(() => /** @type {Array<[RestaurantAccountType, RestaurantAccountReadView[]]>} */ (
+    ['asset','liability','equity','revenue','expense'].map(type => [type, accounts.filter(a => a.account_type === type)])
+  ), [accounts])
   const activeEquity = accounts.filter(a => a.account_type === 'equity' && a.is_active)
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const create = async (event) => {
     event.preventDefault(); setBusy('create'); setError(''); setNotice('')
     try {
@@ -57,6 +72,7 @@ export default function RestaurantChartOfAccounts() {
       setAccount(blankAccount); setNotice('Account created. No balance was invented; opening value must be posted as a dated journal below.'); await load()
     } catch (e) { setError(e.message) } finally { setBusy('') }
   }
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const postOpening = async (event) => {
     event.preventDefault(); setBusy('opening'); setError(''); setNotice('')
     try {
@@ -102,6 +118,7 @@ export default function RestaurantChartOfAccounts() {
     }
     catch (e) { setError(e.message) } finally { setBusy('') }
   }
+  /** @param {RestaurantAccountReadView} item @param {string} classification */
   const classify = async (item, classification) => {
     setBusy(item.id); setError('')
     try {
@@ -116,6 +133,7 @@ export default function RestaurantChartOfAccounts() {
     } catch (e) { setError(e.message) } finally { setBusy('') }
   }
 
+  /** @param {RestaurantAccountReadView} item */
   const deactivate = async (item) => {
     if (!window.confirm(`Deactivate ${item.code} — ${item.name}? Historical journal activity remains intact.`)) return
     setBusy(item.id); setError('')
@@ -141,14 +159,14 @@ export default function RestaurantChartOfAccounts() {
     {error && <AccountingNotice type="error">{error}</AccountingNotice>}{notice && <AccountingNotice type="success">{notice}</AccountingNotice>}
     {loading ? <AccountingLoading/> : <>
       <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-        <AccountingPanel title="Accounts" actions={canManage && <AccountingButton tone="secondary" busy={busy==='seed'} onClick={seed}><Sparkles size={15}/>Seed defaults</AccountingButton>}>
+        <AccountingPanel title="Accounts" actions={canManage && <AccountingButton tone="secondary" busy={busy==='seed'} disabled={Boolean(pendingLocal)} onClick={seed}><Sparkles size={15}/>Seed defaults</AccountingButton>}>
           {accounts.length === 0 ? <EmptyState title="No accounts configured" description="Seed the standard chart or create the first account."/> :
             <div className="space-y-5">{grouped.map(([type, rows]) => rows.length > 0 && <div key={type}><h3 className="mb-2 text-xs font-black uppercase tracking-wider text-slate-500">{type}</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Code</th><th>Name</th><th className="text-right">Balance</th><th>Status</th><th/></tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-b border-slate-100"><td className="py-2 font-mono font-bold">{row.code}</td><td>{row.name}{row.parent_code && <><br/><small className="text-slate-400">Parent {row.parent_code}</small></>}{row.description && <><br/><small className="text-slate-400">{row.description}</small></>}</td><td className="text-right font-semibold">{money(row.balance)}</td><td>{row.is_active ? 'Active' : 'Inactive'}</td><td className="text-right">{canManage && row.is_active && <div className="flex justify-end gap-2"><select aria-label={`Cash-flow classification for ${row.name}`} className="rounded border border-slate-200 px-2 py-1 text-xs" value={row.cash_flow_classification||''} onChange={e=>classify(row,e.target.value)}><option value="">Cash-flow class</option>{row.account_type==='asset'&&<option value="cash">cash</option>}<option value="operating">operating</option><option value="investing">investing</option><option value="financing">financing</option></select><button className="text-xs font-bold text-rose-700" disabled={busy===row.id} onClick={()=>deactivate(row)}>Deactivate</button></div>}</td></tr>)}</tbody></table></div></div>)}</div>}
         </AccountingPanel>
         <div className="space-y-4">
-          <AccountingPanel title="Create account" description="Account codes are unique within this company.">
+          <AccountingPanel title={editingAccount ? 'Edit account' : 'Create account'} description="Account codes are unique within this company. Posted journal history prevents changing an account’s financial type.">
             {!canManage ? <AccountingNotice type="warning">You have read-only Accounting access.</AccountingNotice> : <form className="space-y-3" onSubmit={create}>
-              <label className={labelClass}>Code<input required className={inputClass} value={account.code} onChange={e=>setAccount({...account,code:e.target.value})}/></label>
+              <label className={labelClass}>Code<input required className={inputClass} value={account.code} disabled={Boolean(editingAccount)} onChange={e=>setAccount({...account,code:e.target.value})}/></label>
               <label className={labelClass}>Name<input required className={inputClass} value={account.name} onChange={e=>setAccount({...account,name:e.target.value})}/></label>
               <label className={labelClass}>Type<select className={inputClass} value={account.accountType} onChange={e=>setAccount({...account,accountType:e.target.value})}>{['asset','liability','equity','revenue','expense'].map(x=><option key={x}>{x}</option>)}</select></label>
               {/* A1: parent/description round-trip on both surfaces (local

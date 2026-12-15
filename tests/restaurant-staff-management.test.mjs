@@ -12,6 +12,29 @@ const statusFeedbackMigration = readFileSync('supabase/migrations/20260715016000
 const authLogin = readFileSync('src/main/domains/authLogin.js', 'utf8')
 
 describe('Restaurant staff management', () => {
+  it('keeps the cloud staff list visible when the usage snapshot is unavailable', async () => {
+    const start = staffPage.indexOf('async () => {', staffPage.indexOf('const load = useCallback('))
+    const end = staffPage.indexOf(', [localAuthority, localStaffApi])', start)
+    assert.ok(start >= 0 && end > start)
+    const loader = new Function('window', 'setUsers', 'setLoadError', 'setLoadingUsers', 'setPendingLocalStatus', 'setPendingLocalUpdates', `
+      const localAuthority = false
+      return ${staffPage.slice(start, end)}
+    `)
+
+    const staff = [{ id: 'staff-1', name: 'Test staff member' }]
+    for (const usage of [undefined, { getSnapshot: async () => { throw new Error('Usage unavailable') } }]) {
+      let visibleStaff
+      let loadError
+      let loading
+      const load = loader({ api: { users: { getAll: async () => staff }, usage } },
+        value => { visibleStaff = value }, value => { loadError = value }, value => { loading = value }, () => {}, () => {})
+      await load()
+      assert.deepEqual(visibleStaff, staff)
+      assert.equal(loadError, '')
+      assert.equal(loading, false)
+    }
+  })
+
   it('uses restaurant service-team labels and removes hotel-only roles from its route', () => {
     // Service-team vocabulary uses operator-first labels ("Till operator /
     // cashier") instead of the legacy "Waiter / till operator" wording.

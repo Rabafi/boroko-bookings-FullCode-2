@@ -1,9 +1,16 @@
 // @ts-check
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Clock, AlertTriangle, ChefHat } from 'lucide-react'
+import { useAuth } from '../../app-context'
+import { createLocalHposKitchenApi } from '../hospitality-pos/bar-local/hposKitchenApi.js'
+import { createLocalHposStationsApi } from '../hospitality-pos/bar-local/hposStationsApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 export default function RestaurantKitchenAnalytics() {
+  const { user } = useAuth()
+  const localAuthority = user?.localAuthority === true
+  const localKitchenApi = useMemo(() => localAuthority ? createLocalHposKitchenApi(window.api.barLocal) : null, [localAuthority])
+  const localStationsApi = useMemo(() => localAuthority ? createLocalHposStationsApi(window.api.barLocal) : null, [localAuthority])
   const [report, setReport] = useState([])
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
@@ -24,9 +31,13 @@ export default function RestaurantKitchenAnalytics() {
       setLoading(true)
       setError('')
       const [r, t, stationRows] = await Promise.allSettled([
-        window.api.pos.getKitchenTimingReport(startDate, endDate, null, stationFilter === 'all' ? null : stationFilter),
-        window.api.pos.getTickets(),
-        window.api.pos.getStations?.() || Promise.resolve([])
+        localAuthority
+          ? localKitchenApi.getKitchenTiming({ from: startDate, to: endDate, station: stationFilter })
+          : window.api.pos.getKitchenTimingReport(startDate, endDate, null, stationFilter === 'all' ? null : stationFilter),
+        localAuthority
+          ? localKitchenApi.listTickets({ from: startDate, to: endDate, station: stationFilter })
+          : window.api.pos.getTickets(),
+        localAuthority ? localStationsApi.listStations() : (window.api.pos.getStations?.() || Promise.resolve([]))
       ])
       setReport(Array.isArray(r.value) ? r.value : [])
       setTickets(Array.isArray(t.value) ? t.value : [])

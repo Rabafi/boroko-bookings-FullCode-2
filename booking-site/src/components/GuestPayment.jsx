@@ -51,8 +51,9 @@ export default function GuestPayment() {
         if (bookingRes.data?.success === false) { setError(bookingRes.data?.error || 'Could not load booking.'); return }
         setBooking(bookingRes.data?.booking || null)
 
-        if (!historyRes.error && historyRes.data?.success !== false) {
-          setPaymentHistory(historyRes.data?.payments || [])
+        const historyResponse = /** @type {GuestPaymentHistoryResponse|null} */ (historyRes.data)
+        if (!historyRes.error && historyResponse?.success !== false) {
+          setPaymentHistory(historyResponse?.payments || [])
         }
       } catch (e) {
         if (!cancelled) setError((/** @type {Error} */ (e)).message || 'Network error.')
@@ -73,13 +74,13 @@ export default function GuestPayment() {
       if (rpcErr) { setRequestError(/** @type {string} */ (rpcErr.message)); return }
       if (!data || data.success === false) {
         setRequestError(
-          data?.error
+          response?.error
           || 'Online payment links are not enabled for this property yet. Please pay at the property or contact the front desk.'
         )
         return
       }
-      if (data.payment_url) {
-        setPaymentLink(data.payment_url)
+      if (response.payment_url) {
+        setPaymentLink(response.payment_url)
       } else {
         setRequestError('Online payment links are not available. Please pay at the property or contact the front desk.')
       }
@@ -103,7 +104,7 @@ export default function GuestPayment() {
   if (error) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm text-red-700">{error}</p>
+        <p className="text-sm text-red-700">{/** @type {import('react').ReactNode} */ (error)}</p>
       </div>
     )
   }
@@ -131,8 +132,8 @@ export default function GuestPayment() {
             Outstanding balances are settled with the property. Online payment links are only available when the property has enabled them.
           </p>
 
-          {requestError && (
-            <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{requestError}</p>
+          {/** @type {string} */ (requestError) && (
+            <p className="mb-3 text-xs font-semibold text-[var(--danger)]">{/* Expected display text only; this does not validate unknown error data. */}{/** @type {string} */ (requestError)}</p>
           )}
 
           {paymentLink ? (

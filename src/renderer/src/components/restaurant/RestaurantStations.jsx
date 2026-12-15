@@ -26,6 +26,9 @@ export default function RestaurantStations() {
   const [loadError, setLoadError] = useState('')
   const [lastSavedAt, setLastSavedAt] = useState(null)
   const [isOffline, setIsOffline] = useState(!navigator.onLine)
+  // Local station configuration is served by the on-device authority and
+  // remains available when the hosted service is unreachable.
+  const offlineBlocked = isOffline && !localAuthority
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false)
@@ -35,7 +38,7 @@ export default function RestaurantStations() {
     return () => { window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline) }
   }, [])
 
-  const loadStations = async () => {
+  const loadStations = useCallback(async () => {
     setLoading(true)
     try {
       const data = localAuthority
