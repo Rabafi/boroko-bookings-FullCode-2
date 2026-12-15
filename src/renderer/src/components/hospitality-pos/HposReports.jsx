@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorNotice } from '../shared/ErrorNotice';
 import {
   AlertTriangle,
@@ -22,6 +22,7 @@ import { canAccessCapability } from '../../../../shared/accessControl';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import { BAR_PRODUCT_CATEGORIES } from '../../../../shared/barModeProfile';
 import { summarizeWasteMovements } from '../../../../shared/wasteSummary';
+import { loadCertifiedLocalSalesReport, buildReportExportRows } from '../../../../shared/barLocalPagination.js';
 import { calculatePosFinancialTruth, classifyPosTransaction, hasRecordedPosTenderEnvelope, posTenderRows } from '../../../../shared/posFinancialTruth';
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -69,7 +70,7 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
   const { settings } = useSettings();
   const { user } = useAuth();
   const access = useAccess();
-  const currency = settings?.currency || 'P';
+  const currency = settings?.currency || '';
   const businessTimeZone = settings?.timezone || 'Africa/Gaborone';
   const barOnly = isBarOnlyMode(settings);
   const canRequestVoid = canAccessCapability(access, 'pos.view');
@@ -108,10 +109,57 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
   // Slow movers (Bar base, quantities only): stocked items with no sale in
   // the last 14 days. Descriptive only — no reorder advice, no costs.
   const [slowStock, setSlowStock] = useState({ items: [], aging: [], itemsComplete: false, agingOk: false });
+  // Local certified read generation + frozen model shared by display/export.
+  // A newer load (or unmount) supersedes late replies instead of letting an
+  // old scope/filter read certify over the current one.
+  const loadGenerationRef = useRef(0);
+  const frozenReportRef = useRef(null);
+  useEffect(() => () => { loadGenerationRef.current += 1; frozenReportRef.current = null; }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
+    if (settings?.authority_mode === 'bar_local') {
+      const generation = ++loadGenerationRef.current;
+      const isCurrent = () => generation === loadGenerationRef.current;
+      frozenReportRef.current = null;
+      setServerControls(null);
+      setReadCompleteness({ source: 'local_authority', complete: false });
+      try {
+        // Full-range certified read (R15): sales.list pages and
+        // reports.sales_controls must agree on scope, snapshot watermark,
+        // date basis and counts under one frozen model — never the first
+        // page relabelled as the whole range, and never a stale mix
+        // certified as current. A superseded generation is ignored.
+        const model = await loadCertifiedLocalSalesReport(
+          (name, filters) => window.api.barLocal.query(name, filters),
+          { from: start, to: end },
+          { isCurrent },
+        );
+        if (!isCurrent()) return;
+        frozenReportRef.current = model;
+        const rows = model.rows;
+        setOrders(rows);
+        setServerControls(model.controls?.dataset_complete === true ? model.controls : null);
+        setVoidHistory(rows.filter((row) => row.original_sale_id
+          || ['voided', 'returned'].includes(String(row.status || ''))));
+        // The list projection has no per-line detail: items stay honestly
+        // incomplete while money/tender completeness come from the server.
+        setReadCompleteness({ source: 'local_authority', complete: true, tenderComplete: model.controls?.tender_complete === true, itemDetailComplete: false });
+        setHistorySource('Showing this Bar’s saved sales.');
+      } catch (localError) {
+        if (!isCurrent()) return;
+        frozenReportRef.current = null;
+        setOrders([]);
+        setVoidHistory([]);
+        setServerControls(null);
+        setReadCompleteness({ source: 'local_authority', complete: false });
+        setError(localError?.message || 'The local sales report could not be loaded.');
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+      return;
+    }
     if (sharedTillHistoryMode) {
       setServerControls(null);
       try {
@@ -174,16 +222,26 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
   }, [load]);
   useEffect(() => {
     if (!barOnly || correctionMode || sharedTillHistoryMode) return;
+    // Voids on a local Bar happen in My Sales through the local correction
+    // workflow; there is no local void-reason-template query, so never read
+    // the cloud template list from here.
+    if (settings?.authority_mode === 'bar_local') return;
     window.api?.pos?.getVoidReasonTemplates?.().then((result) => {
       if (Array.isArray(result)) setVoidTemplates(result);
     }).catch(() => {});
-  }, [barOnly, correctionMode, sharedTillHistoryMode]);
+  }, [barOnly, correctionMode, sharedTillHistoryMode, settings?.authority_mode]);
   useEffect(() => {
     if (!barOnly || correctionMode || sharedTillHistoryMode || !canViewWaste) {
       setWaste({ rows: [], source: 'unknown', complete: false });
       return;
     }
     let active = true;
+    if (settings?.authority_mode === 'bar_local') {
+      // No verified local stock-movements query exists yet; never call the
+      // cloud from a local Bar. The aging read is separate.
+      setWaste({ rows: [], source: 'unavailable', complete: false });
+      return;
+    }
     window.api?.inventory?.getMovementsWithReadStatus?.({ start_date: start, end_date: end, limit: 500 })
       .then((result) => {
         if (!active) return;
@@ -207,6 +265,28 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
       return;
     }
     let active = true;
+    if (settings?.authority_mode === 'bar_local') {
+      Promise.all([
+        window.api.barLocal.query('stock.list', {}),
+        window.api.barLocal.query('reports.slow_movers', { days: 14 })
+      ]).then(([itemsResult, agingResult]) => {
+        if (!active) return;
+        if (itemsResult?.complete !== true || !Array.isArray(itemsResult.data)
+          || agingResult?.complete !== true || !Array.isArray(agingResult.data)) {
+          throw new Error('The local stock or slow-mover report could not be verified.');
+        }
+        setSlowStock({
+          items: itemsResult.data,
+          // The card reads { item_id, last_sold_at }; local rows are product-scoped.
+          aging: agingResult.data.map((row) => ({ item_id: row?.product_id, last_sold_at: row?.last_sold_at ?? null })),
+          itemsComplete: true,
+          agingOk: true,
+        });
+      }).catch(() => {
+        if (active) setSlowStock({ items: [], aging: [], itemsComplete: false, agingOk: false });
+      });
+      return () => { active = false; };
+    }
     Promise.all([
       window.api?.inventory?.getItemsWithReadStatus?.(),
       window.api?.inventory?.getBarStockAging?.(null),
@@ -377,6 +457,36 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
     setExporting(format);
     setNotice('');
     try {
+      if (settings?.authority_mode === 'bar_local') {
+        // Never export a partial range as a full report (R15). The trusted
+        // Main boundary re-reads and rebuilds the exact frozen rows, checks
+        // scope/snapshot/selection and the report-read + export permissions,
+        // and escapes spreadsheet formulas writer-side.
+        const model = frozenReportRef.current;
+        if (!model || !readCompleteness.complete || !serverControls?.dataset_complete
+          || model.from !== start || model.to !== end) {
+          throw new Error('This report is not verified complete. Refresh the report before exporting.');
+        }
+        const rows = buildReportExportRows(model);
+        if (!rows.length) throw new Error('There is nothing to export for these dates.');
+        const result = await window.api?.data?.writeSalesReportExport?.({
+          format: (format === 'pdf' || format === 'device-pdf') ? 'pdf' : 'excel',
+          from: model.from,
+          to: model.to,
+          scope: model.scope,
+          snapshot_watermark: model.snapshot_watermark,
+          selection: {
+            kind: 'full',
+            count: model.selection.count,
+            ids: [...model.selection.ids],
+            certified_count: model.selection.certified_count,
+          },
+        });
+        if (result?.canceled) return;
+        if (!result?.success) throw new Error(result?.error || 'The report could not be exported.');
+        setNotice(`${(format === 'pdf' || format === 'device-pdf') ? 'PDF' : 'Excel workbook'} created${result.filePath ? `: ${result.filePath}` : '.'}${result.subset ? ' Marked SUBSET — not the full certified report for these dates.' : ''}`);
+        return;
+      }
       const device = String(format || '').startsWith('device-');
       const fn =
         format === 'pdf'
@@ -434,6 +544,10 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
     setVoiding(true);
     setVoidError('');
     try {
+      if (settings?.authority_mode === 'bar_local') {
+        setVoidError('Voids are done from My Sales by the person who made the sale, with a manager PIN. Nothing was changed here.');
+        return;
+      }
       const result = await window.api?.pos?.approveVoidWithPin?.({
         order_id: selectedOrder.id,
         pin: voidPin.trim(),
@@ -664,7 +778,7 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
             </div>
              <div className="hpos-report-detail-items"><h3>Items</h3>{itemDetailReady && (selectedOrder.pos_order_items || []).length ? selectedOrder.pos_order_items.map((item) => { const lineAmount = item.net_subtotal ?? item.subtotal ?? item.gross_subtotal; return <p key={item.id || `${item.item_name}-${item.quantity}`}>{item.quantity} × {item.item_name} <strong>{hasRecordedMoney(lineAmount) ? money(lineAmount, currency) : 'Unavailable'}</strong></p> }) : <p>Item detail is unavailable until the server confirms recorded line amounts.</p>}</div>
             {selectedVoid && <div className="hpos-inline-notice"><CheckCircle2 size={17} /> <span><strong>Void audit reference</strong><br />{selectedVoid.reason} · approved by {selectedVoid.approver_name || 'authorised PIN holder'} · {new Date(selectedVoid.created_at).toLocaleString()}</span></div>}
-            {!sharedTillHistoryMode && !selectedVoid && String(selectedOrder.status || '').toLowerCase() !== 'settled' && ['sale', 'pending'].includes(classifyPosTransaction(selectedOrder)) && canRequestVoid && (
+            {!sharedTillHistoryMode && settings?.authority_mode !== 'bar_local' && !selectedVoid && String(selectedOrder.status || '').toLowerCase() !== 'settled' && ['sale', 'pending'].includes(classifyPosTransaction(selectedOrder)) && canRequestVoid && (
               <form onSubmit={submitVoid} className="hpos-report-void-form">
                 <h3><LockKeyhole size={18} /> {correctionMode ? 'Request supervisor correction' : 'Void this sale'}</h3>
                 <p>{correctionMode ? 'You can request a correction for your own sale. A supervisor, manager or admin must enter their PIN; you cannot approve it yourself.' : 'This is irreversible. An authorised supervisor, manager, or admin must supply their PIN.'} Packaged stock is restored only when returned unopened. Food, cocktails and recipe items remain consumed.{classifyPosTransaction(selectedOrder) === 'pending' ? ' This sale has not synced yet: the correction queues behind it and applies on the server in order.' : ''}</p>
@@ -675,6 +789,12 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
                 {selectedHasDirectStock && <label>Packaged stock outcome<select value={directStockDisposition} onChange={(event) => setDirectStockDisposition(event.target.value)} disabled={voiding}><option value="return_to_stock">Returned unopened — restore packaged stock</option><option value="consumed_or_damaged">Broken, opened or damaged — keep stock depleted</option></select><small>Food, cocktails and other recipe items always remain consumed when voided.</small></label>}
                 <footer><button type="button" onClick={closeDetail} disabled={voiding}>Cancel</button><button type="submit" disabled={voiding}>{voiding ? 'Authorising…' : correctionMode ? 'Ask approver to confirm' : 'Authorise void'}</button></footer>
               </form>
+            )}
+            {settings?.authority_mode === 'bar_local' && !selectedVoid && ['sale', 'pending'].includes(classifyPosTransaction(selectedOrder)) && (
+              <div className="hpos-inline-notice">
+                <span><strong>Corrections are made in My Sales.</strong><br />The person who made this sale corrects it there with a manager PIN — this report never collects an approver PIN.</span>
+                <button type="button" onClick={() => { try { window.sessionStorage.setItem('hpos:my-sales:receipt', String(selectedOrder.sale_id || selectedOrder.id || '')) } catch { /* link still opens My Sales */ } window.location.hash = '/hpos/my-sales' }}>Open in My Sales</button>
+              </div>
             )}
             {!selectedVoid && String(selectedOrder.status || '').toLowerCase() === 'settled' && <div className="hpos-inline-notice">This receipt is settled. Use the protected return workflow in Till so the correct return tender and line items are recorded.</div>}
           </div>

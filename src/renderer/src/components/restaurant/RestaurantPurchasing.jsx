@@ -1,12 +1,37 @@
 // @ts-check
-import { useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { AlertTriangle, CheckCircle2, ClipboardList, Download, Mail, Pencil, Plus, RefreshCw, Trash2, Truck, X } from 'lucide-react'
-import { useSettings } from '../../app-context'
+import { useAuth, useSettings } from '../../app-context'
+import { createBarLocalRestaurantStockApi } from './barLocalRestaurantStockApi'
+import { createBarLocalPurchasingApi } from './barLocalPurchasingApi'
 
 const FIELD = 'mt-1 w-full rounded-xl border border-[#d7c9c8] bg-[#fffdfb] px-3 py-2.5 text-sm text-[#35242c] outline-none transition focus:border-[#d87945] focus:ring-2 focus:ring-[#f4d2bb]'
 
 export default function RestaurantPurchasing() {
   const { settings } = useSettings()
+  const { user } = useAuth()
+  const localAuthority = settings?.authority_mode === 'bar_local'
+  const localScopeKey = localAuthority
+    ? [settings?.id || settings?.lodge_id || '', settings?.outlet_id || '', user?.id || ''].join(':')
+    : 'cloud'
+  const currentScopeKey = useRef(localScopeKey)
+  currentScopeKey.current = localScopeKey
+  const loadSequence = useRef(0)
+  const localScope = useMemo(() => ({
+    businessId: String(settings?.id || settings?.lodge_id || ''),
+    outletId: String(settings?.outlet_id || ''),
+    staffId: String(user?.id || '')
+  }), [settings?.id, settings?.lodge_id, settings?.outlet_id, user?.id])
+  const localStockApi = useMemo(() => {
+    if (!localAuthority) return null
+    try { return createBarLocalRestaurantStockApi(window.api?.barLocal, localScope) }
+    catch (error) { return { error } }
+  }, [localAuthority, localScope])
+  const localPurchasingApi = useMemo(() => {
+    if (!localAuthority) return null
+    try { return createBarLocalPurchasingApi(window.api?.barLocal, localScope) }
+    catch (error) { return { error } }
+  }, [localAuthority, localScope])
   const currency = settings?.currency || 'P'
   const [suppliers, setSuppliers] = useState([])
   const [inventoryItems, setInventoryItems] = useState([])
@@ -22,13 +47,21 @@ export default function RestaurantPurchasing() {
   const [receivingOrder, setReceivingOrder] = useState(null)
   const [receiptLocationId, setReceiptLocationId] = useState('')
   const [supplierForm, setSupplierForm] = useState({ name: '', contact_person: '', phone: '', email: '', address: '', payment_terms: '' })
-  const [poForm, setPoForm] = useState({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
+  const [poForm, setPoForm] = useState({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', manager_pin: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [actionOrderId, setActionOrderId] = useState('')
+  const [localReadState, setLocalReadState] = useState(localAuthority ? 'loading' : 'not_applicable')
+  const [pendingLocalOperation, setPendingLocalOperation] = useState(null)
+  const [receiptForm, setReceiptForm] = useState({ supplier_reference: '', lines: {} })
+  const [receiptConversions, setReceiptConversions] = useState(null)
+  const [localReceiptHistory, setLocalReceiptHistory] = useState([])
 
-  useEffect(() => { loadData() }, [])
+  useEffect(() => {
+    void loadData()
+    return () => { loadSequence.current += 1 }
+  }, [localScopeKey])
   useEffect(() => {
     if ((!showSupplierForm && !showPOForm && !detailOrder) || saving) return undefined
     const closeOnEscape = (event) => {
@@ -42,9 +75,31 @@ export default function RestaurantPurchasing() {
   }, [saving, showPOForm, showSupplierForm])
 
   async function loadData() {
+    const sequence = ++loadSequence.current
+    const requestedScope = localScopeKey
+    const isCurrent = () => sequence === loadSequence.current && requestedScope === currentScopeKey.current
     try {
       setLoading(true)
       setError('')
+      if (localAuthority) {
+        setLocalReadState('loading')
+        if (!localStockApi || localStockApi.error) throw localStockApi?.error || new Error('The authenticated local purchasing scope is unavailable.')
+        if (!localPurchasingApi || localPurchasingApi.error) throw localPurchasingApi?.error || new Error('The local purchasing recovery route is unavailable.')
+        const snapshot = await localStockApi.getPurchasingSnapshot()
+        if (!isCurrent()) return
+        if (snapshot?.complete !== true || !Array.isArray(snapshot.suppliers) || !Array.isArray(snapshot.orders) || !Array.isArray(snapshot.inventoryItems)) {
+          throw new Error('The local purchasing snapshot is incomplete. Refresh before relying on supplier or order totals.')
+        }
+        setSuppliers(snapshot.suppliers)
+        setOrders(snapshot.orders)
+        setInventoryItems(snapshot.inventoryItems)
+        const outletId = String(localScope.outletId || '')
+        setStockLocations(outletId ? [{ id: outletId, name: 'This Bar outlet', is_active: true, is_default: true }] : [])
+        setPendingLocalOperation(localPurchasingApi.pending(window.localStorage))
+        setLocalReadState('verified')
+        return
+      }
+      setLocalReadState('not_applicable')
       const [snapshot, locations] = await Promise.all([window.api.pos.getPurchasingSnapshot
         ? await window.api.pos.getPurchasingSnapshot()
         : await Promise.all([
@@ -53,19 +108,27 @@ export default function RestaurantPurchasing() {
           window.api.inventory.getItems()
         ]).then(([suppliers, orders, inventoryItems]) => ({ suppliers, orders, inventoryItems })), window.api.pos.getRestaurantStockLocations()])
       if (snapshot?.error) throw new Error(snapshot.error)
+      if (!isCurrent()) return
       setSuppliers(Array.isArray(snapshot?.suppliers) ? snapshot.suppliers : [])
       setOrders(Array.isArray(snapshot?.orders) ? snapshot.orders : [])
       setInventoryItems(Array.isArray(snapshot?.inventoryItems) ? snapshot.inventoryItems : [])
       setStockLocations(Array.isArray(locations) ? locations.filter((location) => location.is_active !== false) : [])
     } catch (err) {
+      if (!isCurrent()) return
+      if (localAuthority) {
+        setLocalReadState('unavailable')
+        setSuppliers([]); setOrders([]); setInventoryItems([]); setStockLocations([])
+        try { setPendingLocalOperation(localPurchasingApi && !localPurchasingApi.error ? localPurchasingApi.pending(window.localStorage) : null) } catch {}
+      }
       setError(err?.message || 'Purchasing data could not be loaded.')
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }
 
   async function saveSupplier() {
     if (!supplierForm.name.trim()) { setError('Enter the supplier name.'); return }
+    const scopeAtStart = localScopeKey
     try {
       setSaving(true); setError(''); setNotice('')
       const supplierData = {
@@ -76,27 +139,64 @@ export default function RestaurantPurchasing() {
         address: supplierForm.address.trim() || null,
         payment_terms: supplierForm.payment_terms.trim() || null
       }
-      const result = editingSupplier
-        ? await window.api.pos.updateSupplier(editingSupplier.id, supplierData)
-        : await window.api.pos.createSupplier(supplierData)
+      const result = localAuthority
+        ? await localPurchasingApi.saveSupplier(window.localStorage, {
+          ...supplierData,
+          ...(editingSupplier ? { id: editingSupplier.id, version: editingSupplier.version } : {})
+        })
+        : editingSupplier
+          ? await window.api.pos.updateSupplier(editingSupplier.id, supplierData)
+          : await window.api.pos.createSupplier(supplierData)
       if (result?.success === false) throw new Error(result.error || `Supplier could not be ${editingSupplier ? 'updated' : 'created'}.`)
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return
       setShowSupplierForm(false)
       setEditingSupplier(null)
       setSupplierForm({ name: '', contact_person: '', phone: '', email: '', address: '', payment_terms: '' })
-      setNotice(`${supplierData.name} was ${editingSupplier ? 'updated' : 'added to Purchasing'}.`)
+      setNotice(`${supplierData.name} was ${editingSupplier ? 'updated' : 'added to Purchasing'}${localAuthority ? ' in this local Bar' : ''}.`)
       await loadData()
     } catch (err) {
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return
+      if (localAuthority) {
+        try { setPendingLocalOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {}
+      }
       setError(err?.message || 'Supplier could not be saved.')
     } finally { setSaving(false) }
   }
 
   async function savePO() {
     if (!poForm.supplier_id) { setError('Choose a supplier for this purchase order.'); return }
-    if (!poForm.stock_location_id) { setError('Choose where the goods will physically be received.'); return }
+    if (!localAuthority && !poForm.stock_location_id) { setError('Choose where the goods will physically be received.'); return }
     if (!poForm.items.some(i => i.inventory_item_id)) { setError('Add at least one inventory item to the purchase order.'); return }
     if (poForm.items.some(i => !i.inventory_item_id || Number(i.quantity) <= 0)) { setError('Choose a stock item and enter a positive quantity on every line.'); return }
+    const scopeAtStart = localScopeKey
     try {
       setSaving(true); setError(''); setNotice('')
+      if (localAuthority) {
+        if (editingOrder) throw new Error('Editing saved local purchase orders is not supported. Refresh the order and create a new authorized purchase order if its contents must change.')
+        if (!localPurchasingApi || localPurchasingApi.error) throw localPurchasingApi?.error || new Error('The local purchasing command is unavailable.')
+        const supplier = suppliers.find((row) => row.id === poForm.supplier_id)
+        if (!supplier?.is_active || !Number.isSafeInteger(supplier.version)) throw new Error('Refresh the active supplier version before creating this purchase order.')
+        const result = await localPurchasingApi.createPurchaseOrder(window.localStorage, {
+          supplier_id: supplier.id,
+          supplier_version: supplier.version,
+          expected_delivery: poForm.expected_delivery || null,
+          notes: poForm.notes.trim() || null,
+          items: poForm.items.filter((item) => item.inventory_item_id).map((item) => ({
+            inventory_item_id: item.inventory_item_id,
+            description: item.description.trim(),
+            quantity: String(item.quantity),
+            unit_cost: String(item.unit_cost)
+          }))
+        }, poForm.manager_pin)
+        if (result?.outcome !== 'committed_local') throw new Error('The local Bar did not confirm the exact approved purchase order.')
+        if (scopeAtStart !== currentScopeKey.current) return
+        setShowPOForm(false)
+        setEditingOrder(null)
+        setPoForm({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', manager_pin: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
+        setNotice('Manager-approved purchase order saved to this local Bar. Review the order, then record goods only when they physically arrive.')
+        await loadData()
+        return
+      }
       const payload = {
         supplier_id: poForm.supplier_id,
         stock_location_id: poForm.stock_location_id,
@@ -115,15 +215,23 @@ export default function RestaurantPurchasing() {
       if (result?.success === false) throw new Error(result.error || `Purchase order could not be ${editingOrder ? 'updated' : 'created'}.`)
       setShowPOForm(false)
       setEditingOrder(null)
-      setPoForm({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
+      setPoForm({ supplier_id: '', stock_location_id: '', expected_delivery: '', notes: '', manager_pin: '', items: [{ inventory_item_id: '', description: '', quantity: '', unit_cost: '' }] })
       setNotice(editingOrder ? 'Draft purchase order updated. Review it before approval.' : 'Draft purchase order created. Review it before approval.')
       await loadData()
     } catch (err) {
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return
+      if (localAuthority) {
+        try { setPendingLocalOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {}
+      }
       setError(err?.message || 'Purchase order could not be created.')
     } finally { setSaving(false) }
   }
 
   async function approveOrder(orderId) {
+    if (localAuthority) {
+      setError('Local purchase orders are approved at creation with a different manager’s PIN. This order has no separate draft-approval command.')
+      return
+    }
     try {
       setActionOrderId(orderId); setError(''); setNotice('')
       const result = await window.api.pos.approvePurchaseOrder(orderId)
@@ -136,8 +244,38 @@ export default function RestaurantPurchasing() {
   }
 
   async function receiveOrder(orderId, stockLocationId) {
+    const scopeAtStart = localScopeKey
     try {
       setActionOrderId(orderId); setError(''); setNotice('')
+      if (localAuthority) {
+        if (!receivingOrder || receivingOrder.id !== orderId || !localPurchasingApi || localPurchasingApi.error) {
+          throw new Error('Refresh this local purchase order before receiving goods.')
+        }
+        const lines = receivingOrder.items.map((item) => {
+          const values = receiptForm.lines[item.id] || {}
+          const conversion = receiptConversions?.conversions?.get(String(item.inventory_item_id))
+          return {
+            id: item.id,
+            quantity: String(values.quantity || ''),
+            unit_cost: item.unit_cost,
+            lot_code: values.lot_code || '',
+            expires_on: values.expires_on || '',
+            ...(values.receipt_unit === 'case' ? {
+              receipt_unit: 'case', expected_conversion_version: conversion?.conversion_version
+            } : {})
+          }
+        }).filter((line) => Number(line.quantity) > 0)
+        const result = await localPurchasingApi.receivePurchaseOrder(window.localStorage, receivingOrder, {
+          supplier_reference: receiptForm.supplier_reference,
+          lines
+        })
+        if (result?.outcome !== 'committed_local') throw new Error('The local Bar did not confirm the exact purchase receipt.')
+        if (scopeAtStart !== currentScopeKey.current) return
+        setNotice('Goods receipt and stock movements were committed by this local Bar. The saved purchase-order cost was retained.')
+        setReceivingOrder(null)
+        await loadData()
+        return
+      }
       const result = await window.api.pos.receivePurchaseOrder(orderId, stockLocationId)
       if (result?.success === false) throw new Error(result.error || 'Goods could not be received.')
       setNotice(result?.reconciled
@@ -147,11 +285,16 @@ export default function RestaurantPurchasing() {
           : 'Goods received and the authoritative stock movement was recorded.')
       setReceivingOrder(null); await loadData()
     } catch (err) {
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return
+      if (localAuthority) {
+        try { setPendingLocalOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {}
+      }
       setError(err?.message || 'Goods could not be received.')
     } finally { setActionOrderId('') }
   }
 
   async function savePurchaseOrderPdf(orderId) {
+    if (localAuthority) { setError('Purchase-order PDF export is not available in the local Bar workflow. No cloud action was sent.'); return }
     try {
       setActionOrderId(`pdf:${orderId}`); setError(''); setNotice('')
       const result = await window.api.pos.savePurchaseOrderPdf(orderId)
@@ -162,6 +305,7 @@ export default function RestaurantPurchasing() {
   }
 
   async function emailPurchaseOrder(orderId) {
+    if (localAuthority) { setError('Supplier email delivery is not available in the local Bar workflow. No cloud action was sent.'); return }
     try {
       setActionOrderId(`email:${orderId}`); setError(''); setNotice('')
       const result = await window.api.pos.sendPurchaseOrderEmail(orderId)
@@ -171,11 +315,30 @@ export default function RestaurantPurchasing() {
     finally { setActionOrderId('') }
   }
 
+  async function retryLocalOperation() {
+    if (!localAuthority || !pendingLocalOperation) return
+    const scopeAtStart = localScopeKey
+    try {
+      setSaving(true); setError(''); setNotice('')
+      const result = await localPurchasingApi.retry(window.localStorage)
+      if (result?.outcome !== 'committed_local') throw new Error('The local Bar has not confirmed this saved operation yet. Keep it pending and retry again.')
+      if (scopeAtStart !== currentScopeKey.current) return
+      setPendingLocalOperation(null)
+      setNotice('The exact saved purchasing operation was confirmed by this local Bar.')
+      await loadData()
+    } catch (err) {
+      if (scopeAtStart !== currentScopeKey.current) return
+      setError(err?.message || 'The saved purchasing operation is still unresolved.')
+      try { setPendingLocalOperation(localPurchasingApi.pending(window.localStorage)) } catch {}
+    } finally { setSaving(false) }
+  }
+
   const statusBadge = (s) => {
     const colors = {
       draft: 'bg-gray-100 text-gray-600',
       pending: 'bg-amber-100 text-amber-700',
       approved: 'bg-blue-100 text-blue-700',
+      partially_received: 'bg-amber-100 text-amber-800',
       received: 'bg-emerald-100 text-emerald-700',
       cancelled: 'bg-red-100 text-red-700'
     }
@@ -201,8 +364,37 @@ export default function RestaurantPurchasing() {
     setShowPOForm(true)
   }
 
-  const startReceipt = (order) => {
-    setError(''); setReceivingOrder(order)
+  const startReceipt = async (order) => {
+    setError(''); setLocalReceiptHistory([])
+    const scopeAtStart = localScopeKey
+    if (localAuthority) {
+      if (!localPurchasingApi || localPurchasingApi.error) { setError(localPurchasingApi?.error?.message || 'Local receipt details are unavailable.'); return }
+      if (order.status === 'received') {
+        try {
+          setSaving(true)
+          const history = await localPurchasingApi.getPurchaseOrderReceiptHistory(order)
+          if (scopeAtStart !== currentScopeKey.current) return
+          setLocalReceiptHistory(history)
+          setDetailOrder(order)
+        } catch (error) { if (scopeAtStart !== currentScopeKey.current) return; setError(error?.message || 'The local receipt history is unavailable.') }
+        finally { setSaving(false) }
+        return
+      }
+      try {
+        setSaving(true)
+        const conversions = await localPurchasingApi.getPurchaseReceiptConversions(order)
+        if (scopeAtStart !== currentScopeKey.current) return
+        setReceiptConversions(conversions)
+        setReceiptForm({
+          supplier_reference: '',
+          lines: Object.fromEntries((order.items || []).map((item) => [item.id, { quantity: '', lot_code: '', expires_on: '', receipt_unit: 'base' }]))
+        })
+        setReceivingOrder(order)
+      } catch (error) { if (scopeAtStart !== currentScopeKey.current) return; setError(error?.message || 'The local receipt details could not be verified.') }
+      finally { setSaving(false) }
+      return
+    }
+    setReceivingOrder(order)
     setReceiptLocationId(order.stock_location_id || stockLocations.find((location) => location.is_default)?.id || '')
   }
 
@@ -219,7 +411,7 @@ export default function RestaurantPurchasing() {
               <Plus size={14} /> Add supplier
             </button>
           ) : (
-            <button type="button" disabled={!inventoryItems.length} title={!inventoryItems.length ? 'Add an inventory item in Stock Control first' : undefined} onClick={() => startPurchaseOrderForm()} className="flex items-center gap-1.5 rounded-xl bg-[#e8994e] px-3 py-2.5 text-sm font-extrabold text-[#2a1c23] shadow-md disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="button" disabled={!inventoryItems.length || (localAuthority && localReadState !== 'verified')} title={!inventoryItems.length ? 'Add an inventory item in Stock Control first' : localAuthority && localReadState !== 'verified' ? 'Verify local stock and supplier records first' : undefined} onClick={() => startPurchaseOrderForm()} className="flex items-center gap-1.5 rounded-xl bg-[#e8994e] px-3 py-2.5 text-sm font-extrabold text-[#2a1c23] shadow-md disabled:cursor-not-allowed disabled:opacity-50">
               <Plus size={14} /> New purchase order
             </button>
           )}
@@ -228,7 +420,8 @@ export default function RestaurantPurchasing() {
       </div>
 
       {(notice || error) && <div role={error ? 'alert' : 'status'} className={`mb-5 flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm font-semibold ${error ? 'border-[#efb7aa] bg-[#fff0ed] text-[#8b3027]' : 'border-[#a7d8bf] bg-[#eaf8f0] text-[#17613f]'}`}>{error ? <AlertTriangle className="mt-0.5 shrink-0" size={17}/> : <CheckCircle2 className="mt-0.5 shrink-0" size={17}/>}<span>{error || notice}</span></div>}
-      {!loading && !inventoryItems.length && <div className="mb-5 flex items-start gap-2 rounded-2xl border border-[#efd09e] bg-[#fff3df] px-4 py-3 text-sm font-semibold text-[#794017]"><AlertTriangle className="mt-0.5 shrink-0" size={17}/><span>Add the ingredients and supplies you buy in Stock Control before creating a purchase order. This keeps receiving linked to the stock ledger.</span></div>}
+      {localAuthority && pendingLocalOperation && <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#efc58d] bg-[#fff5e5] px-4 py-3 text-sm text-[#754313]"><span>A purchasing operation has an uncertain result. Retry only this saved operation ({pendingLocalOperation.operation_id}).</span><button type="button" disabled={saving} onClick={retryLocalOperation} className="rounded-lg bg-[#e8994e] px-3 py-2 font-extrabold text-[#2a1c23] disabled:opacity-50">{saving ? 'Checking…' : 'Retry saved operation'}</button></div>}
+      {!loading && (!localAuthority || localReadState === 'verified') && !inventoryItems.length && <div className="mb-5 flex items-start gap-2 rounded-2xl border border-[#efd09e] bg-[#fff3df] px-4 py-3 text-sm font-semibold text-[#794017]"><AlertTriangle className="mt-0.5 shrink-0" size={17}/><span>Add the ingredients and supplies you buy in Stock Control before creating a purchase order. This keeps receiving linked to the stock ledger.</span></div>}
 
       {/* Tab bar */}
       <div className="mb-5 flex w-fit gap-1 rounded-2xl border border-[#decfd0] bg-[#f5ece8] p-1.5">
@@ -243,6 +436,8 @@ export default function RestaurantPurchasing() {
         <div className="flex items-center justify-center h-64">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#174c3a] border-t-transparent" />
         </div>
+      ) : localAuthority && localReadState !== 'verified' ? (
+        <div role="alert" className="rounded-[22px] border border-[#efb7aa] bg-[#fff0ed] p-8 text-center text-sm font-semibold text-[#8b3027]">Local purchasing records are unavailable or could not be verified. Refresh before relying on counts or creating orders.</div>
       ) : tab === 'orders' ? (
         orders.length === 0 ? (
           <div className="rounded-[22px] border border-[#decfd0] bg-[#fffaf7] p-12 text-center shadow-[0_12px_28px_rgba(65,38,48,.08)]">
@@ -267,10 +462,11 @@ export default function RestaurantPurchasing() {
                   </div>
                   <div className="flex items-center gap-2">
                     <button type="button" onClick={() => setDetailOrder(o)} className="inline-flex items-center gap-1 rounded-lg border border-[#d9b59e] bg-white px-3 py-2 text-xs font-extrabold text-[#713f35]"><ClipboardList size={13} /> View details</button>
-                    {o.status === 'draft' && (
+                    {!localAuthority && o.status === 'draft' && (
                       <><button type="button" disabled={actionOrderId === o.id} onClick={() => startPurchaseOrderForm(o)} className="inline-flex items-center gap-1 rounded-lg border border-[#d9b59e] bg-white px-3 py-2 text-xs font-extrabold text-[#713f35] disabled:opacity-55"><Pencil size={13} /> Edit draft</button><button type="button" disabled={actionOrderId === o.id} onClick={() => approveOrder(o.id)} className="rounded-lg bg-[#e8994e] px-3 py-2 text-xs font-extrabold text-[#2a1c23] disabled:opacity-55">{actionOrderId === o.id ? 'Approving…' : 'Approve'}</button></>
                     )}
-                    {o.status === 'approved' && (
+                    {localAuthority && o.status === 'draft' && <span className="text-xs font-semibold text-[#806d73]">This older draft has no local edit or approval command. It cannot be received as approved.</span>}
+                    {(o.status === 'approved' || o.status === 'partially_received') && (
                       <button type="button" disabled={actionOrderId === o.id} onClick={() => startReceipt(o)} className="rounded-lg bg-[#285f4b] px-3 py-2 text-xs font-extrabold text-white disabled:opacity-55">{actionOrderId === o.id ? 'Receiving…' : 'Receive goods'}</button>
                     )}
                     {o.status === 'received' && (
@@ -315,11 +511,13 @@ export default function RestaurantPurchasing() {
               {detailOrder.items?.length ? detailOrder.items.map((item) => { const recordedTotal = item.total === null || item.total === undefined || item.total === '' ? null : Number(item.total); return <div key={item.id} className="flex items-center justify-between gap-4 border-b border-[#f0e6e2] px-4 py-3 last:border-0"><div><p className="text-sm font-bold text-[#35242c]">{item.description}</p><p className="mt-0.5 text-xs text-[#806d73]">{item.quantity} {item.unit || 'units'} × {item.unit_cost === null || item.unit_cost === undefined || item.unit_cost === '' || !Number.isFinite(Number(item.unit_cost)) ? 'Unit cost unavailable' : `${currency}${Number(item.unit_cost).toFixed(2)}`}</p></div><span className="text-sm font-extrabold text-[#35242c]">{Number.isFinite(recordedTotal) ? `${currency}${recordedTotal.toFixed(2)}` : 'Amount unavailable'}</span></div> }) : <p className="px-4 py-5 text-sm text-[#806d73]">No stock lines were saved on this purchase order.</p>}
             </div>
             {detailOrder.notes && <p className="mt-4 rounded-xl bg-[#f5ece8] px-3 py-2 text-sm text-[#604a52]"><span className="font-extrabold">Notes: </span>{detailOrder.notes}</p>}
+            {localAuthority && localReceiptHistory.length > 0 && <section className="mt-4 rounded-xl border border-[#eadedb] bg-white p-4"><h3 className="text-sm font-extrabold text-[#35242c]">Verified local receipts</h3><div className="mt-2 space-y-2">{localReceiptHistory.map((receipt) => <div key={receipt.receipt_id} className="flex justify-between gap-3 border-t border-[#f0e6e2] pt-2 text-xs text-[#604a52]"><span>{new Date(receipt.received_on).toLocaleString()} · {receipt.lines.length} line{receipt.lines.length === 1 ? '' : 's'}</span><strong>{currency}{Number(receipt.total).toFixed(2)}</strong></div>)}</div></section>}
             <div className="mt-5 flex justify-between border-t border-[#eadedb] pt-4 text-base font-black text-[#35242c]"><span>Order total</span><span>{detailOrder.total === null || detailOrder.total === undefined || detailOrder.total === '' || !Number.isFinite(Number(detailOrder.total)) ? 'Amount unavailable' : `${currency}${Number(detailOrder.total).toFixed(2)}`}</span></div>
             <div className="mt-5 flex flex-wrap gap-2 border-t border-[#eadedb] pt-4">
-              <button type="button" disabled={actionOrderId === `pdf:${detailOrder.id}`} onClick={() => savePurchaseOrderPdf(detailOrder.id)} className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9b59e] bg-white px-3 py-2.5 text-sm font-extrabold text-[#713f35] disabled:opacity-50"><Download size={15}/>{actionOrderId === `pdf:${detailOrder.id}` ? 'Saving PDF…' : 'Download PDF'}</button>
+              {!localAuthority && <><button type="button" disabled={actionOrderId === `pdf:${detailOrder.id}`} onClick={() => savePurchaseOrderPdf(detailOrder.id)} className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9b59e] bg-white px-3 py-2.5 text-sm font-extrabold text-[#713f35] disabled:opacity-50"><Download size={15}/>{actionOrderId === `pdf:${detailOrder.id}` ? 'Saving PDF…' : 'Download PDF'}</button>
               <button type="button" disabled={detailOrder.status !== 'approved' || !detailOrder.supplier?.email || actionOrderId === `email:${detailOrder.id}`} onClick={() => emailPurchaseOrder(detailOrder.id)} title={detailOrder.status !== 'approved' ? 'Approve the PO before sending it.' : !detailOrder.supplier?.email ? 'Add the supplier email in Purchasing first.' : undefined} className="inline-flex items-center gap-1.5 rounded-xl bg-[#e8994e] px-3 py-2.5 text-sm font-extrabold text-[#2a1c23] disabled:cursor-not-allowed disabled:opacity-50"><Mail size={15}/>{actionOrderId === `email:${detailOrder.id}` ? 'Sending…' : 'Email supplier'}</button>
-              {(detailOrder.status !== 'approved' || !detailOrder.supplier?.email) && <p className="basis-full text-xs font-semibold text-[#806d73]">{detailOrder.status !== 'approved' ? 'Approve the PO before it can be emailed.' : 'Add the supplier email in Purchasing to send directly.'}</p>}
+              {(detailOrder.status !== 'approved' || !detailOrder.supplier?.email) && <p className="basis-full text-xs font-semibold text-[#806d73]">{detailOrder.status !== 'approved' ? 'Approve the PO before it can be emailed.' : 'Add the supplier email in Purchasing to send directly.'}</p>}</>}
+              {localAuthority && <p className="basis-full text-xs font-semibold text-[#806d73]">PDF generation and supplier email are not available in the local purchasing service. No cloud request was sent.</p>}
             </div>
           </div>
         </div>
@@ -327,11 +525,10 @@ export default function RestaurantPurchasing() {
 
       {receivingOrder && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-[#241920]/65 p-4" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setReceivingOrder(null) }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="receipt-location-title" className="w-full max-w-md rounded-[24px] border border-white/20 bg-[#fffaf7] p-6 shadow-2xl">
-            <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#a06f5c]">Confirm physical receipt</p><h2 id="receipt-location-title" className="mt-1 text-xl font-black text-[#35242c]">Where did these goods arrive?</h2>
-            <p className="mt-2 text-sm text-[#806d73]">This records the actual physical stock location for this approved purchase order. It is separate from the Till that will sell the goods.</p>
-            <label className="mt-5 block text-sm font-bold text-[#5d464e]">Receiving stock location<select value={receiptLocationId} onChange={(event) => setReceiptLocationId(event.target.value)} className={FIELD}><option value="">Choose receiving location</option>{stockLocations.filter((location) => location.is_active !== false).map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
-            <div className="mt-6 flex gap-3"><button type="button" disabled={saving} onClick={() => setReceivingOrder(null)} className="flex-1 rounded-xl border border-[#d8c8c7] bg-white px-4 py-2.5 text-sm font-extrabold text-[#604a52]">Cancel</button><button type="button" disabled={saving || !receiptLocationId} onClick={() => receiveOrder(receivingOrder.id, receiptLocationId)} className="flex-1 rounded-xl bg-[#285f4b] px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-50">{saving ? 'Receiving…' : 'Confirm receipt'}</button></div>
+          <div role="dialog" aria-modal="true" aria-labelledby="receipt-location-title" className="max-h-[86vh] w-full max-w-2xl overflow-y-auto rounded-[24px] border border-white/20 bg-[#fffaf7] p-6 shadow-2xl">
+            <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#a06f5c]">Confirm physical receipt</p><h2 id="receipt-location-title" className="mt-1 text-xl font-black text-[#35242c]">{localAuthority ? 'Record goods received' : 'Where did these goods arrive?'}</h2>
+            {localAuthority ? <><p className="mt-2 text-sm text-[#806d73]">This receipt is scoped to this Bar outlet. Enter only quantities physically received; partial deliveries can be recorded in separate receipts.</p>{receiptConversions?.conversion_error && <p role="status" className="mt-3 rounded-lg bg-[#fff3df] p-3 text-xs text-[#794017]">Saved case conversions could not be verified. Receive in the stock item’s base unit only.</p>}<label className="mt-4 block text-sm font-bold text-[#5d464e]">Supplier delivery reference<input value={receiptForm.supplier_reference} onChange={(event) => setReceiptForm({...receiptForm,supplier_reference:event.target.value})} className={FIELD} /></label><div className="mt-4 space-y-3">{receivingOrder.items.map((item) => { const values=receiptForm.lines[item.id]||{}; const baseUnit=receiptConversions?.order_lines?.find((line)=>line.id===item.id)?.base_unit||'base units'; return <div key={item.id} className="rounded-xl border border-[#eadedb] bg-white p-3"><strong className="text-sm text-[#35242c]">{item.description}</strong><p className="text-xs text-[#806d73]">Remaining: {item.quantity_remaining} {baseUnit}</p><div className="mt-2 grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold text-[#5d464e]">Quantity received<input min="0.000001" max={item.quantity_remaining} step="0.000001" type="number" value={values.quantity||''} onChange={(event)=>setReceiptForm({...receiptForm,lines:{...receiptForm.lines,[item.id]:{...values,quantity:event.target.value}}})} className={FIELD} /></label><label className="text-xs font-bold text-[#5d464e]">Lot / batch<input value={values.lot_code||''} onChange={(event)=>setReceiptForm({...receiptForm,lines:{...receiptForm.lines,[item.id]:{...values,lot_code:event.target.value}}})} className={FIELD} /></label><label className="text-xs font-bold text-[#5d464e]">Expiry date<input type="date" value={values.expires_on||''} onChange={(event)=>setReceiptForm({...receiptForm,lines:{...receiptForm.lines,[item.id]:{...values,expires_on:event.target.value}}})} className={FIELD} /></label></div></div>})}</div></> : <><p className="mt-2 text-sm text-[#806d73]">This records the actual physical stock location for this approved purchase order. It is separate from the Till that will sell the goods.</p><label className="mt-5 block text-sm font-bold text-[#5d464e]">Receiving stock location<select value={receiptLocationId} onChange={(event) => setReceiptLocationId(event.target.value)} className={FIELD}><option value="">Choose receiving location</option>{stockLocations.filter((location) => location.is_active !== false).map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label></>}
+            <div className="mt-6 flex gap-3"><button type="button" disabled={saving} onClick={() => setReceivingOrder(null)} className="flex-1 rounded-xl border border-[#d8c8c7] bg-white px-4 py-2.5 text-sm font-extrabold text-[#604a52]">Cancel</button><button type="button" disabled={saving || (localAuthority ? !Object.values(receiptForm.lines).some((line) => Number(line.quantity) > 0) : !receiptLocationId)} onClick={() => receiveOrder(receivingOrder.id, receiptLocationId)} className="flex-1 rounded-xl bg-[#285f4b] px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-50">{saving ? 'Receiving…' : 'Confirm receipt'}</button></div>
           </div>
         </div>
       )}
@@ -365,7 +562,7 @@ export default function RestaurantPurchasing() {
                 </div>
                 <div>
                   <label className="text-sm font-bold text-[#5d464e]">Payment terms</label>
-                  <input value={supplierForm.payment_terms} onChange={e => setSupplierForm({ ...supplierForm, payment_terms: e.target.value })} className={FIELD} placeholder="Cash on delivery, 30 days…" />
+                  {localAuthority ? <p className="mt-1 text-xs font-semibold text-[#806d73]">Payment terms are not stored by the local Bar supplier contract.</p> : <input value={supplierForm.payment_terms} onChange={e => setSupplierForm({ ...supplierForm, payment_terms: e.target.value })} className={FIELD} placeholder="Cash on delivery, 30 days…" />}
                 </div>
               </div>
               <div><label className="text-sm font-bold text-[#5d464e]">Address</label><input value={supplierForm.address} onChange={e => setSupplierForm({ ...supplierForm, address: e.target.value })} className={FIELD} placeholder="Delivery or trading address" /></div>
@@ -426,7 +623,8 @@ export default function RestaurantPurchasing() {
             </div>
             <div className="flex gap-3 mt-6">
               <button type="button" disabled={saving} onClick={() => { setShowPOForm(false); setEditingOrder(null) }} className="flex-1 rounded-xl border border-[#d8c8c7] bg-white px-4 py-2.5 text-sm font-extrabold text-[#604a52] disabled:opacity-50">Cancel</button>
-              <button type="button" onClick={savePO} disabled={saving || !poForm.supplier_id || !poForm.items.some(i => i.inventory_item_id && Number(i.quantity) > 0)} className="flex-1 rounded-xl bg-[#e8994e] px-4 py-2.5 text-sm font-extrabold text-[#291b21] disabled:opacity-50">{saving ? (editingOrder ? 'Saving…' : 'Creating…') : (editingOrder ? 'Save draft changes' : 'Create draft PO')}</button>
+              {localAuthority && <label className="flex-1 text-xs font-bold text-[#5d464e]">Different manager’s approval PIN<input inputMode="numeric" autoComplete="off" type="password" value={poForm.manager_pin || ''} onChange={(event)=>setPoForm({...poForm,manager_pin:event.target.value})} className={FIELD} /></label>}
+              <button type="button" onClick={savePO} disabled={saving || !poForm.supplier_id || (localAuthority && !poForm.manager_pin) || !poForm.items.some(i => i.inventory_item_id && Number(i.quantity) > 0)} className="flex-1 rounded-xl bg-[#e8994e] px-4 py-2.5 text-sm font-extrabold text-[#291b21] disabled:opacity-50">{saving ? (editingOrder ? 'Saving…' : 'Creating…') : (localAuthority ? 'Create approved local PO' : editingOrder ? 'Save draft changes' : 'Create draft PO')}</button>
             </div>
           </div>
         </div>

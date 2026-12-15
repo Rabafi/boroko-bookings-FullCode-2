@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { resolve } from 'path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig, externalizeDepsPlugin, loadEnv } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import { PRODUCT_IDS } from './packages/product-config/index.js'
 
@@ -10,16 +11,26 @@ if (!PRODUCT_IDS.includes(productId)) {
 }
 const productDefine = { __TSA_BONNO_PRODUCT__: JSON.stringify(productId) }
 
-export default defineConfig({
+const makeConfig = (development) => defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     define: productDefine,
-    build: { outDir: `out/${productId}/main` }
+    build: {
+      outDir: development ? '.tmp/dev-desktop/hospitality-pos/main' : `out/${productId}/main`,
+      ...(productId === 'hospitality-pos' ? {
+        rollupOptions: {
+          input: {
+            index: resolve('src/main/index.js'),
+            barStorageWorker: resolve('src/main/bar-local/profileStorageWorker.js')
+          }
+        }
+      } : {})
+    }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
     define: productDefine,
-    build: { outDir: `out/${productId}/preload` }
+    build: { outDir: development ? '.tmp/dev-desktop/hospitality-pos/preload' : `out/${productId}/preload` }
   },
   renderer: {
     define: productDefine,
@@ -56,4 +67,25 @@ export default defineConfig({
       }
     }
   }
+})
+
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build' && productId === 'lodge-camp') {
+    const root = process.cwd()
+    for (const file of ['postcss.config.js', 'tailwind.config.js']) {
+      if (!existsSync(resolve(root, file))) {
+        throw new Error(`LodgingOS build requires ${file} to compile its interface styles.`)
+      }
+    }
+    const env = loadEnv(mode, root, 'VITE_SUPABASE_')
+    const url = env.VITE_SUPABASE_URL?.trim() || ''
+    if (!URL.canParse(url) || !['https:', 'http:'].includes(new URL(url).protocol)) {
+      throw new Error('LodgingOS build requires a valid VITE_SUPABASE_URL.')
+    }
+    if (!env.VITE_SUPABASE_KEY?.trim()) {
+      throw new Error('LodgingOS build requires VITE_SUPABASE_KEY (the public client key).')
+    }
+  }
+  // Keep the running POS preload available when release output is cleaned or rebuilt.
+  return makeConfig(command === 'serve' && productId === 'hospitality-pos')
 })

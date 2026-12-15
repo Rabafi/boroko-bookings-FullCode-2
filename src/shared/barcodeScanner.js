@@ -21,6 +21,9 @@ export const BARCODE_SCANNER_DEFAULTS = Object.freeze({
 /** @typedef {{minLength?: unknown, maxLength?: unknown, interKeyMs?: unknown, idleCompleteMs?: unknown, prefix?: unknown, suffix?: unknown, acceptEnter?: unknown, acceptTab?: unknown}} BarcodeScannerConfig */
 /** @typedef {{success: false, code: string, barcode?: string, characterCount?: number}} BarcodeScanFailure */
 /** @typedef {{success: true, barcode: string, terminator: string, characterCount: number, durationMs: number, averageInterKeyMs: number}} BarcodeScanSuccess */
+/** @typedef {{key?: unknown, repeat?: unknown, ctrlKey?: unknown, altKey?: unknown, metaKey?: unknown, isComposing?: unknown, timeStamp?: unknown}} BarcodeScannerKeyEvent */
+/** @typedef {(BarcodeScanFailure | BarcodeScanSuccess) & {rawLength?: number}} BarcodeScannerCompletedResult */
+/** @typedef {{type: 'ignored'} | {type: 'buffered', length: number, barcode: string} | {type: 'completed', result: BarcodeScannerCompletedResult}} BarcodeScannerOutcome */
 
 const CONTROL_CHARACTER_RE = /[\u0000-\u001f\u007f]/;
 
@@ -93,6 +96,7 @@ export function createBarcodeScannerDecoder(config = {}) {
     return Number.isFinite(candidate) && candidate >= 0 ? candidate : Date.now();
   };
 
+  /** @param {string} [terminator='idle'] @returns {BarcodeScannerOutcome} */
   const flush = (terminator = "idle") => {
     if (!buffer) return { type: "ignored" };
     const completedAt = lastAt || Date.now();
@@ -103,7 +107,7 @@ export function createBarcodeScannerDecoder(config = {}) {
     return { type: "completed", result: { ...result, rawLength } };
   };
 
-  /** @param {Record<string, unknown>} [event] */
+  /** @param {BarcodeScannerKeyEvent} [event] @returns {BarcodeScannerOutcome} */
   const consumeKey = (event = {}) => {
     const key = String(event.key || "");
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) {

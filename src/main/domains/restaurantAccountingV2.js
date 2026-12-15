@@ -28,10 +28,20 @@ export const setRestaurantAccountCashFlowV2 = (id, classification) => rpc('set_r
 export const deleteRestaurantAccountV2 = (id) => rpc('delete_restaurant_account',{p_id:id})
 export const seedRestaurantAccountsV2 = () => rpc('seed_restaurant_default_accounts')
 export const postRestaurantOpeningBalanceV2 = (data) => rpc('post_restaurant_opening_balance',{p_account_id:data.accountId,p_equity_account_id:data.equityAccountId,p_entry_date:data.entryDate,p_amount:data.amount,p_idempotency_key:requireKey(data.operationKey)})
+/**
+ * Expected optional filters read by the existing ledger RPC wrappers. These
+ * are call-site expectations, not runtime validation of IPC arguments.
+ * @typedef {{startDate?: string|null, endDate?: string|null, accountId?: string|null, cursor?: {entry_date?: string|null, created_at?: string|null, entry_id?: string|null}|null, pageSize?: number}} RestaurantLedgerFiltersExpectedData
+ */
+/** @param {RestaurantLedgerFiltersExpectedData} [filters] */
 export const getRestaurantLedgerWorkspaceV2 = (filters={}) => dedupePromise(`accounting:v2:ledger:${JSON.stringify(filters)}`,()=>rpc('get_restaurant_ledger_workspace_v2',{p_start_date:filters.startDate||null,p_end_date:filters.endDate||null,p_account_id:filters.accountId||null}))
+/** @param {RestaurantLedgerFiltersExpectedData} [filters] */
 export const getRestaurantLedgerPageV2 = (filters={}) => dedupePromise(`accounting:v2:ledger-page:${JSON.stringify(filters)}`,()=>rpc('get_restaurant_ledger_workspace_page_v2',{p_start_date:filters.startDate||null,p_end_date:filters.endDate||null,p_account_id:filters.accountId||null,p_before_entry_date:filters.cursor?.entry_date||null,p_before_created_at:filters.cursor?.created_at||null,p_before_entry_id:filters.cursor?.entry_id||null,p_page_size:filters.pageSize||100}))
+/** @param {RestaurantLedgerFiltersExpectedData} [filters] */
 export const getRestaurantLedgerExportV2 = (filters={}) => rpc('get_restaurant_ledger_export_v2',{p_start_date:filters.startDate||null,p_end_date:filters.endDate||null,p_account_id:filters.accountId||null})
+/** @param {RestaurantLedgerFiltersExpectedData} [filters] */
 export const getRestaurantLedgerReportExportV2 = (filters={}) => rpc('get_restaurant_ledger_report_export_v2',{p_start_date:filters.startDate||null,p_end_date:filters.endDate||null,p_account_id:filters.accountId||null})
+/** @param {RestaurantLedgerFiltersExpectedData} [filters] */
 export const getRestaurantLedgerExportV3 = (filters = {}) => rpc('get_restaurant_ledger_export_v3', { p_start_date: filters.startDate || null, p_end_date: filters.endDate || null, p_account_id: filters.accountId || null, p_filters: filters })
 export const createRestaurantJournalV2 = (data) => rpc('create_restaurant_journal_entry',{p_entry_date:data.entryDate,p_description:data.description,p_source_type:data.sourceType||'manual',p_source_id:data.sourceId||null,p_reference_number:data.referenceNumber||null,p_idempotency_key:requireKey(data.operationKey),p_lines:data.lines})
 export const createRestaurantManualJournalDraftV2 = (data) => rpc('create_restaurant_manual_journal_draft',{p_entry_date:data.entryDate,p_description:data.description,p_reference_number:data.referenceNumber||null,p_lines:data.lines,p_evidence_ref:data.evidenceRef,p_operation_id:requireKey(data.operationKey)})

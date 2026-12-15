@@ -91,7 +91,7 @@ test('rejected tab saves restore the pre-save cache instead of losing the open c
   assert.match(domain, /const previousLocalTab = hasExistingId[\s\S]*localRowsBeforeSave\.find/ )
   assert.match(domain, /const restoreLocalTabAfterRejectedSave = \(\) => \{/ )
   assert.match(domain, /restoreLocalTabAfterRejectedSave\(\);[\s\S]*return \{ success: false, error: rpcData\?\.error/ )
-  assert.match(domain, /restoreLocalTabAfterRejectedSave\(\);[\s\S]*return \{ success: false, error: error\?\.message/ )
+  assert.match(domain, /restoreLocalTabAfterRejectedSave\(\);[\s\S]*return \{ success: false, error: \(.*error.*\)\?\.message/ )
   // A genuinely new optimistic tab has no previous row and is removed by the
   // same helper; only an existing row is restored.
   assert.match(domain, /const currentRows = readPosTabs\(\)\.filter\(\(entry\) => entry\.id !== id\)/)
@@ -165,7 +165,8 @@ test('tab payment is one authorized call so Strict mode survives it', () => {
   // whose name-resolution path is explicitly flagged for the server.
   const terminal = read('src/renderer/src/components/hospitality-pos/HposTerminal.jsx')
   assert.doesNotMatch(terminal, /\.openTableSession\(/)
-  assert.equal((terminal.match(/window\.api\.pos\.createOrder\(/g) || []).length, 1)
+  // R04: the single gated call goes through the serving-bound posApi.
+  assert.equal((terminal.match(/posApi\.createOrder\(/g) || []).length, 1)
   assert.match(terminal, /resolveResumedTabPayment\(\{/)
   assert.match(terminal, /resumeIntent: location\.state\?\.resumeIntent === true/)
   assert.match(terminal, /tab_id: tabId,/)

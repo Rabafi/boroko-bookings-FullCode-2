@@ -1,9 +1,10 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ArrowLeft, Check, Clock, Monitor, RefreshCw, Utensils, X } from 'lucide-react'
+import { ArrowLeft, Check, Clock, Maximize, Minimize2, Monitor, RefreshCw, Utensils, X } from 'lucide-react'
 import { useSettings } from '../app-context'
 import { isRestaurantOnly } from '../../../shared/propertyTypes'
+import { createLocalHposDisplaysApi } from './hospitality-pos/bar-local/hposDisplaysApi'
 
 const DISPLAY_REFRESH_MS = 5000
 const currencyFallback = 'P'
@@ -39,6 +40,21 @@ function useDisplayExitPath() {
 function DisplayShell({ title, subtitle, children, right, exitLabel = 'Exit display', onExit }) {
   const { settings } = useSettings()
   const navigate = useNavigate()
+  const [displayFullScreen, setDisplayFullScreen] = useState(false)
+  const toggleDisplayFullScreen = async () => {
+    try {
+      const result = await window.api?.barLocal?.toggleFullScreen?.()
+      if (result?.success === true && typeof result.fullScreen === 'boolean') setDisplayFullScreen(result.fullScreen)
+    } catch { /* icon state stays as last confirmed */ }
+  }
+
+  useEffect(() => {
+    let active = true
+    window.api?.barLocal?.toggleFullScreen?.({ stateOnly: true })
+      .then((result) => { if (active && result?.success === true && typeof result.fullScreen === 'boolean') setDisplayFullScreen(result.fullScreen) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
   const defaultExit = useDisplayExitPath()
 
   const handleExit = useCallback(() => {
@@ -86,6 +102,17 @@ function DisplayShell({ title, subtitle, children, right, exitLabel = 'Exit disp
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {right}
+            {settings?.authority_mode === 'bar_local' && typeof window.api?.barLocal?.toggleFullScreen === 'function' && (
+              <button
+                type="button"
+                onClick={() => void toggleDisplayFullScreen()}
+                aria-label={displayFullScreen ? 'Exit full screen' : 'Full screen'}
+                title={displayFullScreen ? 'Exit full screen (F11)' : 'Full screen (F11)'}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white transition hover:bg-white/20 active:scale-[0.98]"
+              >
+                {displayFullScreen ? <Minimize2 size={16} /> : <Maximize size={16} />}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExit}
@@ -118,27 +145,56 @@ export function CustomerDisplay() {
   const exitPath = useDisplayExitPath()
   const { settings } = useSettings()
   const currency = settings?.currency || currencyFallback
+  // A local Bar presents its own customer display feed; the desktop POS cache
+  // belongs to the cloud workspace.
+  const localAuthority = settings?.authority_mode === 'bar_local'
+  const localDisplaysApi = useMemo(() => {
+    if (!localAuthority) return null
+    try {
+      return createLocalHposDisplaysApi(window.api?.barLocal, { outletId: settings?.outlet_id, deviceId: settings?.device_id })
+    } catch {
+      return null
+    }
+  }, [localAuthority, settings?.outlet_id, settings?.device_id])
   const [display, setDisplay] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [refreshFailures, setRefreshFailures] = useState(0)
+  const [lastConfirmedAt, setLastConfirmedAt] = useState(null)
   const [now, setNow] = useState(Date.now())
   const [welcomeMessage, setWelcomeMessage] = useState('')
 
   const load = useCallback(async () => {
     try {
-      const row = await window.api?.pos?.getCustomerDisplay?.()
+      const row = localDisplaysApi
+        ? await localDisplaysApi.readCustomerDisplay()
+        : await window.api?.pos?.getCustomerDisplay?.()
       setDisplay(row || null)
+      setRefreshFailures(0)
+      setLastConfirmedAt(Date.now())
+    } catch {
+      // Keep the last confirmed display, but never present it as live.
+      setRefreshFailures((count) => count + 1)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [localDisplaysApi])
 
   useEffect(() => {
+    if (localDisplaysApi) {
+      // The welcome line is this POS computer's own saved device preference.
+      Promise.resolve(window.api?.barLocal?.query?.('device.till_profile', { outlet_id: settings?.outlet_id }))
+        .then((result) => {
+          const message = result?.data?.preferences?.display_welcome_message
+          if (message) setWelcomeMessage(String(message))
+        }).catch(() => {})
+      return
+    }
     Promise.resolve(window.api?.pos?.getHardwareSettings?.()).then((hardware) => {
       if (hardware && typeof hardware === 'object' && hardware.display_welcome_message) {
         setWelcomeMessage(String(hardware.display_welcome_message))
       }
     }).catch(() => {})
-  }, [])
+  }, [localDisplaysApi, settings?.outlet_id])
 
   useEffect(() => {
     load()
@@ -161,6 +217,11 @@ export function CustomerDisplay() {
       onExit={() => navigate(exitPath, { replace: true })}
       right={<div className="text-right text-sm text-slate-300">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
     >
+      {refreshFailures >= 2 && (
+        <p role="status" className="mb-4 rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+          Showing the last confirmed display{lastConfirmedAt ? ` from ${new Date(lastConfirmedAt).toLocaleTimeString()}` : ''} — refreshing is struggling, trying again automatically.
+        </p>
+      )}
       {loading ? (
         <div className="flex min-h-[70vh] items-center justify-center text-slate-300">
           <RefreshCw className="mr-3 animate-spin" /> Loading display
@@ -279,8 +340,20 @@ function TicketCard({ ticket, now, onStatus }) {
 export function PrepDisplay({ station = 'kitchen' }) {
   const navigate = useNavigate()
   const exitPath = useDisplayExitPath()
+  const { settings } = useSettings()
+  // The local Bar board reads and updates its own prep tickets.
+  const localDisplaysApi = useMemo(() => {
+    if (settings?.authority_mode !== 'bar_local') return null
+    try {
+      return createLocalHposDisplaysApi(window.api?.barLocal, { outletId: settings?.outlet_id, deviceId: settings?.device_id })
+    } catch {
+      return null
+    }
+  }, [settings?.authority_mode, settings?.outlet_id, settings?.device_id])
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
+  const [refreshFailures, setRefreshFailures] = useState(0)
+  const [lastConfirmedAt, setLastConfirmedAt] = useState(null)
   const [now, setNow] = useState(Date.now())
   const [busyId, setBusyId] = useState('')
   const isBar = station === 'bar'
@@ -289,12 +362,18 @@ export function PrepDisplay({ station = 'kitchen' }) {
 
   const load = useCallback(async () => {
     try {
-      const rows = await window.api?.pos?.getTickets?.({ station, status: 'active' })
+      const rows = localDisplaysApi
+        ? await localDisplaysApi.listTickets({ station, status: 'active' })
+        : await window.api?.pos?.getTickets?.({ station, status: 'active' })
       setTickets(filterActiveTickets(rows || []))
+      setRefreshFailures(0)
+      setLastConfirmedAt(Date.now())
+    } catch {
+      setRefreshFailures((count) => count + 1)
     } finally {
       setLoading(false)
     }
-  }, [station])
+  }, [station, localDisplaysApi])
 
   useEffect(() => {
     load()
@@ -328,7 +407,10 @@ export function PrepDisplay({ station = 'kitchen' }) {
     if (busyId) return
     setBusyId(ticket.id)
     try {
-      const result = await window.api?.pos?.updateTicketStatus?.(ticket.id, status)
+      const result = localDisplaysApi
+        // Version-checked local command: the board must not blind-write.
+        ? await localDisplaysApi.setTicketStatus({ ticketId: ticket.id, status, version: ticket.version })
+        : await window.api?.pos?.updateTicketStatus?.(ticket.id, status)
       if (result?.success !== false) await load()
     } finally {
       setBusyId('')
@@ -343,6 +425,11 @@ export function PrepDisplay({ station = 'kitchen' }) {
       onExit={() => navigate(exitPath, { replace: true })}
       right={<button type="button" onClick={load} className="inline-flex items-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black text-white hover:bg-white/20 sm:px-5"><RefreshCw size={16} /> Refresh</button>}
     >
+      {refreshFailures >= 2 && (
+        <p role="status" className="mb-4 rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+          Showing the last confirmed tickets{lastConfirmedAt ? ` from ${new Date(lastConfirmedAt).toLocaleTimeString()}` : ''} — refreshing is struggling, trying again automatically.
+        </p>
+      )}
       {loading ? (
         <div className="flex min-h-[70vh] items-center justify-center text-slate-300">
           <RefreshCw className="mr-3 animate-spin" /> Loading tickets

@@ -1,8 +1,9 @@
 // @ts-check
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScanLine, X } from "lucide-react";
-import { useSettings } from "../../app-context";
+import { useAuth, useSettings } from "../../app-context";
 import { ErrorNotice } from "../shared/ErrorNotice";
+import { createLocalHposStationsApi } from "./bar-local/hposStationsApi.js";
 import { BAR_PRODUCT_CATEGORIES, BAR_PACK_SIZES, BAR_COUNTED_UNITS } from "../../../../shared/barModeProfile";
 import { createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
 
@@ -23,6 +24,7 @@ const emptyForm = (initialBarcode = "") => ({
   price: "",
   barcode: initialBarcode || "",
   available: true,
+  kitchenStationId: "",
   depletionQty: "1",
   stockChoice: "create",
   linkStockId: "",
@@ -50,6 +52,36 @@ function newOperationKey() {
   }
 }
 
+const PRODUCT_SAVE_FIELD_LABELS = /** @type {Record<string, string>} */ ({
+  price: "selling price",
+  depletion_qty: "quantity used per sale",
+  opening_stock: "opening stock",
+  reorder_level: "reorder level",
+  unit_cost: "unit cost",
+  selling_price: "selling price",
+});
+
+function productSaveErrorMessage(error) {
+  const message = error?.message || "Could not save.";
+  // Structured pre-dispatch refusal from the main-process boundary: branch on
+  // code/field, never on message text.
+  if (error?.code === "VALIDATION_FAILED" && error?.field) {
+    const fieldLabel = PRODUCT_SAVE_FIELD_LABELS[error.field] || String(error.field).replaceAll("_", " ");
+    return `Check ${fieldLabel}. Enter an ordinary number such as 12.50 or 0.5. No change was sent for this attempt; correct it and try again.`;
+  }
+  const canonicalNumberRejected = message.includes("must be an integer; use a decimal string for money and quantities");
+  const invalidDecimal = message.includes("must be a decimal string");
+  if (!canonicalNumberRejected && !invalidDecimal) return message;
+
+  const fieldPath = message.match(/\$\.payload\.([A-Za-z0-9_]+)/)?.[1];
+  const fieldLabel = PRODUCT_SAVE_FIELD_LABELS[fieldPath || ""] || fieldPath?.replaceAll("_", " ") || "money or quantity field";
+  return `Check ${fieldLabel}. Enter an ordinary number such as 12.50 or 0.5. No change was sent for this attempt; correct it and try again.`;
+}
+
+function knownValidationRejectedBeforeDispatch(message) {
+  return message.includes("must be an integer; use a decimal string for money and quantities");
+}
+
 // Mirror of public.restaurant_menu_category_requires_recipe (20260716025000).
 // The server silently forces these sections onto the recipe method, so the
 // no-stock choice fails closed here instead of saving an unavailable draft.
@@ -62,6 +94,9 @@ export default function HposProductWizard({
   initialProduct = null,
   initialStock = null,
   initialPacks = null,
+  templateProduct = null,
+  templateUnit = "",
+  templatePacks = null,
   initialAvailable = true,
   hasRecipe = false,
   modifierGroups = [],
@@ -71,10 +106,52 @@ export default function HposProductWizard({
   onSaved = null,
 }) {
   const { settings } = useSettings();
-  const currency = settings?.currency || "P";
+  const { user } = useAuth();
+  // Match the shell/header/Manage hub signal so a committed local Bar can
+  // never fall through to cloud product-save IPC while the user projection
+  // catches up, and a cloud session never treats itself as local.
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
+  const localStationsApi = useMemo(() => {
+    const outletId = String(settings?.outlet_id || "");
+    if (!localAuthority || !outletId) return null;
+    try { return createLocalHposStationsApi(window.api.barLocal, { businessId: user?.lodge_id, outletId }); }
+    catch { return null; }
+  }, [localAuthority, settings?.outlet_id, user?.lodge_id]);
+  const currency = settings?.currency || '';
   const editing = Boolean(initialProduct?.id);
   const [form, setForm] = useState(() => {
     const base = emptyForm(initialBarcode);
+    // Template mode (W09): create-only, built from emptyForm with an
+    // explicit allowlist — category, verified unit, pack layout toggles
+    // and the suggested selling price/depletion. Name, all identifiers,
+    // barcodes, stock links, costs, opening counts and publication state
+    // start empty; the source product is never spread into a create.
+    if (templateProduct && !initialProduct) {
+      return {
+        ...base,
+        operationKey: newOperationKey(),
+        name: "",
+        category: templateProduct.category || "Beer",
+        price: templateProduct.price != null ? String(templateProduct.price) : "",
+        barcode: initialBarcode || "",
+        stockChoice: "",
+        linkStockId: "",
+        stockName: "",
+        unit: templateUnit || "bottle",
+        outletId: "",
+        openingStock: "",
+        reorderLevel: "",
+        unitCost: "",
+        sellingPrice: "",
+        depletionQty: templateProduct.depletion_qty ?? "1",
+        pack6: templatePacks?.pack6 === true,
+        pack12: templatePacks?.pack12 === true,
+        pack24: templatePacks?.pack24 === true,
+        pack6Barcode: "",
+        pack12Barcode: "",
+        pack24Barcode: "",
+      };
+    }
     if (!initialProduct) return { ...base, operationKey: newOperationKey() };
     const packs = initialPacks || {};
     return {
@@ -85,6 +162,7 @@ export default function HposProductWizard({
       price: initialProduct.price != null ? String(initialProduct.price) : "",
       barcode: initialProduct.barcode || initialBarcode || "",
       available: initialAvailable,
+      kitchenStationId: initialProduct.kitchen_station_id || "",
       stockChoice: initialProduct.inventory_item_id ? "link" : initialProduct.stock_method === "non_stock" ? "none" : "create",
       linkStockId: initialProduct.inventory_item_id || "",
       unit: initialStock?.unit || "bottle",
@@ -104,6 +182,9 @@ export default function HposProductWizard({
   const [menuItems, setMenuItems] = useState([]);
   const [inventoryItems, setInventoryItems] = useState([]);
   const [outlets, setOutlets] = useState([]);
+  const [prepStations, setPrepStations] = useState([]);
+  const [prepStationsVerified, setPrepStationsVerified] = useState(!localAuthority);
+  const [prepStationError, setPrepStationError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -111,6 +192,8 @@ export default function HposProductWizard({
   const [scanTarget, setScanTarget] = useState(null);
   const [scanStatus, setScanStatus] = useState("");
   const [unknownOutcome, setUnknownOutcome] = useState(false);
+  const [localListsVerified, setLocalListsVerified] = useState(!localAuthority);
+  const localSaveInFlight = useRef(false);
   // After a failed save, the operation key retires only when the operator
   // actually changes the submitted values: an explicit retry of identical
   // values must keep the key for verbatim replay (no duplicates), while
@@ -122,6 +205,7 @@ export default function HposProductWizard({
     return JSON.stringify(rest);
   };
   const set = (patch) => {
+    if (localAuthority && (unknownOutcome || localSaveInFlight.current)) return;
     setForm((current) => {
       const next = { ...current, ...patch };
       if (failedRef.current && businessKey(next) !== lastSubmittedRef.current) {
@@ -137,6 +221,22 @@ export default function HposProductWizard({
   // another" the just-created stock must appear in Link existing stock
   // instead of waiting for the wizard to be closed and reopened.
   const refreshLists = async () => {
+    if (localAuthority) {
+      setLocalListsVerified(false);
+      const [menu, stock, outlets] = await Promise.all([
+        window.api.barLocal.readHposMenu("menu"),
+        window.api.barLocal.readHposMenu("stock"),
+        window.api.barLocal.readHposMenu("outlets"),
+      ]);
+      if (![menu, stock, outlets].every((result) => result?.complete === true && Array.isArray(result.rows)) || menu.snapshot !== stock.snapshot) {
+        throw new Error("The local product and stock lists could not be verified together. Reopen this form to refresh them.");
+      }
+      setMenuItems(menu.rows);
+      setInventoryItems(stock.rows.filter((row) => row.is_active !== false));
+      setOutlets(outlets.rows);
+      setLocalListsVerified(true);
+      return outlets.rows;
+    }
     const [menu, stock, outletRows] = await Promise.all([
       window.api?.pos?.getMenuItems?.() ?? [],
       window.api?.inventory?.getItems?.() ?? [],
@@ -163,7 +263,7 @@ export default function HposProductWizard({
           if (beverage) set({ outletId: beverage.id });
         }
       })
-      .catch(() => {})
+      .catch((error) => { if (active && localAuthority) setSaveError(error?.message || "The local product and stock lists could not be verified."); })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -172,6 +272,33 @@ export default function HposProductWizard({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setPrepStations([]);
+    setPrepStationError("");
+    if (!localAuthority) {
+      setPrepStationsVerified(true);
+      return () => { active = false; };
+    }
+    setPrepStationsVerified(false);
+    if (!localStationsApi) {
+      setPrepStationError("The authenticated Bar outlet is unavailable. Refresh the local session.");
+      return () => { active = false; };
+    }
+    localStationsApi.listStations()
+      .then((rows) => {
+        if (!active) return;
+        setPrepStations(rows);
+        setPrepStationsVerified(true);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setPrepStationsVerified(false);
+        setPrepStationError(error?.message || "Could not verify local prep stations. Retry before saving this product.");
+      });
+    return () => { active = false; };
+  }, [localAuthority, localStationsApi]);
 
   // Keyboard-wedge scan arming for any barcode field.
   useEffect(() => {
@@ -286,10 +413,18 @@ export default function HposProductWizard({
   const validate = () => {
     if (!form.name.trim()) return "Enter the product name.";
     if (!String(form.category || "").trim()) return "Choose a category.";
+    if (templateProduct && !editing && !["create", "link", "none"].includes(form.stockChoice)) {
+      return "Choose how the new product tracks stock: create its own stock, link existing stock, or no stock tracking. Nothing from the template product's stock is copied.";
+    }
     if (form.mode === "stock-only" && form.stockChoice === "none") {
       return "Stock-only items always create counted stock. Switch back to a sellable product for no-stock tracking.";
     }
     if (form.mode === "product") {
+      const hasSavedRoute = Boolean(initialProduct?.kitchen_station_id || Number(initialProduct?.prep_route_version) > 0);
+      if (localAuthority && !prepStationsVerified && (form.kitchenStationId || hasSavedRoute)) return "The local prep-station list is unavailable. Refresh it before changing this preparation route.";
+      if (localAuthority && form.kitchenStationId && !prepStations.some((station) => station.id === form.kitchenStationId && station.enabled === true)) {
+        return "Choose an active prep station from this outlet, or select No preparation ticket.";
+      }
       if (!(Number(isPool ? 1 : form.price) > 0)) return "Set a selling price greater than zero.";
       if (isPool) {
         if (form.stockChoice !== "none") return "Pool tables must use No stock tracking — sales record cash only and deplete nothing.";
@@ -308,8 +443,10 @@ export default function HposProductWizard({
         return "Packs need an active Bar outlet. Assign the stock to one first.";
       }
     }
-    if (form.stockChoice === "create" && Number(form.openingStock || 0) < 0) {
-      return "Opening stock cannot be negative.";
+    if (form.stockChoice === "create") {
+      const openingStock = Number(form.openingStock || 0);
+      if (!Number.isFinite(openingStock)) return "Enter opening stock as an ordinary number, or leave it blank for zero.";
+      if (openingStock < 0) return "Opening stock cannot be negative.";
     }
     return null;
   };
@@ -319,12 +456,14 @@ export default function HposProductWizard({
     menu_item_id: editing ? initialProduct.id : null,
     inventory_item_id:
       form.stockChoice === "link" ? form.linkStockId : initialStock?.id || undefined,
-    expected_menu_version: editing ? initialProduct.updated_at || null : null,
+    expected_menu_version: editing ? (localAuthority ? initialProduct.product_version : initialProduct.updated_at || null) : null,
     // Linking needs the selected row's version: a product that currently
     // tracks nothing has no stock version of its own to offer.
-    expected_stock_version: form.stockChoice === "link"
-      ? linkedStock?.updated_at || initialStock?.updated_at || null
-      : initialStock?.updated_at || null,
+    expected_stock_version: localAuthority
+      ? ((form.stockChoice === "link" ? linkedStock : initialStock)?.stock_version ?? null)
+      : form.stockChoice === "link"
+        ? linkedStock?.updated_at || initialStock?.updated_at || null
+        : initialStock?.updated_at || null,
     name: form.name.trim(),
     category: form.category.trim() || "Beer",
     price: Number(form.price),
@@ -333,6 +472,11 @@ export default function HposProductWizard({
     // Edits preserve the hydrated availability; a sold-out item stays
     // sold-out unless the operator explicitly re-enables it.
     is_available: editing ? form.available !== false : true,
+    ...(localAuthority ? {
+      track_stock: form.stockChoice !== "none",
+      kitchen_station_id: form.kitchenStationId || null,
+      prep_route_version: initialProduct?.prep_route_version ?? null,
+    } : {}),
     stock_mode: form.stockChoice === "link" ? "link" : "create",
     stock_name: String(form.stockName || "").trim() || form.name.trim(),
     stock_category: form.category.trim() || "Beer",
@@ -341,7 +485,7 @@ export default function HposProductWizard({
     outlet_id: form.stockChoice === "link" ? linkedStock?.outlet_id || form.outletId || null : form.outletId || null,
     // Never replay opening stock on edit: the server ignores it for links
     // and the wizard omits it when editing.
-    opening_stock: editing ? 0 : Number(form.openingStock || 0),
+    opening_stock: editing || form.stockChoice !== "create" ? 0 : Number(form.openingStock || 0),
     reorder_level: Number(form.reorderLevel || 0),
     unit_cost: Number(form.unitCost || 0),
     selling_price: Number(form.sellingPrice || form.price) || 0,
@@ -354,6 +498,7 @@ export default function HposProductWizard({
   });
 
   const save = async (addAnother) => {
+    if (localAuthority && (localSaveInFlight.current || unknownOutcome || !localListsVerified)) return;
     const problem = validate();
     if (problem) {
       setSaveError(problem);
@@ -364,8 +509,40 @@ export default function HposProductWizard({
     setSaveError("");
     setPublicationNotice("");
     setUnknownOutcome(false);
+    let localDispatched = false;
+    let localRefused = false;
     try {
-      if (form.mode === "stock-only") {
+      if (localAuthority) {
+        localSaveInFlight.current = true;
+        const pending = await window.api.barLocal.getOpenIntents();
+        if (!Array.isArray(pending) || pending.some((intent) => ["catalogue.bar_product.save", "catalogue.stock_item.save", "catalogue.upsert"].includes(intent?.command))) {
+          throw new Error("Check saved catalogue changes in Products before starting a new save.");
+        }
+        const request = form.mode === "stock-only" ? {
+          operation_key: form.operationKey, local_stock_only: true,
+          name: String(form.stockName || form.name).trim(), category: form.category.trim() || "Other",
+          unit: form.unit, barcode: form.barcode.trim() || null, outlet_id: form.outletId || null,
+          opening_stock: String(Number(form.openingStock || 0)), reorder_level: String(Number(form.reorderLevel || 0)),
+          unit_cost: form.unitCost === "" ? null : String(form.unitCost),
+        } : hasRecipe && editing ? {
+          operation_key: form.operationKey, local_recipe_update: true,
+          menu_item_id: initialProduct.id, expected_menu_version: initialProduct.product_version,
+          sku: initialProduct.sku, name: form.name.trim(), category: form.category.trim() || initialProduct.category || "Beer",
+          price: Number(form.price), tax_rate: String(initialProduct.tax_rate ?? "0"),
+          track_stock: initialProduct.track_stock === true, active: initialProduct.archived_at == null,
+        } : buildPayload();
+        localDispatched = true;
+        const result = await window.api.barLocal.saveHposBarProduct(request);
+        localRefused = result?.outcome === "refused";
+        if (result?.success !== true || result.outcome !== "committed_local" || result.operation_key !== form.operationKey) {
+          const structuredError = new Error((typeof result?.error === "string" ? result.error : result?.error?.message) || "The local product save could not be confirmed.");
+          structuredError.code = result?.code || null;
+          structuredError.outcome = result?.outcome || null;
+          structuredError.field = result?.field || null;
+          throw structuredError;
+        }
+        localDispatched = false;
+      } else if (form.mode === "stock-only") {
         // Stock-only creation carries no operation key on the legacy stock
         // contract, so an ambiguous failure must not auto-retry: the
         // operator verifies in Stock first, then explicitly retries.
@@ -444,13 +621,44 @@ export default function HposProductWizard({
     } catch (error) {
       failedRef.current = true;
       const message = error?.message || "Could not save.";
-      setSaveError(message);
+      setSaveError(productSaveErrorMessage(error));
       // Ambiguous outcomes keep the operation key for verbatim retry; the
       // operator verifies first, then explicitly retries (never auto).
-      if (/Nothing was confirmed|outcome unknown|reuses the original|update, then retry/i.test(message)) {
+      if (localAuthority ? (localDispatched && !localRefused && error?.outcome !== "refused" && error?.code !== "VALIDATION_FAILED" && error?.code !== "OPERATION_NOT_FOUND" && !knownValidationRejectedBeforeDispatch(message)) : /Nothing was confirmed|outcome unknown|reuses the original|update, then retry/i.test(message)) {
         setUnknownOutcome(true);
       }
     } finally {
+      localSaveInFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  const retryLocalSave = async () => {
+    if (localSaveInFlight.current || !unknownOutcome) return;
+    localSaveInFlight.current = true;
+    setSaving(true);
+    try {
+      const result = await window.api.barLocal.retryHposBarProduct(form.operationKey);
+      if (result?.success === true && result.outcome === "committed_local" && result.operation_key === form.operationKey) {
+        onSaved?.({ success: true }, { addAnother: false });
+        onClose?.();
+      } else if (result?.outcome === "refused" && result.operation_key === form.operationKey) {
+        setUnknownOutcome(false);
+        setSaveError(result.code === "OPERATION_NOT_FOUND"
+          ? "There is no saved retry record for this attempt on this computer. Check Products and pending saves. If the original was refused, verify nothing was created, then start a fresh product; if its outcome is unknown, verify the original before starting again. No retry key was replaced."
+          : result.error || "The local service refused the saved product change.");
+      } else {
+        setSaveError("The saved local product change could not be confirmed. Review its operation in Products before starting another save.");
+      }
+    } catch (error) {
+      const rawMessage = error?.message || "The saved local product change could not be confirmed.";
+      if (rawMessage.includes("No durable intent exists for this operation id")) {
+        setSaveError("There is no saved retry record for this attempt on this computer. Check Products and pending saves. If the original was refused, verify nothing was created, then start a fresh product; if its outcome is unknown, verify the original before starting again. No retry key was replaced.");
+      } else {
+        setSaveError(productSaveErrorMessage(error));
+      }
+    } finally {
+      localSaveInFlight.current = false;
       setSaving(false);
     }
   };
@@ -530,6 +738,16 @@ export default function HposProductWizard({
         <h2 id="bar-product-wizard-title">{editing ? `Edit ${initialProduct.name}` : "Add a product"}</h2>
         <p>One flow for the sellable and the counted stock behind it. Nothing here edits recipe ingredients.</p>
 
+        {templateProduct && !editing && (
+          <div className="hpos-inline-notice" role="status">
+            <strong>New product based on {templateProduct.name}.</strong> Only the category, unit,
+            pack layout and the suggested price ({templateProduct.price != null ? `${currency}${Number(templateProduct.price).toFixed(2)}` : "none set"}) were carried
+            over for your review. The name, barcodes, stock, costs and opening counts start empty —
+            give this product its own identity and stock decision. Tax follows the category rate;
+            confirm the price before saving.
+          </div>
+        )}
+
         {hasRecipe && (
           <div className="hpos-inline-notice">
             <strong>Recipe product (Included with Stock add-on).</strong> This item is consumed through a
@@ -605,6 +823,27 @@ export default function HposProductWizard({
                   />
                   Available for sale
                   <small>Unchanged edits keep the current availability — a sold-out item stays sold-out unless re-enabled here.</small>
+                </label>
+              )}
+              {localAuthority && form.mode === "product" && (
+                <label className="is-wide">
+                  Preparation station (optional)
+                  <select
+                    value={form.kitchenStationId || ""}
+                    onChange={(event) => set({ kitchenStationId: event.target.value })}
+                    disabled={saving || !prepStationsVerified}
+                  >
+                    <option value="">No preparation ticket</option>
+                    {form.kitchenStationId && !prepStations.some((station) => station.id === form.kitchenStationId) && (
+                      <option value={form.kitchenStationId} disabled>Saved station is unavailable — choose another</option>
+                    )}
+                    {prepStations.filter((station) => station.enabled === true).map((station) => (
+                      <option key={station.id} value={station.id}>{station.name} · {station.type}</option>
+                    ))}
+                  </select>
+                  <small>Choose a station only when staff must prepare this product. The local Bar does not infer kitchen work from its category. No preparation ticket keeps packaged products off the prep board.</small>
+                  {prepStationError && <small role="alert" className="text-red-700">Could not verify prep stations: {prepStationError}</small>}
+                  {prepStationsVerified && prepStations.length === 0 && <small>No stations are configured for this outlet. Set them up on the original Kitchen Stations page before routing preparation work.</small>}
                 </label>
               )}
             </div>
@@ -806,14 +1045,14 @@ export default function HposProductWizard({
               <div className="hpos-inline-notice is-stack" role="status">
                 <span>
                   <strong>Outcome unknown — nothing was confirmed.</strong>{" "}
-                  {form.mode === "stock-only"
+                  {localAuthority ? "Retry checks the saved local request using its original operation ID." : form.mode === "stock-only"
                     ? "Check Stock for this item before retrying; retrying blindly may duplicate it."
                     : form.stockChoice === "none"
                     ? "Check Products for this item before retrying; retrying blindly may duplicate it."
                     : "Retrying reuses the original save — it cannot duplicate stock or products."}{" "}
                 </span>
-                <button type="button" className="hpos-secondary-action" onClick={() => save(false)} disabled={saving}>
-                  I checked — retry
+                <button type="button" className="hpos-secondary-action" onClick={localAuthority ? retryLocalSave : () => save(false)} disabled={saving}>
+                  {localAuthority ? "Retry saved change" : "I checked — retry"}
                 </button>
               </div>
             )}
@@ -832,11 +1071,11 @@ export default function HposProductWizard({
                 Cancel
               </button>
               {!editing && (
-                <button type="button" className="hpos-secondary-action" onClick={() => save(true)} disabled={saving}>
+                <button type="button" className="hpos-secondary-action" onClick={() => save(true)} disabled={saving || (localAuthority && (unknownOutcome || !localListsVerified))}>
                   {saving ? "Saving…" : "Save & add another"}
                 </button>
               )}
-              <button type="button" className="hpos-primary-action" onClick={() => save(false)} disabled={saving}>
+              <button type="button" className="hpos-primary-action" onClick={() => save(false)} disabled={saving || (localAuthority && (unknownOutcome || !localListsVerified))}>
                 {saving ? "Saving…" : editing ? "Save changes" : "Save product"}
               </button>
             </footer>

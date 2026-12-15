@@ -97,6 +97,7 @@ export async function sendUserInviteOrReset(id) {
 }
 
 export { readSessionNonce } from './authSession.js'
+export { getAuthRuntimeStatus, getAuthRequestContext, reportAuthRequestFailure } from './authSession.js'
 
 export {
   setCurrentUser,
@@ -118,5 +119,6 @@ export {
   deleteUser
 } from './infrastructure.js'
 export { clearBackendSession } from './authClients.js'
+export { getAuthenticatedProductMemberships } from './authLogin.js'
 
 export { getAllUsers, getUsers, getUserById, getUserPosOutletFilter } from './users.js'

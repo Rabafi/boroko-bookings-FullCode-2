@@ -4,8 +4,10 @@ import { state } from '../state.js'
 import {
   dedupePromise,
   logActivity,
+  markQueuedOperationCommitted,
   queueOperation,
   readCache,
+  readSyncQueue,
   refreshCache,
   writeCache
 } from './infrastructure.js'
@@ -172,9 +174,12 @@ export async function createEventBooking(data) {
   }
 
   if (state.isOnline) {
+    const queueId = `event-${payload.id}`
+    queueOperation('rpc', 'create_event_booking', { payload }, null, { _queue_id: queueId })
     const { data: result, error } = await state.supabase.rpc('create_event_booking', { payload })
     if (error) throw new Error(error.message)
     if (!result?.success) throw new Error(result?.error || 'Could not create event booking')
+    markQueuedOperationCommitted(queueId)
     await refreshCache('conference-bookings')
     logActivity('event_created', `Event created · ${payload.event_name} · ${payload.booking_date} · ${payload.reservation_scope}`)
     return { id: result.event_id, exclusive_booking_id: result.exclusive_booking_id, idempotent: result.idempotent }
@@ -396,44 +401,18 @@ export async function updateEventPayment(id, amount, method, type = 'payment', i
   if (!amount || Number(amount) <= 0) throw new Error('Payment amount must be greater than zero')
   if (!method) throw new Error('Payment method is required')
   const numericAmount = Number(Number(amount).toFixed(2))
-  const intentKey = idempotencyKey || `event-pay-${Date.now()}-${crypto.randomUUID()}`
+  if (!Number.isFinite(numericAmount)) throw new Error('Payment amount must be finite')
 
-  if (state.isOnline) {
-    const { data: result, error } = await state.supabase.rpc('update_event_payment', {
-      p_event_id: id,
-      p_lodge_id: state.lodgeId,
-      p_amount: numericAmount,
-      p_method: method,
-      p_type: type,
-      p_idempotency_key: intentKey,
-      p_recorded_by: state.currentUser?.id || null
-    })
-    if (error) throw new Error(error.message)
-    if (!result?.success) throw new Error(result?.error || 'Could not record payment')
-    await refreshCache('conference-bookings')
-    const name = (readCache('conference-bookings') || []).find((row) => row.id === id)?.client_name || 'Guest'
-    logActivity('event_payment_recorded', `Event payment ${numericAmount.toFixed(2)} · ${name} · ${method}`)
-    return result
-  }
-
-  const cached = readCache('conference-bookings')
-  const idx = cached.findIndex((row) => row.id === id)
-  if (idx < 0) throw new Error('Event not found in offline cache')
-  const row = cached[idx]
-  const newPaid = Number(row.amount_paid || 0) + numericAmount
-  const newStatus = newPaid >= Number(row.total_amount || 0) ? 'paid' : newPaid > 0 ? 'partial' : 'unpaid'
-  cached[idx] = {
-    ...row,
-    amount_paid: newPaid,
-    balance_due: Math.max(0, Number(row.total_amount || 0) - newPaid),
-    payment_status: newStatus,
-    _pending_payment: true,
-    _pending_sync: true,
-    _sync_state: 'pending',
-    updated_at: new Date().toISOString()
-  }
-  writeCache('conference-bookings', cached, { source: 'local' })
-  queueOperation('rpc', 'update_event_payment', {
+  // Never create a second intent while an uncertain result is pending. The
+  // original immutable envelope + original key are the only safe retry.
+  const pending = readSyncQueue().find((item) => item?.type === 'rpc'
+    && item?.table === 'update_event_payment'
+    && item?._state !== 'committed'
+    && item?.data?.p_event_id === id
+    && item?.data?.p_lodge_id === state.lodgeId)
+  const original = pending?.data || null
+  const intentKey = original?.p_idempotency_key || idempotencyKey || `event-pay-${Date.now()}-${crypto.randomUUID()}`
+  const args = original || {
     p_event_id: id,
     p_lodge_id: state.lodgeId,
     p_amount: numericAmount,
@@ -441,9 +420,134 @@ export async function updateEventPayment(id, amount, method, type = 'payment', i
     p_type: type,
     p_idempotency_key: intentKey,
     p_recorded_by: state.currentUser?.id || null
-  }, null, { _queue_id: `event-pay-${id}-${Date.now()}` })
+  }
+  if (original && (Number(original.p_amount) !== numericAmount
+    || String(original.p_method || '') !== String(method || '')
+    || String(original.p_type || 'payment') !== String(type || 'payment')
+    || (idempotencyKey && original.p_idempotency_key !== idempotencyKey))) {
+    throw new Error('An event payment has an uncertain result. Retry the original amount, method, type and key; changed payloads are blocked.')
+  }
+  const queueId = pending?._queue_id || `event-pay-${id}-${intentKey}`
+
+  if (state.isOnline) {
+    queueOperation('rpc', 'update_event_payment', args, null, { _queue_id: queueId })
+    const { data: result, error } = await state.supabase.rpc('update_event_payment', args)
+    if (error) throw new Error(error.message)
+    if (!result?.success) throw new Error(result?.error || 'Could not record payment')
+    markQueuedOperationCommitted(queueId)
+    await refreshCache('conference-bookings')
+    const name = (readCache('conference-bookings') || []).find((row) => row.id === id)?.client_name || 'Guest'
+    logActivity('event_payment_recorded', `Event payment ${args.p_amount.toFixed(2)} · ${name} · ${args.p_method}`)
+    return result
+  }
+
+  const cached = readCache('conference-bookings')
+  const idx = cached.findIndex((row) => row.id === id)
+  if (idx < 0) throw new Error('Event not found in offline cache')
+  const row = cached[idx]
+  const authoritativePaid = Number(row.amount_paid || 0)
+  const estimatedPaid = authoritativePaid + numericAmount
+  const estimatedStatus = estimatedPaid >= Number(row.total_amount || 0) ? 'paid' : estimatedPaid > 0 ? 'partial' : 'unpaid'
+  // Authoritative server-owned totals remain untouched; estimates are labelled.
+  cached[idx] = {
+    ...row,
+    _pending_payment: true,
+    _pending_sync: true,
+    _sync_state: 'pending',
+    _estimated_amount_paid: estimatedPaid,
+    _estimated_balance_due: Math.max(0, Number(row.total_amount || 0) - estimatedPaid),
+    _estimated_payment_status: estimatedStatus
+  }
+  writeCache('conference-bookings', cached, { source: 'local' })
+  queueOperation('rpc', 'update_event_payment', args, null, { _queue_id: queueId })
   logActivity('event_payment_recorded', `(Offline) Event payment ${numericAmount.toFixed(2)} · ${row.client_name || 'Guest'} · ${method}`)
   return { success: true, offline: true, queued: true }
+}
+
+export function getPendingEventPaymentIntent(eventId) {
+  if (!eventId) return null;
+  const queued = readSyncQueue().find((item) => item?.type === 'rpc'
+    && ['update_event_payment', 'record_event_invoice_payment'].includes(String(item?.table || ''))
+    && item?._state !== 'committed'
+    && item?.data?.p_event_id === eventId
+    && item?.data?.p_lodge_id === state.lodgeId);
+  if (!queued?.data) return null;
+  return {
+    amount: Number(queued.data.p_amount),
+    method: String(queued.data.p_method || ''),
+    type: String(queued.data.p_type || 'payment'),
+    idempotency_key: String(queued.data.p_idempotency_key || ''),
+    scope: queued.table === 'record_event_invoice_payment' ? 'group' : 'event',
+    pending: true
+  };
+}
+
+export async function recordEventInvoicePayment(eventId, amount, method, idempotencyKey = '') {
+  if (!eventId) throw new Error('Event invoice ID is required');
+  const numericAmount = Number(Number(amount).toFixed(2));
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) throw new Error('Payment amount must be greater than zero');
+  if (!method) throw new Error('Payment method is required');
+
+  const queued = readSyncQueue().find((item) => item?.type === 'rpc'
+    && ['update_event_payment', 'record_event_invoice_payment'].includes(String(item?.table || ''))
+    && item?._state !== 'committed'
+    && item?.data?.p_event_id === eventId
+    && item?.data?.p_lodge_id === state.lodgeId);
+  if (queued && queued.table !== 'record_event_invoice_payment') {
+    throw new Error('An event payment is pending. Retry it from Events before collecting against the consolidated invoice.');
+  }
+  const original = queued?.data || null;
+  const intentKey = String(original?.p_idempotency_key || idempotencyKey || `event-invoice-pay-${eventId}-${crypto.randomUUID()}`);
+  if (original && (Number(original.p_amount) !== numericAmount || String(original.p_method || '') !== method)) {
+    throw new Error('A previous consolidated invoice payment has an uncertain result. Retry the original amount and method after sync.');
+  }
+  const args = original || {
+    p_lodge_id: state.lodgeId,
+    p_event_id: eventId,
+    p_amount: numericAmount,
+    p_method: method,
+    p_idempotency_key: intentKey
+  };
+  const queueId = `event-invoice-pay-${eventId}-${intentKey}`;
+  if (!state.isOnline) {
+    const invoice = readCache(`event-invoice-summary-${eventId}`);
+    const verifiedBalance = Number(invoice?.balance_due);
+    if (!invoice || invoice.reconciliation_required === true || !Number.isFinite(verifiedBalance)) {
+      throw new Error('No verified consolidated invoice balance is saved on this device. Reconnect before collecting payment.');
+    }
+    if (!original && numericAmount > verifiedBalance) {
+      throw new Error(`Payment exceeds the last verified consolidated balance of ${verifiedBalance.toFixed(2)}. Reconnect to refresh the invoice.`);
+    }
+    queueOperation('rpc', 'record_event_invoice_payment', args, null, { _queue_id: queueId });
+    if (!original) {
+      writeCache(`event-invoice-summary-${eventId}`, {
+        ...invoice,
+        amount_paid: Number(invoice.amount_paid || 0) + numericAmount,
+        balance_due: Math.max(0, verifiedBalance - numericAmount),
+        financial_estimate: true,
+        pending_sync: true
+      }, { source: 'local' });
+      const rows = readCache('conference-bookings');
+      const index = rows.findIndex((row) => row.id === eventId);
+      if (index >= 0) {
+        rows[index] = { ...rows[index], _pending_payment: true, _financial_estimate: true, _sync_state: 'pending' };
+        writeCache('conference-bookings', rows, { source: 'local' });
+      }
+    }
+    return { success: true, offline: true, queued: true, financial_estimate: true };
+  }
+
+  if (!state.supabase) throw new Error('The Lodge payment service is unavailable; reconnect before retrying this payment.');
+  queueOperation('rpc', 'record_event_invoice_payment', args, null, { _queue_id: queueId });
+  const { data, error } = await state.supabase.rpc('record_event_invoice_payment', args);
+  if (error) throw new Error(error.message);
+  if (!data?.success) {
+    markQueuedOperationCommitted(queueId);
+    return data || { success: false, error: 'Could not collect payment for this event invoice' };
+  }
+  markQueuedOperationCommitted(queueId);
+  await refreshCache('conference-bookings');
+  return data;
 }
 
 export async function checkEventResourceAvailability(resourceKey, startAt, endAt, excludeEventId = null) {

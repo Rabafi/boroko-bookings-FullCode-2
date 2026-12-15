@@ -168,7 +168,7 @@ function parseSource(src, html) {
 
   const metas = head.match(/<meta\b[^>]*>/g) || []
   const inlineStyles = head.match(/<style[^>]*>[\s\S]*?<\/style>/g) || []
-  const jsonld = head.match(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g) || []
+  const jsonld = html.match(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g) || []
   const headScripts = [...head.matchAll(/<script src="([^"]+)"[^>]*><\/script>/g)].map((m) => m[1])
 
   let leftover = head
@@ -271,6 +271,7 @@ function composePage(site, entry, parsed, partials) {
     BRAND_NAME: site.brand.name,
     BRAND_LOGO: site.brand.logo,
     NAV: renderNav(site.nav, site.id, false),
+    CTA_HREF: site.cta.action === 'interest' ? itemHref({ page: site.id }, site.id) + '#interest' : itemHref({ page: 'download' }, site.id),
     CTA_ACTION: site.cta.action,
     CTA_LABEL: site.cta.label
   })
@@ -278,6 +279,7 @@ function composePage(site, entry, parsed, partials) {
   const mobileSecondary = site.mobile.secondary
   const overlay = fill(partials.overlay, {
     MOBILE_NAV: renderNav(site.mobileNav, site.id, true),
+    MOBILE_CTA_HREF: site.mobile.ctaAction === 'interest' ? itemHref({ page: site.id }, site.id) + '#interest' : itemHref({ page: 'download' }, site.id),
     MOBILE_CTA_ACTION: site.mobile.ctaAction,
     MOBILE_CTA_LABEL: site.mobile.ctaLabel,
     MOBILE_SECONDARY_HREF: mobileSecondary.page
@@ -379,7 +381,7 @@ function buildNetlifyToml(site) {
     '    X-Frame-Options = "DENY"',
     '    X-Content-Type-Options = "nosniff"',
     '    Referrer-Policy = "strict-origin-when-cross-origin"',
-    '    Content-Security-Policy = "default-src \'self\'; script-src \'self\' https://www.googletagmanager.com https://unpkg.com; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data: https: https://tsabonno.com; connect-src \'self\' https://oicgpknsmtvcsjacymum.supabase.co https://api.github.com; font-src \'self\'; base-uri \'self\'; form-action \'self\'; frame-ancestors \'none\';"'
+    '    Content-Security-Policy = "default-src \'self\'; script-src \'self\' https://www.googletagmanager.com https://unpkg.com; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data: https: https://tsabonno.com; connect-src \'self\' https://oicgpknsmtvcsjacymum.supabase.co https://api.github.com https://www.google-analytics.com https://region1.google-analytics.com; font-src \'self\'; base-uri \'self\'; form-action \'self\'; frame-ancestors \'none\';"'
   )
   return lines.join('\n') + '\n'
 }

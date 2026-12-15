@@ -24,6 +24,13 @@ const PAY_COLOR = {
   unpaid: 'bg-red-900/30 text-red-400'
 }
 
+/** @typedef {'today'|'in_house'|'arrivals'|'departures'|'pending_online'|'overdue'|'upcoming'|'all'} BookingFilter */
+/** @typedef {'list'|'calendar'} BookingViewMode */
+/** @typedef {{id: string, room_id?: string|null, check_in: string, check_out: string, guest_name?: string|null, status: string, payment_status: string, source?: string|null, total_amount?: unknown, charges_total?: unknown, amount_paid?: unknown}} BookingExpectedView */
+/** @typedef {{id: string, room_number?: string|null}} BookingRoomExpectedView */
+/** @typedef {{label: string, rows: BookingExpectedView[]}} BookingGroupExpectedView */
+
+/** @type {[BookingFilter, string][]} */
 const FILTERS = [
   ['today', 'Today'],
   ['in_house', 'In-house'],
@@ -35,10 +42,12 @@ const FILTERS = [
   ['all', 'All']
 ]
 
+/** @param {string|null} value @returns {BookingFilter} */
 function normalizeFilter(value) {
-  return FILTERS.some(([id]) => id === value) ? value : 'today'
+  return FILTERS.some(([id]) => id === value) ? /** @type {BookingFilter} */ (value) : 'today'
 }
 
+/** @param {BookingExpectedView} booking @param {BookingFilter} filter @param {string} today @returns {boolean} */
 function matchesFilter(booking, filter, today) {
   const status = booking.status || ''
   const active = status !== 'cancelled'
@@ -52,12 +61,14 @@ function matchesFilter(booking, filter, today) {
   return true
 }
 
+/** @param {string} dayKey @param {number} days @returns {string} */
 function addDaysKey(dayKey, days) {
   const value = new Date(`${dayKey}T00:00:00`)
   value.setDate(value.getDate() + days)
   return value.toISOString().slice(0, 10)
 }
 
+/** @param {BookingExpectedView} booking @param {string} today @param {string} tomorrow @returns {string} */
 function getBookingGroup(booking, today, tomorrow) {
   const status = booking.status || ''
   if (status === 'checked_in' && booking.check_out < today) return 'Overdue'
@@ -70,6 +81,7 @@ function getBookingGroup(booking, today, tomorrow) {
 
 const GROUP_ORDER = ['Overdue', 'Today', 'Tomorrow', 'Upcoming', 'In-house', 'Earlier']
 
+/** @param {{compact?: boolean}} props */
 function FrontDeskNotice({ compact = false }) {
   return (
     <div className={`rounded-xl border border-yellow-800 bg-yellow-950/40 ${compact ? 'px-3 py-2' : 'px-3 py-3'}`}>
@@ -79,10 +91,16 @@ function FrontDeskNotice({ compact = false }) {
   )
 }
 
+/** @param {{booking: BookingExpectedView, onClose: () => void}} props */
 function BookingSheet({ booking, onClose }) {
-  const nights = booking.check_in && booking.check_out
-    ? Math.round((new Date(booking.check_out) - new Date(booking.check_in)) / 86400000)
-    : 0
+  let nights = 0
+  if (booking.check_in && booking.check_out) {
+    // Keep the original input-property and Date evaluation order while making
+    // the existing Date numeric coercions explicit for the checker.
+    const checkOutDate = new Date(booking.check_out)
+    const checkInDate = new Date(booking.check_in)
+    nights = Math.round((+checkOutDate - +checkInDate) / 86400000)
+  }
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col justify-end bg-black/60" onClick={onClose}>
@@ -102,12 +120,12 @@ function BookingSheet({ booking, onClose }) {
         </div>
 
         <div className="bg-gray-800 rounded-xl p-3 mb-4 space-y-2">
-          <div className="flex justify-between text-sm"><span className="text-gray-400">Status</span><span className={`px-2 py-0.5 rounded-full text-xs ${STATUS_COLOR[booking.status]}`}>{booking.status}</span></div>
+          <div className="flex justify-between text-sm"><span className="text-gray-400">Status</span><span className={`px-2 py-0.5 rounded-full text-xs ${STATUS_COLOR[/** @type {keyof typeof STATUS_COLOR} */ (booking.status)]}`}>{booking.status}</span></div>
           <div className="flex justify-between text-sm"><span className="text-gray-400">Booking source</span><span className="text-white">{booking.source === 'online' ? 'Online request' : 'Front desk booking'}</span></div>
           <div className="flex justify-between text-sm"><span className="text-gray-400">Total</span><span className="text-white font-semibold">P {(Number(booking.total_amount || 0) + Number(booking.charges_total || 0)).toLocaleString()}</span></div>
           <div className="flex justify-between text-sm"><span className="text-gray-400">Paid</span><span className="text-green-400">P {Number(booking.amount_paid || 0).toLocaleString()}</span></div>
           <div className="flex justify-between text-sm"><span className="text-gray-400">Balance</span><span className="text-yellow-400">P {Math.max(0, Number(booking.total_amount || 0) + Number(booking.charges_total || 0) - Number(booking.amount_paid || 0)).toLocaleString()}</span></div>
-          <div className="flex justify-between text-sm"><span className="text-gray-400">Payment</span><span className={`px-2 py-0.5 rounded-full text-xs ${PAY_COLOR[booking.payment_status]}`}>{booking.payment_status}</span></div>
+          <div className="flex justify-between text-sm"><span className="text-gray-400">Payment</span><span className={`px-2 py-0.5 rounded-full text-xs ${PAY_COLOR[/** @type {keyof typeof PAY_COLOR} */ (booking.payment_status)]}`}>{booking.payment_status}</span></div>
         </div>
 
         <FrontDeskNotice />
@@ -116,6 +134,7 @@ function BookingSheet({ booking, onClose }) {
   )
 }
 
+/** @param {{bookings: BookingExpectedView[], rooms: BookingRoomExpectedView[], onSelectBooking: (booking: BookingExpectedView) => void}} props */
 function CalendarView({ bookings, rooms, onSelectBooking }) {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
@@ -169,7 +188,7 @@ function CalendarView({ bookings, rooms, onSelectBooking }) {
                     style={{ gridColumn: `span ${span}` }}
                     className="z-0"
                   >
-                    <div className={`cursor-pointer h-full rounded-xl px-2 py-1 flex items-center hover:opacity-80 ${STATUS_COLOR[activeBooking.status] || 'bg-blue-900/50 text-blue-300'}`}>
+                    <div className={`cursor-pointer h-full rounded-xl px-2 py-1 flex items-center hover:opacity-80 ${STATUS_COLOR[/** @type {keyof typeof STATUS_COLOR} */ (activeBooking.status)] || 'bg-blue-900/50 text-blue-300'}`}>
                       <span className="text-[11px] font-semibold truncate block">{activeBooking.guest_name || 'Guest'}</span>
                     </div>
                   </div>
@@ -190,6 +209,7 @@ function CalendarView({ bookings, rooms, onSelectBooking }) {
   )
 }
 
+/** @param {{booking: BookingExpectedView, onSelectBooking: (booking: BookingExpectedView) => void}} props */
 function BookingRow({ booking, onSelectBooking }) {
   return (
     <button key={booking.id} onClick={() => onSelectBooking(booking)} className="w-full bg-gray-800 rounded-2xl p-4 text-left active:scale-[0.98] transition-transform">
@@ -200,11 +220,11 @@ function BookingRow({ booking, onSelectBooking }) {
             <p className="text-[11px] text-amber-300 mt-1">Online request waiting for front desk confirmation</p>
           )}
         </div>
-        <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_COLOR[booking.status] || 'bg-gray-800 text-gray-300'}`}>{String(booking.status || 'unknown').replace('_', ' ')}</span>
+        <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_COLOR[/** @type {keyof typeof STATUS_COLOR} */ (booking.status)] || 'bg-gray-800 text-gray-300'}`}>{String(booking.status || 'unknown').replace('_', ' ')}</span>
       </div>
       <div className="flex items-center justify-between">
         <p className="text-gray-400 text-xs">{booking.check_in} → {booking.check_out}</p>
-        <span className={`text-xs px-2 py-0.5 rounded-full ${PAY_COLOR[booking.payment_status] || 'bg-gray-800 text-gray-300'}`}>{booking.payment_status || 'unknown'}</span>
+        <span className={`text-xs px-2 py-0.5 rounded-full ${PAY_COLOR[/** @type {keyof typeof PAY_COLOR} */ (booking.payment_status)] || 'bg-gray-800 text-gray-300'}`}>{booking.payment_status || 'unknown'}</span>
       </div>
       <p className="text-gray-500 text-xs mt-1">P {(Number(booking.total_amount || 0) + Number(booking.charges_total || 0)).toLocaleString()}</p>
     </button>
@@ -214,15 +234,15 @@ function BookingRow({ booking, onSelectBooking }) {
 export default function Bookings() {
   const { user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [bookings, setBookings] = useState([])
-  const [rooms, setRooms] = useState([])
-  const [view, setView] = useState('list')
-  const [tab, setTab] = useState(() => normalizeFilter(searchParams.get('filter')))
+  const [bookings, setBookings] = useState(/** @type {BookingExpectedView[]} */ ([]))
+  const [rooms, setRooms] = useState(/** @type {BookingRoomExpectedView[]} */ ([]))
+  const [view, setView] = useState(/** @type {BookingViewMode} */ ('list'))
+  const [tab, setTab] = useState(/** @type {BookingFilter} */ (normalizeFilter(searchParams.get('filter'))))
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
-  const [selected, setSelected] = useState(null)
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
+  const [selected, setSelected] = useState(/** @type {BookingExpectedView|null} */ (null))
   const today = new Date().toISOString().slice(0, 10)
   const tomorrow = addDaysKey(today, 1)
 
@@ -235,39 +255,41 @@ export default function Bookings() {
     setLoadError('')
     try {
       const [bookingRows, roomRows] = await Promise.all([
-        listBookings(user.lodge_id).catch(() => []),
-        listRooms(user.lodge_id).catch(() => [])
+        listBookings((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => []),
+        listRooms((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => [])
       ])
-      setBookings(bookingRows || [])
-      setRooms((roomRows || []).map((room) => ({ id: room.id, room_number: room.room_number })))
+      // API cache payloads remain unvalidated; these are expected consumer
+      // views over the existing list rows, with no additional filtering.
+      setBookings(/** @type {BookingExpectedView[]} */ (bookingRows || []))
+      setRooms((/** @type {BookingRoomExpectedView[]} */ (roomRows || [])).map((room) => ({ id: room.id, room_number: room.room_number })))
       const cacheTimes = [
-        readCacheEntry(user.lodge_id, 'bookings', null)?.updatedAt,
-        readCacheEntry(user.lodge_id, 'rooms', null)?.updatedAt
+        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'bookings', null)))?.updatedAt,
+        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'rooms', null)))?.updatedAt
       ].filter(Boolean).sort()
       setLastUpdated(cacheTimes.at(-1) || null)
     } catch (error) {
-      setLoadError(error?.message || 'Bookings could not load.')
+      setLoadError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Bookings could not load.')
     }
     setLoading(false)
-  }, [user.lodge_id])
+  }, [(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id])
 
   useEffect(() => { load() }, [load])
 
-  const filterCounts = useMemo(() => Object.fromEntries(
+  const filterCounts = /** @type {Record<string, number>} */ (useMemo(() => Object.fromEntries(
     FILTERS.map(([id]) => [id, bookings.filter((booking) => matchesFilter(booking, id, today)).length])
-  ), [bookings, today])
+  ), [bookings, today]))
 
   const filtered = bookings.filter((booking) => {
     const matchSearch = !search || (booking.guest_name || '').toLowerCase().includes(search.toLowerCase())
     return matchSearch && matchesFilter(booking, tab, today)
   })
 
-  const groupedBookings = useMemo(() => {
-    const groups = new Map()
+  const groupedBookings = /** @type {BookingGroupExpectedView[]} */ (useMemo(() => {
+    const groups = /** @type {Map<string, BookingExpectedView[]>} */ (new Map())
     filtered.forEach((booking) => {
       const group = getBookingGroup(booking, today, tomorrow)
-      if (!groups.has(group)) groups.set(group, [])
-      groups.get(group).push(booking)
+      if (!groups.has(group)) groups.set(group, []);
+      /** @type {BookingExpectedView[]} */ (groups.get(group)).push(booking)
     })
     return [...groups.entries()]
       .sort(([left], [right]) => GROUP_ORDER.indexOf(left) - GROUP_ORDER.indexOf(right))
@@ -275,10 +297,11 @@ export default function Bookings() {
         label,
         rows: [...rows].sort((left, right) => String(left.check_in || '').localeCompare(String(right.check_in || '')))
       }))
-  }, [filtered, today, tomorrow])
+  }, [filtered, today, tomorrow]))
 
   const activeFilterLabel = FILTERS.find(([id]) => id === tab)?.[1] || 'Today'
 
+  /** @param {BookingFilter} id */
   function changeFilter(id) {
     setTab(id)
     const next = new URLSearchParams(searchParams)

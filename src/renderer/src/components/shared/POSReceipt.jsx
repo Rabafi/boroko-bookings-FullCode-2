@@ -34,7 +34,7 @@ function recordedMoney(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null, onRepeatSale = null }) {
+export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null, onRepeatSale = null, localAuthority = false }) {
   const { settings } = useSettings()
   const [saving, setSaving] = useState(false)
   const autoPrintDoneRef = useRef(false)
@@ -47,6 +47,9 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
   // recovery screen. Derive everything null-safely, run effects, then render
   // the empty state. Do not move this guard back above the hooks.
   const safeOrder = order || null
+  const isLocalReceipt = localAuthority
+    || safeOrder?._authority_mode === 'bar_local'
+    || safeOrder?.authority_mode === 'bar_local'
 
   const currency = settings?.currency || 'P'
   const logo = settings?.logo || ''
@@ -83,6 +86,30 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
       window.alert?.('This sale has no server-issued receipt number. Printing is blocked until the sale is refreshed or resolved.')
       return
     }
+    // The automatic post-sale drawer kick is bound to the first print attempt
+    // for this receipt view. It is spent even if the print failed (a failed
+    // ESC/POS buffer never gated a pulse safely), so a retry or a manual
+    // reprint in this modal can never open the drawer twice. The local receipt
+    // service re-checks the drawer configuration before pulsing.
+    const drawerKick = safeOrder?._open_drawer_on_print === true && !drawerKickSpentRef.current
+    drawerKickSpentRef.current = true
+    if (isLocalReceipt) {
+      if (safeOrder?._authority_mode !== 'bar_local' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(safeOrder?.id || ''))) {
+        window.alert?.('This local receipt is missing its saved Bar sale identity. Check Sales; no print request was sent.')
+        return
+      }
+      try {
+        const output = window.api?.barLocal?.receiptOutput
+        if (typeof output !== 'function') throw new Error('The authenticated local Bar receipt service is unavailable. Refresh this workspace before printing.')
+        const result = await output({ mode: 'print', saleId: safeOrder.id, openDrawer: drawerKick })
+        if (!result?.success) {
+          window.alert?.(`The sale is already recorded${safeOrder?.receipt_number ? ` (receipt ${safeOrder.receipt_number})` : ''}; printing did not complete. ${result?.error || 'The local receipt service did not confirm print output.'}`)
+        }
+      } catch (error) {
+        window.alert?.(`The sale is already recorded${safeOrder?.receipt_number ? ` (receipt ${safeOrder.receipt_number})` : ''}; printing did not complete. ${error?.message || 'The local receipt service is unavailable.'}`)
+      }
+      return
+    }
     let hardware = {}
     try {
       hardware = await window.api?.pos?.getHardwareSettings?.() || {}
@@ -90,12 +117,6 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
       hardware = {}
     }
     const printerName = hardware?.receipt_printer_name || ''
-    // The automatic post-sale drawer kick is bound to the first print attempt
-    // for this receipt view. It is spent even if the print failed (a failed
-    // ESC/POS buffer never gated a pulse safely), so a retry or a manual
-    // reprint in this modal can never open the drawer twice.
-    const drawerKick = safeOrder?._open_drawer_on_print === true && !drawerKickSpentRef.current
-    drawerKickSpentRef.current = true
     let result = null
     try {
       result = await window.api?.receipts?.printCurrent?.({
@@ -125,6 +146,11 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
       window.alert?.('This sale is no longer open on this terminal. Check Sales for the recorded receipt.')
       return
     }
+    if (isLocalReceipt && (safeOrder?._authority_mode !== 'bar_local'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(safeOrder?.id || '')))) {
+      window.alert?.('This local receipt is missing its saved Bar sale identity. Check Sales; no PDF request was sent.')
+      return
+    }
     if (!safeOrder?.receipt_number && safeOrder?._pending_sync !== true) {
       window.alert?.('This sale has no server-issued receipt number. Save is blocked until the sale is refreshed or resolved.')
       return
@@ -132,13 +158,17 @@ export function POSReceipt({ order, onClose, autoPrint = false, onNewSale = null
     if (saving) return
     setSaving(true)
     try {
-      const result = await window.api?.receipts?.savePDF?.({
-        guestName: guestLabel,
-        invoiceNumber: receiptNo
-      })
+      const result = isLocalReceipt
+        ? await (typeof window.api?.barLocal?.receiptOutput === 'function'
+          ? window.api.barLocal.receiptOutput({ mode: 'pdf', saleId: safeOrder.id })
+          : Promise.reject(new Error('The authenticated local Bar receipt service is unavailable. Refresh this workspace before saving a PDF.')))
+        : await window.api?.receipts?.savePDF?.({ guestName: guestLabel, invoiceNumber: receiptNo })
       // Cancelled save dialog is not a failure: main returns { success: false }
       // with no error. Only surface a message on a real failure.
       if (result?.success === false && result?.error) throw new Error(result.error)
+      if (isLocalReceipt && result?.success !== true && result?.cancelled !== true) {
+        throw new Error('The local receipt service did not confirm PDF output.')
+      }
     } catch (error) {
       window.alert?.(error?.message || 'The receipt PDF could not be saved.')
     } finally {

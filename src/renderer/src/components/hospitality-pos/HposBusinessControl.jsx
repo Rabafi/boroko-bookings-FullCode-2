@@ -86,7 +86,7 @@ export default function HposBusinessControl() {
   const { settings } = useSettings();
   const access = useAccess();
   const navigate = useNavigate();
-  const currency = settings?.currency || 'P';
+  const currency = settings?.currency || '';
   const barOnly = isBarOnlyMode(settings);
   const [active, setActive] = useState('owner');
   const [loading, setLoading] = useState(true);

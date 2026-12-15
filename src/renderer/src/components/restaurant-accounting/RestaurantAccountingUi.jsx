@@ -1,12 +1,86 @@
 // @ts-check
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink } from 'react-router'
 import { AlertTriangle, Download, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
-import { useAccess, useSettings } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { BarAddonBadge, HposPageHero } from '../hospitality-pos/HposUi'
+
+const LOCAL_ACCOUNTING_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function verifiedLocalAccountingBootstrap(result, scope) {
+  const data = result?.data
+  return result?.complete === true && result?.pagination?.has_more === false
+    && Number.isSafeInteger(result?.snapshot_watermark) && result.snapshot_watermark >= 0
+    && Array.isArray(result?.unavailable) && result.unavailable.length === 0
+    && result?.scope?.business_id === scope.businessId && result?.scope?.outlet_id === scope.outletId
+    && result?.scope?.actor_staff_id === scope.staffId && result?.scope?.device_id === scope.deviceId
+    && result?.scope?.role === scope.role
+    && data && typeof data === 'object' && !Array.isArray(data)
+    && data?.business?.id === scope.businessId && data?.outlet?.id === scope.outletId
+    && data?.operator?.staff_id === scope.staffId
+}
+
+/**
+ * Committed-authority selection for Accounting screens. In Local Bar mode the
+ * scope is verified against the local service bootstrap BEFORE any effect or
+ * action runs; hosted accounting IPC is never touched from a local session.
+ * In cloud mode this hook is inert (localReadiness stays undefined).
+ */
+export function useLocalAccountingScope() {
+  const { user } = useAuth()
+  const { settings } = useSettings()
+  const isLocalBar = user?.localAuthority === true || user?.authority_mode === 'bar_local' || settings?.authority_mode === 'bar_local'
+  const localScope = useMemo(() => ({
+    businessId: String(user?.lodge_id || '').trim(),
+    outletId: String(settings?.outlet_id || '').trim(),
+    staffId: String(user?.id || user?.user_id || '').trim(),
+    deviceId: String(settings?.device_id || '').trim(),
+    role: String(user?.role || '').trim(),
+  }), [user?.lodge_id, user?.id, user?.user_id, user?.role, settings?.outlet_id, settings?.device_id])
+  const localScopeKey = JSON.stringify([localScope.businessId, localScope.outletId, localScope.staffId, localScope.deviceId, localScope.role])
+  const localScopeKeyRef = useRef(localScopeKey)
+  localScopeKeyRef.current = localScopeKey
+  const [localScopeStatus, setLocalScopeStatus] = useState({ key: '', status: 'loading', error: '' })
+  useEffect(() => {
+    if (!isLocalBar) { setLocalScopeStatus({ key: localScopeKey, status: 'not_local', error: '' }); return undefined }
+    let active = true
+    const fail = (message) => { if (active && localScopeKeyRef.current === localScopeKey) setLocalScopeStatus({ key: localScopeKey, status: 'error', error: message }) }
+    setLocalScopeStatus({ key: localScopeKey, status: 'loading', error: '' })
+    if (localScope.businessId !== String(settings?.lodge_id || '').trim()
+      || ![localScope.businessId, localScope.outletId, localScope.staffId, localScope.deviceId].every((value) => LOCAL_ACCOUNTING_UUID.test(value))
+      || !localScope.role) {
+      fail('The signed-in Bar business, outlet, staff, device and role could not be verified. No cloud accounting request was made.')
+      return () => { active = false }
+    }
+    const bridge = window.api?.barLocal
+    if (typeof bridge?.query !== 'function') {
+      fail('The local Bar query bridge is unavailable. No cloud accounting request was made.')
+      return () => { active = false }
+    }
+    bridge.query('bootstrap', {}).then((result) => {
+      if (!active || localScopeKeyRef.current !== localScopeKey) return
+      if (!verifiedLocalAccountingBootstrap(result, localScope)) throw new Error('The authenticated local Bar bootstrap does not match this business, outlet, staff, device and role.')
+      setLocalScopeStatus({ key: localScopeKey, status: 'verified', error: '' })
+    }).catch((cause) => fail(cause?.message || 'The authenticated local Bar scope could not be confirmed.'))
+    return () => { active = false }
+  }, [isLocalBar, localScopeKey, localScope, settings?.lodge_id])
+  const localScopeVerified = isLocalBar && localScopeStatus.key === localScopeKey && localScopeStatus.status === 'verified'
+  const localScopeError = isLocalBar && localScopeStatus.key === localScopeKey && localScopeStatus.status === 'error' ? localScopeStatus.error : ''
+  const localReadiness = useMemo(() => {
+    if (!isLocalBar) return undefined
+    if (localScopeVerified) return { active: true, ready: true, source: 'verified local Bar bootstrap' }
+    return localScopeError ? { error: localScopeError } : null
+  }, [isLocalBar, localScopeVerified, localScopeError])
+  const requireLocalScope = () => {
+    if (!isLocalBar) return null
+    if (!localScopeVerified) throw new Error(localScopeError || 'Checking the authenticated local Bar scope. No cloud accounting request was made.')
+    return localScope
+  }
+  return { isLocalBar, localScope, localScopeKey, localScopeVerified, localScopeError, localReadiness, requireLocalScope }
+}
 
 export async function accountingInvoke(operation, ...args) {
   const bridge = window.api?.restaurantAccountingV2?.invoke
@@ -89,22 +163,29 @@ export function AccountingExportButton({ fileName, data, disabled = false, expor
     }
   }
   const formats = exportOperation ? ['json', 'xlsx', 'csv', 'pdf'] : ['json']
+  if (!canExport) return null
   return <div className="flex flex-wrap gap-2" aria-label="Complete accounting exports">
     {canExport && formats.map((format) => <AccountingButton key={format} tone="secondary" disabled={disabled || (!exportOperation && data == null)} busy={busyFormat === format} onClick={() => exportFile(format)}><Download size={15} />{format === 'json' ? 'JSON' : format.toUpperCase()}</AccountingButton>)}
   </div>
 }
 
-export function AccountingPage({ eyebrow, title, description, actions, children }) {
+export function AccountingPage({ eyebrow, title, description, actions, children, localReadiness }) {
   const { settings } = useSettings()
   const barOnly = isBarOnlyMode(settings)
   const [readiness, setReadiness] = useState(null)
-  useEffect(() => { let cancelled = false; accountingInvoke('getReadiness').then((result) => { if (!cancelled) setReadiness(unwrap(result, null)) }).catch((error) => { if (!cancelled) setReadiness({ error: error.message }) }); return () => { cancelled = true } }, [])
-  const releaseReady = readiness?.active === true && readiness?.ready === true && !readiness?.error
+  useEffect(() => {
+    if (localReadiness !== undefined) return undefined
+    let cancelled = false
+    accountingInvoke('getReadiness').then((result) => { if (!cancelled) setReadiness(unwrap(result, null)) }).catch((error) => { if (!cancelled) setReadiness({ error: error.message }) })
+    return () => { cancelled = true }
+  }, [localReadiness])
+  const effectiveReadiness = localReadiness !== undefined ? localReadiness : readiness
+  const releaseReady = effectiveReadiness?.active === true && effectiveReadiness?.ready === true && !effectiveReadiness?.error
   const resolvedEyebrow = eyebrow || (barOnly ? 'Bar Accounting & Workforce' : 'Restaurant Accounting')
-  const readinessNotice = readiness?.error
-    ? <AccountingNotice type="warning">Accounting readiness could not be verified. This surface is not cleared for financial reliance: {readiness.error}</AccountingNotice>
-    : readiness && readiness.ready === false
-      ? <AccountingNotice type="warning">Accounting is not enabled for posting. Resolve the server readiness gate before relying on statements, exports, or subledger totals{readiness.missing_requirements?.length ? `: ${readiness.missing_requirements.join(', ')}` : '.'} <NavLink className="underline font-bold" to="/restaurant/accounting-setup">Open Accounting setup</NavLink> to work through readiness, cutover approval, and activation.</AccountingNotice>
+  const readinessNotice = effectiveReadiness?.error
+    ? <AccountingNotice type="warning">Accounting readiness could not be verified. This surface is not cleared for financial reliance: {effectiveReadiness.error}</AccountingNotice>
+    : effectiveReadiness && effectiveReadiness.ready === false
+      ? <AccountingNotice type="warning">Accounting is not enabled for posting. Resolve the server readiness gate before relying on statements, exports, or subledger totals{effectiveReadiness.missing_requirements?.length ? `: ${effectiveReadiness.missing_requirements.join(', ')}` : '.'} <NavLink className="underline font-bold" to="/restaurant/accounting-setup">Open Accounting setup</NavLink> to work through readiness, cutover approval, and activation.</AccountingNotice>
       : null
   return <div className={barOnly ? 'hpos-page-frame hpos-accounting-page' : 'hpos-page-frame min-h-full bg-slate-50 p-4 md:p-6'}>
     {barOnly
@@ -116,7 +197,7 @@ export function AccountingPage({ eyebrow, title, description, actions, children 
         </div>
       </header>}
     {readinessNotice}
-    {readiness === null
+    {effectiveReadiness === null
       ? <AccountingLoading label="Verifying Accounting activation and release readiness…" />
       : releaseReady
         ? children

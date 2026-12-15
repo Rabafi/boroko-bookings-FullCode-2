@@ -21,7 +21,7 @@ test('quick cash offers P20 alongside P50, P100 and P200', () => {
 test('Bar cash sales block Pay while cash received is blank', () => {
   const source = terminal()
   assert.match(source, /Enter the cash received before taking payment/)
-  assert.match(source, /tap Exact, P20, P50, P100, P200, or type the amount/)
+  assert.match(source, /tap Exact, \$\{currency\}20, \$\{currency\}50, \$\{currency\}100, \$\{currency\}200, or type the amount/)
   assert.match(source, /Cash received\{barOnly \? " \(required\)" : ""\}/)
 })
 

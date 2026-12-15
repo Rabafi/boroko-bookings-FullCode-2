@@ -23,9 +23,30 @@ import { formatLocalDate, localToday } from '../utils/localDate'
 const SUPPLY_CATEGORIES = ['Bathroom', 'Linen', 'Kitchen', 'Other']
 const SUPPLY_UNITS = ['roll', 'piece', 'bar', 'sachet', 'packet', 'pack', 'box', 'sheet', 'pair', 'ml', 'L', 'kg']
 
+/**
+ * Expected views of the table/RPC/cache projections in
+ * `src/main/domains/supplies.js`. IPC and persisted cache values are not
+ * validated by these annotations; the view names only fields already consumed
+ * by this screen.
+ * @typedef {{id: string, name: string, category: string, unit: string, current_stock?: number|string|null, reorder_level?: number|string|null, latest_unit_cost?: number|string|null, is_active?: boolean}} SupplyItemView
+ * @typedef {{id: string, room_number?: string|null, room_type?: string|null}} RoomView
+ * @typedef {{id: string, room_id: string, supply_item_id: string, item_id?: string, quantity_on_hand: number|string, reorder_level?: number|string|null, room_number?: string|null, room_type?: string|null, supply_name?: unknown, supply_unit?: string, supply_category?: string, updated_at?: string}} RoomSupplyStockView
+ * @typedef {{id: string, item_id: string, room_id: string|null, movement_type: string, quantity: number|string, unit_cost?: number|string|null, total_cost?: number|string|null, notes?: string|null, room_number?: string|null, room_type?: string|null, supply_name?: unknown, supply_unit?: string, supply_category?: string, created_at?: string}} SupplyMovementView
+ * @typedef {{room_id: string, room_number?: string|null, item_id?: string, supply_name?: unknown, supply_unit?: string|null, units_used: number|string, total_cost: number|string}} SupplyAllocationView
+ * @typedef {{id: string, status: string, title?: string|null, notes?: string|null, created_at?: string|null, posted_at?: string|null}} StocktakeHeaderView
+ * @typedef {{id: string, stocktake_id: string, item_id?: string, room_stock_id?: string, room_id?: string, supply_item_id?: string, expected_qty?: number|string, counted_qty?: number|string|null, variance_qty?: number|string|null, variance_cost?: number|string|null, unit_cost?: number|string|null, notes?: string|null, line_key?: string, item_name?: string, item_category?: string, item_unit?: string, room_number?: string, room_type?: string}} StocktakeLineView
+ * @typedef {StocktakeHeaderView & {lines: StocktakeLineView[]}} StocktakeSessionView
+ * @typedef {{success: boolean, id?: string, error?: string, filePath?: string}} SupplyActionResultView
+ * @typedef {{item?: SupplyItemView|null, row?: RoomSupplyStockView|null}} MovementTargetView
+ * @typedef {{room_number?: string|null, total: number}} RoomReportSummary
+ * @typedef {{name: string|null, unit?: string|null, total_units: number, total_cost: number}} ItemReportSummary
+ */
+
 const today = () => localToday()
 
+/** @param {number|string|null|undefined} v @param {number} [dp] */
 function fmt(v, dp = 2) { return Number(v || 0).toFixed(dp) }
+/** @param {number|string|null|undefined} v */
 function fmtQty(v) {
   const value = Number(v || 0)
   return Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1)
@@ -35,6 +56,7 @@ function monthStart() {
   d.setDate(1)
   return formatLocalDate(d)
 }
+/** @param {string|number|Date|null|undefined} value */
 function shortDateTime(value) {
   if (!value) return '—'
   try {
@@ -43,12 +65,15 @@ function shortDateTime(value) {
     return String(value)
   }
 }
+/** @param {SupplyItemView[]|null|undefined} list */
 function sortItems(list) {
   return [...(list || [])].sort((a, b) => String(a.category || '').localeCompare(String(b.category || '')) || String(a.name || '').localeCompare(String(b.name || '')))
 }
+/** @param {RoomView[]|null|undefined} list */
 function sortRooms(list) {
   return [...(list || [])].sort((a, b) => String(a.room_number || '').localeCompare(String(b.room_number || ''), undefined, { numeric: true, sensitivity: 'base' }))
 }
+/** @param {SupplyItemView|null|undefined} item */
 function getStoreStatus(item) {
   const stock = Number(item?.current_stock || 0)
   const reorder = Number(item?.reorder_level || 0)
@@ -56,6 +81,7 @@ function getStoreStatus(item) {
   if (reorder > 0 && stock <= reorder) return { label: 'Low', tone: 'border-amber-200 bg-amber-50 text-amber-700', warning: true }
   return { label: 'Healthy', tone: 'border-emerald-200 bg-emerald-50 text-emerald-700', warning: false }
 }
+/** @param {RoomSupplyStockView|null|undefined} row */
 function getRoomStatus(row) {
   const qty = Number(row?.quantity_on_hand || 0)
   const reorder = Number(row?.reorder_level || 0)
@@ -63,6 +89,7 @@ function getRoomStatus(row) {
   if (reorder > 0 && qty <= reorder) return { label: 'Low', tone: 'border-amber-200 bg-amber-50 text-amber-700', warning: true }
   return { label: 'Loaded', tone: 'border-emerald-200 bg-emerald-50 text-emerald-700', warning: false }
 }
+/** @param {string} type */
 function movementLabel(type) {
   switch (type) {
     case 'purchase': return 'Purchase'
@@ -80,26 +107,26 @@ export default function RoomSupplies() {
 
   const [tab, setTab] = useState('stock')
   const [pageError, setPageError] = useState('')
-  const [supplyItems, setSupplyItems] = useState([])
-  const [rooms, setRooms] = useState([])
-  const [roomStockRows, setRoomStockRows] = useState([])
-  const [movements, setMovements] = useState([])
+  const [supplyItems, setSupplyItems] = useState(/** @type {SupplyItemView[]} */ ([]))
+  const [rooms, setRooms] = useState(/** @type {RoomView[]} */ ([]))
+  const [roomStockRows, setRoomStockRows] = useState(/** @type {RoomSupplyStockView[]} */ ([]))
+  const [movements, setMovements] = useState(/** @type {SupplyMovementView[]} */ ([]))
   const [loading, setLoading] = useState(false)
 
   const [itemModal, setItemModal] = useState(false)
-  const [editingItem, setEditingItem] = useState(null)
+  const [editingItem, setEditingItem] = useState(/** @type {SupplyItemView|null} */ (null))
   const [itemSaving, setItemSaving] = useState(false)
   const [itemError, setItemError] = useState('')
   const [itemForm, setItemForm] = useState({ name: '', category: 'Bathroom', unit: 'roll', reorder_level: '', current_stock: '' })
 
   const [purchaseModal, setPurchaseModal] = useState(false)
-  const [purchaseItem, setPurchaseItem] = useState(null)
+  const [purchaseItem, setPurchaseItem] = useState(/** @type {SupplyItemView|null} */ (null))
   const [purchaseSaving, setPurchaseSaving] = useState(false)
   const [purchaseError, setPurchaseError] = useState('')
   const [purchaseForm, setPurchaseForm] = useState({ date: today(), quantity_purchased: '', total_cost: '', notes: '', package_count: '', units_per_package: '' })
 
   const [adjustModal, setAdjustModal] = useState(false)
-  const [adjustItem, setAdjustItem] = useState(null)
+  const [adjustItem, setAdjustItem] = useState(/** @type {SupplyItemView|null} */ (null))
   const [adjustSaving, setAdjustSaving] = useState(false)
   const [adjustError, setAdjustError] = useState('')
   const [adjustDelta, setAdjustDelta] = useState('')
@@ -108,25 +135,25 @@ export default function RoomSupplies() {
 
   const [movementModal, setMovementModal] = useState(false)
   const [movementType, setMovementType] = useState('load')
-  const [movementTarget, setMovementTarget] = useState(null)
+  const [movementTarget, setMovementTarget] = useState(/** @type {MovementTargetView|null} */ (null))
   const [movementSaving, setMovementSaving] = useState(false)
   const [movementError, setMovementError] = useState('')
   const [movementForm, setMovementForm] = useState({ item_id: '', room_id: '', quantity: '', reorder_level: '1', notes: '' })
 
   const [reportStart, setReportStart] = useState(monthStart())
   const [reportEnd, setReportEnd] = useState(today())
-  const [reportData, setReportData] = useState([])
+  const [reportData, setReportData] = useState(/** @type {SupplyAllocationView[]} */ ([]))
   const [reportLoading, setReportLoading] = useState(false)
   const [reportExporting, setReportExporting] = useState(false)
   const [reportPdfExporting, setReportPdfExporting] = useState(false)
-  const [reportMessage, setReportMessage] = useState(null)
+  const [reportMessage, setReportMessage] = useState(/** @type {{tone: string, text: string}|null} */ (null))
 
-  const [stocktakes, setStocktakes] = useState([])
+  const [stocktakes, setStocktakes] = useState(/** @type {StocktakeHeaderView[]} */ ([]))
   const [activeStocktakeId, setActiveStocktakeId] = useState('')
-  const [activeStocktake, setActiveStocktake] = useState(null)
-  const [roomStocktakes, setRoomStocktakes] = useState([])
+  const [activeStocktake, setActiveStocktake] = useState(/** @type {StocktakeSessionView|null} */ (null))
+  const [roomStocktakes, setRoomStocktakes] = useState(/** @type {StocktakeHeaderView[]} */ ([]))
   const [activeRoomStocktakeId, setActiveRoomStocktakeId] = useState('')
-  const [activeRoomStocktake, setActiveRoomStocktake] = useState(null)
+  const [activeRoomStocktake, setActiveRoomStocktake] = useState(/** @type {StocktakeSessionView|null} */ (null))
   const [stocktakeScope, setStocktakeScope] = useState('store')
   const [stocktakeTitle, setStocktakeTitle] = useState('')
   const [stocktakeNotes, setStocktakeNotes] = useState('')
@@ -146,7 +173,7 @@ export default function RoomSupplies() {
   }, [tab, activeStocktakeId, activeRoomStocktakeId, stocktakeScope])
 
   const roomStockByItem = useMemo(() => {
-    const map = {}
+    /** @type {Record<string, number>} */ const map = {}
     for (const row of roomStockRows) map[row.supply_item_id] = (map[row.supply_item_id] || 0) + Number(row.quantity_on_hand || 0)
     return map
   }, [roomStockRows])
@@ -155,19 +182,19 @@ export default function RoomSupplies() {
   const roomOutRows = useMemo(() => roomStockRows.filter((row) => Number(row.quantity_on_hand || 0) <= 0), [roomStockRows])
   const totalLoadedUnits = useMemo(() => roomStockRows.reduce((sum, row) => sum + Number(row.quantity_on_hand || 0), 0), [roomStockRows])
 
-  const reportByRoom = reportData.reduce((acc, row) => {
+  const reportByRoom = reportData.reduce(/** @param {Record<string, RoomReportSummary>} acc @param {SupplyAllocationView} row */ (acc, row) => {
     const key = row.room_number || row.room_id
     if (!acc[key]) acc[key] = { room_number: row.room_number, total: 0 }
     acc[key].total += Number(row.total_cost || 0)
     return acc
-  }, {})
-  const reportByItem = reportData.reduce((acc, row) => {
+  }, /** @type {Record<string, RoomReportSummary>} */ ({}))
+  const reportByItem = reportData.reduce(/** @param {Record<string, ItemReportSummary>} acc @param {SupplyAllocationView} row */ (acc, row) => {
     const key = row.supply_name
     if (!acc[key]) acc[key] = { name: key, unit: row.supply_unit, total_units: 0, total_cost: 0 }
     acc[key].total_units += Number(row.units_used || 0)
     acc[key].total_cost += Number(row.total_cost || 0)
     return acc
-  }, {})
+  }, /** @type {Record<string, ItemReportSummary>} */ ({}))
   const grandTotal = reportData.reduce((sum, row) => sum + Number(row.total_cost || 0), 0)
   const currentStocktake = stocktakeScope === 'store' ? activeStocktake : activeRoomStocktake
   const currentStocktakeId = stocktakeScope === 'store' ? activeStocktakeId : activeRoomStocktakeId
@@ -193,12 +220,12 @@ export default function RoomSupplies() {
         window.api.supplies.getRoomStock?.().catch(() => []),
         window.api.supplies.getMovements?.(24).catch(() => [])
       ])
-      setSupplyItems(sortItems(itemData || []))
-      setRooms(sortRooms(roomData || []))
-      setRoomStockRows(stockData || [])
-      setMovements(movementData || [])
+      setSupplyItems(sortItems(/** @type {SupplyItemView[]} */ (itemData || [])))
+      setRooms(sortRooms(/** @type {RoomView[]} */ (roomData || [])))
+      setRoomStockRows(/** @type {RoomSupplyStockView[]} */ (stockData || []))
+      setMovements(/** @type {SupplyMovementView[]} */ (movementData || []))
     } catch (err) {
-      setPageError(err?.message || 'Could not load room supplies.')
+      setPageError(/** @type {{message?: string}} */ (err)?.message || 'Could not load room supplies.')
     } finally {
       setLoading(false)
     }
@@ -208,7 +235,7 @@ export default function RoomSupplies() {
     setReportLoading(true)
     setReportMessage(null)
     const data = await window.api.supplies.getAllocations(reportStart, reportEnd).catch(() => [])
-    setReportData(data || [])
+    setReportData(/** @type {SupplyAllocationView[]} */ (data || []))
     setReportLoading(false)
   }
 
@@ -228,13 +255,15 @@ export default function RoomSupplies() {
     }
   }
 
+  /** @param {'store'|'rooms'} [scope] */
   async function loadStocktakes(scope = stocktakeScope) {
     setStocktakeError('')
     try {
       const rows = scope === 'store'
         ? await window.api.supplies.getStocktakes(16)
         : await window.api.supplies.getRoomStocktakes(16)
-      const safeRows = Array.isArray(rows) ? rows : []
+      // The array check preserves the existing empty fallback; row fields remain an expected view, not validated data.
+      const safeRows = /** @type {StocktakeHeaderView[]} */ (Array.isArray(rows) ? rows : [])
       if (scope === 'store') {
         setStocktakes(safeRows)
         if (!activeStocktakeId && safeRows?.[0]?.id) setActiveStocktakeId(safeRows[0].id)
@@ -243,10 +272,11 @@ export default function RoomSupplies() {
         if (!activeRoomStocktakeId && safeRows?.[0]?.id) setActiveRoomStocktakeId(safeRows[0].id)
       }
     } catch (err) {
-      setStocktakeError(err?.message || `Could not load ${scope === 'store' ? 'supply' : 'room'} stock takes.`)
+      setStocktakeError(/** @type {{message?: string}} */ (err)?.message || `Could not load ${scope === 'store' ? 'supply' : 'room'} stock takes.`)
     }
   }
 
+  /** @param {string} stocktakeId @param {'store'|'rooms'} [scope] */
   async function loadStocktakeSession(stocktakeId, scope = stocktakeScope) {
     if (!stocktakeId) return
     setStocktakeLoading(true)
@@ -255,10 +285,10 @@ export default function RoomSupplies() {
       const session = scope === 'store'
         ? await window.api.supplies.getStocktake(stocktakeId)
         : await window.api.supplies.getRoomStocktake(stocktakeId)
-      if (scope === 'store') setActiveStocktake(session || null)
-      else setActiveRoomStocktake(session || null)
+      if (scope === 'store') setActiveStocktake(/** @type {StocktakeSessionView|null} */ (session || null))
+      else setActiveRoomStocktake(/** @type {StocktakeSessionView|null} */ (session || null))
     } catch (err) {
-      setStocktakeError(err?.message || `Could not load this ${scope === 'store' ? 'supply' : 'room'} stock take.`)
+      setStocktakeError(/** @type {{message?: string}} */ (err)?.message || `Could not load this ${scope === 'store' ? 'supply' : 'room'} stock take.`)
     } finally {
       setStocktakeLoading(false)
     }
@@ -277,23 +307,24 @@ export default function RoomSupplies() {
         title: stocktakeTitle || null,
         notes: stocktakeNotes || null
       })
-      if (!result?.success) {
-        setStocktakeError(result?.error || 'Could not start stock take.')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setStocktakeError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Could not start stock take.')
         return
       }
       setStocktakeTitle('')
       setStocktakeNotes('')
       await loadStocktakes(stocktakeScope)
-      if (stocktakeScope === 'store') setActiveStocktakeId(result.id)
-      else setActiveRoomStocktakeId(result.id)
-      await loadStocktakeSession(result.id, stocktakeScope)
+      if (stocktakeScope === 'store') setActiveStocktakeId(/** @type {string} */ ((/** @type {SupplyActionResultView} */ (result)).id))
+      else setActiveRoomStocktakeId(/** @type {string} */ ((/** @type {SupplyActionResultView} */ (result)).id))
+      await loadStocktakeSession(/** @type {string} */ ((/** @type {SupplyActionResultView} */ (result)).id), stocktakeScope)
     } catch (err) {
-      setStocktakeError(err?.message || 'Could not start stock take.')
+      setStocktakeError(/** @type {{message?: string}} */ (err)?.message || 'Could not start stock take.')
     } finally {
       setStocktakeSaving(false)
     }
   }
 
+  /** @param {string} lineKey @param {'counted_qty'|'notes'} field @param {number|string|null} value */
   function updateStocktakeLine(lineKey, field, value) {
     const applyUpdate = (current) => {
       if (!current) return current
@@ -338,14 +369,14 @@ export default function RoomSupplies() {
       const result = stocktakeScope === 'store'
         ? await window.api.supplies.saveStocktakeCounts(currentStocktake.id, payload)
         : await window.api.supplies.saveRoomStocktakeCounts(currentStocktake.id, payload)
-      if (!result?.success) {
-        setStocktakeError(result?.error || 'Could not save stock take.')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setStocktakeError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Could not save stock take.')
         return
       }
       await loadStocktakeSession(currentStocktake.id, stocktakeScope)
       await loadStocktakes(stocktakeScope)
     } catch (err) {
-      setStocktakeError(err?.message || 'Could not save stock take.')
+      setStocktakeError(/** @type {{message?: string}} */ (err)?.message || 'Could not save stock take.')
     } finally {
       setStocktakeSaving(false)
     }
@@ -376,16 +407,16 @@ export default function RoomSupplies() {
       const saveResult = stocktakeScope === 'store'
         ? await window.api.supplies.saveStocktakeCounts(currentStocktake.id, payload)
         : await window.api.supplies.saveRoomStocktakeCounts(currentStocktake.id, payload)
-      if (!saveResult?.success) throw new Error(saveResult?.error || 'Could not save stock take')
+      if (!(/** @type {SupplyActionResultView|null} */ (saveResult))?.success) throw new Error((/** @type {SupplyActionResultView|null} */ (saveResult))?.error || 'Could not save stock take')
       const result = stocktakeScope === 'store'
         ? await window.api.supplies.postStocktake(currentStocktake.id, currentStocktake.notes || null)
         : await window.api.supplies.postRoomStocktake(currentStocktake.id, currentStocktake.notes || null)
-      if (!result?.success) throw new Error(result?.error || 'Could not post stock take')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) throw new Error((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Could not post stock take')
       await refreshBaseData()
       await loadStocktakes(stocktakeScope)
       await loadStocktakeSession(currentStocktake.id, stocktakeScope)
     } catch (err) {
-      setStocktakeError(err?.message || 'Could not post stock take.')
+      setStocktakeError(/** @type {{message?: string}} */ (err)?.message || 'Could not post stock take.')
     } finally {
       setStocktakePosting(false)
     }
@@ -411,8 +442,8 @@ export default function RoomSupplies() {
         counted_qty: countedQty,
         notes: missingRoomLine.notes
       })
-      if (!result?.success) {
-        setStocktakeError(result?.error || 'Could not add that room stock line.')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setStocktakeError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Could not add that room stock line.')
         return
       }
       setMissingRoomLine({ room_id: '', item_id: '', counted_qty: '', notes: '' })
@@ -420,7 +451,7 @@ export default function RoomSupplies() {
       await loadStocktakes('rooms')
       await refreshBaseData()
     } catch (err) {
-      setStocktakeError(err?.message || 'Could not add that room stock line.')
+      setStocktakeError(/** @type {{message?: string}} */ (err)?.message || 'Could not add that room stock line.')
     } finally {
       setStocktakeSaving(false)
     }
@@ -455,6 +486,7 @@ export default function RoomSupplies() {
     setItemModal(true)
   }
 
+  /** @param {SupplyItemView} item */
   function openEdit(item) {
     setEditingItem(item)
     setItemError('')
@@ -468,6 +500,7 @@ export default function RoomSupplies() {
     setItemModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   async function handleItemSubmit(event) {
     event.preventDefault()
     setItemSaving(true)
@@ -483,29 +516,31 @@ export default function RoomSupplies() {
       const result = editingItem
         ? await window.api.supplies.updateItem(editingItem.id, payload)
         : await window.api.supplies.createItem(payload)
-      if (!result?.success) {
-        setItemError(result?.error || 'Failed to save item.')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setItemError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Failed to save item.')
         return
       }
       setItemModal(false)
       await refreshBaseData()
     } catch (err) {
-      setItemError(err.message || 'Failed to save item.')
+      setItemError(/** @type {{message?: string}} */ (err).message || 'Failed to save item.')
     } finally {
       setItemSaving(false)
     }
   }
 
+  /** @param {SupplyItemView} item */
   async function deleteItem(item) {
     if (!confirm(`Delete "${item.name}"?\n\nThis removes its history and room balances.`)) return
     try {
       await window.api.supplies.deleteItem(item.id)
       await refreshBaseData()
     } catch (err) {
-      alert(err.message || 'Failed to delete item.')
+      alert(/** @type {{message?: string}} */ (err).message || 'Failed to delete item.')
     }
   }
 
+  /** @param {SupplyItemView} item */
   function openPurchase(item) {
     setPurchaseItem(item)
     setPurchaseError('')
@@ -513,6 +548,7 @@ export default function RoomSupplies() {
     setPurchaseModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   async function handlePurchaseSubmit(event) {
     event.preventDefault()
     setPurchaseSaving(true)
@@ -529,25 +565,26 @@ export default function RoomSupplies() {
         return
       }
       const result = await window.api.supplies.addPurchase({
-        item_id: purchaseItem.id,
+        item_id: /** @type {SupplyItemView} */ (purchaseItem).id,
         ...purchaseForm,
         quantity_purchased: qty,
         total_cost: total,
         notes: buildPurchaseNotes()
       })
-      if (!result?.success) {
-        setPurchaseError(result?.error || 'Failed to record purchase.')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setPurchaseError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Failed to record purchase.')
         return
       }
       setPurchaseModal(false)
       await refreshBaseData()
     } catch (err) {
-      setPurchaseError(err.message || 'Failed to record purchase.')
+      setPurchaseError(/** @type {{message?: string}} */ (err).message || 'Failed to record purchase.')
     } finally {
       setPurchaseSaving(false)
     }
   }
 
+  /** @param {SupplyItemView} item */
   function openAdjust(item) {
     setAdjustItem(item)
     setAdjustDelta('')
@@ -557,25 +594,27 @@ export default function RoomSupplies() {
     setAdjustModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   async function handleAdjustSubmit(event) {
     event.preventDefault()
     setAdjustSaving(true)
     setAdjustError('')
     try {
-      const result = await window.api.supplies.adjustStock(adjustItem.id, parseFloat(adjustDelta), adjustNotes, adjustPin)
-      if (!result?.success) {
-        setAdjustError(result?.error || 'Failed to adjust stock.')
+      const result = await window.api.supplies.adjustStock(/** @type {SupplyItemView} */ (adjustItem).id, parseFloat(adjustDelta), adjustNotes, adjustPin)
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setAdjustError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Failed to adjust stock.')
         return
       }
       setAdjustModal(false)
       await refreshBaseData()
     } catch (err) {
-      setAdjustError(err.message || 'Failed to adjust stock.')
+      setAdjustError(/** @type {{message?: string}} */ (err).message || 'Failed to adjust stock.')
     } finally {
       setAdjustSaving(false)
     }
   }
 
+  /** @param {{item?: SupplyItemView|null, row?: RoomSupplyStockView|null}} [input] */
   function openLoadModal({ item = null, row = null } = {}) {
     setMovementType('load')
     setMovementTarget({ item, row })
@@ -590,6 +629,7 @@ export default function RoomSupplies() {
     setMovementModal(true)
   }
 
+  /** @param {RoomSupplyStockView} row */
   function openUseModal(row) {
     setMovementType('use')
     setMovementTarget({ row })
@@ -598,6 +638,7 @@ export default function RoomSupplies() {
     setMovementModal(true)
   }
 
+  /** @param {RoomSupplyStockView} row */
   function openReturnModal(row) {
     setMovementType('return')
     setMovementTarget({ row })
@@ -606,6 +647,7 @@ export default function RoomSupplies() {
     setMovementModal(true)
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   async function handleMovementSubmit(event) {
     event.preventDefault()
     setMovementSaving(true)
@@ -657,14 +699,14 @@ export default function RoomSupplies() {
           notes: movementForm.notes
         })
       }
-      if (!result?.success) {
-        setMovementError(result?.error || 'Could not save this movement.')
+      if (!(/** @type {SupplyActionResultView|null} */ (result))?.success) {
+        setMovementError((/** @type {SupplyActionResultView|null} */ (result))?.error || 'Could not save this movement.')
         return
       }
       setMovementModal(false)
       await refreshBaseData()
     } catch (err) {
-      setMovementError(err.message || 'Could not save this movement.')
+      setMovementError(/** @type {{message?: string}} */ (err).message || 'Could not save this movement.')
     } finally {
       setMovementSaving(false)
     }
@@ -674,11 +716,11 @@ export default function RoomSupplies() {
     setReportExporting(true)
     setReportMessage(null)
     try {
-      const result = await window.api.supplies.exportReport(buildReportExportPayload())
+      const result = /** @type {SupplyActionResultView|null} */ (await window.api.supplies.exportReport(buildReportExportPayload()))
       if (!result?.success) throw new Error(result?.error || 'Could not export room supply report.')
       setReportMessage({ tone: 'success', text: result?.filePath ? `Report exported to ${result.filePath}.` : 'Report exported.' })
     } catch (err) {
-      setReportMessage({ tone: 'error', text: err.message || 'Could not export room supply report.' })
+      setReportMessage({ tone: 'error', text: /** @type {{message?: string}} */ (err).message || 'Could not export room supply report.' })
     } finally {
       setReportExporting(false)
     }
@@ -688,11 +730,11 @@ export default function RoomSupplies() {
     setReportPdfExporting(true)
     setReportMessage(null)
     try {
-      const result = await window.api.supplies.exportReportPdf(buildReportExportPayload())
+      const result = /** @type {SupplyActionResultView|null} */ (await window.api.supplies.exportReportPdf(buildReportExportPayload()))
       if (!result?.success) throw new Error(result?.error || 'Could not export room supply report as PDF.')
       setReportMessage({ tone: 'success', text: result?.filePath ? `PDF exported to ${result.filePath}.` : 'PDF exported.' })
     } catch (err) {
-      setReportMessage({ tone: 'error', text: err.message || 'Could not export room supply report as PDF.' })
+      setReportMessage({ tone: 'error', text: /** @type {{message?: string}} */ (err).message || 'Could not export room supply report as PDF.' })
     } finally {
       setReportPdfExporting(false)
     }
@@ -719,7 +761,7 @@ export default function RoomSupplies() {
             ['stocktake', 'Stock Take'],
             ['items', 'Supply Items'],
             ['report', 'Cost Report']
-          ].map(([value, label]) => (
+          ].map((/** @type {[string, string]} */ [value, label]) => (
             <button
               key={value}
               onClick={() => setTab(value)}

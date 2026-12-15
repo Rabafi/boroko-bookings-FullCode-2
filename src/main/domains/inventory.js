@@ -27,6 +27,30 @@ import { normalizeBarcode } from '../../shared/barcodeScanner.js'
 /** @typedef {import('../../shared/desktopIpcContracts.js').ReadMetadataRows} ReadMetadataRows */
 
 /**
+ * Fields used from inventory_items query/cache rows. Cache JSON is not
+ * validated here; this is the existing row projection expected by consumers.
+ * @typedef {{id: string, lodge_id: string|null, name: string, category: string, unit: string, current_stock: number|string, reorder_level: number|string, selling_price: number|string, outlet_id: string|null, latest_unit_cost: number|string, created_at?: string|null, updated_at?: string|null, sku?: string|null, barcode?: string|null, is_active?: boolean, _pending_sync?: boolean, _sync_state?: string, _sync_error?: string|null, _deleted_offline?: boolean}} InventoryItemExpectedData
+ */
+
+/**
+ * Return the existing inventory-items cache as the row view consumed here.
+ * This assertion does not inspect or validate the persisted JSON.
+ * @returns {InventoryItemExpectedData[]}
+ */
+function readInventoryItemsCache() {
+  return /** @type {InventoryItemExpectedData[]} */ (readCache('inventory-items'));
+}
+
+/**
+ * Return the existing inventory-purchases cache as the row view consumed here.
+ * This assertion does not inspect or validate the persisted JSON.
+ * @returns {InventoryPurchaseReadExpectedData[]}
+ */
+function readInventoryPurchasesCache() {
+  return /** @type {InventoryPurchaseReadExpectedData[]} */ (readCache('inventory-purchases'));
+}
+
+/**
  * Expected fields consumed from the purchase query and the matching cache.
  * Cache JSON and query rows are not validated here; provenance fields remain
  * optional because the legacy SELECT omits them and older cached rows may not
@@ -69,12 +93,23 @@ const INVENTORY_PURCHASE_EVIDENCE_SELECT = `${INVENTORY_PURCHASE_SELECT}, operat
  * @property {number | string | null} [actual_qty]
  * @property {string | null} [reason_code]
  * @property {string} source
- * @property {string | null} created_by
+ * @property {unknown} created_by
  * @property {string | null} [created_by_name]
  * @property {string} created_at
  * @property {string} [date]
  * @property {boolean} [_pending_sync]
  * @property {string} [_sync_state]
+ */
+
+/**
+ * Expected stocktake rows produced by the existing table queries and offline
+ * writers below. Cached JSON and database results are not runtime-validated.
+ * @typedef {{id: string, lodge_id?: string|null, outlet_id?: string|null, title?: string|null, notes?: string|null, status?: string, created_by?: string|null, created_at?: string|null, updated_at?: string|null, posted_at?: string|null, _pending_sync?: boolean, _sync_state?: string, _sync_error?: string|null, outlets?: {name?: string|null, type?: string|null}|null, outlet_name?: string|null, outlet_type?: string|null}} InventoryStocktakeHeaderExpectedData
+ * @typedef {{id?: string, stocktake_id: string, lodge_id?: string|null, outlet_id?: string|null, item_id: string, expected_qty: number|string, counted_qty?: number|string|null, variance_qty?: number|string|null, notes?: string|null, item_name?: string, item_category?: string, item_unit?: string, created_at?: string|null, updated_at?: string|null, _pending_sync?: boolean, _sync_state?: string, _sync_error?: string|null, inventory_items?: {name?: string|null, category?: string|null, unit?: string|null, outlet_id?: string|null}|null}} InventoryStocktakeLineExpectedData
+ * @typedef {{id: string, current_stock?: number|string|null, name?: string|null, category?: string|null, unit?: string|null, outlet_id?: string|null, _deleted_offline?: boolean}} InventoryStocktakeItemExpectedData
+ * Expected fields read from the existing stocktake IPC payload; no runtime validation is added.
+ * @typedef {{id?: string, outlet_id?: string|null, title?: string|null, notes?: string|null}} InventoryStocktakeCreateExpectedData
+ * @typedef {{item_id: string, counted_qty: number|string|null, notes?: string|null}} InventoryStocktakeCountExpectedData
  */
 
 /**
@@ -116,6 +151,7 @@ function withReadMetadata(rows, source, complete) {
   return /** @type {ReadMetadataRows} */ (result);
 }
 
+/** @param {InventoryPurchaseErrorMessageReadView | null | undefined} error */
 function isMissingInventoryCompatibilityColumnError(error) {
   return /column\s+inventory_items\.(barcode|is_active|sku|updated_at)\s+does\s+not\s+exist/i.test(String(error?.message || ''));
 }
@@ -142,6 +178,7 @@ function normalizePositiveQty(value, fallback = 1) {
   return Number.isFinite(numeric) && numeric > 0 ? numeric : fallback;
 }
 
+/** @param {{unit_cost?: unknown}} [data] */
 function readOptionalUnitCost(data = {}) {
   if (!Object.prototype.hasOwnProperty.call(data, 'unit_cost')) return undefined
   const parsed = parseOptionalNonNegativeCost(data.unit_cost)
@@ -155,6 +192,7 @@ function readOptionalUnitCost(data = {}) {
  * queue. `undefined` means the caller did not intend to change the barcode;
  * `null` is an explicit clear operation.
  */
+/** @param {{barcode?: unknown}} [data] */
 function readOptionalBarcode(data = {}) {
   if (!Object.prototype.hasOwnProperty.call(data, 'barcode')) return undefined
   if (data.barcode == null || String(data.barcode).trim() === '') return null
@@ -179,7 +217,7 @@ function localDateBoundary(value, endExclusive = false) {
   return boundary.toISOString();
 }
 
-/** @param {InventoryMovementExpectedData[]} [rows] @param {unknown} startDate @param {unknown} endDate */
+/** @param {InventoryMovementExpectedData[]} [rows=[]] @param {unknown} [startDate] @param {unknown} [endDate] */
 function filterMovementsByDate(rows = [], startDate, endDate) {
   const start = localDateBoundary(startDate);
   const end = localDateBoundary(endDate, true);
@@ -270,6 +308,7 @@ async function _getInventoryItems(options = {}) {
     let error = null;
     let legacyShape = false;
     for (let from = 0; from < maxRows; from += pageSize) {
+      /** @param {string} select @param {number} offset */
       const fetchPage = (select, offset) => withNetworkTimeout(
         selectInventoryItems(select, offset, pageSize),
         undefined,
@@ -296,7 +335,7 @@ async function _getInventoryItems(options = {}) {
     const data = liveRows;
     if (!error) {
       if (!data || data.length === 0) {
-        const cached = readCache('inventory-items');
+        const cached = readInventoryItemsCache();
         if (cached.length > 0) {
           console.warn('getInventoryItems received empty live result; using cached inventory items instead');
           return withReadMetadata(cached.filter((row) => row?._deleted_offline !== true), 'cache', false);
@@ -312,14 +351,14 @@ async function _getInventoryItems(options = {}) {
         liveRows.length < maxRows && !legacyShape && merged.every((row) => row?._pending_sync !== true && row?._sync_state !== 'pending')
       );
     }
-    const cached = readCache('inventory-items');
+    const cached = readInventoryItemsCache();
     if (cached.length > 0) {
       console.warn('getInventoryItems falling back to cache:', error.message);
       return withReadMetadata(cached.filter((row) => row?._deleted_offline !== true), 'cache', false);
     }
     throw new Error(error.message);
   }
-  return withReadMetadata(readCache('inventory-items').filter((row) => row?._deleted_offline !== true), 'offline-cache', false);
+  return withReadMetadata(readInventoryItemsCache().filter((row) => row?._deleted_offline !== true), 'offline-cache', false);
 }
 
 export function getInventoryItems(options = {}) {
@@ -344,7 +383,7 @@ export async function getBarStockAging(outletId = null) {
 }
 
 export async function getDayUseInventoryItems() {
-  const rows = await getInventoryItems().catch(() => readCache('inventory-items'));
+  const rows = await getInventoryItems().catch(() => readInventoryItemsCache());
   // Operational list: delisted stock (product deleted, nothing else references
   // it) is excluded; its movement history remains server-side for audit.
   return (rows || []).filter((item) => !item?.outlet_id && item?.is_active !== false);
@@ -362,7 +401,7 @@ export async function getInventoryItemById(id) {
     if (error) throw error;
     return data || null;
   } catch {
-    return readCache('inventory-items').find((item) => item.id === id) || null;
+    return readInventoryItemsCache().find((item) => item.id === id) || null;
   }
 }
 
@@ -387,7 +426,7 @@ export async function createInventoryItem(data) {
     const { data: result, error } = await state.supabase.rpc('create_inventory_item', { payload: item });
     if (error) throw new Error(error.message);
     if (!result?.success) throw new Error(result?.error || 'Could not create inventory item');
-    const cached = readCache('inventory-items');
+    const cached = readInventoryItemsCache();
     const savedId = result?.id || id;
     writeCache('inventory-items', [...cached, { ...item, id: savedId }]);
     if (Number(item.current_stock || 0) > 0) {
@@ -404,7 +443,7 @@ export async function createInventoryItem(data) {
     return { success: true, id: result?.id };
   }
   // Offline: write to cache optimistically and queue the RPC for later replay
-  const cached = readCache('inventory-items');
+  const cached = readInventoryItemsCache();
   const newItem = { ...item, _pending_sync: true, created_at: new Date().toISOString() };
   writeCache('inventory-items', [...cached, newItem]);
   if (Number(item.current_stock || 0) > 0) {
@@ -441,7 +480,7 @@ export async function updateInventoryItem(id, data) {
     ...(data.outlet_id !== undefined ? { outlet_id: data.outlet_id || null } : {}),
     ...(barcode !== undefined ? { barcode } : {})
   };
-  const cached = readCache('inventory-items') || [];
+  const cached = readInventoryItemsCache() || [];
   const existing = cached.find((row) => row.id === id);
   if (existing && existing._pending_sync) {
     const updatedRow = { ...existing, ...update };
@@ -477,7 +516,7 @@ export async function updateInventoryItem(id, data) {
       if (costError) throw new Error(costError.message);
       if (!costResult?.success) throw new Error(costResult?.error || 'Could not update the unit cost');
     }
-    const cached = readCache('inventory-items');
+    const cached = readInventoryItemsCache();
     writeCache('inventory-items', cached.map((row) => row.id === id ? { ...row, ...update } : row));
     return { success: true };
   }
@@ -502,13 +541,13 @@ export async function updateInventoryItem(id, data) {
 
 export async function deleteInventoryItem(id) {
   if (!state.isOnline) {
-    const cached = readCache('inventory-items');
+    const cached = readInventoryItemsCache();
     const existing = cached.find((row) => row?.id === id);
     if (!existing) return { success: false, error: 'Inventory item not found in offline cache' };
     if (existing._pending_sync) {
       removeInventoryDraftFromQueues(id);
       writeCache('inventory-items', cached.filter((row) => row.id !== id));
-      writeCache('inventory-purchases', readCache('inventory-purchases').filter((row) => row.item_id !== id));
+      writeCache('inventory-purchases', readInventoryPurchasesCache().filter((row) => row.item_id !== id));
       return { success: true, offline: true, queued: false };
     }
     writeCache('inventory-items', cached.map((row) => row.id === id ? {
@@ -533,8 +572,8 @@ export async function deleteInventoryItem(id) {
   });
   if (error) throw new Error(error.message);
   if (!result?.success) throw new Error(result?.error || 'Could not delete inventory item');
-  writeCache('inventory-items', readCache('inventory-items').filter((row) => row.id !== id));
-  writeCache('inventory-purchases', readCache('inventory-purchases').filter((row) => row.item_id !== id));
+  writeCache('inventory-items', readInventoryItemsCache().filter((row) => row.id !== id));
+  writeCache('inventory-purchases', readInventoryPurchasesCache().filter((row) => row.item_id !== id));
   return { success: true };
 }
 
@@ -561,7 +600,7 @@ export async function addInventoryPurchase(data) {
     operation_id: id
   };
   if (!state.isOnline) {
-    const items = readCache('inventory-items');
+    const items = readInventoryItemsCache();
     const item = items.find((row) => row?.id === data.item_id);
     if (!item) return { success: false, error: 'Inventory item not found on this computer.' };
     writeCache('inventory-items', items.map((row) => row.id === data.item_id ?
@@ -576,7 +615,7 @@ export async function addInventoryPurchase(data) {
     } :
     row
     ));
-    const cachedPurchases = readCache('inventory-purchases');
+    const cachedPurchases = readInventoryPurchasesCache();
     writeCache('inventory-purchases', [
     { ...purchase, _pending_sync: true, _sync_state: 'pending', _sync_error: null, created_at: new Date().toISOString() },
     ...cachedPurchases.filter((row) => row?.id !== id)]
@@ -609,7 +648,7 @@ export async function addInventoryPurchase(data) {
   const { data: result, error } = await state.supabase.rpc('add_inventory_purchase', { payload: purchase });
   if (error) throw new Error(error.message);
   if (!result?.success) throw new Error(result?.error || 'Could not record inventory purchase');
-  const items = readCache('inventory-items');
+  const items = readInventoryItemsCache();
   writeCache('inventory-items', items.map((row) => row.id === data.item_id ?
   {
     ...row,
@@ -618,7 +657,7 @@ export async function addInventoryPurchase(data) {
   } :
   row
   ));
-  const cachedPurchases = readCache('inventory-purchases');
+  const cachedPurchases = readInventoryPurchasesCache();
   writeCache('inventory-purchases', [
   { ...purchase, id: result?.id || `local-${Date.now()}` },
   ...cachedPurchases]
@@ -647,7 +686,7 @@ export async function addInventoryPurchase(data) {
 export async function getInventoryPurchases(itemId) {
   // Expected cache shape at the existing direct filter; persisted JSON remains
   // unvalidated, including the native failure if the value has no .filter.
-  const cached = /** @type {InventoryPurchaseReadExpectedData[]} */ (readCache('inventory-purchases')).filter((row) => row.item_id === itemId && row?._deleted_offline !== true);
+  const cached = readInventoryPurchasesCache().filter((row) => row.item_id === itemId && row?._deleted_offline !== true);
   if (!state.isOnline) {
     return withReadMetadata(cached.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))), 'cache', false);
   }
@@ -672,7 +711,7 @@ export async function getInventoryPurchases(itemId) {
     // Array.isArray preserves the existing container fallback; row fields are
     // still an expected, unvalidated view of the selected purchase columns.
     const liveRows = /** @type {InventoryPurchaseReadExpectedData[]} */ (Array.isArray(data) ? data : []);
-    const otherCachedRows = /** @type {InventoryPurchaseReadExpectedData[]} */ (readCache('inventory-purchases')).filter((row) => row.item_id !== itemId);
+    const otherCachedRows = readInventoryPurchasesCache().filter((row) => row.item_id !== itemId);
     if (liveRows.length === 0 && cached.length > 0) {
       console.warn('getInventoryPurchases received empty live result; using cached purchases instead');
       return withReadMetadata(cached.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))), 'cache', false);
@@ -693,7 +732,7 @@ export async function getInventoryPurchases(itemId) {
 
 export async function getAllInventoryPurchases() {
   // Expected cache shape at the existing direct filter; no runtime validation.
-  const cached = /** @type {InventoryPurchaseReadExpectedData[]} */ (readCache('inventory-purchases')).filter((row) => row?._deleted_offline !== true);
+  const cached = readInventoryPurchasesCache().filter((row) => row?._deleted_offline !== true);
   if (!state.isOnline) {
     return withReadMetadata(cached.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))), 'cache', false);
   }
@@ -752,7 +791,7 @@ export async function adjustInventoryStock(itemId, delta, notes, operationId = n
     return { success: false, error: 'Enter a non-zero stock adjustment.' };
   }
   const adjustmentId = operationId || randomUUID();
-  const cached = readCache('inventory-items');
+  const cached = readInventoryItemsCache();
   const existing = cached.find((row) => row.id === itemId);
 
   if (!state.isOnline) {
@@ -859,7 +898,7 @@ function normalizeBarStockBatchLines(lines = [], mode = 'count') {
 }
 
 function markLocalBarBatchPending(operationId, mode, lines, outletId = null) {
-  const items = readCache('inventory-items') || []
+  const items = readInventoryItemsCache() || []
   const lineById = new Map(lines.map((line) => [line.item_id, line]))
   const now = new Date().toISOString()
   const nextItems = items.map((item) => {
@@ -936,7 +975,7 @@ export async function postBarPhysicalCount({ outlet_id: outletId = null, operati
     p_notes: notes ? String(notes).trim().slice(0, 300) : null
   }
   if (!state.isOnline) {
-    const cached = readCache('inventory-items') || []
+    const cached = readInventoryItemsCache() || []
     const missing = normalizedLines.find((line) => !cached.some((item) => item?.id === line.item_id))
     if (missing) return { success: false, error: 'A counted stock item is not available on this computer. Refresh before counting.' }
     const dependencies = queuedBarBatchDependencies(normalizedLines)
@@ -965,7 +1004,7 @@ export async function postBarSimpleDelivery({ outlet_id: outletId = null, operat
     p_notes: notes ? String(notes).trim().slice(0, 300) : null
   }
   if (!state.isOnline) {
-    const cached = readCache('inventory-items') || []
+    const cached = readInventoryItemsCache() || []
     const missing = normalizedLines.find((line) => !cached.some((item) => item?.id === line.item_id))
     if (missing) return { success: false, error: 'A delivery stock item is not available on this computer. Refresh before receiving.' }
     const dependencies = queuedBarBatchDependencies(normalizedLines)
@@ -1011,13 +1050,13 @@ export async function findInventoryItemByBarcode(barcode, outletId = null) {
     if (rows.length > 1) throw new Error('This barcode matches more than one stock item. Resolve the duplicate barcode before receiving.')
     return rows[0] || null
   }
-  const rows = (readCache('inventory-items') || []).filter((item) => String(item?.barcode || '') === value && (!outletId || String(item.outlet_id || '') === String(outletId)))
+  const rows = readInventoryItemsCache().filter((item) => String(item?.barcode || '') === value && (!outletId || String(item.outlet_id || '') === String(outletId)))
   if (rows.length > 1) throw new Error('This barcode matches more than one cached stock item.')
   return rows[0] || null
 }
 
 function decorateMovementRows(rows = []) {
-  const itemMap = new Map((readCache('inventory-items') || []).map((item) => [item.id, item]));
+  const itemMap = new Map(readInventoryItemsCache().map((item) => [item.id, item]));
   return (rows || []).map((row) => {
     const item = itemMap.get(row.item_id) || row.inventory_items || {};
     return {
@@ -1032,13 +1071,13 @@ function decorateMovementRows(rows = []) {
 
 function buildDerivedInventoryMovements() {
   const rows = [];
-  const inventoryItems = readCache('inventory-items') || [];
+  const inventoryItems = readInventoryItemsCache() || [];
   const itemMap = new Map(inventoryItems.map((item) => [item.id, item]));
   const cachedLocalMovements = readInventoryMovementsCache();
 
   rows.push(...cachedLocalMovements);
 
-  for (const purchase of readCache('inventory-purchases') || []) {
+  for (const purchase of readInventoryPurchasesCache() || []) {
     if (!purchase?.item_id) continue;
     rows.push({
       id: `purchase-${purchase.id || purchase.item_id}-${purchase.date || purchase.created_at || ''}`,
@@ -1181,24 +1220,29 @@ export async function getInventoryMovementsWithReadStatus(filters = {}) {
   }
 }
 
+/** @returns {InventoryStocktakeHeaderExpectedData[]} */
 function readInventoryStocktakeHeaders() {
-  return readCache('inventory-stocktakes');
+  return /** @type {InventoryStocktakeHeaderExpectedData[]} */ (readCache('inventory-stocktakes'));
 }
 
+/** @param {InventoryStocktakeHeaderExpectedData[]} [rows] */
 function writeInventoryStocktakeHeaders(rows = []) {
   writeCache('inventory-stocktakes', rows);
 }
 
+/** @returns {InventoryStocktakeLineExpectedData[]} */
 function readInventoryStocktakeLines() {
-  return readCache('inventory-stocktake-lines');
+  return /** @type {InventoryStocktakeLineExpectedData[]} */ (readCache('inventory-stocktake-lines'));
 }
 
+/** @param {InventoryStocktakeLineExpectedData[]} [rows] */
 function writeInventoryStocktakeLines(rows = []) {
   writeCache('inventory-stocktake-lines', rows);
 }
 
+/** @param {string} stocktakeId @param {string|null} [outletId] @returns {InventoryStocktakeLineExpectedData[]} */
 function buildLocalInventoryStocktakeLines(stocktakeId, outletId = null) {
-  return (readCache('inventory-items') || [])
+  return /** @type {InventoryStocktakeItemExpectedData[]} */ (readInventoryItemsCache() || [])
     .filter((item) => item?._deleted_offline !== true)
     .filter((item) => !outletId || item.outlet_id === outletId)
     .map((item) => ({
@@ -1239,6 +1283,7 @@ export async function getInventoryStocktakes(limit = 12) {
   return rows;
 }
 
+/** @param {InventoryStocktakeCreateExpectedData} [data] */
 export async function createInventoryStocktakeSession(data = {}) {
   const id = data.id || randomUUID();
   const payload = {
@@ -1275,6 +1320,7 @@ export async function createInventoryStocktakeSession(data = {}) {
   return result;
 }
 
+/** @param {string} stocktakeId */
 export async function getInventoryStocktakeSession(stocktakeId) {
   if (!state.isOnline) {
     const header = readInventoryStocktakeHeaders().find((row) => row?.id === stocktakeId);
@@ -1317,6 +1363,7 @@ export async function getInventoryStocktakeSession(stocktakeId) {
   };
 }
 
+/** @param {string} stocktakeId */
 export async function getInventoryStocktakeById(stocktakeId) {
   if (!stocktakeId) return null;
   if (!state.isOnline) return readInventoryStocktakeHeaders().find((row) => row?.id === stocktakeId) || null;
@@ -1334,6 +1381,9 @@ export async function getInventoryStocktakeById(stocktakeId) {
   }
 }
 
+/** @param {string} stocktakeId @param {InventoryStocktakeCountExpectedData[]|null|undefined} lines
+ * The IPC type is an expected input view; the existing Array.isArray fallback remains runtime behavior.
+ */
 export async function saveInventoryStocktakeCounts(stocktakeId, lines) {
   const payload = (Array.isArray(lines) ? lines : []).map((line) => ({
     item_id: line.item_id,
@@ -1347,7 +1397,8 @@ export async function saveInventoryStocktakeCounts(stocktakeId, lines) {
     const counts = new Map(payload.map((line) => [line.item_id, line]));
     writeInventoryStocktakeLines(readInventoryStocktakeLines().map((line) => {
       if (line.stocktake_id !== stocktakeId || !counts.has(line.item_id)) return line;
-      const count = counts.get(line.item_id);
+      // The existing membership check above guards this lookup by the same key.
+      const count = /** @type {InventoryStocktakeCountExpectedData} */ (counts.get(line.item_id));
       const counted = Number(count.counted_qty || 0);
       return {
         ...line,
@@ -1386,6 +1437,7 @@ export async function saveInventoryStocktakeCounts(stocktakeId, lines) {
   return result;
 }
 
+/** @param {string} stocktakeId @param {string|null|undefined} notes */
 export async function postInventoryStocktakeSession(stocktakeId, notes) {
   if (!state.isOnline) {
     const headers = readInventoryStocktakeHeaders();
@@ -1394,7 +1446,7 @@ export async function postInventoryStocktakeSession(stocktakeId, notes) {
     const lines = readInventoryStocktakeLines().filter((line) => line?.stocktake_id === stocktakeId);
     const countable = lines.filter((line) => line.counted_qty !== null && line.counted_qty !== undefined);
     const itemCounts = new Map(countable.map((line) => [line.item_id, line]));
-    writeCache('inventory-items', readCache('inventory-items').map((item) => {
+    writeCache('inventory-items', /** @type {InventoryStocktakeItemExpectedData[]} */ (readInventoryItemsCache()).map((item) => {
       const line = itemCounts.get(item.id);
       if (!line) return item;
       const counted = Number(line.counted_qty || 0);
@@ -1483,8 +1535,8 @@ export async function getInventorySpend(startDate, endDate, outletId = 'all') {
     }
   }
 
-  const inventoryMap = new Map(readCache('inventory-items').map((item) => [item.id, item]));
-  const cachedPurchases = readCache('inventory-purchases').
+  const inventoryMap = new Map(readInventoryItemsCache().map((item) => [item.id, item]));
+  const cachedPurchases = readInventoryPurchasesCache().
   filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate)).
   map((row) => ({
     ...row,
@@ -1541,7 +1593,7 @@ export async function getInventorySpend(startDate, endDate, outletId = 'all') {
 }
 
 export async function getLowStockItems() {
-  const rows = await getInventoryItems().catch(() => readCache('inventory-items'));
+  const rows = await getInventoryItems().catch(() => readInventoryItemsCache());
   return (rows || []).filter(
     (item) => Number(item.reorder_level) > 0 && Number(item.current_stock) <= Number(item.reorder_level)
   );
@@ -1557,7 +1609,7 @@ export async function discardDraft(id) {
     writeFailedSyncQueue(trimmedFailedQueue.queue);
   }
 
-  const cached = readCache('inventory-items');
+  const cached = readInventoryItemsCache();
   writeCache('inventory-items', cached.filter((item) => item.id !== id));
 
   return { success: true };

@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { CheckSquare, Trash2, Send, AlertTriangle, X, RefreshCw, Filter } from 'lucide-react'
 import { callAdminApi } from '../utils/adminApi'
+import { decodeBulkOutcome } from '../utils/adminAuditScope'
+import { normalizeLeadStage } from '../utils/commandCentralCards'
 import { ErrorNotice } from './shared/ErrorNotice'
 
 const ENTITY_TYPES = [
@@ -28,15 +30,21 @@ export default function BulkActions() {
 
   const entityMeta = ENTITY_TYPES.find(e => e.id === entityType)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+  // CC23: separate resetSelection from loadRows. Reloading rows never
+  // clears the last batch result (failures stay visible across refresh),
+  // and a rejected batch keeps its action + selection for retry.
+  const resetSelection = useCallback(() => {
     setSelectedIds([])
     setAction('')
     setNewStatus('')
     setMessage('')
     setResult(null)
     setConfirmOpen(false)
+  }, [])
+
+  const loadRows = useCallback(async () => {
+    setLoading(true)
+    setError(null)
     try {
       const data = await callAdminApi(entityMeta.fetchKey, [{}], {})
       if (data?.ok === false || data?.success === false) throw new Error(data.error || 'Failed to load')
@@ -45,7 +53,9 @@ export default function BulkActions() {
     setLoading(false)
   }, [entityType, entityMeta])
 
-  useEffect(() => { load() }, [load])
+  const load = loadRows
+
+  useEffect(() => { loadRows() }, [loadRows])
 
   const toggleRow = (id) => setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
   const selectVisible = () => setSelectedIds(rows.map(r => r.id))
@@ -53,7 +63,6 @@ export default function BulkActions() {
 
   const execute = async () => {
     setExecuting(true)
-    setResult(null)
     try {
       let res
       if (action === 'status') {
@@ -63,11 +72,24 @@ export default function BulkActions() {
       } else if (action === 'notify') {
         res = await callAdminApi('bulkNotify', [entityType, selectedIds, message])
       }
-      setResult(res)
-      await load()
-    } catch (e) { setResult({ ok: false, error: e.message }) }
+      // Decode the envelope BEFORE any reload: a refusal is a failure with
+      // its message kept visible — never a silent success after refresh.
+      const decoded = decodeBulkOutcome(res)
+      setResult(decoded)
+      if (decoded.ok) {
+        setSelectedIds([])
+        setAction('')
+        setConfirmOpen(false)
+        await loadRows()
+      } else {
+        // Rejected: keep action + selection intact for an informed retry.
+        setConfirmOpen(false)
+      }
+    } catch (e) {
+      setResult({ ok: false, message: e?.message || 'Bulk action failed. Selection kept.', affected: null })
+      setConfirmOpen(false)
+    }
     setExecuting(false)
-    setConfirmOpen(false)
   }
 
   const getRowLabel = (row) => {
@@ -77,7 +99,13 @@ export default function BulkActions() {
   }
 
   const getRowMeta = (row) => {
-    if (entityType === 'lead') return `${row.stage || row.status || 'new'} | ${row.email || ''}`
+    if (entityType === 'lead') {
+      // CC11: display the shared-normalised stage (converted→won,
+      // dropped→lost archived); unrecognised stages are labelled review.
+      const normalized = normalizeLeadStage(row)
+      const stageLabel = normalized.stage || `needs review (${normalized.raw || 'unknown stage'})`
+      return `${stageLabel} | ${row.email || ''}`
+    }
     if (entityType === 'ticket') return `${row.priority || 'Normal'} | ${row.status || 'open'}`
     return ''
   }
@@ -113,10 +141,20 @@ export default function BulkActions() {
         </ErrorNotice>
       )}
 
+      {/* Batch outcome — rendered outside the selection section so a
+          failure (or success) stays visible across refresh and selection
+          changes until the next batch or an entity switch. */}
+      {result && (
+        <div className={`text-xs p-3 rounded-xl border ${result.ok ? 'bg-green-950/30 border-green-900/40 text-green-300' : 'bg-red-950/30 border-red-900/40 text-red-300'}`} role="status">
+          {result.message || (result.ok ? 'Bulk action completed.' : 'Bulk action failed.')}
+          {!result.ok && <span className="block mt-1 text-red-300/80">Your selection and chosen action were kept — review and retry, or clear the selection.</span>}
+        </div>
+      )}
+
       {/* Entity type selector */}
       <div className="flex gap-2">
         {ENTITY_TYPES.map(et => (
-          <button key={et.id} onClick={() => setEntityType(et.id)}
+          <button key={et.id} onClick={() => { setEntityType(et.id); resetSelection() }}
             className={`text-xs px-4 py-2 rounded-lg transition-colors ${entityType === et.id ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'}`}>
             {et.label}
           </button>
@@ -181,11 +219,6 @@ export default function BulkActions() {
               </div>
             </div>
           )}
-          {result && (
-            <div className={`text-xs p-2 rounded-lg ${result.ok ? 'bg-green-950/30 text-green-300' : 'bg-red-950/30 text-red-300'}`}>
-              {result.ok ? `Done. ${result.updated || result.deleted || result.notified || 0} items affected.` : (result.error || 'Failed')}
-            </div>
-          )}
         </div>
       )}
 
@@ -231,10 +264,10 @@ export default function BulkActions() {
                   <td className="px-4 py-3">
                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
                       entityType === 'lead'
-                        ? (row.stage === 'won' ? 'bg-green-500/20 text-green-300' : row.stage === 'lost' ? 'bg-red-500/20 text-red-300' : 'bg-blue-500/20 text-blue-300')
+                        ? (normalizeLeadStage(row).stage === 'won' ? 'bg-green-500/20 text-green-300' : normalizeLeadStage(row).stage === 'lost' ? 'bg-red-500/20 text-red-300' : normalizeLeadStage(row).stage ? 'bg-blue-500/20 text-blue-300' : 'bg-amber-500/20 text-amber-300')
                         : (row.status === 'resolved' || row.status === 'closed' ? 'bg-green-500/20 text-green-300' : 'bg-amber-500/20 text-amber-300')
                     }`}>
-                      {entityType === 'lead' ? (row.stage || row.status || 'new') : (row.status || 'open')}
+                      {entityType === 'lead' ? (normalizeLeadStage(row).stage || `needs review (${normalizeLeadStage(row).raw || 'unknown'})`) : (row.status || 'open')}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-[10px] text-gray-500">

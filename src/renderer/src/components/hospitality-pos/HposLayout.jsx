@@ -146,6 +146,12 @@ export default function HposLayout() {
     access?.entitlement?.lodge_id || null
   )], [access?.entitlement]);
   const { user, logout } = useAuth();
+  // Match the shell, header and Manage hub authority signal. Selecting the
+  // local PIN route from `user.localAuthority` alone can send a committed
+  // local Bar's PIN to the cloud pos:verifyManagerPin route before the user
+  // projection copies the flag, which then reports an unrelated failure
+  // instead of checking the local service.
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
   const [syncStatus, setSyncStatus] = useState({
     pending: 0,
     failed: 0,
@@ -159,9 +165,11 @@ export default function HposLayout() {
   // the hub itself). Unlock is session-scoped with a timeout: the manager
   // enters their own PIN at the Manage button, and every gated route — hub or
   // deep link — requires the same unlock. Verification is server-enforced
-  // (staff.manage capability) via pos:verifyManagerPin; this state only
-  // remembers a successful verification timestamp, never the PIN.
-  const [manageUnlockAt, setManageUnlockAt] = useState(() => Number(sessionStorage.getItem(MANAGE_UNLOCK_STORAGE_KEY) || 0));
+  // (staff.manage capability) through the local barLocal:verifyManagerPin
+  // route on a local Bar and pos:verifyManagerPin only for cloud sessions;
+  // this state only remembers a successful verification timestamp, never the
+  // PIN.
+  const [manageUnlockAt, setManageUnlockAt] = useState(() => localAuthority ? 0 : Number(sessionStorage.getItem(MANAGE_UNLOCK_STORAGE_KEY) || 0));
   const [managePinOpen, setManagePinOpen] = useState(false);
   const [managePin, setManagePin] = useState('');
   const [managePinError, setManagePinError] = useState('');
@@ -211,6 +219,7 @@ export default function HposLayout() {
     // last-known badge count. Kitchen tickets still poll (bar-only
     // short-circuits to []), and leaving the page repolls immediately via the
     // pathname dependency below.
+    if (localAuthority) return undefined;
     const onChecksPage =
       location.pathname === '/hpos/checks' ||
       location.pathname.startsWith('/hpos/checks/');
@@ -260,7 +269,7 @@ export default function HposLayout() {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisible);
     };
-  }, [barOnly, location.pathname]);
+  }, [barOnly, location.pathname, localAuthority]);
 
   // Electron can retain stale hit-test rectangles after a route is lazy-loaded.
   // Force a settled layout on navigation instead of requiring a manual resize.
@@ -287,6 +296,7 @@ export default function HposLayout() {
   }, []);
 
   useEffect(() => {
+    if (localAuthority) return undefined;
     let active = true;
     const poll = async () => {
       try {
@@ -301,7 +311,7 @@ export default function HposLayout() {
       active = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [localAuthority]);
 
   const role = String(access?.role || user?.role || '').toLowerCase();
   const dockItems = useMemo(
@@ -382,15 +392,18 @@ export default function HposLayout() {
       // Main-process code (IPC handler + capability) only loads on a full
       // relaunch. Without it every PIN would fail identically, so say so
       // instead of reporting a correct PIN as incorrect.
-      if (typeof window.api?.pos?.verifyManagerPin !== 'function') {
+      const pinApi = localAuthority ? window.api?.barLocal : window.api?.pos;
+      if (typeof pinApi?.verifyManagerPin !== 'function') {
         setManagePinError('This app build cannot check the manager PIN yet. Close and reopen the app fully (not just refresh), then try again.');
         return;
       }
-      const result = await window.api.pos.verifyManagerPin({ staff_id: user.id, pin });
-      if (result?.success) {
+      const result = await pinApi.verifyManagerPin({ staff_id: user.id, pin });
+      if (result?.success === true && (!localAuthority || result.verified === true)) {
         const unlockedAt = Date.now();
         setManageUnlockAt(unlockedAt);
-        try { sessionStorage.setItem(MANAGE_UNLOCK_STORAGE_KEY, String(unlockedAt)); } catch {}
+        if (!localAuthority) {
+          try { sessionStorage.setItem(MANAGE_UNLOCK_STORAGE_KEY, String(unlockedAt)); } catch {}
+        }
         const destination = pendingManageRoute || '/hpos/manage';
         closeManagePin();
         navigate(destination);
@@ -402,7 +415,7 @@ export default function HposLayout() {
     } finally {
       setManagePinBusy(false);
     }
-  }, [managePin, user, pendingManageRoute, closeManagePin, navigate]);
+  }, [managePin, user, pendingManageRoute, closeManagePin, navigate, localAuthority]);
 
   // PIN dialog a11y: Escape-to-close, focus trap, and return focus to the
   // opener. Error/help status regions keep their alert/status live roles.
@@ -482,6 +495,22 @@ export default function HposLayout() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // A till operator switch/lock ends the Manage unlock even when the base
+  // signed-in user is unchanged (R02): the serving principal changed, so
+  // the manager verification must be repeated by the new operator.
+  useEffect(() => {
+    const onOperatorCleared = () => {
+      setManageUnlockAt(0);
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
+      setManagePinOpen(false);
+      setManagePin('');
+      setManagePinError('');
+      setPendingManageRoute(null);
+    };
+    window.addEventListener('bar-till-operator-cleared', onOperatorCleared);
+    return () => window.removeEventListener('bar-till-operator-cleared', onOperatorCleared);
+  }, []);
 
   const findOpenPinHelpTicket = useCallback(async () => {
     const rows = await window.api?.requests?.getAll?.(100);
@@ -677,6 +706,7 @@ export default function HposLayout() {
         settings={settings}
         user={user}
         syncStatus={syncStatus}
+        localAuthority={localAuthority}
         trialStatus={access?.entitlement}
         barOnly={barOnly}
         isPosRoute={isPosRoute}
@@ -797,7 +827,7 @@ export default function HposLayout() {
               <span style={{ display: 'grid', placeItems: 'center', width: '52px', height: '52px', borderRadius: '16px', background: 'rgba(57,112,93,.12)', color: '#39705d' }}><ShieldCheck size={28} /></span>
               <p className="hpos-eyebrow">Manager access</p>
               <h2 style={{ margin: 0, color: '#2f2830' }}>Enter your manager PIN to continue</h2>
-              <p style={{ margin: 0, color: '#756a70', fontSize: '12px', lineHeight: 1.55 }}>Stock, Cash &amp; close, Sales and the Manage workspace need a fresh manager PIN. Works offline — your PIN is checked by the server when online and by this device&apos;s trusted check when offline, and never stored.</p>
+              <p style={{ margin: 0, color: '#756a70', fontSize: '12px', lineHeight: 1.55 }}>Stock, Cash &amp; close, Sales and the Manage workspace need a fresh manager PIN. {localAuthority ? 'The local Bar service checks your PIN.' : 'Works offline — your PIN is checked by the server when online and by this device’s trusted check when offline, and never stored.'}</p>
               <button type="button" onClick={() => requestManageAccess(currentPath + (location.search || ''))} style={{ minHeight: '44px', padding: '0 22px', border: 0, borderRadius: '11px', background: '#39705d', color: '#fff', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}>Unlock with manager PIN</button>
             </section>
           ) : <Outlet />)}
@@ -872,7 +902,7 @@ export default function HposLayout() {
                   inputMode="numeric"
                   autoComplete="off"
                   value={managePin}
-                  onChange={(event) => setManagePin(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onChange={(event) => setManagePin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))}
                   disabled={managePinBusy}
                   placeholder="Enter PIN"
                   style={{ minHeight: '44px', padding: '0 14px', border: '1px solid #cfc2c8', borderRadius: '11px', fontSize: '16px', letterSpacing: '.2em' }}
@@ -889,7 +919,7 @@ export default function HposLayout() {
               </div>
               <small style={{ color: '#968a90', fontSize: '11px', lineHeight: 1.5 }}>Only managers and admins can unlock. Supervisors and cashiers cannot open Manage, even with a correct PIN.</small>
             </form>
-            {!helpOpen ? (
+            {!localAuthority && (!helpOpen ? (
               <button
                 type="button"
                 onClick={() => { setHelpOpen(true); setHelpError(''); }}
@@ -957,7 +987,7 @@ export default function HposLayout() {
                   Back to entering PIN
                 </button>
               </div>
-            )}
+            ))}
           </section>
         </div>
       )}

@@ -21,17 +21,25 @@ import { ErrorNotice } from './shared/ErrorNotice'
  * stay unknown while producer-computed retry classification is typed.
  * @typedef {{p_booking_id?: unknown, p_id?: unknown, payload?: {id?: unknown, booking_id?: unknown} | null}} FailedSyncItemDataExpectedView
  * @typedef {{_queue_id?: unknown, type?: unknown, table?: unknown, scope?: unknown, context?: unknown, data?: unknown, isFinancial?: boolean, isAutoRetryable?: boolean, autoRetryEligible?: boolean, nextAutoRetryAt?: unknown, lastAttemptedAt?: unknown, displayError?: unknown, lastError?: unknown, dependencyLabel?: string, dependencyCategory?: string}} FailedSyncItemExpectedView
+ * `getSyncDetails/enrichPending` retains the raw queue record and adds these
+ * computed display fields. Persisted IDs, operation names, timestamps, and
+ * payload values remain unknown; this view does not validate the queue.
+ * @typedef {FailedSyncItemExpectedView & {createdAt?: unknown, _depends_on?: unknown, dependencyState: string, isFinancial: boolean, dependencyLabel: string, dependencyCategory: string}} PendingSyncItemExpectedView
+ * Health-fault rows follow appendHealthFault in main/domains/syncStore.js.
+ * readHealthFaults only checks the outer array; these row fields are expected
+ * producer output, not runtime validation of persisted JSON.
+ * @typedef {FailedSyncItemExpectedView & {id: string, type: string, scope: string, severity: string, message: string, at: string, context: unknown, fingerprint?: string}} SystemHealthFaultExpectedView
  * @typedef {{label: string, route: string, state: Record<string, unknown>}} SyncItemNavigation
  * The main handler returns the complete snapshot or a queue-only access
  * fallback. Local catch/timeout fallbacks add error, faults, and freshness.
  * Optional members below are only those omitted by these concrete fallbacks;
  * queue rows and persisted leaf values remain unvalidated.
  * @typedef {{
- *   pending: unknown[],
+ *   pending: PendingSyncItemExpectedView[],
  *   failed: unknown[],
- *   faults?: unknown,
+ *   faults?: SystemHealthFaultExpectedView[],
  *   groupedCounts?: Partial<SyncGroupedCounts>,
- *   cacheFreshness?: Record<string, unknown>,
+ *   cacheFreshness?: Record<string, {stale?: unknown, source?: unknown, updatedAt?: unknown, cacheAgeMs?: unknown}>,
  *   cacheStale?: Partial<SyncDetailsSnapshot['cacheStale']>,
  *   syncMeta?: Partial<SyncDetailsSnapshot['syncMeta']>,
  *   syncInProgress?: boolean,
@@ -44,11 +52,11 @@ import { ErrorNotice } from './shared/ErrorNotice'
  *   error?: unknown
  * }} SystemHealthSyncDetailsResponseExpectedView
  * @typedef {{
- *   pending: unknown[],
+ *   pending: PendingSyncItemExpectedView[],
  *   failed: FailedSyncItemExpectedView[],
- *   faults: unknown[],
+ *   faults: SystemHealthFaultExpectedView[],
  *   groupedCounts: Partial<SyncGroupedCounts>,
- *   cacheFreshness: Record<string, unknown>,
+ *   cacheFreshness: Record<string, {stale?: unknown, source?: unknown, updatedAt?: unknown, cacheAgeMs?: unknown}>,
  *   cacheStale: Partial<SyncDetailsSnapshot['cacheStale']>,
  *   syncMeta: Partial<SyncDetailsSnapshot['syncMeta']>,
  *   syncInProgress: boolean,
@@ -61,10 +69,10 @@ import { ErrorNotice } from './shared/ErrorNotice'
  *   error: unknown
  * }} SystemHealthSyncDetails
  * @typedef {{
- *   pending: unknown[],
+ *   pending: PendingSyncItemExpectedView[],
  *   failed: FailedSyncItemExpectedView[],
- *   faults: unknown[],
- *   cacheFreshness: Record<string, unknown>,
+ *   faults: SystemHealthFaultExpectedView[],
+ *   cacheFreshness: Record<string, {stale?: unknown, source?: unknown, updatedAt?: unknown, cacheAgeMs?: unknown}>,
  *   groupedCounts?: undefined,
  *   cacheStale?: undefined,
  *   syncMeta?: undefined,
@@ -77,6 +85,57 @@ import { ErrorNotice } from './shared/ErrorNotice'
  *   operationJournal?: undefined,
  *   error?: undefined
  * }} SystemHealthSyncDetailsInitial
+ * These views describe the main handler outputs consumed by this panel. RPC
+ * sample rows and log/cache rows are not runtime-validated here; the field
+ * types below are expected-data views only, with raw nested details kept
+ * unknown where the panel does not narrow them.
+ * @typedef {{name?: string | null, lodge_id?: string | null, property_type?: string | null, business_type?: string | null}} SystemHealthSettingsExpectedView
+ * @typedef {{name?: string | null, email?: string | null}} SystemHealthSessionUserExpectedView
+ * @typedef {{id: string | number, name?: unknown, table_number?: unknown, room_number?: unknown}} SystemHealthRoomExpectedView
+ * @typedef {{id: string | number, name?: unknown}} SystemHealthCustomerExpectedView
+ * @typedef {{ok?: boolean, message?: string | null}} SystemHealthProbeExpectedView
+ * @typedef {{ok?: boolean, allOk?: boolean, skipped?: boolean, message?: string | null, probes?: Record<string, SystemHealthProbeExpectedView>}} SystemHealthContractExpectedView
+ * @typedef {{payments_rpc?: SystemHealthProbeExpectedView, contract?: SystemHealthContractExpectedView}} SystemHealthFinanceExpectedView
+ * @typedef {{error?: string | null, message?: string | null}} SystemHealthDiagnosticsExpectedView
+ * @typedef {{name: string, created: string}} SystemHealthBackupExpectedView
+ * @typedef {{backups?: SystemHealthBackupExpectedView[]}} SystemHealthBackupsExpectedView
+ * @typedef {{ok: boolean, warnings: string[]}} SystemHealthBackupHealthExpectedView
+ * @typedef {{pending?: number, failed?: number, syncInProgress?: boolean, lastSuccessfulSyncAt?: unknown}} SystemHealthHealthSyncExpectedView
+ * @typedef {{lodge_id?: string | null, online?: boolean, replayAuthReady?: boolean, sync?: SystemHealthHealthSyncExpectedView, diagnostics?: SystemHealthDiagnosticsExpectedView, finance?: SystemHealthFinanceExpectedView, backups?: SystemHealthBackupsExpectedView, backup_health?: SystemHealthBackupHealthExpectedView}} SystemHealthSnapshotExpectedView
+ * @typedef {SystemHealthSnapshotExpectedView & {error?: string}} SystemHealthSnapshotResponseExpectedView
+ * The reconciliation normalizer validates the RPC envelope, counts and sample
+ * arrays. It does not validate individual sample fields; those remain
+ * documented expected display views for the existing UI reads.
+ * @typedef {{booking_id: string, invoice_number?: string | null, booking_amount_paid?: number | string, payment_ledger_total?: number | string}} SystemHealthPaymentMismatchExpectedView
+ * @typedef {{booking_id: string, invoice_number?: string | null, booking_charges_total?: number | string, charge_ledger_total?: number | string}} SystemHealthChargeMismatchExpectedView
+ * @typedef {{id: string, invoice_number?: string | null, amount_to_refund: number, customer_name?: string | null}} SystemHealthPendingRefundExpectedView
+ * @typedef {{paymentMismatches?: number, chargeMismatches?: number, invoiceGaps?: number, duplicateInvoices?: number, orphanInvoices?: number, folioPosMismatches?: number, posReturnMismatches?: number, creditMismatches?: number, posVoidMismatches?: number, pendingRefunds?: number}} SystemHealthReconciliationSummaryExpectedView
+ * @typedef {{valid?: boolean, degraded?: boolean, timeout?: boolean, local_only?: boolean, message?: string | null, summary?: SystemHealthReconciliationSummaryExpectedView, paymentMismatches?: SystemHealthPaymentMismatchExpectedView[], chargeMismatches?: SystemHealthChargeMismatchExpectedView[], pendingRefunds?: SystemHealthPendingRefundExpectedView[]}} SystemHealthReconciliationExpectedView
+ * @typedef {{error?: string, summary?: SystemHealthReconciliationSummaryExpectedView}} SystemHealthReconciliationErrorExpectedView
+ * Validation runs come from local JSON or an RPC and are not row-validated by
+ * the producer. This describes current run fields consumed below only.
+ * @typedef {{payment_mismatches?: number, charge_mismatches?: number, invoice_gaps?: number}} SystemHealthValidationRunTotalsExpectedView
+ * @typedef {{totals?: SystemHealthValidationRunTotalsExpectedView}} SystemHealthValidationRunSummaryExpectedView
+ * @typedef {{id: string, trigger_source?: string, created_at?: unknown, triggered_by_name?: string | null, summary?: SystemHealthValidationRunSummaryExpectedView, persistence_state?: string, server_confirmed?: boolean, local_only?: boolean, calculation_state?: string, error?: string | null}} SystemHealthValidationRunExpectedView
+ * @typedef {{audit_rows_sampled?: number, recent_refunds?: number, recent_charge_voids?: number, payment_mismatches?: number, charge_mismatches?: number, folio_pos_mismatches?: number, invoice_gaps?: number, duplicate_invoices?: number, orphan_invoices?: number, pos_return_mismatches?: number, credit_mismatches?: number, pos_void_mismatches?: number}} SystemHealthValidationTotalsExpectedView
+ * @typedef {{booking_id?: string | null, amount_delta?: number | string, created_at?: unknown}} SystemHealthRecentRefundExpectedView
+ * @typedef {{booking_id?: string | null, amount_delta?: number | string, created_at?: unknown, reason?: string | null}} SystemHealthRecentChargeVoidExpectedView
+ * @typedef {{degraded?: boolean, message?: string | null, totals?: SystemHealthValidationTotalsExpectedView, recentRefunds?: SystemHealthRecentRefundExpectedView[], recentChargeVoids?: SystemHealthRecentChargeVoidExpectedView[]}} SystemHealthValidationSummaryExpectedView
+ * @typedef {{id?: string | number, detected_at?: unknown, alert_type?: string | null, type?: string | null, message?: string | null, summary?: string | null}} SystemHealthValidationAlertExpectedView
+ * @typedef {{at?: unknown, scope?: string | null, operation?: string | null, severity?: string | null, level?: string | null, message?: string | null, details?: object | null}} SystemHealthCriticalErrorExpectedView
+ * @typedef {{at?: unknown, message?: string | null, route?: string | null, componentStack?: string | null}} SystemHealthRendererErrorExpectedView
+ * The device RPC returns these columns from get_device_health_rollup; the
+ * main handler checks only that data is an array, not the row values.
+ * @typedef {{device_id: string, client_type: string, reported_at?: unknown, pending_queue_count: number, failed_queue_count: number, unresolved_local_count: number, reconciliation_state?: string | null, top_fault_types?: string[], stale: boolean}} SystemHealthDeviceExpectedView
+ * @typedef {{available: boolean, devices: SystemHealthDeviceExpectedView[]}} SystemHealthDeviceRollupExpectedView
+ * @typedef {{type: 'success' | 'error', text: string}} SystemHealthFlashExpectedView
+ * @typedef {{success?: boolean, error?: string, retried?: number, removed?: number, integrityAlertsRecorded?: number, canceled?: boolean, pending?: number, failed?: number}} SystemHealthActionResultExpectedView
+ * @typedef {{calculation_state?: string, persistence_state?: string, server_confirmed?: boolean}} SystemHealthValidationActionRunExpectedView
+ * @typedef {{success?: boolean, error?: string, run?: SystemHealthValidationActionRunExpectedView | null}} SystemHealthValidationActionResultExpectedView
+ * @typedef {{success?: boolean, error?: string, mesh?: SystemHealthMeshStatusExpectedView}} SystemHealthMeshActionResultExpectedView
+ * @typedef {{success?: boolean, error?: string, bundle?: unknown}} SystemHealthSupportBundleResultExpectedView
+ * @typedef {{success?: boolean, error?: string}} SystemHealthClearResultExpectedView
+ * @typedef {import('../../../shared/desktopIpcContracts.js').SyncOfflineModeWriteResult | {success: false, error: string}} SystemHealthOfflineModeWriteExpectedView
  * The mesh view follows getMeshHealthSnapshot in src/main/domains/mesh/meshState.js.
  * Nested queue-fault and lock payloads remain unknown because the producer forwards them from local state.
  * @typedef {{nodeId: unknown, address: string, httpPort: number, lastSeenAt: string, clockOffsetMs: number, manual: boolean, discoverySource: unknown, sameSubnet: unknown}} SystemHealthMeshPeerExpectedView
@@ -115,12 +174,16 @@ function formatAge(ms) {
   return `${d}d ago`
 }
 
-/** @param {unknown} ts */
+/** @param {unknown} ts @returns {import('react').ReactNode} */
 function formatTs(ts) {
   if (!ts) return null
   // Persisted timestamps remain unknown; this expected-data assertion records
   // the current producer convention without validating or rewriting the value.
-  try { return new Date(/** @type {string | number} */ (ts)).toLocaleString('en-GB') } catch { return ts }
+  try { return new Date(/** @type {string | number} */ (ts)).toLocaleString('en-GB') } catch {
+    // Retain the existing raw fallback for malformed timestamps; this view
+    // records that the panel currently expects it to be renderable.
+    return /** @type {import('react').ReactNode} */ (ts)
+  }
 }
 
 /** @template T, F @param {Promise<T> | T} promise @param {number} ms @param {F} fallback @returns {Promise<T | F>} */
@@ -146,6 +209,7 @@ function HumanContext({ details, rooms, customers, restaurantMode = false }) {
   // Expected-data projection only: the existing object guard does not validate
   // nested queue payloads or their leaf values.
   const detailRecord = /** @type {Record<string, unknown> & {data?: {payload?: object | null} | null, payload?: object | null}} */ (details)
+  /** @type {Record<string, unknown>} */
   const flattened = { 
     ...(detailRecord.data?.payload || {}),
     ...(detailRecord.data || {}),
@@ -153,7 +217,9 @@ function HumanContext({ details, rooms, customers, restaurantMode = false }) {
     ...detailRecord
   }
   
+  /** @param {unknown} id */
   const findRoom = (id) => rooms.find(r => r.id === Number(id) || r.id === String(id))
+  /** @param {unknown} id */
   const findCustomer = (id) => customers.find(c => c.id === Number(id) || c.id === String(id))
 
   const entries = Object.entries(flattened)
@@ -191,7 +257,8 @@ function HumanContext({ details, rooms, customers, restaurantMode = false }) {
         const c = findCustomer(val)
         if (c) displayVal = c.name
       } else if (key.toLowerCase().includes('amount') || key.toLowerCase().includes('rate') || key.toLowerCase().includes('total') || key.toLowerCase().includes('balance')) {
-        if (!isNaN(val)) displayVal = Number(val).toLocaleString(undefined, { minimumFractionDigits: 2 })
+        // Preserve global isNaN coercion for persisted scalar values.
+        if (!isNaN(/** @type {number} */ (val))) displayVal = Number(val).toLocaleString(undefined, { minimumFractionDigits: 2 })
       }
 
       return { label, value: String(displayVal) }
@@ -212,6 +279,7 @@ function HumanContext({ details, rooms, customers, restaurantMode = false }) {
 }
 
 // Human-readable labels for sync queue operation names shown to operators.
+/** @type {Record<string, string>} */
 const SYNC_OP_LABEL = {
   create_booking:           'New booking',
   create_booking_record:    'New booking',
@@ -241,6 +309,7 @@ const SYNC_OP_LABEL = {
   create_expense:           'New expense',
 }
 
+/** @type {Record<string, string>} */
 const SYNC_OP_LABEL_RESTAURANT = {
   ...SYNC_OP_LABEL,
   create_customer:          'New customer',
@@ -260,11 +329,13 @@ const SYNC_OP_LABEL_RESTAURANT = {
   create_pos_order:         'POS sale',
 }
 
+/** @param {string | null | undefined} table @param {boolean} [restaurantMode] */
 function syncOpLabel(table, restaurantMode = false) {
   const map = restaurantMode ? SYNC_OP_LABEL_RESTAURANT : SYNC_OP_LABEL
   return map[table] || table || 'Unknown operation'
 }
 
+/** @type {Record<string, string>} */
 const PLAIN_LABEL_OVERRIDES = {
   payments_rpc: 'Payments',
   bookings_rpc: 'Bookings',
@@ -280,10 +351,12 @@ const PLAIN_LABEL_OVERRIDES = {
   inventory_item: 'Inventory',
 }
 
+/** @param {unknown} value @param {{restaurantMode?: boolean}} [options] */
 function plainLabel(value, { restaurantMode = false } = {}) {
   if (value == null) return 'Item'
   const raw = String(value).trim()
   if (!raw) return 'Item'
+  /** @type {Record<string, string>} */
   const restaurantOverrides = restaurantMode
     ? {
         bookings_rpc: 'Orders',
@@ -310,8 +383,10 @@ function plainLabel(value, { restaurantMode = false } = {}) {
   return label.replace(/\b\w/g, (ch) => ch.toUpperCase())
 }
 
+/** @param {unknown} value */
 function plainStatusLabel(value) {
   const raw = String(value ?? '').trim().toLowerCase()
+  /** @type {Record<string, string>} */
   const labels = {
     ok: 'Clear',
     good: 'Clear',
@@ -343,8 +418,10 @@ function plainStatusLabel(value) {
   return labels[raw] || plainLabel(value)
 }
 
+/** @param {unknown} value */
 function plainOutcomeLabel(value) {
   const raw = String(value ?? '').trim().toLowerCase()
+  /** @type {Record<string, string>} */
   const labels = {
     success: 'Success',
     empty: 'Nothing to send',
@@ -355,10 +432,12 @@ function plainOutcomeLabel(value) {
   return labels[raw] || plainLabel(value)
 }
 
+/** @param {{severity?: unknown, level?: unknown} | null | undefined} entry */
 function issueLevel(entry) {
   return String(entry?.severity || entry?.level || '').trim().toLowerCase()
 }
 
+/** @param {{scope?: unknown, operation?: unknown, severity?: unknown, level?: unknown} | null | undefined} entry */
 function isImportantIssueCritical(entry) {
   const scope = String(entry?.scope || entry?.operation || '').toLowerCase()
   return scope.includes('financial') || scope.includes('db_init') || issueLevel(entry) === 'error'
@@ -369,22 +448,22 @@ function isImportantIssueCritical(entry) {
 export default function SystemHealthPanel() {
   const navigate = useNavigate()
   const { settings: contextSettings } = useSettings()
-  const [health, setHealth]               = useState(null)
-  const [globalSettings, setGlobalSettings] = useState(null)
-  const [sessionUser, setSessionUser]     = useState(null)
+  const [health, setHealth]               = useState(/** @type {SystemHealthSnapshotResponseExpectedView | null} */ (null))
+  const [globalSettings, setGlobalSettings] = useState(/** @type {SystemHealthSettingsExpectedView | null} */ (null))
+  const [sessionUser, setSessionUser]     = useState(/** @type {SystemHealthSessionUserExpectedView | null} */ (null))
   const [syncDetails, setSyncDetails]     = useState(/** @type {SystemHealthSyncDetails | SystemHealthSyncDetailsInitial} */ ({ pending: [], failed: [], faults: [], cacheFreshness: {} }))
-  const [reconciliation, setReconciliation] = useState(null)
-  const [validation, setValidation]       = useState(null)
-  const [validationRuns, setValidationRuns] = useState([])
-  const [validationAlerts, setValidationAlerts] = useState([])
-  const [criticalErrors, setCriticalErrors] = useState([])
-  const [deviceHealthRollup, setDeviceHealthRollup] = useState({ available: false, devices: [] })
+  const [reconciliation, setReconciliation] = useState(/** @type {SystemHealthReconciliationExpectedView | SystemHealthReconciliationErrorExpectedView | null} */ (null))
+  const [validation, setValidation]       = useState(/** @type {SystemHealthValidationSummaryExpectedView | null} */ (null))
+  const [validationRuns, setValidationRuns] = useState(/** @type {SystemHealthValidationRunExpectedView[]} */ ([]))
+  const [validationAlerts, setValidationAlerts] = useState(/** @type {SystemHealthValidationAlertExpectedView[]} */ ([]))
+  const [criticalErrors, setCriticalErrors] = useState(/** @type {SystemHealthCriticalErrorExpectedView[]} */ ([]))
+  const [deviceHealthRollup, setDeviceHealthRollup] = useState(/** @type {SystemHealthDeviceRollupExpectedView} */ ({ available: false, devices: [] }))
   const [loading, setLoading]             = useState(false)
   const [actionBusy, setActionBusy]       = useState('')
-  const [flash, setFlash]                 = useState(null)
-  const [rendererErrors, setRendererErrors] = useState([])
-  const [rooms, setRooms]                 = useState([])
-  const [customers, setCustomers]         = useState([])
+  const [flash, setFlash]                 = useState(/** @type {SystemHealthFlashExpectedView | null} */ (null))
+  const [rendererErrors, setRendererErrors] = useState(/** @type {SystemHealthRendererErrorExpectedView[]} */ ([]))
+  const [rooms, setRooms]                 = useState(/** @type {SystemHealthRoomExpectedView[]} */ ([]))
+  const [customers, setCustomers]         = useState(/** @type {SystemHealthCustomerExpectedView[]} */ ([]))
   const [meshStatus, setMeshStatus]       = useState(/** @type {SystemHealthMeshStatusExpectedView} */ ({ enabled: false, running: false, peerCount: 0, activeLocks: [] }))
   const [manualMeshIp, setManualMeshIp]   = useState('')
   // Track current pending count so post-sync polling can detect when items drain
@@ -412,7 +491,7 @@ export default function SystemHealthPanel() {
         nextRendererErrors, nextValidationAlerts, nextCriticalErrors,
         nextDeviceHealthRollup, nextCustomers, nextSyncStatus
       ] = await Promise.all([
-        withTimeout(window.api.settings.getSystemHealth().catch((e) => ({ error: e.message })), 8000, { error: 'System health is taking too long to load.' }),
+        withTimeout((/** @type {() => ReturnType<typeof window.api.settings.getSystemHealth>} */ (window.api.settings.getSystemHealth))().catch((e) => ({ error: e.message })), 8000, { error: 'System health is taking too long to load.' }),
         withTimeout(window.api.settings.get().catch(() => null), 8000, null),
         withTimeout(window.api.auth.validateSession().catch(() => null), 8000, null),
         withTimeout(/** @type {Promise<SystemHealthSyncDetailsResponseExpectedView>} */ (window.api.sync.getDetails().catch((e) => ({ error: e.message, pending: [], failed: [], faults: [], cacheFreshness: {} }))), 8000, /** @type {SystemHealthSyncDetailsResponseExpectedView} */ ({ error: 'Sync details are taking too long to load.', pending: [], failed: [], faults: [], cacheFreshness: {} })),
@@ -426,19 +505,23 @@ export default function SystemHealthPanel() {
         withTimeout(window.api.customers.getAll().catch(() => []), 8000, []),
         withTimeout(/** @type {Promise<SystemHealthSyncStatusWithMeshExpectedView|null>} */ (window.api.sync.getStatus().catch(() => null)), 8000, null)
       ])
-      setHealth(systemHealth || null)
-      setGlobalSettings(settingsSnapshot || null)
+      // Main constructs this health view; these local expected types do not
+      // add validation for nested cached/RPC leaves.
+      setHealth(/** @type {SystemHealthSnapshotResponseExpectedView | null} */ (systemHealth || null))
+      setGlobalSettings(/** @type {SystemHealthSettingsExpectedView | null} */ (settingsSnapshot || null))
       // Rooms only help accommodation queue humanization; skip for restaurant/bar.
       const snapshotRestaurant = isRestaurantOnly(
         settingsSnapshot?.property_type || settingsSnapshot?.business_type || propertyType
       )
       if (!snapshotRestaurant) {
         const nextRooms = await withTimeout(window.api.rooms.getAll().catch(() => []), 8000, [])
-        setRooms(Array.isArray(nextRooms) ? nextRooms : [])
+        // The guard validates the collection only; room rows remain expected
+        // database view values as used by HumanContext.
+        setRooms(/** @type {SystemHealthRoomExpectedView[]} */ (Array.isArray(nextRooms) ? nextRooms : []))
       } else {
         setRooms([])
       }
-      setSessionUser(validatedUser || null)
+      setSessionUser(/** @type {SystemHealthSessionUserExpectedView | null} */ (validatedUser || null))
       const nextPending = Array.isArray(details?.pending) ? details.pending : []
       pendingCountRef.current = nextPending.length
       setSyncDetails({
@@ -461,17 +544,21 @@ export default function SystemHealthPanel() {
         operationJournal: details?.operationJournal || { total: 0 },
         error: details?.error || ''
       })
-      setReconciliation(reconciliationSummary || null)
-      setValidation(validationSummary || null)
-      setValidationRuns(Array.isArray(validationHistory) ? validationHistory : [])
-      setRendererErrors(Array.isArray(nextRendererErrors) ? nextRendererErrors : [])
-      setValidationAlerts(Array.isArray(nextValidationAlerts) ? nextValidationAlerts : [])
-      setCriticalErrors(Array.isArray(nextCriticalErrors) ? nextCriticalErrors : [])
-      setDeviceHealthRollup(nextDeviceHealthRollup || { available: false, devices: [] })
-      setCustomers(Array.isArray(nextCustomers) ? nextCustomers : [])
+      setReconciliation(/** @type {SystemHealthReconciliationExpectedView | SystemHealthReconciliationErrorExpectedView | null} */ (reconciliationSummary || null))
+      setValidation(/** @type {SystemHealthValidationSummaryExpectedView | null} */ (validationSummary || null))
+      // These Array.isArray checks validate only the outer collection. Local
+      // JSON and RPC rows retain their existing unvalidated runtime handling.
+      setValidationRuns(/** @type {SystemHealthValidationRunExpectedView[]} */ (Array.isArray(validationHistory) ? validationHistory : []))
+      setRendererErrors(/** @type {SystemHealthRendererErrorExpectedView[]} */ (Array.isArray(nextRendererErrors) ? nextRendererErrors : []))
+      setValidationAlerts(/** @type {SystemHealthValidationAlertExpectedView[]} */ (Array.isArray(nextValidationAlerts) ? nextValidationAlerts : []))
+      setCriticalErrors(/** @type {SystemHealthCriticalErrorExpectedView[]} */ (Array.isArray(nextCriticalErrors) ? nextCriticalErrors : []))
+      // Main checks only the RPC result's outer array; this describes the
+      // existing device row fields rendered below, without validating them.
+      setDeviceHealthRollup(/** @type {SystemHealthDeviceRollupExpectedView} */ (nextDeviceHealthRollup || { available: false, devices: [] }))
+      setCustomers(/** @type {SystemHealthCustomerExpectedView[]} */ (Array.isArray(nextCustomers) ? nextCustomers : []))
       setMeshStatus(nextSyncStatus?.mesh || { enabled: false, running: false, peerCount: 0, activeLocks: [] })
     } catch (error) {
-      pushFlash('error', error?.message || 'Could not refresh the status page.')
+      pushFlash('error', (/** @type {{message?: string} | null | undefined} */ (error))?.message || 'Could not refresh the status page.')
     } finally {
       setLoading(false)
     }
@@ -484,15 +571,18 @@ export default function SystemHealthPanel() {
     load()
 
     if (!window.api?.sync?.onStatusChanged) return
-    const unsubscribe = window.api.sync.onStatusChanged(() => {
+    const unsubscribe = /** @type {() => void} */ (window.api.sync.onStatusChanged(() => {
       // A status-changed event fires when sync starts, processes an item, or
       // finishes. Reload the full health snapshot so all counters stay current.
       load()
-    })
-    return () => unsubscribe?.()
+    }))
+    // React ignores a cleanup function's return value; the type view keeps the
+    // actual off() return while satisfying its void-return cleanup contract.
+    return () => /** @type {void} */ (unsubscribe?.())
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /** @param {'success' | 'error'} type @param {string} text */
   const pushFlash = (type, text) => {
     setFlash({ type, text })
     setTimeout(() => setFlash(null), 4000)
@@ -503,7 +593,7 @@ export default function SystemHealthPanel() {
   const runSyncNow = async () => {
     setActionBusy('run-sync')
     try {
-      const result = await window.api.sync.runNow().catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthActionResultExpectedView} */ (await window.api.sync.runNow().catch((e) => ({ success: false, error: e.message })))
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not start sending right now.')
         return
@@ -537,7 +627,7 @@ export default function SystemHealthPanel() {
   const retryFailed = async () => {
     setActionBusy('retry')
     try {
-      const result = await window.api.sync.retryFailed().catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthActionResultExpectedView} */ (await window.api.sync.retryFailed().catch((e) => ({ success: false, error: e.message })))
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not try again right now.')
         return
@@ -554,7 +644,7 @@ export default function SystemHealthPanel() {
     if (!queueId) return
     setActionBusy(`retry:${queueId}`)
     try {
-      const result = await window.api.sync.retryFailed([queueId]).catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthActionResultExpectedView} */ (await window.api.sync.retryFailed([queueId]).catch((e) => ({ success: false, error: e.message })))
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not try again for this item.')
         return
@@ -569,7 +659,7 @@ export default function SystemHealthPanel() {
   const clearFailed = async () => {
     setActionBusy('clear')
     try {
-      const result = await window.api.sync.clearFailed().catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthActionResultExpectedView} */ (await window.api.sync.clearFailed().catch((e) => ({ success: false, error: e.message })))
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not clear the items needing review.')
         return
@@ -585,6 +675,7 @@ export default function SystemHealthPanel() {
     }
   }
 
+  /** @param {string} faultId */
   const dismissFault = async (faultId) => {
     setActionBusy(`fault:${faultId}`)
     try {
@@ -601,7 +692,7 @@ export default function SystemHealthPanel() {
   const runValidationNow = async () => {
     setActionBusy('validation')
     try {
-      const result = await window.api.reports.runFinancialValidation().catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthValidationActionResultExpectedView} */ (await window.api.reports.runFinancialValidation().catch((e) => ({ success: false, error: e.message })))
       if (result?.run?.calculation_state === 'complete' && result?.run?.persistence_state !== 'confirmed') {
         pushFlash('error', result.error || 'The calculation completed, but the server has not confirmed its saved audit record. Retry the saved run from Check history.')
         await load()
@@ -618,11 +709,12 @@ export default function SystemHealthPanel() {
     }
   }
 
+  /** @param {string} runId */
   const retryValidationRun = async (runId) => {
     if (!runId) return
     setActionBusy('validation-retry:' + runId)
     try {
-      const result = await window.api.reports.retryFinancialValidationRun(runId).catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthValidationActionResultExpectedView} */ (await window.api.reports.retryFinancialValidationRun(runId).catch((e) => ({ success: false, error: e.message })))
       if (result?.success !== true || result?.run?.persistence_state !== 'confirmed') {
         pushFlash('error', result?.error || 'The saved check is still not recorded. Retry it with the same run ID after checking access.')
         await load()
@@ -638,8 +730,8 @@ export default function SystemHealthPanel() {
     setActionBusy('clear-errors')
     try {
       const [criticalResult, rendererResult] = await Promise.all([
-        window.api.reports.clearCriticalErrors?.().catch((e) => ({ success: false, error: e.message })) || Promise.resolve({ success: true }),
-        window.api.app?.clearRendererErrors?.().catch((e) => ({ success: false, error: e.message })) || Promise.resolve({ success: true })
+        /** @type {Promise<SystemHealthClearResultExpectedView>} */ (window.api.reports.clearCriticalErrors?.().catch((e) => ({ success: false, error: e.message })) || Promise.resolve({ success: true })),
+        /** @type {Promise<SystemHealthClearResultExpectedView>} */ (window.api.app?.clearRendererErrors?.().catch((e) => ({ success: false, error: e.message })) || Promise.resolve({ success: true }))
       ])
       if (criticalResult?.success === false || rendererResult?.success === false) {
         pushFlash('error', 'Could not clear all history.')
@@ -658,7 +750,7 @@ export default function SystemHealthPanel() {
   const refreshLocalMesh = async () => {
     setActionBusy('mesh-refresh')
     try {
-      const result = await window.api.mesh.refreshDiscovery().catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthMeshActionResultExpectedView} */ (await window.api.mesh.refreshDiscovery().catch((e) => ({ success: false, error: e.message })))
       if (result?.mesh) setMeshStatus(result.mesh)
       pushFlash(result?.success === false ? 'error' : 'success', result?.error || 'Nearby-device search refreshed.')
     } finally {
@@ -674,7 +766,9 @@ export default function SystemHealthPanel() {
     }
     setActionBusy('mesh-connect')
     try {
-      const result = await window.api.mesh.connectManualPeer(address).catch((e) => ({ success: false, error: e.message }))
+      // The preload's optional port defaults to undefined and maps to null
+      // before IPC; this view keeps the current one-argument call unchanged.
+      const result = /** @type {SystemHealthMeshActionResultExpectedView} */ (await (/** @type {(peerAddress: string) => ReturnType<typeof window.api.mesh.connectManualPeer>} */ (window.api.mesh.connectManualPeer))(address).catch((e) => ({ success: false, error: e.message })))
       if (result?.mesh) setMeshStatus(result.mesh)
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not reach that Tsa Bonno device.')
@@ -691,13 +785,13 @@ export default function SystemHealthPanel() {
     const enabled = syncDetails?.offlineMode?.enabled === true
     setActionBusy('offline-mode')
     try {
-      const result = await window.api.sync.setOfflineMode({
+      const result = /** @type {SystemHealthOfflineModeWriteExpectedView} */ (await window.api.sync.setOfflineMode({
         enabled: !enabled,
         acknowledged: !enabled,
         reason: !enabled
           ? 'Manager enabled offline mode from System Health.'
           : 'Manager ended offline mode from System Health.'
-      }).catch((e) => ({ success: false, error: e.message }))
+      }).catch((e) => ({ success: false, error: e.message })))
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not update offline mode.')
         return
@@ -712,7 +806,7 @@ export default function SystemHealthPanel() {
   const exportOfflineOperations = async () => {
     setActionBusy('offline-export')
     try {
-      const result = await window.api.sync.exportOfflineOperations().catch((e) => ({ success: false, error: e.message }))
+      const result = /** @type {SystemHealthActionResultExpectedView} */ (await window.api.sync.exportOfflineOperations().catch((e) => ({ success: false, error: e.message })))
       if (result?.canceled) return
       if (result?.success === false) {
         pushFlash('error', result.error || 'Could not save the offline operations bundle.')
@@ -748,7 +842,7 @@ export default function SystemHealthPanel() {
         ? issues.map((issue) => `- ${issue}`).join('\n')
         : '- Staff requested a review of this status page even though no current issues were detected.'
 
-      const bundleResult = await window.api.reports.getSupportBundle?.(25).catch(() => null)
+      const bundleResult = /** @type {SystemHealthSupportBundleResultExpectedView | null | undefined} */ (await window.api.reports.getSupportBundle?.(25).catch(() => null))
       const bundleJson = bundleResult?.bundle ? JSON.stringify(bundleResult.bundle, null, 2) : null
 
       const description = [
@@ -814,7 +908,9 @@ export default function SystemHealthPanel() {
   const replayAuthReady    = syncDetails?.replayAuthReady !== false
   const lastSyncAt         = syncDetails?.syncMeta?.lastSyncFinishedAt || health?.sync?.lastSuccessfulSyncAt || null
   const lastSyncOutcome    = syncMeta?.lastSyncOutcome || null
-  const lastSyncError      = syncMeta?.lastSyncError || ''
+  // The producer stores this as a display message; the shared persisted
+  // contract keeps the raw metadata leaf unknown.
+  const lastSyncError      = /** @type {string} */ (syncMeta?.lastSyncError || '')
   const syncState          = syncRunning ? 'Sending' : failedCount > 0 ? 'Needs review' : 'Ready'
   const cacheFreshness     = syncDetails?.cacheFreshness || {}
   const staleCaches        = Object.entries(cacheFreshness).filter(([, m]) => m.stale).map(([k]) => k)
@@ -835,8 +931,8 @@ export default function SystemHealthPanel() {
   const operationJournal       = syncDetails?.operationJournal || {}
   const offlineModeEnabled     = offlineMode?.enabled === true
   const offlineBackupAt        = offlineMode?.lastBackupAt || null
-  const offlineBackupAgeMs     = offlineBackupAt ? Date.now() - Date.parse(offlineBackupAt) : null
-  const offlineBackupStale     = offlineModeEnabled && (!offlineBackupAt || offlineBackupAgeMs > 24 * 60 * 60 * 1000)
+  const offlineBackupAgeMs     = offlineBackupAt ? Date.now() - Date.parse(/** @type {string} */ (offlineBackupAt)) : null
+  const offlineBackupStale     = offlineModeEnabled && (!offlineBackupAt || /** @type {number} */ (offlineBackupAgeMs) > 24 * 60 * 60 * 1000)
   const missingParentCount     = Number(groupedCounts.missing_parent || 0)
   const blockedDependencyCount = Number(groupedCounts.blocked_dependencies || 0)
   const financialRiskCount     = Number(groupedCounts.financial_risk_items || 0)
@@ -912,8 +1008,11 @@ export default function SystemHealthPanel() {
     return null
   }
 
+  /** @param {SystemHealthFaultExpectedView} fault */
   const getFaultBookingId = (fault) => {
-    if (fault?.context?.booking_id) return fault.context.booking_id
+    // Persisted context can be any JSON shape; this view records only the
+    // existing booking_id property read and does not validate the row.
+    if ((/** @type {{booking_id?: unknown} | null | undefined} */ (fault?.context))?.booking_id) return (/** @type {{booking_id?: unknown} | null | undefined} */ (fault.context)).booking_id
     if (typeof fault?.scope === 'string' && fault.scope.startsWith('booking:')) {
       return fault.scope.slice('booking:'.length) || null
     }
@@ -1057,11 +1156,12 @@ export default function SystemHealthPanel() {
               {getSyncItemAction(fault) && (
                 <button type="button"
                   onClick={() => {
-                    const action = getSyncItemAction(fault)
+                    // The enclosing render branch checked this same pure lookup.
+                    const action = /** @type {SyncItemNavigation} */ (getSyncItemAction(fault))
                     navigate(action.route, { state: action.state })
                   }}
                   className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-50">
-                  {getSyncItemAction(fault).label}
+                  {/** @type {SyncItemNavigation} */ (getSyncItemAction(fault)).label}
                 </button>
               )}
               <button type="button" onClick={() => dismissFault(fault.id)}
@@ -1090,11 +1190,12 @@ export default function SystemHealthPanel() {
               {getSyncItemAction(fault) && (
                 <button type="button"
                   onClick={() => {
-                    const action = getSyncItemAction(fault)
+                    // The enclosing render branch checked this same pure lookup.
+                    const action = /** @type {SyncItemNavigation} */ (getSyncItemAction(fault))
                     navigate(action.route, { state: action.state })
                   }}
                   className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-50">
-                  {getSyncItemAction(fault).label}
+                  {/** @type {SyncItemNavigation} */ (getSyncItemAction(fault)).label}
                 </button>
               )}
               <button type="button" onClick={() => dismissFault(fault.id)}
@@ -1264,14 +1365,14 @@ export default function SystemHealthPanel() {
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             {financialFailedBookingIds.slice(0, 6).map((id) => (
-              <button key={id} type="button"
+              <button key={/** @type {string | number | null | undefined} */ (id)} type="button"
                 onClick={() => navigate('/bookings', { state: { reviewBookingId: id } })}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-50">
                 Open booking {String(id).slice(0, 8)}…
               </button>
             ))}
             {financialPendingBookingIds.slice(0, 4).map((id) => (
-              <button key={id} type="button"
+              <button key={/** @type {string | number | null | undefined} */ (id)} type="button"
                 onClick={() => navigate('/bookings', { state: { reviewBookingId: id } })}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-50">
                 Waiting: {String(id).slice(0, 8)}…
@@ -1423,7 +1524,7 @@ export default function SystemHealthPanel() {
         {Array.isArray(meshStatus?.peers) && meshStatus.peers.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
             {meshStatus.peers.slice(0, 6).map((peer) => (
-              <span key={peer.nodeId} className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+              <span key={/** @type {string | number} */ (peer.nodeId)} className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                 {String(peer.nodeId).slice(0, 8)} · {formatTs(peer.lastSeenAt)}
               </span>
             ))}
@@ -1601,14 +1702,14 @@ export default function SystemHealthPanel() {
                     : 'Try again manually'
                   return (
                     <div
-                      key={item._queue_id}
+                      key={/** @type {string | number | null | undefined} */ (item._queue_id)}
                       className={`rounded-xl border p-4 ${isFinancial ? 'border-red-200 bg-red-50/40' : 'border-gray-200'}`}
                       data-testid="system-health-failed-item"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <StatusPill ok={false} label={plainLabel(item.type || 'change')} />
-                          <span className="text-sm font-semibold text-gray-900">{syncOpLabel(item.table, restaurantMode)}</span>
+                          <span className="text-sm font-semibold text-gray-900">{syncOpLabel(/** @type {string | null | undefined} */ (item.table), restaurantMode)}</span>
                           {isFinancial && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">Money</span>}
                         </div>
                         <span className="text-xs text-gray-400">
@@ -1626,7 +1727,7 @@ export default function SystemHealthPanel() {
                         {retryLabel}
                       </p>
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs text-gray-500">Reference: {item._queue_id || '—'}</p>
+                        <p className="text-xs text-gray-500">Reference: {/** @type {string | number | null | undefined} */ (item._queue_id) || '—'}</p>
                         <div className="flex flex-wrap items-center gap-2">
                           {getSyncItemAction(item) && (
                             <button type="button"
@@ -1670,11 +1771,11 @@ export default function SystemHealthPanel() {
                 </div>
               ) : (
                 syncDetails.pending.slice(0, 6).map((item) => (
-                  <div key={item._queue_id} className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3" data-testid="system-health-pending-item">
+                  <div key={/** @type {string | number | null | undefined} */ (item._queue_id)} className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3" data-testid="system-health-pending-item">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <StatusPill ok={false} label={plainLabel(item.type || 'change')} warn />
-                        <span className="text-sm font-semibold text-gray-900">{syncOpLabel(item.table, restaurantMode)}</span>
+                        <span className="text-sm font-semibold text-gray-900">{syncOpLabel(/** @type {string | null | undefined} */ (item.table), restaurantMode)}</span>
                       </div>
                       <span className="text-xs text-gray-400">
                         {item.createdAt ? formatTs(item.createdAt) : 'Saved on this computer'}
@@ -1722,11 +1823,12 @@ export default function SystemHealthPanel() {
                         {getSyncItemAction(fault) && (
                           <button type="button"
                             onClick={() => {
-                              const action = getSyncItemAction(fault)
+                              // The enclosing render branch checked this same pure lookup.
+                              const action = /** @type {SyncItemNavigation} */ (getSyncItemAction(fault))
                               navigate(action.route, { state: action.state })
                             }}
                             className={`rounded border bg-white px-2 py-0.5 text-[11px] font-medium ${isHighRisk ? 'border-red-300 text-red-800 hover:bg-red-50' : 'border-amber-300 text-amber-800 hover:bg-amber-50'}`}>
-                            {getSyncItemAction(fault).label}
+                            {/** @type {SyncItemNavigation} */ (getSyncItemAction(fault)).label}
                           </button>
                         )}
                         <button type="button" onClick={() => dismissFault(fault.id)}
@@ -1823,7 +1925,7 @@ export default function SystemHealthPanel() {
                     <div className="flex items-center gap-2">
                       {meta.stale && <AlertTriangle size={12} className="text-amber-500" />}
                       <span className={`text-xs ${meta.stale ? 'font-semibold text-amber-700' : 'text-gray-400'}`}>
-                        {meta.updatedAt ? formatAge(meta.cacheAgeMs) : '—'}
+                        {meta.updatedAt ? formatAge(/** @type {number | null | undefined} */ (meta.cacheAgeMs)) : '—'}
                       </span>
                     </div>
                   </div>

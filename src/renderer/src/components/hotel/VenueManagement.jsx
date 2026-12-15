@@ -32,24 +32,38 @@ const RUN_SHEET_STATUSES = ['draft', 'final', 'executed']
  * @typedef {{id: string, event_booking_id: string, supplier_name: string, contact_person: string|null, contact_phone: string|null, service_description: string|null, quoted_amount: number|null, actual_amount: number|null, scheduled_arrival: string|null, status: string, notes: string|null}} SupplierCoordinationExpectedView
  * New supplier drafts omit persisted fields until the user supplies them; these optional form fields do not describe validated IPC data.
  * @typedef {{id?: string, event_booking_id: string, supplier_name: string, contact_person?: string|null, contact_phone?: string|null, service_description?: string|null, quoted_amount?: number|null, actual_amount?: number|null, scheduled_arrival?: string|null, status: string, notes?: string|null}} SupplierCoordinationForm
+ * Rows below are expected read views of RPC results and their persisted cache fallbacks. Neither IPC nor cached JSON is validated here.
+ * @typedef {{id: string, status: string, contact_name: string, company_name?: string|null, contact_email?: string|null, contact_phone?: string|null, event_type?: string|null, estimated_attendees?: number|null, preferred_date?: string|null, preferred_venue?: string|null, budget_range_min?: number|null, budget_range_max?: number|null, source?: string|null, notes?: string|null}} VenueLeadExpectedView
+ * @typedef {{id?: string, status?: string, contact_name?: string, company_name?: string|null, contact_email?: string|null, contact_phone?: string|null, event_type?: string|null, estimated_attendees?: number|null, preferred_date?: string|null, preferred_venue?: string|null, budget_range_min?: number|null, budget_range_max?: number|null, source?: string|null, notes?: string|null}} VenueLeadFormExpectedView
+ * @typedef {{id: string, resource_key: string, day_of_week: number, start_time: string, end_time: string, is_available: boolean, reason_if_unavailable?: string|null}} VenueAvailabilityRuleExpectedView
+ * `timeline` is JSONB from the run sheet RPC/cache and remains an expected consumer view, not a validation result.
+ * @typedef {{time?: string, task?: string, assignee?: string, notes?: string}} VenueRunSheetTimelineItemExpectedView
+ * @typedef {{id?: string, event_booking_id: string, title: string, event_date: string, setup_notes?: string|null, timeline: VenueRunSheetTimelineItemExpectedView[], catering_notes?: string|null, audio_visual_notes?: string|null, floor_plan_notes?: string|null, special_instructions?: string|null, status: string}} VenueRunSheetExpectedView
+ * @typedef {{id: string, event_booking_id: string, milestone_name: string, amount: number|string, due_date?: string|null, status: string, is_percentage?: boolean, percentage_value?: number|null, paid_date?: string|null, payment_method?: string|null, payment_reference?: string|null, notes?: string|null}} VenueDepositMilestoneExpectedView
+ * @typedef {{event_booking_id: string, milestone_name?: string, amount?: number, due_date?: string|null, is_percentage?: boolean, percentage_value?: number, notes?: string|null}} VenueDepositMilestoneFormExpectedView
+ * @typedef {VenueEventOptionExpectedView|{id: string}} VenueSelectedEventExpectedView
  */
 
+/** @param {unknown} amount @param {string} [currency] */
 function money(amount, currency = 'P') {
   const symbol = currency || 'P'
   return `${symbol}${Number(amount || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+/** @param {string} status @param {Record<string, unknown>|null|undefined} [colors] @param {string} [label] */
 function statusPill(status, colors, label) {
   const c = colors?.[status] || 'text-slate-600 bg-slate-50'
   return <span className={`ht-status-pill ${c}`}>{label || status}</span>
 }
 
+/** @param {string|null|undefined} d */
 function dateLabel(d) {
   if (!d) return '—'
   if (typeof d === 'string' && d.length <= 10) return d
   try { return new Date(d).toISOString().slice(0, 10) } catch { return String(d).slice(0, 10) }
 }
 
+/** @param {string|null|undefined} t */
 function timeLabel(t) {
   if (!t) return '—'
   if (typeof t === 'string' && t.length <= 8) return t.slice(0, 5)
@@ -58,27 +72,27 @@ function timeLabel(t) {
 
 export default function VenueManagement() {
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(null)
-  const [warnings, setWarnings] = useState([])
+  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [warnings, setWarnings] = useState(/** @type {string[]} */ ([]))
   const [activeTab, setActiveTab] = useState('dashboard')
 
   const [events, setEvents] = useState(/** @type {VenueEventOptionExpectedView[]} */ ([]))
-  const [leads, setLeads] = useState([])
-  const [availabilityRules, setAvailabilityRules] = useState([])
+  const [leads, setLeads] = useState(/** @type {VenueLeadExpectedView[]} */ ([]))
+  const [availabilityRules, setAvailabilityRules] = useState(/** @type {VenueAvailabilityRuleExpectedView[]} */ ([]))
   const [availabilityCalendar, setAvailabilityCalendar] = useState(null)
-  const [runSheets, setRunSheets] = useState([])
+  const [runSheets, setRunSheets] = useState(/** @type {VenueRunSheetExpectedView[]} */ ([]))
   const [suppliers, setSuppliers] = useState(/** @type {SupplierCoordinationExpectedView[]} */ ([]))
-  const [milestones, setMilestones] = useState([])
+  const [milestones, setMilestones] = useState(/** @type {VenueDepositMilestoneExpectedView[]} */ ([]))
   const [profitability, setProfitability] = useState(null)
   const [venueReport, setVenueReport] = useState([])
 
-  const [selectedEvent, setSelectedEvent] = useState(null)
-  const [leadModal, setLeadModal] = useState(null)
+  const [selectedEvent, setSelectedEvent] = useState(/** @type {VenueSelectedEventExpectedView|null} */ (null))
+  const [leadModal, setLeadModal] = useState(/** @type {VenueLeadFormExpectedView|null} */ (null))
   const [availResourceKey, setAvailResourceKey] = useState('')
   const [availCalendarDate, setAvailCalendarDate] = useState(new Date().toISOString().slice(0, 10))
-  const [runSheetModal, setRunSheetModal] = useState(null)
+  const [runSheetModal, setRunSheetModal] = useState(/** @type {VenueRunSheetExpectedView|null} */ (null))
   const [supplierModal, setSupplierModal] = useState(/** @type {SupplierCoordinationForm|null} */ (null))
-  const [milestoneModal, setMilestoneModal] = useState(null)
+  const [milestoneModal, setMilestoneModal] = useState(/** @type {VenueDepositMilestoneFormExpectedView|null} */ (null))
   const [settlementForm, setSettlementForm] = useState({ final_total: 0, adjustment_amount: 0, adjustment_type: '', adjustment_reason: '', notes: '' })
   const [settlementResult, setSettlementResult] = useState(null)
   const [settling, setSettling] = useState(false)
@@ -100,7 +114,9 @@ export default function VenueManagement() {
 
   const loadAll = useCallback(async () => {
     setLoading(true); setError(null); setWarnings([])
+    /** @type {string[]} */
     const warn = []
+    /** @param {string} label @param {Promise<unknown>|undefined} promise */
     const settle = async (label, promise) => {
       try { return await promise } catch (e) { warn.push(`${label}: ${e?.message || 'failed'}`); return null }
     }
@@ -167,6 +183,7 @@ export default function VenueManagement() {
     } catch (e) { setError(e?.message || 'Failed to save lead') }
   }
 
+  /** @param {string} leadId */
   const handleConvertLead = async (leadId) => {
     try {
       const result = await window.api.venueManagement.convertLeadToBooking(leadId)
@@ -183,6 +200,7 @@ export default function VenueManagement() {
     } catch (e) { setError(e?.message || 'Failed to load availability rules') }
   }
 
+  /** @param {VenueAvailabilityRuleExpectedView} rule */
   const handleToggleAvailability = async (rule) => {
     try {
       const payload = {
@@ -212,6 +230,7 @@ export default function VenueManagement() {
   }
 
   // ── Run Sheet handlers ───────────────────────────────────────────────────
+  /** @param {string} eventBookingId */
   const handleLoadRunSheet = async (eventBookingId) => {
     try {
       const data = await window.api.venueManagement.getRunSheet(eventBookingId)
@@ -257,11 +276,13 @@ export default function VenueManagement() {
     })
   }
 
+  /** @param {number} idx @param {'time'|'task'|'assignee'|'notes'} field @param {string} value */
   const handleUpdateTimelineItem = (idx, field, value) => {
     const t = [...(runSheetModal.timeline || [])]
     if (t[idx]) { t[idx] = { ...t[idx], [field]: value }; setRunSheetModal({ ...runSheetModal, timeline: t }) }
   }
 
+  /** @param {number} idx */
   const handleRemoveTimelineItem = (idx) => {
     const t = [...(runSheetModal.timeline || [])]
     t.splice(idx, 1)
@@ -269,6 +290,7 @@ export default function VenueManagement() {
   }
 
   // ── Supplier handlers ────────────────────────────────────────────────────
+  /** @param {string} eventBookingId */
   const handleLoadSuppliers = async (eventBookingId) => {
     if (!eventBookingId) return
     setSupplierFilterEvent(eventBookingId)
@@ -301,6 +323,7 @@ export default function VenueManagement() {
   }
 
   // ── Deposit handlers ─────────────────────────────────────────────────────
+  /** @param {string} eventBookingId */
   const handleLoadDeposits = async (eventBookingId) => {
     if (!eventBookingId) return
     setDepositFilterEvent(eventBookingId)
@@ -319,6 +342,7 @@ export default function VenueManagement() {
     } catch (e) { setError(e?.message || 'Failed to save milestone') }
   }
 
+  /** @param {string} id @param {string|null|undefined} paidDate @param {string|null|undefined} method @param {string|null|undefined} reference */
   const handleMarkPaid = async (id, paidDate, method, reference) => {
     try {
       const result = await window.api.venueManagement.markMilestonePaid(id, paidDate || today, method || 'cash', reference || '')
@@ -327,6 +351,7 @@ export default function VenueManagement() {
     } catch (e) { setError(e?.message || 'Failed to mark milestone paid') }
   }
 
+  /** @param {string} id */
   const handleWaive = async (id) => {
     try {
       const result = await window.api.venueManagement.waiveMilestone(id, prompt('Reason for waiving:') || '')
@@ -382,6 +407,7 @@ export default function VenueManagement() {
   }
 
   // ── Profitability handlers ───────────────────────────────────────────────
+  /** @param {string} eventBookingId */
   const handleLoadProfitability = async (eventBookingId) => {
     if (!eventBookingId) return
     try {

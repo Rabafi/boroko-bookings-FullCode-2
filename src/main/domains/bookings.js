@@ -33,11 +33,12 @@ import { getBookingFinancialView } from '../../shared/bookingFinancials.js';
  * Expected query projection and locally merged booking view used by the list
  * readers below. Cache JSON remains unvalidated; this view documents the fields
  * those readers already consume.
- * @typedef {{id: string, booking_id?: string, lodge_id?: string | null, customer_id?: string | null, room_id?: string | null, check_in: string, check_out?: string | null, status?: string | null, payment_status?: string | null, total_amount?: number | string | null, amount_paid?: number | string | null, charges_total?: number | string | null, deposit_amount?: number | string | null, notes?: string | null, is_exclusive_event?: boolean, invoice_number?: string | null, created_at?: string | null, updated_at?: string | null, customer_name?: string | null, customer_phone?: string | null, customer_email?: string | null, room_number?: string | null, room_type?: string | null, rate_per_night?: number | string | null, _pending_sync?: boolean, _sync_state?: string, _financial_estimate?: boolean, _pending_refund_request?: BookingRefundRequestExpectedData, refund_request_pending?: boolean, refund_request_saved_at?: string | null, refund_settled?: boolean, refund_amount?: number | null, retained_amount?: number | null, retained_percent?: number | null, refund_method?: string | null, refund_approved_at?: string | null, customers?: {name?: string | null, phone?: string | null, email?: string | null} | null, rooms?: {room_number?: string | null, room_type?: string | null, rate_per_night?: number | string | null} | null}} BookingListExpectedData
+ * @typedef {{id: string, booking_id?: string, lodge_id?: string | null, customer_id?: string | null, room_id?: string | null, check_in: string, check_out?: string | null, status?: string | null, payment_status?: string | null, total_amount?: number | string | null, amount_paid?: number | string | null, charges_total?: number | string | null, deposit_amount?: number | string | null, notes?: string | null, is_exclusive_event?: boolean, invoice_number?: string | null, created_at?: string | null, updated_at?: string | null, customer_name?: string | null | undefined, customer_phone?: string | null | undefined, customer_email?: string | null | undefined, room_number?: string | null | undefined, room_type?: string | null | undefined, rate_per_night?: number | string | null | undefined, _pending_sync?: boolean, _sync_state?: string, _financial_estimate?: boolean, _pending_refund_request?: BookingRefundRequestExpectedData, refund_request_pending?: boolean, refund_request_saved_at?: string | null, refund_settled?: boolean, refund_amount?: number | null, retained_amount?: number | null, retained_percent?: number | null, refund_method?: string | null, refund_approved_at?: string | null, customers?: {name?: string | null, phone?: string | null, email?: string | null} | null, rooms?: {room_number?: string | null, room_type?: string | null, rate_per_night?: number | string | null} | null}} BookingListExpectedData
  * @typedef {{booking_id: string, refund_amount: number, retained_amount: number, retained_percent: number, method: string, created_at: string}} RefundSettlementExpectedData
  * @typedef {{id: string, booking_id: string, status: string, updated_at?: string | null, created_at?: string | null, approved_at?: string | null, retained_percent?: number | string | null, method?: string | null, notes?: string | null, proof_reference?: string | null, approval_note?: string | null, [field: string]: unknown}} BookingRefundRequestExpectedData
  * @typedef {{id: string, customer_id?: string | null, name?: string | null, phone?: string | null, email?: string | null}} BookingCustomerCacheExpectedData
  * @typedef {{id: string, room_number?: string | null, room_type?: string | null, rate_per_night?: number | string | null}} BookingRoomCacheExpectedData
+ * @typedef {{range: (from: number, to: number) => PromiseLike<{data: unknown[] | null, error: unknown}>}} BookingPagedQueryExpectedView
 
 /**
  * @typedef {{id: string, lodge_id: string, group_key: string, customer_id: string | null, invoice_number: string, issued_at: string, due_date?: string | null, notes: string | null, created_by?: string | null, created_at: string, updated_at: string, _pending_sync?: boolean, _sync_state?: string, _financial_estimate?: boolean}} BookingInvoiceGroupCacheRow
@@ -234,6 +235,7 @@ async function createBookingInvoiceGroup({ groupKey, customerId, bookingIds, not
   return group;
 }
 
+/** @param {unknown} totalAmount @param {unknown} [depositAmount] */
 function buildOfflineBookingFinancialState(totalAmount, depositAmount = 0) {
   const total = Math.max(0, Number(totalAmount || 0));
   const paid = Math.max(0, Number(depositAmount || 0));
@@ -251,10 +253,12 @@ const VALID_STATUS_TRANSITIONS = {
   checked_in: ['checked_out']
 };
 
+/** @param {unknown} bookingId */
 export function createBookingIdempotencyKey(bookingId) {
   return `create-booking:${bookingId}`;
 }
 
+/** @param {string} prefix */
 function createOperationIdempotencyKey(prefix, payload = {}) {
   const digest = crypto.
   createHash('sha256').
@@ -264,6 +268,7 @@ function createOperationIdempotencyKey(prefix, payload = {}) {
   return `${prefix}:${digest}`.slice(0, 128);
 }
 
+/** @param {unknown} totalOwed @param {unknown} amountPaid */
 function calculateBookingPaymentStatus(totalOwed, amountPaid) {
   const total = Math.max(0, Number(totalOwed || 0));
   const paid = Math.max(0, Number(amountPaid || 0));
@@ -444,13 +449,20 @@ const BOOKING_LIST_SELECT = 'id, customer_id, room_id, check_in, check_out, adul
 const BOOKING_PAGE_SIZE = 1000;
 const BOOKING_MAX_ROWS = 10000;
 
+/**
+ * The two callers below select the booking-list projection and optional room/customer columns.
+ * Supabase's result remains unvalidated at runtime; this documents the fields those readers consume.
+ * @param {() => BookingPagedQueryExpectedView} buildQuery
+ * @param {number} [maxRows]
+ * @returns {Promise<BookingListExpectedData[]>}
+ */
 async function fetchPagedBookingRows(buildQuery, maxRows = BOOKING_MAX_ROWS) {
   const rows = [];
   for (let from = 0; from < maxRows; from += BOOKING_PAGE_SIZE) {
     const to = Math.min(from + BOOKING_PAGE_SIZE - 1, maxRows - 1);
     const { data, error } = await buildQuery().range(from, to);
     if (error) throw error;
-    const page = data || [];
+    const page = /** @type {BookingListExpectedData[]} */ (data || []);
     rows.push(...page);
     if (page.length < to - from + 1) break;
   }
@@ -818,19 +830,24 @@ export async function getCollectionsSummary() {
   }
 }
 
+/**
+ * The lookup id can arrive through unvalidated IPC; this annotation does not
+ * add runtime validation. The database filter below expects a booking key.
+ * @param {unknown} id
+ */
 export async function getBookingById(id) {
   if (!id) return null;
   try {
     const { data, error } = await state.supabase.
     from('bookings').
     select('*').
-    eq('id', id).
+    eq('id', /** @type {string} */ (id)).
     eq('lodge_id', state.lodgeId).
     single();
     if (error) throw error;
     return data || null;
   } catch {
-    return readCache('bookings').find((booking) => booking.id === id) || null;
+    return /** @type {BookingListExpectedData[]} */ (readCache('bookings')).find((booking) => booking.id === id) || null;
   }
 }
 
@@ -846,7 +863,7 @@ export async function getPendingOnlineBookings() {
       order('created_at', { ascending: false }).
       limit(100);
       if (error) throw error;
-      return (data || []).map((b) => ({
+      return /** @type {BookingListExpectedData[]} */ (data || []).map((b) => ({
         ...b,
         customer_name: b.customers?.name,
         customer_phone: b.customers?.phone,
@@ -856,14 +873,20 @@ export async function getPendingOnlineBookings() {
       }));
     }
     // Offline fallback — filter from cache
-    const cached = readCache('bookings');
+    const cached = /** @type {BookingListExpectedData[]} */ (readCache('bookings'));
     return cached.filter((b) => b.source === 'online' && b.status === 'pending');
   } catch {
-    const cached = readCache('bookings');
+    const cached = /** @type {BookingListExpectedData[]} */ (readCache('bookings'));
     return cached.filter((b) => b.source === 'online' && b.status === 'pending');
   }
 }
 
+/**
+ * Renderer callers normally pass YYYY-MM-DD bounds, but main IPC forwards raw
+ * values. These types preserve that boundary and add no runtime validation.
+ * @param {unknown} startDate
+ * @param {unknown} endDate
+ */
 export async function getBookingsByDateRange(startDate, endDate) {
   if (state.isOnline) {
     const data = await fetchPagedBookingRows(() => state.supabase.
@@ -871,8 +894,8 @@ export async function getBookingsByDateRange(startDate, endDate) {
       select(`*, customers(name), rooms(room_number, room_type, rate_per_night)`).
       eq('lodge_id', state.lodgeId).
       neq('status', 'cancelled').
-      lte('check_in', endDate).
-      gt('check_out', startDate), 5000);
+      lte('check_in', /** @type {string} */ (endDate)).
+      gt('check_out', /** @type {string} */ (startDate)), 5000);
 
     if (data) {
       return data.map((b) => ({
@@ -886,9 +909,9 @@ export async function getBookingsByDateRange(startDate, endDate) {
     return [];
   }
 
-  const bookings = readCache('bookings');
-  const customers = readCache('customers');
-  const rooms = readCache('rooms');
+  const bookings = /** @type {BookingListExpectedData[]} */ (readCache('bookings'));
+  const customers = /** @type {BookingCustomerCacheExpectedData[]} */ (readCache('customers'));
+  const rooms = /** @type {BookingRoomCacheExpectedData[]} */ (readCache('rooms'));
 
   return bookings.
   filter(
@@ -908,10 +931,12 @@ export async function getBookingsByDateRange(startDate, endDate) {
   sort((a, b) => (a.room_number || '').localeCompare(b.room_number || ''));
 }
 
+/** @param {unknown} value */
 function normalizeEventBookingName(value = '') {
   return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+/** @param {{eventName?: unknown, checkIn?: unknown, checkOut?: unknown}} input */
 function buildEventGroupId({ eventName, checkIn, checkOut }) {
   const signature = [
   normalizeLodgeId(state.lodgeId) || 'no-lodge',
@@ -922,6 +947,7 @@ function buildEventGroupId({ eventName, checkIn, checkOut }) {
   return `evt-${crypto.createHash('sha256').update(signature).digest('hex').slice(0, 24)}`;
 }
 
+/** @param {unknown} groupId */
 function buildEventBookingId(groupId) {
   const bytes = crypto.createHash('sha256').update('tsa-bonno-event-booking:' + String(groupId)).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
@@ -1942,6 +1968,18 @@ export async function getBookingPayments(bookingId) {
   if (!state.isOnline) return [];
   const { data, error } = await state.supabase.rpc('get_booking_payments', {
     p_booking_id: bookingId,
+    p_lodge_id: state.lodgeId
+  });
+  if (error) throw new Error(error.message);
+  return Array.isArray(data) ? data : [];
+}
+
+/** @param {string} eventId */
+export async function getEventInvoicePayments(eventId) {
+  if (!eventId) return [];
+  if (!state.isOnline || !state.supabase) throw new Error('The consolidated event ledger is unavailable until the Lodge server connection is verified.');
+  const { data, error } = await state.supabase.rpc('get_event_invoice_payments', {
+    p_event_id: eventId,
     p_lodge_id: state.lodgeId
   });
   if (error) throw new Error(error.message);
@@ -3270,6 +3308,15 @@ function buildQuotationRecord(data, overrides = {}) {
   };
 }
 
+/**
+ * Quotation row and relation fields consumed by the existing display mapper.
+ * Query/cache data is not runtime-validated by this expected-data view.
+ * @typedef {{id: string, quotation_type?: string|null, quotation_number?: string|null|undefined, customer_id?: string|null, room_id?: string|null, customer_name?: string|null, customer_phone?: string|null, customer_email?: string|null, room_number?: string|null, room_name?: string|null, event_name?: string|null, event_daily_rate?: number|string|null, accommodation_lines?: unknown, check_in?: string|null, check_out?: string|null, adults?: number|string|null, children?: number|string|null, subtotal?: number|string|null, tax_amount?: number|string|null, tax_rate?: number|string|null, total_amount?: number|string|null, currency?: string|null, notes?: string|null, valid_until?: string|null, created_at?: string|null|undefined, updated_at?: string|null|undefined, status?: string|null, converted_booking_id?: string|null, customers?: {email?: string|null}|null}} QuotationDisplayExpectedData
+ * @typedef {{customer?: BookingCustomerCacheExpectedData|null|undefined, room?: BookingRoomCacheExpectedData|null|undefined, convertedBookingId?: string|null|undefined, todayStr?: string|null|undefined, status?: string|null|undefined}} QuotationDisplayContextExpectedData
+ * @typedef {{id: string, quotation_id: string|null}} QuotationLinkedBookingQueryExpectedData
+ * @typedef {{id: string, quotation_id?: unknown}} QuotationLinkedBookingCacheExpectedData
+ */
+/** @param {QuotationDisplayExpectedData|null|undefined} q @param {QuotationDisplayContextExpectedData} [context] */
 function normalizeQuotationForDisplay(q, { customer = null, room = null, convertedBookingId = null, todayStr = null } = {}) {
   if (!q || typeof q !== 'object') return q;
   const quotationType = q.quotation_type === 'exclusive_event' ? 'exclusive_event' : 'room';
@@ -3314,8 +3361,10 @@ function normalizeQuotationForDisplay(q, { customer = null, room = null, convert
 }
 
 export async function getAllQuotations() {
-  const cachedQuotations = readCache('quotations');
+  // Expected cache/query projections only; JSON and PostgREST rows are not validated here.
+  const cachedQuotations = /** @type {QuotationDisplayExpectedData[]} */ (readCache('quotations'));
   if (state.isOnline) {
+    /** @type {QuotationLinkedBookingQueryExpectedData[]} */
     let linkedBookings = [];
     const { data, error } = await state.supabase.
     from('quotations').
@@ -3330,18 +3379,18 @@ export async function getAllQuotations() {
       throw new Error(error.message);
     }
 
-    const customers = readCache('customers');
-    const rooms = readCache('rooms');
-    const liveRows = (data || []).length === 0 && cachedQuotations.length > 0 ?
+    const customers = /** @type {BookingCustomerCacheExpectedData[]} */ (readCache('customers'));
+    const rooms = /** @type {BookingRoomCacheExpectedData[]} */ (readCache('rooms'));
+    const liveRows = /** @type {QuotationDisplayExpectedData[]} */ ((data || []).length === 0 && cachedQuotations.length > 0 ?
     cachedQuotations :
-    data || [];
+    data || []);
     try {
       const bookingsResult = await state.supabase.
       from('bookings').
       select('id, quotation_id').
       eq('lodge_id', state.lodgeId).
       not('quotation_id', 'is', null);
-      linkedBookings = bookingsResult?.data || [];
+      linkedBookings = /** @type {QuotationLinkedBookingQueryExpectedData[]} */ (bookingsResult?.data || []);
     } catch {
       linkedBookings = [];
     }
@@ -3359,9 +3408,10 @@ export async function getAllQuotations() {
     return mapped;
   }
   const quotations = cachedQuotations;
-  const customers = readCache('customers');
-  const rooms = readCache('rooms');
-  const bookings = readCache('bookings');
+  const customers = /** @type {BookingCustomerCacheExpectedData[]} */ (readCache('customers'));
+  const rooms = /** @type {BookingRoomCacheExpectedData[]} */ (readCache('rooms'));
+  // Cache JSON is not validated; the UI filter only requires truthy linkage values.
+  const bookings = /** @type {QuotationLinkedBookingCacheExpectedData[]} */ (readCache('bookings'));
   const convertedIds = new Map(
     (bookings || []).filter((booking) => booking?.quotation_id).map((booking) => [booking.quotation_id, booking.id])
   );

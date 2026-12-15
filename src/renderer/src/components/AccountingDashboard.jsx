@@ -2,10 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import { DollarSign, TrendingUp, AlertTriangle, RefreshCw, Users, CreditCard } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
 import { callAdminApi } from '../utils/adminApi'
-import { formatMoney } from '../utils/timeAgo'
+import { currencyMinorScale, formatMinorUnits, presentMoneyAmount } from '../utils/adminMetrics'
 import { ErrorNotice } from './shared/ErrorNotice'
 
-const LOAD_LABELS = ['MRR/ARR', 'Revenue', 'Lodge Finances', 'Collections', 'Revenue by Method']
+const LOAD_LABELS = ['MRR/ARR', 'Revenue', 'Lodge Finances', 'Collections', 'Revenue by Method', 'Grouped Finance']
 
 export default function AccountingDashboard() {
   const [mrr, setMrr] = useState(null)
@@ -13,6 +13,7 @@ export default function AccountingDashboard() {
   const [lodgeFin, setLodgeFin] = useState(null)
   const [collections, setCollections] = useState(null)
   const [revenueByMethod, setRevenueByMethod] = useState(null)
+  const [groupedFinance, setGroupedFinance] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [loadWarnings, setLoadWarnings] = useState(null)
@@ -29,14 +30,16 @@ export default function AccountingDashboard() {
         callAdminApi('getRevenueSummary', [revenueDays], { total_revenue: 0, payment_count: 0, avg_daily: 0, daily: [] }),
         callAdminApi('getLodgeFinancialSummary', [], { lodges: [] }),
         callAdminApi('getCollectionsQueue', [], { queue: [] }),
-        callAdminApi('getRevenueByMethod', [revenueDays], { methods: [] })
+        callAdminApi('getRevenueByMethod', [revenueDays], { methods: [] }),
+        callAdminApi('getGroupedFinancialAggregates', [revenueDays], { ok: false, error: 'Grouped finance is unavailable in this session.', recurring: [], billed: [], received: [], outstanding: [] })
       )
-      const [m, r, lf, cq, rbm] = data
+      const [m, r, lf, cq, rbm, gf] = data
       setMrr(m)
       setRevenue(r)
       setLodgeFin(lf)
       setCollections(cq)
       setRevenueByMethod(rbm)
+      setGroupedFinance(gf)
       const unavailable = data
         .map((item, i) => item?.unavailable || item?.ok === false ? LOAD_LABELS[i] : null)
         .filter(Boolean)
@@ -51,10 +54,26 @@ export default function AccountingDashboard() {
 
   useEffect(() => { load() }, [load])
 
-  const fmt = (n, currency = 'BWP') => formatMoney(currency, n)
-
-  const totalOutstanding = lodgeFin?.lodges?.reduce((sum, l) => sum + (Number(l.total_outstanding) || 0), 0) || 0
-  const collectionsTotal = collections?.queue?.reduce((sum, l) => sum + (Number(l.total_outstanding) || 0), 0) || 0
+  // CC14 presenter: money renders only with a source-declared currency.
+  // The accounting RPCs declare none, so amounts are unavailable (never
+  // defaulted to BWP, never summed across currencies). Counts still show.
+  const UNAVAILABLE = 'Unavailable'
+  const fmt = (n, currency) => presentMoneyAmount({ amount: n, currency }) || UNAVAILABLE
+  // CC14 grouped lines arrive in exact minor units per currency; anything
+  // not a safe integer at that currency's scale renders Unavailable.
+  const fmtMinor = (value, currency) => {
+    const scale = typeof currency === 'string' ? currencyMinorScale(currency.trim().toUpperCase()) : null
+    if (scale === null || !Number.isSafeInteger(value)) return UNAVAILABLE
+    return formatMinorUnits(BigInt(value), currency.trim().toUpperCase(), scale)
+  }
+  const groupedSections = groupedFinance?.ok === true ? [
+    ['Recurring (MRR / ARR)', groupedFinance.recurring, (row) => `${fmtMinor(row.mrr_minor, row.currency)}/mo · ${fmtMinor(row.arr_minor, row.currency)}/yr · ${row.license_count} license(s)`],
+    ['Billed in window', groupedFinance.billed, (row) => `${fmtMinor(row.billed_minor, row.currency)} · ${row.invoice_count} invoice(s)`],
+    ['Received in window', groupedFinance.received, (row) => `${fmtMinor(row.received_minor, row.currency)} · ${row.payment_count} payment(s)`],
+    ['Outstanding', groupedFinance.outstanding, (row) => `${fmtMinor(row.outstanding_minor, row.currency)} · ${row.invoice_count} invoice(s)`]
+  ] : []
+  const lodgesWithBalance = lodgeFin?.lodges?.filter((l) => Number(l.total_outstanding || 0) > 0).length || 0
+  const collectionsLodges = collections?.queue?.filter((l) => Number(l.total_outstanding || 0) > 0).length || 0
 
   return (
     <div className="space-y-4">
@@ -87,8 +106,11 @@ export default function AccountingDashboard() {
         </div>
       )}
 
-      {/* MRR/ARR summary */}
+      {/* MRR/ARR summary — CC14: the MRR RPC declares no currency breakdown,
+          so a combined total is suppressed; per-currency MRR lines are on
+          the Dashboard from licence records. Counts below are unaffected. */}
       {mrr && (
+        <>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="bg-gray-800 rounded-xl p-3">
             <p className="text-[10px] uppercase text-gray-400 font-semibold">Commercial MRR</p>
@@ -107,6 +129,8 @@ export default function AccountingDashboard() {
             <p className="text-2xl font-bold text-blue-400">{mrr.trials_active}</p>
           </div>
         </div>
+        <p className="text-[10px] text-gray-500">MRR/ARR amounts are suppressed: the source declares no currency breakdown, so no combined total can be presented honestly. Monetary amounts on this page show “Unavailable” until the source declares a currency per line.</p>
+        </>
       )}
 
       {/* MRR by plan */}
@@ -121,6 +145,30 @@ export default function AccountingDashboard() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* CC14 grouped finance: per-currency lines only — never summed across currencies */}
+      {groupedFinance?.ok === false && (
+        <p className="text-[11px] text-gray-500" role="status">Grouped finance is unavailable: {String(groupedFinance.error || 'no grouped read returned')}. Per-currency totals are not shown rather than guessed.</p>
+      )}
+      {groupedFinance?.ok === true && (
+        <div className="bg-gray-800 rounded-xl p-4">
+          <p className="text-xs font-semibold text-gray-400 mb-1">Grouped finance by currency &amp; product</p>
+          <p className="text-[10px] text-gray-500 mb-3">As of {String(groupedFinance.as_of || 'unknown')} · window {String(groupedFinance.window_days ?? revenueDays)} day(s). Recurring, billed, received and outstanding stay separate; there is no combined cross-currency total.</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            {groupedSections.map(([label, rows, describe]) => (
+              <div key={label} className="bg-gray-750 border border-gray-700 rounded-lg px-3 py-2">
+                <p className="text-[10px] text-gray-400 uppercase font-semibold mb-1">{label}</p>
+                {Array.isArray(rows) && rows.length > 0 ? rows.map((row, index) => (
+                  <p key={`${row.currency}-${row.product_id}-${index}`} className="text-sm text-white">{row.currency} · {row.product_id || 'all products'} — {describe(row)}</p>
+                )) : <p className="text-xs text-gray-500">None in window</p>}
+              </div>
+            ))}
+          </div>
+          {groupedFinance.excluded_counts && Object.values(groupedFinance.excluded_counts).some((n) => Number(n) > 0) && (
+            <p className="text-[10px] text-gray-500 mt-2">Excluded rows (missing currency / excess precision — never rounded or defaulted): {Object.entries(groupedFinance.excluded_counts).filter(([, n]) => Number(n) > 0).map(([key, n]) => `${key.replaceAll('_', ' ')}: ${n}`).join(' · ')}</p>
+          )}
         </div>
       )}
 
@@ -140,7 +188,7 @@ export default function AccountingDashboard() {
           {lodgeFin?.lodges?.length > 0 ? (
             <>
               <div className="bg-gray-800 rounded-xl p-4">
-                <p className="text-xs font-semibold text-gray-400 mb-2">Total Outstanding: <span className="text-amber-400">{fmt(totalOutstanding)}</span></p>
+                <p className="text-xs font-semibold text-gray-400 mb-2">Combined outstanding suppressed (no per-lodge currency declared) · {lodgesWithBalance} lodge(s) with a balance</p>
               </div>
               <div className="bg-gray-800 rounded-xl overflow-hidden">
                 <table className="w-full text-sm">
@@ -194,7 +242,7 @@ export default function AccountingDashboard() {
             <>
               <div className="grid grid-cols-3 gap-3">
                 <div className="bg-gray-800 rounded-xl p-3">
-                  <p className="text-[10px] uppercase text-gray-400 font-semibold">Total Revenue</p>
+                  <p className="text-[10px] uppercase text-gray-400 font-semibold">Paid receipts (dated flow)</p>
                   <p className="text-xl font-bold text-green-400">{fmt(revenue.total_revenue)}</p>
                 </div>
                 <div className="bg-gray-800 rounded-xl p-3">
@@ -208,7 +256,7 @@ export default function AccountingDashboard() {
               </div>
               {revenue.daily?.length > 0 && (
                 <div className="bg-gray-800 rounded-xl p-4">
-                  <p className="text-xs font-semibold text-gray-400 mb-2">Daily Revenue</p>
+                  <p className="text-xs font-semibold text-gray-400 mb-2">Daily paid receipts</p>
                   <div className="space-y-1 max-h-60 overflow-y-auto">
                     {revenue.daily.map((d, i) => (
                       <div key={i} className="flex items-center justify-between text-xs py-1 border-b border-gray-700/50">
@@ -229,8 +277,8 @@ export default function AccountingDashboard() {
       {tab === 'collections' && (
         <div className="space-y-3">
           <div className="bg-gray-800 rounded-xl p-4">
-            <p className="text-xs font-semibold text-gray-400 mb-1">Total Outstanding: <span className="text-amber-400">{fmt(collectionsTotal)}</span></p>
-            <p className="text-[10px] text-gray-500">{collections?.queue?.length || 0} lodges with unpaid balances</p>
+            <p className="text-xs font-semibold text-gray-400 mb-1">Combined outstanding suppressed (no per-lodge currency declared)</p>
+            <p className="text-[10px] text-gray-500">{collectionsLodges} lodge(s) with unpaid balances</p>
           </div>
           {collections?.queue?.length > 0 ? (
             <div className="space-y-3">
@@ -306,7 +354,7 @@ export default function AccountingDashboard() {
                       </td>
                       <td className="px-4 py-3 text-right text-xs text-green-300 font-medium">{fmt(m.total)}</td>
                       <td className="px-4 py-3 text-right text-xs text-gray-300">{m.payment_count}</td>
-                      <td className="px-4 py-3 text-right text-xs text-gray-300">{fmt(m.total / Math.max(1, m.payment_count))}</td>
+                      <td className="px-4 py-3 text-right text-xs text-gray-300">{UNAVAILABLE}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -322,14 +370,14 @@ export default function AccountingDashboard() {
       {tab === 'overview' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="bg-gray-800 rounded-xl p-4">
-            <p className="text-xs font-semibold text-gray-400 mb-2">Revenue Snapshot</p>
-            <p className="text-lg font-bold text-green-400">{fmt(revenue?.total_revenue)} (last {revenueDays}d)</p>
+            <p className="text-xs font-semibold text-gray-400 mb-2">Paid receipts snapshot</p>
+            <p className="text-lg font-bold text-green-400">{loading ? 'Loading…' : fmt(revenue?.total_revenue)} (last {revenueDays}d)</p>
             <p className="text-[11px] text-gray-500 mt-1">{revenue?.payment_count || 0} payments | avg {fmt(revenue?.avg_daily)}/day</p>
           </div>
           <div className="bg-gray-800 rounded-xl p-4">
             <p className="text-xs font-semibold text-gray-400 mb-2">Outstanding Balances</p>
-            <p className="text-lg font-bold text-amber-400">{fmt(totalOutstanding)}</p>
-            <p className="text-[11px] text-gray-500 mt-1">{lodgeFin?.lodges?.filter(l => l.total_outstanding > 0).length || 0} lodges with balance</p>
+            <p className="text-lg font-bold text-amber-400">{UNAVAILABLE}</p>
+            <p className="text-[11px] text-gray-500 mt-1">combined total suppressed · {lodgesWithBalance} lodges with balance</p>
           </div>
           <div className="bg-gray-800 rounded-xl p-4">
             <p className="text-xs font-semibold text-gray-400 mb-2">Subscription Base</p>
@@ -338,10 +386,8 @@ export default function AccountingDashboard() {
           </div>
           <div className="bg-gray-800 rounded-xl p-4">
             <p className="text-xs font-semibold text-gray-400 mb-2">Collection Rate</p>
-            <p className="text-lg font-bold text-white">
-              {lodgeFin?.lodges?.length ? Math.round((lodgeFin.lodges.reduce((s, l) => s + Number(l.total_collected || 0), 0) / Math.max(1, lodgeFin.lodges.reduce((s, l) => s + Number(l.total_revenue || 0), 1))) * 100) : 0}%
-            </p>
-            <p className="text-[11px] text-gray-500 mt-1">collected vs billed</p>
+            <p className="text-lg font-bold text-white">{UNAVAILABLE}</p>
+            <p className="text-[11px] text-gray-500 mt-1">mixed-currency ratio suppressed until the source declares per-lodge currency</p>
           </div>
         </div>
       )}

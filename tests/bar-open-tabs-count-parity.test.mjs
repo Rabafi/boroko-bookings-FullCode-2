@@ -67,9 +67,11 @@ test('Till tab count refreshes instead of freezing at mount', () => {
 
 test('Domain active-tab reads merge pending estimates only, never every local orphan', () => {
   const posDomain = read('src/main/domains/pos.js')
+  // Current wiring reads locals into `localRows` first; the merge contract is
+  // unchanged: only pending-sync rows survive the active merge.
   assert.match(
     posDomain,
-    /pendingLocal = applyPosTabFilters\(readPosTabs\(\), filters\)\.filter\(\(row\) => row\?\._pending_sync === true\)/,
+    /pendingLocal = applyPosTabFilters\(localRows, filters\)\.filter\(\(row\) => row\._pending_sync === true\)/,
     'Active reads must merge only pending-sync locals so settled orphans cannot resurface as open',
   )
   assert.match(

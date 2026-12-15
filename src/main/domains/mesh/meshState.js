@@ -6,7 +6,7 @@ import { state } from '../../state.js';
 import { broadcastSyncStatus } from '../connectivity.js';
 import { readHealthFaults } from '../syncStore.js';
 
-/** @typedef {{ nodeId: unknown, address: string, httpPort: number, lastSeenAt: string, clockOffsetMs: number, manual: boolean, discoverySource: unknown, sameSubnet: unknown }} MeshPeer */
+/** @typedef {import('../../../shared/desktopIpcContracts.js').MeshPeerHealthSnapshot} MeshPeer */
 /** @typedef {{ name: string, address: string, netmask: string, network: string, broadcast: string, cidr: string | null, private: boolean }} MeshInterface */
 
 export const meshState = {
@@ -132,8 +132,10 @@ export function getOrCreateLocalNodeId() {
 /**
  * Exposes a clean health snapshot of the P2P mesh.
  */
+/** @returns {import('../../../shared/desktopIpcContracts.js').MeshHealthSnapshot} */
 export function getMeshHealthSnapshot() {
   const persistentMeshReview = readHealthFaults().filter((fault) => ['mesh_queue_identity_conflict','mesh_peer_protocol_incompatible'].includes(fault?.type));
+  /** @type {MeshPeer[]} */
   const peersArray = [];
   const now = Date.now();
   

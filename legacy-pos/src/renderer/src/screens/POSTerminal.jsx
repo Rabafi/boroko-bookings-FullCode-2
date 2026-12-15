@@ -578,11 +578,22 @@ export default function POSTerminal({ user, settings, isOnline, lowResource, bar
     setTerminalMessage('');
     try {
       const hw = await window.api.pos.getHardwareSettings().catch(() => ({}));
+      // Trusted reservation (Main journal v2): stable request/checkout/
+      // planned-operation identity for this submit attempt, claimed in
+      // Main before dispatch so a duplicate send cannot charge twice and
+      // a crash recovers the original attempt here.
+      const terminalRequestId = submitIntentRef.current.intentId || createIntentId();
+      submitIntentRef.current.intentId = terminalRequestId;
       const result = await window.api.pos.sendPaymentTerminalTotal({
         settings: hw,
         amount: cartTotals.total,
         currency: settings?.currency_code || 'BWP',
-        reference: submitIntentRef.current.intentId || `POS-${Date.now()}`,
+        reference: terminalRequestId,
+        request_id: terminalRequestId,
+        checkout_id: terminalRequestId,
+        planned_operation_id: terminalRequestId,
+        operator_id: selectedStaff?.id || null,
+        outlet_id: selectedOutlet?.id || null,
         metadata: {
           cashier_id: selectedStaff?.id || null,
           outlet_id: selectedOutlet?.id || null,

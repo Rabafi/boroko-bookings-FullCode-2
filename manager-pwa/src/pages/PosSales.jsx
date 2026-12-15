@@ -21,16 +21,32 @@ import EmptyState from '../components/EmptyState'
 
 const PAGE_SIZE = 30
 
+/** @typedef {{id: string, name: string, type?: string|null}} PosOutletExpectedView */
+/** @typedef {{method: string, amount: unknown}} PosPaymentTotalExpectedView */
+/** @typedef {{outlet_id?: string|null, outlet_name: string, net_sales: unknown, sale_count: unknown, return_count: unknown}} PosOutletTotalExpectedView */
+/** @typedef {{item_name: string, quantity: unknown, net_sales: unknown}} PosTopItemExpectedView */
+/** The RPC/cache response is not runtime-validated; this describes expected display fields only. */
+/** @typedef {Record<string, unknown> & {complete?: boolean, unresolved_count?: number|null, outlets?: PosOutletExpectedView[], by_payment?: PosPaymentTotalExpectedView[], by_outlet?: PosOutletTotalExpectedView[], top_items?: PosTopItemExpectedView[]}} PosSalesSnapshotExpectedView */
+/** @typedef {{id: string, item_name?: string|null, quantity?: unknown, unit_price?: unknown, net_subtotal?: unknown, subtotal?: unknown, gross_subtotal?: unknown}} PosTransactionItemExpectedView */
+/** @typedef {{method: string, amount: unknown}} PosTransactionPaymentExpectedView */
+/** @typedef {Record<string, unknown> & {id: string, transaction_type?: string|null, financial_complete?: boolean, tender_detail_complete?: boolean, items?: PosTransactionItemExpectedView[]|null, payment_breakdown?: PosTransactionPaymentExpectedView[]|null, receipt_number?: string|null, completed_at?: string|number|null, created_at?: string|number|null, outlet_name?: string|null, cashier_name?: string|null, status?: string|null, guest_name?: string|null, walk_in_name?: string|null, room_number?: string|null, table_name?: string|null, tab_name?: string|null, gross_total?: unknown, discount_total?: unknown, tax_total?: unknown, tip_total?: unknown, total?: unknown}} PosTransactionExpectedView */
+/** @typedef {{total_count: number, transactions: PosTransactionExpectedView[]}} PosTransactionHistoryExpectedView */
+/** @typedef {{label: string, value: import('react').ReactNode, sub?: string|null, icon: import('lucide-react').LucideIcon, tone?: string}} PosKpiProps */
+/** @typedef {'today'|'week'|'month'} PosSalesDatePreset */
+
+/** @param {Date} [value] */
 function localDate(value = new Date()) {
   return businessDate(value)
 }
 
+/** @param {number} days */
 function dateBefore(days) {
   const date = new Date()
   date.setDate(date.getDate() - days)
   return localDate(date)
 }
 
+/** @param {PosKpiProps} props */
 function Kpi({ label, value, sub, icon: Icon, tone = 'text-white' }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-gray-800 p-4">
@@ -46,29 +62,33 @@ function Kpi({ label, value, sub, icon: Icon, tone = 'text-white' }) {
   )
 }
 
+/** @param {PosTransactionExpectedView} transaction */
 function paymentLabel(transaction) {
-  const rows = Array.isArray(transaction?.payment_breakdown) ? transaction.payment_breakdown : []
+  const rows = Array.isArray(transaction?.payment_breakdown) ? /** @type {PosTransactionPaymentExpectedView[]} */ (transaction.payment_breakdown) : []
   if (transaction?.tender_detail_complete !== true) return 'Tender unavailable'
   if (rows.length > 1) return 'Split payment'
   return titleCase(rows[0]?.method || 'tender unavailable')
 }
 
+/** @param {PosTransactionExpectedView} transaction @returns {string} */
 function transactionLabel(transaction) {
   return transaction?.receipt_number
     || `TX-${String(transaction?.id || '').slice(0, 8).toUpperCase()}`
 }
 
+/** @param {unknown} value @returns {boolean} */
 function hasRecordedMoney(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
 }
 
+/** @param {{transaction: PosTransactionExpectedView|null, onClose: () => void, financialReady: boolean}} props */
 function TransactionDetail({ transaction, onClose, financialReady }) {
   if (!transaction) return null
   const transactionReady = financialReady && transaction.financial_complete === true
   const isReturn = transaction.transaction_type === 'return'
-  const items = Array.isArray(transaction.items) ? transaction.items : []
+  const items = Array.isArray(transaction.items) ? /** @type {PosTransactionItemExpectedView[]} */ (transaction.items) : []
   const payments = Array.isArray(transaction.payment_breakdown) && transaction.payment_breakdown.length > 0
-    ? transaction.payment_breakdown
+    ? /** @type {PosTransactionPaymentExpectedView[]} */ (transaction.payment_breakdown)
     : []
 
   return (
@@ -163,14 +183,14 @@ export default function PosSales() {
   const [transactionType, setTransactionType] = useState('all')
   const [search, setSearch] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
-  const [snapshot, setSnapshot] = useState(null)
-  const [transactions, setTransactions] = useState([])
+  const [snapshot, setSnapshot] = useState(/** @type {PosSalesSnapshotExpectedView|null} */ (null))
+  const [transactions, setTransactions] = useState(/** @type {PosTransactionExpectedView[]} */ ([]))
   const [totalCount, setTotalCount] = useState(0)
-  const [selected, setSelected] = useState(null)
+  const [selected, setSelected] = useState(/** @type {PosTransactionExpectedView|null} */ (null))
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
-  const [updatedAt, setUpdatedAt] = useState(null)
+  const [updatedAt, setUpdatedAt] = useState(/** @type {string|null} */ (null))
 
   const filters = useMemo(() => ({
     startDate,
@@ -181,9 +201,12 @@ export default function PosSales() {
     search: appliedSearch
   }), [appliedSearch, endDate, outletId, startDate, status, transactionType])
   const snapshotReady = snapshot?.complete === true
+  /** @param {PosTransactionExpectedView} transaction */
   const rowReady = (transaction) => snapshotReady && transaction?.financial_complete === true
 
-  const load = useCallback(async ({ append = false, silent = false } = {}) => {
+  const load = useCallback(
+    /** @param {{append?: boolean, silent?: boolean}} [options] */
+    async ({ append = false, silent = false } = {}) => {
     if (append) setLoadingMore(true)
     else {
       if (!silent) setLoading(true)
@@ -195,20 +218,26 @@ export default function PosSales() {
     try {
       const offset = append ? transactions.length : 0
       const [nextSnapshot, history] = await Promise.all([
-        append ? Promise.resolve(snapshot) : getManagerPosSnapshot(user.lodge_id, { ...filters, forceFresh: true }),
-        getManagerPosTransactions(user.lodge_id, { ...filters, limit: PAGE_SIZE, offset })
+        append ? Promise.resolve(snapshot) : getManagerPosSnapshot((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { ...filters, forceFresh: true }),
+        getManagerPosTransactions((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { ...filters, limit: PAGE_SIZE, offset })
       ])
-      if (!append) setSnapshot(nextSnapshot)
-      setTransactions((current) => append ? [...current, ...history.transactions] : history.transactions)
-      setTotalCount(history.total_count)
+      // The API ensures transactions is an array; its RPC row contents remain
+      // unvalidated and the view does not inspect or rewrite them.
+      // getManagerPosSnapshot combines RPC and persisted cache payloads; this
+      // expected display view does not validate either source.
+      if (!append) setSnapshot(/** @type {PosSalesSnapshotExpectedView|null} */ (nextSnapshot))
+      setTransactions((current) => append ? [...current, .../** @type {PosTransactionHistoryExpectedView} */ (history).transactions] : /** @type {PosTransactionHistoryExpectedView} */ (history).transactions)
+      setTotalCount(/** @type {PosTransactionHistoryExpectedView} */ (history).total_count)
       setUpdatedAt(new Date().toISOString())
     } catch (nextError) {
-      setError(nextError?.message || 'POS sales could not load.')
+      setError((/** @type {{message?: string}|null|undefined} */ (nextError))?.message || 'POS sales could not load.')
     } finally {
       setLoading(false)
       setLoadingMore(false)
     }
-  }, [filters, snapshot, transactions.length, user.lodge_id])
+    },
+    [filters, snapshot, transactions.length, (/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id]
+  )
 
   useEffect(() => {
     load()
@@ -221,6 +250,7 @@ export default function PosSales() {
     return () => window.clearInterval(interval)
   }, [load])
 
+  /** @param {PosSalesDatePreset} preset */
   const applyPreset = (preset) => {
     const today = localDate()
     if (preset === 'today') setStartDate(today)
@@ -244,11 +274,11 @@ export default function PosSales() {
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2">
-          {[
+          {/** @type {[PosSalesDatePreset, string][]} */ ([
             ['today', 'Today'],
             ['week', '7 days'],
             ['month', 'Month']
-          ].map(([value, label]) => (
+          ]).map(([value, label]) => (
             <button key={value} type="button" onClick={() => applyPreset(value)} className="rounded-xl bg-gray-800 px-2 py-2 text-xs font-semibold text-gray-200">
               {label}
             </button>

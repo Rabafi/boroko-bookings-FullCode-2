@@ -927,7 +927,7 @@ test('Main process saves trusted session on login', () => {
 
 test('Auth restore supports offline unlock with credentials', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const restoreHandler = content.match(/ipcMain\.handle\('pos:auth-restore'[\s\S]*?(?=ipcMain\.handle\('pos:)/);
+  const restoreHandler = content.match(/handleLegacyPosIpc\('pos:auth-restore'[\s\S]*?(?=handleLegacyPosIpc\('pos:)/);
   assert.ok(restoreHandler, 'Must have auth-restore handler');
   assert.ok(restoreHandler[0].includes('credentials?.email'), 'Must accept credentials for offline unlock');
   assert.ok(restoreHandler[0].includes('restoreTrustedSession'), 'Must call restoreTrustedSession');
@@ -987,7 +987,7 @@ test('Modifier groups, promotions, floor layout save offline with queue replay',
 
 test('Cash-up uses main-process summarizer', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const cashupHandler = content.match(/ipcMain\.handle\('pos:create-cashup'[\s\S]*?(?=ipcMain\.handle\('pos:)/);
+  const cashupHandler = content.match(/handleLegacyPosIpc\('pos:create-cashup'[\s\S]*?(?=handleLegacyPosIpc\('pos:)/);
   assert.ok(cashupHandler, 'Must have create-cashup handler');
   assert.ok(cashupHandler[0].includes('summarizeCashupOrders'), 'Must call main-process summarizer');
 });
@@ -1008,7 +1008,7 @@ test('Sync queue detail handler exists', () => {
 
 test('Sync queue detail returns entity type, function name, attempts, errors', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const detailHandler = content.match(/ipcMain\.handle\('pos:get-sync-queue-detail'[\s\S]*?(?=ipcMain\.handle\('pos:)/);
+  const detailHandler = content.match(/handleLegacyPosIpc\('pos:get-sync-queue-detail'[\s\S]*?(?=handleLegacyPosIpc\('pos:)/);
   assert.ok(detailHandler, 'Must have sync queue detail handler');
   assert.ok(detailHandler[0].includes('entityType'), 'Must return entityType');
   assert.ok(detailHandler[0].includes('functionName'), 'Must return functionName');
@@ -1196,7 +1196,7 @@ test('Tab status queue uses exact RPC args {p_tab_id, p_status}', () => {
 
 test('Legacy tab status preserves known restaurant queue but fails closed for Bar or unknown scope', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const start = content.indexOf("ipcMain.handle('pos:update-tab-status'");
+  const start = content.indexOf("handleLegacyPosIpc('pos:update-tab-status'");
   const section = content.slice(start, start + 2600);
   assert.match(section, /const rpcArgs = \{ p_tab_id: tabId, p_status: status \}/, 'Restaurant replay must retain the exact two-field RPC envelope');
   assert.match(section, /const tabScope = getLegacyTabScope\(\)/, 'Scope must be read from the lodge-scoped settings cache');
@@ -1219,7 +1219,7 @@ test('Partial return renderer sends minimal payload with order_id, pin, lines', 
 
 test('Partial return main process validates PIN via database RPC', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const returnIdx = content.indexOf("ipcMain.handle('pos:partial-return'");
+  const returnIdx = content.indexOf("handleLegacyPosIpc('pos:partial-return'");
   const returnSection = content.slice(returnIdx, returnIdx + 3000);
   assert.ok(returnSection.includes('create_pos_return_v3'), 'Must use database-authoritative return RPC');
   assert.ok(returnSection.includes('pin'), 'Must send PIN to RPC for server-side validation');
@@ -1227,7 +1227,7 @@ test('Partial return main process validates PIN via database RPC', () => {
 
 test('Partial return uses UUID for return ID (not Date.now)', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const returnIdx = content.indexOf("ipcMain.handle('pos:partial-return'");
+  const returnIdx = content.indexOf("handleLegacyPosIpc('pos:partial-return'");
   const returnSection = content.slice(returnIdx, returnIdx + 3000);
   assert.ok(returnSection.includes("returnId = randomUUID()"), 'Return ID must be UUID');
   assert.ok(!returnSection.includes('Date.now()'), 'Must not use Date.now for return ID');
@@ -1254,7 +1254,7 @@ test('Partial return does not create prep tickets', () => {
 
 test('Direct shift close is blocked in favor of atomic cash-up finalization', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const closeIdx = content.indexOf("ipcMain.handle('pos:close-shift'");
+  const closeIdx = content.indexOf("handleLegacyPosIpc('pos:close-shift'");
   const closeSection = content.slice(closeIdx, closeIdx + 500);
   assert.ok(closeSection.includes('server-authoritative Cash-Up'), 'Direct close must direct operators to atomic cash-up');
   assert.ok(!closeSection.includes("rpc('close_pos_shift_with_id'"), 'Direct close must not bypass cash-up');
@@ -1266,7 +1266,7 @@ test('Direct shift close is blocked in favor of atomic cash-up finalization', ()
 
 test('Cash-up recomputes variance in main process (ignores renderer values)', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const cashupIdx = content.indexOf("ipcMain.handle('pos:create-cashup'");
+  const cashupIdx = content.indexOf("handleLegacyPosIpc('pos:create-cashup'");
   const cashupSection = content.slice(cashupIdx, cashupIdx + 4000);
   assert.ok(content.includes('function computeCashupVariances'), 'Must centralize main-process variance calculation');
   assert.ok(cashupSection.includes('computeCashupVariances('), 'Cash-up handler must use main-process variance calculation');
@@ -1310,7 +1310,7 @@ test('legacy v3 orders never opt into server tab name resolution', () => {
 
 test('Sync queue detail includes isFinancial, displayName, manualReviewAction, canRetry', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const syncIdx = content.indexOf("ipcMain.handle('pos:get-sync-queue-detail'");
+  const syncIdx = content.indexOf("handleLegacyPosIpc('pos:get-sync-queue-detail'");
   const syncSection = content.slice(syncIdx, syncIdx + 2500);
   assert.ok(syncSection.includes('isFinancial'), 'Must include isFinancial');
   assert.ok(syncSection.includes('displayName'), 'Must include displayName');
@@ -1438,7 +1438,7 @@ test('Desktop POS createPosPartialReturnWithPin calls v3 RPC', () => {
 
 test('Cash-up finalization requires online supervisor authority and a clean financial queue', () => {
   const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
-  const cashupIdx = content.indexOf("ipcMain.handle('pos:create-cashup'");
+  const cashupIdx = content.indexOf("handleLegacyPosIpc('pos:create-cashup'");
   const cashupSection = content.slice(cashupIdx, cashupIdx + 3000);
   assert.ok(cashupSection.includes('A supervisor or manager must finalize the cash-up'), 'Cash-up must enforce local authority before RPC');
   assert.ok(cashupSection.includes('Cash-up finalization requires an internet connection'), 'Cash-up must not be provisionally finalized offline');
@@ -1661,6 +1661,16 @@ test('Legacy main process wires auto-updater IPC and install blockers', () => {
   assert.ok(content.includes('open shift(s)'), 'Update install must guard open shifts');
   assert.ok(content.includes('failed/manual review sync item(s)'), 'Update install must guard failed sync items');
   assert.ok(content.includes('quitAndInstall(false, true)'), 'Must install downloaded update with restart');
+});
+
+test('Legacy local Bar mode initiates no passive internet traffic (offline contract)', () => {
+  const content = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf-8');
+  assert.ok(content.includes('function hasLegacyLocalBarProfile()'), 'Must detect a local Bar authority profile');
+  assert.ok(content.includes("'authority.bin'"), 'Local Bar detection must use the authority profile file');
+  assert.ok(content.includes('if (hasLegacyLocalBarProfile()) return false;'), 'Supabase init (and its auto-refresh) must stay off in local Bar mode');
+  assert.ok(content.includes("reason: 'local Bar mode: app updates are staged locally'"), 'Update checks must defer locally without network in local Bar mode');
+  assert.ok(content.includes("!hasLegacyLocalBarProfile()") && content.includes('publishLegacyPosDeviceHealth'), 'Startup/periodic health and update timers must skip local Bar mode');
+  assert.ok(content.includes("error: 'App updates are staged locally on this Bar till.'"), 'Manual download/install must refuse network updates in local Bar mode');
 });
 
 test('Preload exposes update bridge under POS API', () => {

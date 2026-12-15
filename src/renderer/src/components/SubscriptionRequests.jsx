@@ -1,5 +1,5 @@
 // @ts-check
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { useToast } from './shared/Toast'
 import { timeAgo } from '../utils/timeAgo'
 import {
@@ -9,6 +9,12 @@ import {
 import { ENTERPRISE_ADDON_CATALOG } from '../../../shared/enterpriseAddons'
 import { getCommercialAddon } from '../../../shared/commercialEntitlements'
 import { DarkConfirmDialog } from './shared/DarkConfirmDialog'
+import {
+  buildSubscriptionActivationPayload,
+  clearSubscriptionActivationIntent,
+  createSubmitGuard,
+  getOrCreateSubscriptionActivationIntent
+} from '../utils/subscriptionActivationIntent'
 import {
   FileText, CheckCircle, XCircle, Clock, Send, Eye, ChevronDown, ChevronUp,
   Filter, RefreshCw, AlertTriangle, Mail, Phone, Building2, Home, FileDown
@@ -37,6 +43,8 @@ const STATUS_FLOW = [
   { from: 'invoice_sent', to: 'rejected', label: 'Reject' },
   { from: 'payment_under_review', to: 'rejected', label: 'Reject' }
 ]
+
+const PAGE_SIZE_OPTIONS = [25, 50, 100]
 
 /** @typedef {{ rows: unknown[], total: unknown }} SubscriptionRequestPage */
 
@@ -68,33 +76,59 @@ export default function SubscriptionRequests({ licenses = [] }) {
   const [showReject, setShowReject] = useState(false)
   const [showActivationConfirm, setShowActivationConfirm] = useState(false)
   const [selectedLicenseId, setSelectedLicenseId] = useState(/** @type {unknown} */ (''))
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(50)
+  const activationGuardRef = useRef(null)
+  if (!activationGuardRef.current) activationGuardRef.current = createSubmitGuard()
+  const detailSeqRef = useRef(0)
 
   const loadRequests = useCallback(async () => {
     setLoading(true)
     try {
       // On success, the current main/domain producer constructs this envelope and only
       // guarantees an array container. The RPC/cache row contents and total remain unknown.
+      // Bridge contract (preload -> IPC -> domain -> RPC): getAll(status, limit, offset)
+      // returns { rows, total } with rows ordered by submitted_at desc server-side.
+      const offset = (page - 1) * pageSize
       const result = /** @type {SubscriptionRequestPage} */ (
-        await window.api.subscriptionRequests.getAll(statusFilter, 50, 0)
+        await window.api.subscriptionRequests.getAll(statusFilter, pageSize, offset)
       )
       setRequests(result?.rows || [])
       setTotal(result?.total || 0)
+      const freshTotal = Number(result?.total) || 0
+      if (freshTotal > 0 && offset >= freshTotal && page > 1) {
+        setPage(Math.max(1, Math.ceil(freshTotal / pageSize)))
+      }
     } catch (err) {
       console.error('Failed to load subscription requests:', err)
       toast.error('Failed to load subscription requests')
     } finally {
       setLoading(false)
     }
-  }, [statusFilter])
+  }, [statusFilter, page, pageSize])
 
   useEffect(() => { loadRequests() }, [loadRequests])
 
+  const changeFilter = (filter) => {
+    setStatusFilter(filter)
+    setPage(1)
+  }
+
+  const changePageSize = (size) => {
+    const nextSize = Number(size)
+    if (!Number.isFinite(nextSize) || nextSize <= 0) return
+    setPageSize(nextSize)
+    setPage(1)
+  }
+
   const openDetail = async (req) => {
+    const seq = ++detailSeqRef.current
     setSelected(req)
     setSelectedLicenseId(req.existing_license_id || '')
     setDetailLoading(true)
     try {
       const full = await window.api.subscriptionRequests.getById(req.id)
+      if (seq !== detailSeqRef.current) return
       if (full) {
         setSelected(full)
         setSelectedLicenseId(full.existing_license_id || req.existing_license_id || '')
@@ -102,7 +136,7 @@ export default function SubscriptionRequests({ licenses = [] }) {
     } catch (err) {
       console.error('Failed to load request detail:', err)
     } finally {
-      setDetailLoading(false)
+      if (seq === detailSeqRef.current) setDetailLoading(false)
     }
   }
 
@@ -143,33 +177,55 @@ export default function SubscriptionRequests({ licenses = [] }) {
   }
 
   const activateRequest = async (requestId) => {
+    const guard = activationGuardRef.current
+    if (!guard || !guard.tryStart()) return
     setActionLoading(true)
+    let dispatchedOperationId = null
     try {
       const license = licenses.find((entry) => entry.id === selectedLicenseId) || null
       const lodgeId = license?.lodge_id || null
       if (!selectedLicenseId || !lodgeId || !isActivationTargetLicense(license, selected)) {
         throw new Error('Select the active license for this exact company and product before continuing.')
       }
-      const result = await window.api.subscriptionRequests.activate(requestId, null, {
-        operation_id: crypto.randomUUID(),
-        license_id: selectedLicenseId,
-        lodge_id: lodgeId,
-        plan: selected?.requested_plan,
-        product_id: selected?.product_id || null,
-        commercial_package_key: selected?.commercial_package_key || null,
-        enterprise_addons: selected?.requested_addons || [],
-        activation_reason: 'Manual Command Central activation after payment approval'
+      const payload = buildSubscriptionActivationPayload({
+        request: selected,
+        licenseId: selectedLicenseId,
+        lodgeId
       })
-      if (result?.success === false) throw new Error(result.error)
+      const intent = getOrCreateSubscriptionActivationIntent({ requestId: String(requestId), payload })
+      if (!intent.ok) throw new Error(intent.error)
+      dispatchedOperationId = intent.operationId
+      const result = await window.api.subscriptionRequests.activate(requestId, null, {
+        operation_id: intent.operationId,
+        ...payload
+      })
+      if (result?.success === false) {
+        // Known refusal: the server responded and no activation took effect,
+        // so the frozen intent is settled and a corrected retry may proceed.
+        clearSubscriptionActivationIntent({ requestId: String(requestId) })
+        toast.error(result.error || 'Failed to activate')
+        return
+      }
+      clearSubscriptionActivationIntent({ requestId: String(requestId) })
       toast.success('Request activated successfully')
-      await loadRequests()
-      if (selected?.id === requestId) {
-        const updated = await window.api.subscriptionRequests.getById(requestId)
-        if (updated) setSelected(updated)
+      try {
+        await loadRequests()
+        if (selected?.id === requestId) {
+          const updated = await window.api.subscriptionRequests.getById(requestId)
+          if (updated) setSelected(updated)
+        }
+      } catch {
+        // The activation receipt is already confirmed; a refresh failure
+        // must not turn a committed activation into an apparent failure.
       }
     } catch (err) {
-      toast.error(err.message || 'Failed to activate')
+      if (dispatchedOperationId) {
+        toast.error(`${err.message || 'Failed to activate'}. The activation result is unconfirmed — retry the same activation so the original operation is reconciled instead of issuing a new one.`)
+      } else {
+        toast.error(err.message || 'Failed to activate')
+      }
     } finally {
+      guard.finish()
       setActionLoading(false)
     }
   }
@@ -212,6 +268,9 @@ export default function SubscriptionRequests({ licenses = [] }) {
     [licenseOptions, selectedLicenseId]
   )
 
+  const numericTotal = Number(total) || 0
+  const totalPages = Math.max(1, Math.ceil(numericTotal / pageSize))
+
   return (
     <div className="flex gap-5 h-full">
       {/* List */}
@@ -230,25 +289,23 @@ export default function SubscriptionRequests({ licenses = [] }) {
         {/* Status filter tabs */}
         <div className="flex flex-wrap gap-1.5 px-4 py-2 border-b border-gray-700 bg-gray-900/40">
           <button
-            onClick={() => setStatusFilter(null)}
+            onClick={() => changeFilter(null)}
             className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
               statusFilter === null ? 'bg-purple-600/20 text-purple-300 border border-purple-500/30' : 'bg-gray-800 text-gray-400 border border-gray-700 hover:bg-gray-700'
             }`}
           >
-            All ({requests.length})
+            {statusFilter === null ? `All (${numericTotal})` : 'All'}
           </button>
           {Object.entries(STATUS_META).map(([key, meta]) => (
-            summary[key] > 0 && (
-              <button
-                key={key}
-                onClick={() => setStatusFilter(key)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                  statusFilter === key ? `${meta.color} border border-current/30` : 'bg-gray-800 text-gray-400 border border-gray-700 hover:bg-gray-700'
-                }`}
-              >
-                {meta.label} ({summary[key]})
-              </button>
-            )
+            <button
+              key={key}
+              onClick={() => changeFilter(key)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                statusFilter === key ? `${meta.color} border border-current/30` : 'bg-gray-800 text-gray-400 border border-gray-700 hover:bg-gray-700'
+              }`}
+            >
+              {meta.label}{summary[key] > 0 ? ` (${summary[key]})` : ''}
+            </button>
           ))}
         </div>
 
@@ -304,6 +361,44 @@ export default function SubscriptionRequests({ licenses = [] }) {
             })}
           </div>
         )}
+
+        {numericTotal > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-t border-gray-700">
+            <p className="text-xs text-gray-500">
+              Page {page} of {totalPages} · {numericTotal} request{numericTotal === 1 ? '' : 's'}
+            </p>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1.5 text-xs text-gray-400">
+                Per page
+                <select
+                  value={pageSize}
+                  onChange={(e) => changePageSize(e.target.value)}
+                  className="bg-gray-950 border border-gray-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                >
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <option key={size} value={size}>{size}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                className="rounded-lg bg-gray-800 border border-gray-700 px-3 py-1 text-xs font-semibold text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                className="rounded-lg bg-gray-800 border border-gray-700 px-3 py-1 text-xs font-semibold text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Detail panel */}
@@ -311,7 +406,7 @@ export default function SubscriptionRequests({ licenses = [] }) {
         <div className="w-full md:w-[420px] shrink-0 bg-gray-800 rounded-xl overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700">
             <p className="text-sm font-semibold text-white">Request Detail</p>
-            <button onClick={() => setSelected(null)} className="text-gray-500 hover:text-white text-xs">Close</button>
+            <button onClick={() => { detailSeqRef.current += 1; setSelected(null) }} className="text-gray-500 hover:text-white text-xs">Close</button>
           </div>
 
           {detailLoading ? (

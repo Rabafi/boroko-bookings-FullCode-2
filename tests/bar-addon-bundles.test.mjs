@@ -14,7 +14,7 @@ test('Bar POS sells exactly three complete annual add-on bundles', () => {
     'bar_accounting_workforce',
     'bar_growth_multi_outlet'
   ])
-  assert.deepEqual(BAR_POS_ADDON_CATALOG.map((addon) => addon.annualPriceBwp), [3000, 6000, 5000])
+  assert.deepEqual(BAR_POS_ADDON_CATALOG.map((addon) => addon.annualPriceBwp), [2500, 3500, 2000])
   assert.equal(getCommercialAddonOffers('hospitality-pos', 'restaurant').length, 3)
 })
 
@@ -50,7 +50,8 @@ test('bar commercial snapshot contains the selected bundle features and annual t
     propertyType: 'restaurant'
   })
   assert.equal(snapshot.lines.length, 3)
-  assert.equal(snapshot.totals.recurring_annual, 13500)
+  // Package 4500 + Stock Pro 2500 + Accounting & Workforce 3500 (F40 prices).
+  assert.equal(snapshot.totals.recurring_annual, 10500)
   assert.ok(snapshot.included_features.includes('purchasing'))
   assert.ok(snapshot.included_features.includes('payroll'))
 })

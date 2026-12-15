@@ -1555,9 +1555,14 @@ export async function getPosMenuItemById(id) {
 /** @param {PosMenuItemSaveRequestExpectedData} data */
 export async function createPosMenuItem(data) {
   const localId = data.id || randomUUID();
+  // A stable key lets a retry after a lost response return the original save
+  // instead of inserting a second item. The renderer holds one key per form
+  // submission; legacy callers without a key keep the previous behaviour.
+  const operationKey = data.operation_key || data.operationKey || null;
   const item = {
     id: localId,
     lodge_id: state.lodgeId,
+    operation_key: operationKey,
     name: data.name,
     category: data.category || 'Other',
     price: Number(data.price) || 0,
@@ -1592,6 +1597,9 @@ export async function createPosMenuItem(data) {
   // at the entered price, blocked once the server is reachable but the sync
   // is still outstanding) and replays can pair them if ever needed.
   pending._operation_key = queueId;
+  // Replay must reuse the same server operation identity so a retry after an
+  // ambiguous sync cannot create a second product.
+  item.operation_key = operationKey || queueId;
   writeCache('pos-menu-items', [pending, .../** @type {PosCachedMenuItem[]} */ (readCache('pos-menu-items') || []).filter((row) => row.id !== localId)]);
   const inventory = item.inventory_item_id ? /** @type {PosCachedInventoryItem[]} */ (readCache('inventory-items') || []).find((row) => row.id === item.inventory_item_id) : null;
   queueOperation('rpc', 'create_pos_menu_item_offline', { payload: item }, null, {
@@ -1606,6 +1614,25 @@ export async function createPosMenuItem(data) {
 export async function updatePosMenuItem(id, data) {
   const existing = await getPosMenuItemById(id).catch(() => null);
   const operationKey = data?.operation_key || data?.operationKey || randomUUID();
+  // Narrow availability change. A full-record update would overwrite a
+  // concurrent price, stock or outlet edit, so send only the field the
+  // operator changed and let the server preserve everything else.
+  if (data?.partial === true) {
+    if (!state.isOnline) {
+      throw new Error('Availability changes need a connection. The item was not changed.');
+    }
+    const { data: result, error } = await /** @type {NonNullable<typeof state.supabase>} */ (state.supabase).rpc('update_pos_menu_item', {
+      p_id: id,
+      p_lodge_id: state.lodgeId,
+      payload: { is_available: data.is_available === true }
+    });
+    if (error) throw new Error(error.message);
+    if (!result?.success) throw new Error(result?.error || 'Could not update menu availability');
+    await publishPosCatalogSnapshotsForChange([existing?.outlet_id || null]).catch((publishError) => {
+      throw new Error(`Availability was saved, but catalog publication failed: ${publishError.message}`);
+    });
+    return { success: true };
+  }
   const update = {
     name: data.name,
     category: data.category,
@@ -4470,12 +4497,17 @@ export async function getPosTabs(filters = {}) {
   try {
     const remote = await fetchRemotePosTabs(filters);
     if (remote) {
+      const localRows = readPosTabs();
+      const pendingLocal = applyPosTabFilters(localRows, filters).filter((row) => row._pending_sync === true);
+      const uncertifiedPending = markCachedPosTabsUncertified(pendingLocal);
+      const pendingById = new Map(uncertifiedPending.map((row) => [row.id, row]));
+      const serverRows = remote.map((row) => pendingById.get(row.id) || row);
+      const requestedOutlet = filters.outletId || filters.outlet_id || null;
       if (String(filters.status || '').trim().toLowerCase() === 'active') {
-        const pendingLocal = applyPosTabFilters(readPosTabs(), filters).filter((row) => row?._pending_sync === true);
         const remoteIds = new Set(remote.map((row) => row.id));
         const activeRows = [
-          ...remote,
-          ...markCachedPosTabsUncertified(pendingLocal.filter((row) => !remoteIds.has(row.id)))
+          ...serverRows,
+          ...uncertifiedPending.filter((row) => !remoteIds.has(row.id))
         ].sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
         // Self-heal stale cache (2026-09-24): any cached ACTIVE tab (named bar
         // tab or table check) that is neither on the server nor a genuine
@@ -4483,15 +4515,17 @@ export async function getPosTabs(filters = {}) {
         // table-only predicate kept active rows without table_name as
         // "history", so offline reads (which use the wider active predicate)
         // resurrected ~10 settled tabs whenever the link flapped.
-        const retainedHistory = readPosTabs().filter((row) => !isActivePosTab(row) && !remoteIds.has(row.id));
+        const retainedHistory = localRows.filter((row) => !remoteIds.has(row.id) &&
+          (!isActivePosTab(row) || (requestedOutlet && row.outlet_id !== requestedOutlet)));
         writePosTabs([...activeRows, ...retainedHistory], { invalidate: false });
         return activeRows;
       }
       const merged = [
-        ...remote,
-        ...markCachedPosTabsUncertified(applyPosTabFilters(readPosTabs(), filters).filter((local) => !remote.some((row) => row.id === local.id)))
+        ...serverRows,
+        ...markCachedPosTabsUncertified(applyPosTabFilters(localRows, filters).filter((local) => !remote.some((row) => row.id === local.id)))
       ].sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-      writePosTabs(merged, { invalidate: false });
+      const outsideScope = requestedOutlet ? localRows.filter((row) => row.outlet_id !== requestedOutlet && !merged.some((entry) => entry.id === row.id)) : [];
+      writePosTabs([...merged, ...outsideScope], { invalidate: false });
       return merged;
     }
   } catch (error) {
@@ -5643,21 +5677,41 @@ export async function getPosTablesWithStatus(outletId = null) {
         const tabs = Array.isArray(floorSnapshot.tabs) ? /** @type {PosTabExpectedData[]} */ (floorSnapshot.tabs) : [];
         const tables = Array.isArray(floorSnapshot.tables) ? /** @type {PosTableExpectedData[]} */ (floorSnapshot.tables) : [];
         const occupancy = Array.isArray(floorSnapshot.occupancy) ? /** @type {PosFloorReservationExpectedData[]} */ (floorSnapshot.occupancy) : [];
+        const pendingTabsById = new Map(readPosTabs().filter((row) => row._pending_sync === true).map((row) => [row.id, row]));
         const activeIds = new Set(tabs.map((row) => row.id));
+        const requestedOutletForTabs = outletId ? String(outletId) : null;
         writePosTabs([
-          ...tabs,
-          ...readPosTabs().filter((row) => !isActiveTableTab(row) && !activeIds.has(row.id))
+          ...tabs.map((row) => pendingTabsById.get(row.id) || row),
+          ...readPosTabs().filter((row) => {
+            if (activeIds.has(row.id)) return false;
+            const pending = row?._pending_sync === true;
+            const otherOutlet = requestedOutletForTabs && String(row.outlet_id || '') !== requestedOutletForTabs;
+            // Preserve active checks from other outlets.
+            if (isActiveTableTab(row) && otherOutlet) return true;
+            // Preserve pending local active checks for this outlet until sync confirms.
+            if (isActiveTableTab(row) && pending) return true;
+            // Drop previously confirmed active checks for this outlet that the
+            // server no longer reports (closed elsewhere).
+            if (isActiveTableTab(row)) return false;
+            return true;
+          })
         ], { invalidate: false });
         // Merge the confirmed outlet scope into the shared table cache instead of
         // replacing it: keep tables from other outlets and pending local rows,
         // and only replace rows belonging to the requested scope.
         const existingTables = readPosTables();
+        const isPendingTable = getPendingPosTablePredicate();
         const scopedOutlet = outletId ? String(outletId) : null;
+        // Prefer pending local rows with the same id over the server snapshot.
+        const serverTables = tables.map((serverRow) => {
+          const local = existingTables.find((row) => row.id === serverRow.id && isPendingTable(row))
+          return local || serverRow
+        })
         const mergedTables = [
-          ...tables,
+          ...serverTables,
           ...existingTables.filter((row) => {
-            if (tables.some((next) => next.id === row.id)) return false;
-            if (scopedOutlet && String(row.outlet_id || '') === scopedOutlet) return false;
+            if (serverTables.some((next) => next.id === row.id)) return false;
+            if ((!scopedOutlet || String(row.outlet_id || '') === scopedOutlet) && !isPendingTable(row)) return false;
             return true;
           })
         ];
@@ -5731,8 +5785,11 @@ export async function getPosTables() {
       if (Array.isArray(data)) {
         // Supabase select('*') on public.pos_tables is the row producer; this view does not validate returned JSON.
         const serverTables = /** @type {PosTableExpectedData[]} */ (data);
+        const localTables = readPosTables();
+        const isPendingTable = getPendingPosTablePredicate();
+        const pendingById = new Map(localTables.filter(isPendingTable).map((row) => [row.id, row]));
         const merged = [
-          ...serverTables,
+          ...serverTables.map((row) => pendingById.get(row.id) || row),
           ...readPosTables().filter((local) => !serverTables.some((row) => row.id === local.id))
         ];
         writePosTables(merged, { invalidate: false });
@@ -5743,6 +5800,14 @@ export async function getPosTables() {
     }
   }
   return readPosTables().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+function getPendingPosTablePredicate() {
+  const queuedIds = new Set([...readSyncQueue(), ...readFailedSyncQueue()]
+    .filter((entry) => entry.table === 'upsert_pos_table')
+    .map((entry) => entry._queue_id));
+  return (/** @type {PosTableExpectedData} */ row) =>
+    row._pending_sync === true || queuedIds.has(`pos-table-${row.id}`);
 }
 
 /** @param {PosTableSaveRequest} [data] */
@@ -5977,6 +6042,7 @@ export async function getPosTickets(filters = {}) {
   const createdFrom = filters.createdFrom || filters.created_from || null;
   const createdTo = filters.createdTo || filters.created_to || null;
   const outletId = filters.outlet || filters.outletId || filters.outlet_id || null;
+  let remoteReadFailed = false;
   if (state.isOnline && state.supabase && state.lodgeId) {
     try {
       const key = `tickets:${state.lodgeId}:${outletId || 'all'}:${station}:${status || 'all'}:${createdFrom || ''}:${createdTo || ''}`;
@@ -6003,10 +6069,11 @@ export async function getPosTickets(filters = {}) {
         return data;
       }
     } catch (error) {
+      remoteReadFailed = true;
       console.warn('[POS TICKETS] Remote refresh unavailable:', (/** @type {PosThrownMessageReadView} */ (error))?.message || error);
     }
   }
-  return readPosTickets()
+  const cached = readPosTickets()
     .filter((ticket) => {
       if (outletId && String(ticket.outlet_id || '') !== String(outletId)) return false;
       if (station !== 'all' && ticket.station !== station) return false;
@@ -6018,6 +6085,8 @@ export async function getPosTickets(filters = {}) {
       return true;
     })
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  if (remoteReadFailed && cached.length === 0) throw new Error('Prep tickets are unavailable. Refresh to retry.');
+  return cached;
 }
 
 /** @param {string} id @param {string} status */

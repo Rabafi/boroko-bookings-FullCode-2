@@ -1,11 +1,12 @@
 // @ts-check
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router'
-import { Database, Upload, Download, FileSpreadsheet, Users, BedDouble, Receipt, ShoppingCart, CheckCircle2, AlertCircle, Loader2, HardDrive, ShieldCheck, Clock, Wallet, ClipboardCheck, AlertTriangle } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router'
+import { Database, Upload, Download, FileSpreadsheet, Users, BedDouble, Receipt, ShoppingCart, CheckCircle2, AlertCircle, Loader2, HardDrive, ShieldCheck, Clock, Wallet, ClipboardCheck, AlertTriangle, ArrowRight } from 'lucide-react'
 import DataImport from './DataImport'
 import StarterBackup from './StarterBackup'
 import { useAccess, useSettings } from '../app-context'
 import { isBarOnlyMode, isRestaurantOnly } from '../../../shared/propertyTypes'
+import LocalCatalogueTransfer from './hospitality-pos/LocalCatalogueTransfer'
 
 const LODGE_TABS = ['Import Bookings', 'Export Data', 'Backups']
 const RESTAURANT_TABS = ['Import Data', 'Export Data', 'Backups']
@@ -467,7 +468,7 @@ function BackupsTab({ restaurantMode }) {
   )
 }
 
-export default function DataManagement() {
+function CloudDataManagement() {
   const location = useLocation()
   const [tab, setTab] = useState(0)
   const access = useAccess()
@@ -560,4 +561,27 @@ export default function DataManagement() {
       )}
     </div>
   )
+}
+
+/** The local Bar has its own trusted data authority. Keep Data & backups on
+ * the original route while avoiding the cloud workbook/export APIs. */
+export default function DataManagement() {
+  const { settings } = useSettings()
+  return settings?.authority_mode === 'bar_local' ? <LocalBarDataManagement /> : <CloudDataManagement />
+}
+
+function LocalBarDataManagement() {
+  const navigate = useNavigate()
+  const { settings } = useSettings()
+  return <main className="hpos-data-workspace mx-auto max-w-5xl p-4 md:p-6">
+    <header className="hpos-data-hero mb-5 flex items-center gap-3 rounded-2xl border border-[#eadfe4] bg-[#fffaf7] p-5">
+      <div className="hpos-data-hero-icon"><Database size={20}/></div>
+      <div><p className="hpos-eyebrow">Local Bar data</p><h1 className="text-2xl font-bold text-gray-800">Data & backups</h1><p className="mt-1 text-sm text-gray-600">Manage {settings?.business_name || settings?.lodge_name || 'this Bar'} through its authenticated local database.</p></div>
+    </header>
+    <LocalCatalogueTransfer />
+    <section className="mt-5 rounded-2xl border border-[#e5d9de] bg-white p-5 shadow-sm">
+      <div className="flex items-start gap-3"><HardDrive className="mt-1 text-[#c95635]"/><div><h2 className="text-lg font-bold text-[#35242c]">Database backup and recovery</h2><p className="mt-1 text-sm text-[#806d73]">The cloud workbook tools are not used by local Bar. Encrypted recovery-base creation, isolated verification drills, the encrypted backup package list and recovery-point controls are on the existing Local Recovery page.</p></div></div>
+      <button type="button" onClick={() => navigate('/hpos/system-health?tab=recovery')} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white">Open Local Recovery <ArrowRight size={15}/></button>
+    </section>
+  </main>
 }

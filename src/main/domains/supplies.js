@@ -18,8 +18,13 @@ import {
  * @typedef {{id?: string, item_id: string, room_id?: string | null, movement_type: string, quantity: number | string, unit_cost?: number | string | null, total_cost?: number | string | null, notes?: string | null, room_number?: string | null, room_type?: string | null, supply_name?: string, supply_unit?: string, supply_category?: string, created_at?: string, _pending_sync?: boolean, _sync_state?: string}} SupplyMovementInput
  * @typedef {{id: string, item_id: string, room_id: string | null, movement_type: string, quantity: number, unit_cost: number, total_cost: number, notes: string | null, room_number: string | null, room_type: string | null, supply_name: string, supply_unit: string, supply_category: string, created_at: string, _pending_sync: boolean, _sync_state: string}} SupplyMovementExpectedData
  * @typedef {{id: string, room_id: string, supply_item_id: string, item_id?: string, quantity_on_hand: number | string, reorder_level?: number | string | null, room_number?: string | null, room_type?: string | null, supply_name?: string, supply_unit?: string, supply_category?: string, updated_at?: string, _pending_sync?: boolean, _sync_state?: string, _sync_error?: string | null}} RoomSupplyStockExpectedData
- * @typedef {{id: string, status: string, _pending_sync?: boolean, _sync_state?: string, [key: string]: unknown}} SupplyStocktakeHeaderExpectedData
- * @typedef {{id: string, stocktake_id: string, item_id?: string, room_stock_id?: string, room_id?: string, supply_item_id?: string, expected_qty?: number | string, counted_qty?: number | string | null, variance_qty?: number | string | null, notes?: string | null, line_key?: string, [key: string]: unknown}} SupplyStocktakeLineExpectedData
+ * @typedef {{id: string, status: string, title?: string|null, notes?: string|null, created_by?: string|null, created_at?: string|null, updated_at?: string|null, posted_at?: string|null, _pending_sync?: boolean, _sync_state?: string, _sync_error?: string|null, [key: string]: unknown}} SupplyStocktakeHeaderExpectedData
+ * @typedef {{id: string, stocktake_id: string, lodge_id?: string|null, item_id?: string, room_stock_id?: string, room_id?: string, supply_item_id?: string, expected_qty?: number | string, counted_qty?: number | string | null, variance_qty?: number | string | null, notes?: string | null, line_key?: string, item_name?: string, item_category?: string, item_unit?: string, room_number?: string, room_type?: string, created_at?: string|null, updated_at?: string|null, _pending_sync?: boolean, _sync_state?: string, _sync_error?: string|null, [key: string]: unknown}} SupplyStocktakeLineExpectedData
+ * @typedef {{stocktake_id: string, item_id?: unknown, expected_qty?: unknown, counted_qty: unknown, notes?: unknown}} SupplyStocktakeLocalLineExpectedData
+ * @typedef {{stocktake_id: string, room_stock_id?: unknown, room_id?: unknown, item_id?: unknown, supply_item_id?: unknown, expected_qty?: unknown, counted_qty: unknown, notes?: unknown}} RoomSupplyStocktakeLocalLineExpectedData
+ * Stocktake IPC inputs describe consumed fields only and do not validate malformed payloads.
+ * @typedef {{id?: string, title?: string|null, notes?: string|null}} SupplyStocktakeCreateExpectedData
+ * @typedef {{line_id?: string|null, room_id?: string|null, item_id?: string|null, counted_qty?: number|string|null, notes?: string|null}} RoomSupplyStocktakeLineInputExpectedData
  * Payload leaves remain unvalidated; the handlers retain their existing projection/defaulting expressions.
  * @typedef {{item_id: unknown, counted_qty: unknown, notes: unknown}} SupplyStocktakeCountExpectedData
  * @typedef {{room_stock_id: unknown, counted_qty: unknown, notes: unknown}} RoomSupplyStocktakeCountExpectedData
@@ -239,6 +244,7 @@ export function getSupplyItems(options = {}) {
   return dedupePromise(`getSupplyItems:${exportAll ? 'export' : 'screen'}`, () => _getSupplyItems(options));
 }
 
+/** @param {string} id */
 export async function getSupplyItemById(id) {
   if (!id) return null;
   try {
@@ -255,6 +261,9 @@ export async function getSupplyItemById(id) {
   }
 }
 
+/** Expected argument view from the existing supplies IPC payload; this annotation does not validate runtime data.
+ * @param {{id?: string, name: string, category?: string, unit?: string, current_stock?: number|string, reorder_level?: number|string, latest_unit_cost?: number|string}} data
+ */
 export async function createSupplyItem(data) {
   const id = data.id || randomUUID()
   const item = {
@@ -303,6 +312,7 @@ export async function createSupplyItem(data) {
   return { success: true, id, offline: true, queued: true };
 }
 
+/** @param {string} id @param {{name?: string, category?: string, unit?: string, current_stock?: number|string, reorder_level?: number|string}} data */
 export async function updateSupplyItem(id, data) {
   const update = {
     name: data.name,
@@ -344,6 +354,7 @@ export async function updateSupplyItem(id, data) {
   return { success: true, offline: true, queued: true };
 }
 
+/** @param {string} id */
 export async function deleteSupplyItem(id) {
   if (!state.isOnline) {
     const cached = /** @type {SupplyItemExpectedData[]} */ (readCache('supply-items'))
@@ -379,6 +390,7 @@ export async function deleteSupplyItem(id) {
   return { success: true };
 }
 
+/** @param {{id?: string, item_id: string, quantity_purchased: number|string, total_cost: number|string, supplier?: string|null, date?: string|null, notes?: string|null}} data */
 export async function addSupplyPurchase(data) {
   const qty = Number(data.quantity_purchased);
   const cost = Number(data.total_cost);
@@ -910,6 +922,7 @@ export async function getRoomSupplyStocktakes(limit = 12) {
   return data || [];
 }
 
+/** @param {SupplyStocktakeCreateExpectedData} [data] */
 export async function createSupplyStocktakeSession(data = {}) {
   const id = data.id || randomUUID()
   const payload = {
@@ -923,8 +936,8 @@ export async function createSupplyStocktakeSession(data = {}) {
     const now = new Date().toISOString()
     const header = { ...payload, id, status: 'draft', created_at: now, updated_at: now, _pending_sync: true, _sync_state: 'pending', _sync_error: null }
     const lines = buildStoreSupplyStocktakeLines(id)
-    writeCache('supply-stocktakes', [header, ...readCache('supply-stocktakes').filter((row) => row?.id !== id)])
-    writeCache('supply-stocktake-lines', [...lines, ...readCache('supply-stocktake-lines').filter((row) => row?.stocktake_id !== id)])
+    writeCache('supply-stocktakes', [header, .../** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('supply-stocktakes')).filter((row) => row?.id !== id)])
+    writeCache('supply-stocktake-lines', [...lines, .../** @type {SupplyStocktakeLineExpectedData[]} */ (readCache('supply-stocktake-lines')).filter((row) => row?.stocktake_id !== id)])
     queueOperation('rpc', 'create_supply_stocktake_session', { payload }, null, {
       _queue_id: `supply-stocktake-${id}`
     })
@@ -936,6 +949,7 @@ export async function createSupplyStocktakeSession(data = {}) {
   return result;
 }
 
+/** @param {SupplyStocktakeCreateExpectedData} [data] */
 export async function createRoomSupplyStocktakeSession(data = {}) {
   const id = data.id || randomUUID()
   const payload = {
@@ -949,8 +963,8 @@ export async function createRoomSupplyStocktakeSession(data = {}) {
     const now = new Date().toISOString()
     const header = { ...payload, id, status: 'draft', created_at: now, updated_at: now, _pending_sync: true, _sync_state: 'pending', _sync_error: null }
     const lines = buildRoomSupplyStocktakeLines(id)
-    writeCache('room-supply-stocktakes', [header, ...readCache('room-supply-stocktakes').filter((row) => row?.id !== id)])
-    writeCache('room-supply-stocktake-lines', [...lines, ...readCache('room-supply-stocktake-lines').filter((row) => row?.stocktake_id !== id)])
+    writeCache('room-supply-stocktakes', [header, .../** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('room-supply-stocktakes')).filter((row) => row?.id !== id)])
+    writeCache('room-supply-stocktake-lines', [...lines, .../** @type {SupplyStocktakeLineExpectedData[]} */ (readCache('room-supply-stocktake-lines')).filter((row) => row?.stocktake_id !== id)])
     queueOperation('rpc', 'create_room_supply_stocktake_session', { payload }, null, {
       _queue_id: `room-supply-stocktake-${id}`
     })
@@ -962,13 +976,14 @@ export async function createRoomSupplyStocktakeSession(data = {}) {
   return result;
 }
 
+/** @param {string} stocktakeId */
 export async function getSupplyStocktakeSession(stocktakeId) {
   if (!state.isOnline) {
-    const header = readCache('supply-stocktakes').find((row) => row?.id === stocktakeId)
+    const header = /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('supply-stocktakes')).find((row) => row?.id === stocktakeId)
     if (!header) return null
     return {
       ...header,
-      lines: readCache('supply-stocktake-lines')
+      lines: /** @type {SupplyStocktakeLineExpectedData[]} */ (readCache('supply-stocktake-lines'))
         .filter((line) => line?.stocktake_id === stocktakeId)
         .sort((a, b) => String(a.item_name || '').localeCompare(String(b.item_name || '')))
     }
@@ -1002,9 +1017,10 @@ export async function getSupplyStocktakeSession(stocktakeId) {
   };
 }
 
+/** @param {string} stocktakeId */
 export async function getSupplyStocktakeById(stocktakeId) {
   if (!stocktakeId) return null;
-  if (!state.isOnline) return readCache('supply-stocktakes').find((row) => row?.id === stocktakeId) || null;
+  if (!state.isOnline) return /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('supply-stocktakes')).find((row) => row?.id === stocktakeId) || null;
   try {
     const { data, error } = await state.supabase.
     from('supply_stocktakes').
@@ -1019,13 +1035,14 @@ export async function getSupplyStocktakeById(stocktakeId) {
   }
 }
 
+/** @param {string} stocktakeId */
 export async function getRoomSupplyStocktakeSession(stocktakeId) {
   if (!state.isOnline) {
-    const header = readCache('room-supply-stocktakes').find((row) => row?.id === stocktakeId)
+    const header = /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('room-supply-stocktakes')).find((row) => row?.id === stocktakeId)
     if (!header) return null
     return {
       ...header,
-      lines: readCache('room-supply-stocktake-lines')
+      lines: /** @type {SupplyStocktakeLineExpectedData[]} */ (readCache('room-supply-stocktake-lines'))
         .filter((line) => line?.stocktake_id === stocktakeId)
         .sort((a, b) => String(a.room_number || '').localeCompare(String(b.room_number || '')) || String(a.item_name || '').localeCompare(String(b.item_name || '')))
     }
@@ -1061,9 +1078,10 @@ export async function getRoomSupplyStocktakeSession(stocktakeId) {
   };
 }
 
+/** @param {string} stocktakeId */
 export async function getRoomSupplyStocktakeById(stocktakeId) {
   if (!stocktakeId) return null;
-  if (!state.isOnline) return readCache('room-supply-stocktakes').find((row) => row?.id === stocktakeId) || null;
+  if (!state.isOnline) return /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('room-supply-stocktakes')).find((row) => row?.id === stocktakeId) || null;
   try {
     const { data, error } = await state.supabase.
     from('room_supply_stocktakes').
@@ -1154,12 +1172,13 @@ export async function saveRoomSupplyStocktakeCounts(stocktakeId, lines) {
   return result;
 }
 
+/** @param {string} stocktakeId @param {string|null|undefined} notes */
 export async function postSupplyStocktakeSession(stocktakeId, notes) {
   if (!state.isOnline) {
-    const headers = readCache('supply-stocktakes')
+    const headers = /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('supply-stocktakes'))
     const header = headers.find((row) => row?.id === stocktakeId)
     if (!header) return { success: false, error: 'Supply stocktake not found in offline cache' }
-    const lines = readCache('supply-stocktake-lines').filter((line) => line?.stocktake_id === stocktakeId && line.counted_qty !== null && line.counted_qty !== undefined)
+    const lines = /** @type {SupplyStocktakeLocalLineExpectedData[]} */ (readCache('supply-stocktake-lines')).filter((line) => line?.stocktake_id === stocktakeId && line.counted_qty !== null && line.counted_qty !== undefined)
     const counts = new Map(lines.map((line) => [line.item_id, line]))
     writeCache('supply-items', /** @type {SupplyItemExpectedData[]} */ (readCache('supply-items')).map((item) => {
       const line = counts.get(item.id)
@@ -1199,12 +1218,13 @@ export async function postSupplyStocktakeSession(stocktakeId, notes) {
   return result;
 }
 
+/** @param {string} stocktakeId @param {string|null|undefined} notes */
 export async function postRoomSupplyStocktakeSession(stocktakeId, notes) {
   if (!state.isOnline) {
-    const headers = readCache('room-supply-stocktakes')
+    const headers = /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('room-supply-stocktakes'))
     const header = headers.find((row) => row?.id === stocktakeId)
     if (!header) return { success: false, error: 'Room supply stocktake not found in offline cache' }
-    const lines = readCache('room-supply-stocktake-lines').filter((line) => line?.stocktake_id === stocktakeId && line.counted_qty !== null && line.counted_qty !== undefined)
+    const lines = /** @type {RoomSupplyStocktakeLocalLineExpectedData[]} */ (readCache('room-supply-stocktake-lines')).filter((line) => line?.stocktake_id === stocktakeId && line.counted_qty !== null && line.counted_qty !== undefined)
     const counts = new Map(lines.map((line) => [line.room_stock_id, line]))
     writeCache('room-supply-stock', /** @type {RoomSupplyStockExpectedData[]} */ (readCache('room-supply-stock')).map((stock) => {
       const key = stock.id || `${stock.room_id}:${stock.supply_item_id}`
@@ -1247,12 +1267,13 @@ export async function postRoomSupplyStocktakeSession(stocktakeId, notes) {
   return result;
 }
 
+/** @param {string} stocktakeId @param {RoomSupplyStocktakeLineInputExpectedData} [data] */
 export async function addRoomSupplyStocktakeLine(stocktakeId, data = {}) {
   if (!state.isOnline) {
-    const header = readCache('room-supply-stocktakes').find((row) => row?.id === stocktakeId)
+    const header = /** @type {SupplyStocktakeHeaderExpectedData[]} */ (readCache('room-supply-stocktakes')).find((row) => row?.id === stocktakeId)
     if (!header) return { success: false, error: 'Room supply stocktake not found in offline cache' }
-    const room = readCache('rooms').find((row) => row?.id === data.room_id) || {}
-    const item = /** @type {SupplyItemExpectedData[]} */ (readCache('supply-items')).find((row) => row?.id === data.item_id) || {}
+    const room = /** @type {SupplyRoomExpectedData[]} */ (readCache('rooms')).find((row) => row?.id === data.room_id) || /** @type {SupplyRoomLookupView} */ ({})
+    const item = /** @type {SupplyItemExpectedData[]} */ (readCache('supply-items')).find((row) => row?.id === data.item_id) || /** @type {SupplyItemLookupView} */ ({})
     const lineId = randomUUID()
     const line = {
       id: lineId,
@@ -1276,7 +1297,7 @@ export async function addRoomSupplyStocktakeLine(stocktakeId, data = {}) {
       _pending_sync: true,
       _sync_state: 'pending'
     }
-    writeCache('room-supply-stocktake-lines', [line, ...readCache('room-supply-stocktake-lines')])
+    writeCache('room-supply-stocktake-lines', [line, .../** @type {SupplyStocktakeLineExpectedData[]} */ (readCache('room-supply-stocktake-lines'))])
     queueOperation('rpc', 'create_room_supply_stocktake_line', {
       p_line_id: lineId,
       p_stocktake_id: stocktakeId,

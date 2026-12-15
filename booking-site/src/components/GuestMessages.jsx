@@ -3,16 +3,28 @@ import { Send, MessageCircle, Loader2 } from 'lucide-react'
 import { rpc } from '../lib/publicApi.js'
 import { useGuestPortal } from './GuestPortalSession.jsx'
 
+/** @typedef {{id: string, message: string, content: string, sender_type: string, sender?: string|null, created_at: string|null}} GuestMessageExpectedView */
+/** @typedef {{success?: boolean, error?: string, messages?: GuestMessageExpectedView[]|null}} GuestMessagesResponseExpectedView */
+/** @typedef {{message: string}} GuestApiErrorExpectedView */
+
 export default function GuestMessages() {
-  const { token, customer_name } = useGuestPortal()
+  // The provider supplies this token and customer name from its session RPC;
+  // session JSON is an expected view and remains unvalidated.
+  const { token, customer_name } = /** @type {{token: string, customer_name?: string|null}} */ (useGuestPortal())
+  /** @type {[GuestMessageExpectedView[], import('react').Dispatch<import('react').SetStateAction<GuestMessageExpectedView[]>>]} */
   const [messages, setMessages] = useState([])
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [loading, setLoading] = useState(true)
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [sending, setSending] = useState(false)
+  /** @type {[string, import('react').Dispatch<import('react').SetStateAction<string>>]} */
   const [text, setText] = useState('')
+  /** @type {[string|null, import('react').Dispatch<import('react').SetStateAction<string|null>>]} */
   const [error, setError] = useState(null)
+  /** @type {[string|null, import('react').Dispatch<import('react').SetStateAction<string|null>>]} */
   const [sendError, setSendError] = useState(null)
-  const listEndRef = useRef(null)
-  const inputRef = useRef(null)
+  const listEndRef = useRef(/** @type {HTMLDivElement|null} */ (null))
+  const inputRef = useRef(/** @type {HTMLInputElement|null} */ (null))
 
   useEffect(() => {
     loadMessages()
@@ -24,21 +36,31 @@ export default function GuestMessages() {
     }
   }, [messages])
 
+  /** @returns {Promise<void>} */
   async function loadMessages() {
     setLoading(true)
     setError(null)
     try {
       const { data, error: rpcErr } = await rpc('get_guest_messages', { p_token: token })
-      if (rpcErr) { setError(rpcErr.message); return }
-      if (!data || data.success === false) { setError(data?.error || 'Could not load messages.'); return }
-      setMessages(data.messages || [])
+      if (rpcErr) {
+        setError(/** @type {GuestApiErrorExpectedView} */ (rpcErr).message)
+        return
+      }
+      // The RPC constructs this message shape, but its JSON result remains
+      // unvalidated at the public API boundary.
+      if (!data || /** @type {GuestMessagesResponseExpectedView} */ (data).success === false) {
+        setError((/** @type {GuestMessagesResponseExpectedView|null} */ (data))?.error || 'Could not load messages.')
+        return
+      }
+      setMessages(/** @type {GuestMessagesResponseExpectedView} */ (data).messages || [])
     } catch (e) {
-      setError(e.message || 'Network error.')
+      setError(/** @type {{message?: string|null}} */ (e).message || 'Network error.')
     } finally {
       setLoading(false)
     }
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   async function handleSend(e) {
     e.preventDefault()
     const trimmed = text.trim()
@@ -51,14 +73,20 @@ export default function GuestMessages() {
         p_token: token,
         p_message: trimmed
       })
-      if (rpcErr) { setSendError(rpcErr.message); return }
-      if (!data || data.success === false) { setSendError(data?.error || 'Could not send message.'); return }
+      if (rpcErr) {
+        setSendError(/** @type {GuestApiErrorExpectedView} */ (rpcErr).message)
+        return
+      }
+      if (!data || /** @type {{success?: boolean}|{success?: boolean, error?: string}} */ (data).success === false) {
+        setSendError((/** @type {{success?: boolean, error?: string}|null} */ (data))?.error || 'Could not send message.')
+        return
+      }
 
       setText('')
       await loadMessages()
       inputRef.current?.focus()
     } catch (e) {
-      setSendError(e.message || 'Network error.')
+      setSendError(/** @type {{message?: string|null}} */ (e).message || 'Network error.')
     } finally {
       setSending(false)
     }

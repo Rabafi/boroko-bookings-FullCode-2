@@ -15,7 +15,7 @@ const sync = () => read('src/main/domains/infrastructure.js')
 
 test('offline product save queues a catalog snapshot behind the product', () => {
   const source = pos()
-  assert.match(source, /queueLocalPosCatalogSnapshot\(entry\.payload\?\.stock\?\.outlet_id \|\| null, `bar-product-stock-\$\{entry\.operation_key\}`\)/)
+  assert.match(source, /queueLocalPosCatalogSnapshot\(.*entry\.payload.*\?\.stock\?\.outlet_id \|\| null, `bar-product-stock-\$\{entry\.operation_key\}`\)/)
 })
 
 test('offline sales depend on their provisional products before replay', () => {

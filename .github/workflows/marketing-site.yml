@@ -1,0 +1,22 @@
+name: Marketing site
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:marketing-site
+      - run: npm run test:marketing-build
+      - run: npm run test:marketing-browser
+      - run: npm run test:marketing-review
+      - run: npm run audit:marketing-site

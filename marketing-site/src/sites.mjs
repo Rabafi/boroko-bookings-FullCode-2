@@ -29,9 +29,9 @@ export const SITES = {
     favicon: './assets/tsa-bonno-hospitalityos-logo.svg',
     defaultProduct: null,
     functions: true, // enterprise quote download (/api/quote-download)
-    cta: { label: 'Start trial', action: 'download' },
+    cta: { label: 'Start free month', action: 'download' },
     mobile: {
-      ctaLabel: 'Start free trial',
+      ctaLabel: 'Start free month',
       ctaAction: 'download',
       secondary: { label: 'See packages', page: 'packages' }
     },
@@ -82,9 +82,9 @@ export const SITES = {
     favicon: './assets/tsa-bonno-lodgingos-logo.svg',
     defaultProduct: 'lodge-camp',
     functions: false,
-    cta: { label: 'Start trial', action: 'download' },
+    cta: { label: 'Start free month', action: 'download' },
     mobile: {
-      ctaLabel: 'Start free trial',
+      ctaLabel: 'Start free month',
       ctaAction: 'download',
       secondary: { label: 'See packages', page: 'packages' }
     },
@@ -136,9 +136,9 @@ export const SITES = {
     favicon: './assets/tsa-bonno-restaurant-bar-os-logo.svg',
     defaultProduct: 'hospitality-pos',
     functions: false,
-    cta: { label: 'Start trial', action: 'download' },
+    cta: { label: 'Start free month', action: 'download' },
     mobile: {
-      ctaLabel: 'Start free trial',
+      ctaLabel: 'Start free month',
       ctaAction: 'download',
       secondary: { label: 'Download', page: 'download' }
     },
@@ -146,12 +146,14 @@ export const SITES = {
       'Built to help restaurants and bars run smoother service, tighter stock control and clearer close-of-day numbers.',
     nav: [
       { label: 'Restaurant POS', page: 'restaurant-pos', nav: 'restaurant-pos' },
+      { label: 'Pricing', href: './index.html#pricing' },
       { label: 'Download', page: 'download', nav: 'download' },
       { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
     ],
     mobileNav: [
       { label: 'Home', page: 'restaurant-pos', nav: 'restaurant-pos' },
+      { label: 'Pricing', href: './index.html#pricing' },
       { label: 'Download', page: 'download', nav: 'download' },
       { label: 'Brochure', page: 'brochure', nav: 'brochure' },
       { label: 'Contact', page: 'contact', nav: 'contact' }
@@ -185,9 +187,9 @@ export const SITES = {
     functions: false,
     // The bar storefront is its own product home: POS CTAs stay on-site.
     productHome: { 'hospitality-pos': 'bar' },
-    cta: { label: 'Start trial', action: 'download' },
+    cta: { label: 'Start free month', action: 'download' },
     mobile: {
-      ctaLabel: 'Start free trial',
+      ctaLabel: 'Start free month',
       ctaAction: 'download',
       secondary: { label: 'Download', page: 'download' }
     },

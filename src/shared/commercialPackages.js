@@ -257,7 +257,19 @@ export function buildCommercialOfferSnapshot({
   }])
   const eligibleAddons = getCommercialAddonOffers(productId, propertyType)
     .filter((addon) => !addon.eligiblePackageKeys || addon.eligiblePackageKeys.includes(selected.commercialPackageKey))
-  for (const key of [...new Set(Array.isArray(addonKeys) ? addonKeys : [])]) {
+  const requestedAddonKeys = [...new Set(Array.isArray(addonKeys) ? addonKeys : [])]
+  // Prerequisite closure (F14): an add-on with unmet required add-ons cannot
+  // be quoted — mirror of the hosted dependency rule, with the reason named.
+  for (const key of requestedAddonKeys) {
+    const addon = eligibleAddons.find((entry) => entry.addonKey === key)
+    const required = Array.isArray(addon?.requiredAddonKeys) ? addon.requiredAddonKeys : []
+    const missing = required.filter((requiredKey) => !requestedAddonKeys.includes(requiredKey))
+    if (missing.length > 0) {
+      const missingNames = missing.map((requiredKey) => eligibleAddons.find((entry) => entry.addonKey === requiredKey)?.displayName || requiredKey).join(', ')
+      throw new Error(`${addon.displayName} requires ${missingNames}. Select it together with its required add-on.`)
+    }
+  }
+  for (const key of requestedAddonKeys) {
     const addon = eligibleAddons.find((entry) => entry.addonKey === key)
     if (!addon) throw new Error(`Invalid add-on for ${productId}: ${key}`)
     // Bar annual bundles are prepaid with their first annual term. Hotel

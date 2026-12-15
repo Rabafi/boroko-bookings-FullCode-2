@@ -9,31 +9,85 @@ import { shortDateTime } from '../lib/format'
 import { MONTHLY_USAGE_RESET_COPY, countMonthlyUsageBookings, getPlanRecommendation, getPlanUsageLimits, getUsageLimitStatus } from '@shared/subscriptionPlans'
 import { isRestaurantProductFamily } from '../lib/productShell'
 
+/**
+ * Expected view returned by the manager reports RPC or its existing legacy
+ * fallback. `getReportsSnapshot` uses `readRpcJson` and `queryWithCache`, so
+ * persisted cache JSON is still unvalidated; this describes the fields this
+ * page consumes and does not validate a runtime payload.
+ * @typedef {object} ReportsSnapshotExpectedView
+ * @property {number|null} todayRev
+ * @property {number|null} weekRev
+ * @property {number|null} monthRev
+ * @property {number|null} lastMonthRev
+ * @property {number|null} monthRefunds
+ * @property {number|null} lastMonthRefunds
+ * @property {number} monthOcc
+ * @property {number} lastMonthOcc
+ * @property {number} currentOcc
+ * @property {number} totalRooms
+ * @property {number} unpaidTotal
+ * @property {number} unpaidCount
+ * @property {number} monthExpenses
+ * @property {number} posRevenue
+ * @property {number} conferenceRevenue
+ * @property {number} poolRevenue
+ * @property {number|null} [monthRetainedRevenue]
+ * @property {number|null} [lastMonthRetainedRevenue]
+ * @property {number|null} [monthRetainedCount]
+ * @property {number|null} [lastMonthRetainedCount]
+ * @property {number} [maintenanceCosts]
+ * @property {'server'|'fallback'|'offline'} [source]
+ */
+
+/**
+ * View of the dashboard entitlement used by this page. The source function
+ * returns the server snapshot or its existing fallback, while cache JSON is
+ * not runtime-validated.
+ * @typedef {{entitlement?: {plan?: string|null}|null}|null} DashboardSnapshotExpectedView
+ */
+
+/** @typedef {{status?: unknown, is_exclusive_event?: unknown, check_in?: string|number, created_at?: string|number}} BookingUsageExpectedView */
+/** @typedef {{monthlyBookings: number, rooms: number, users: number, plan: string}} ReportsUsageView */
+
+/**
+ * The bar POS RPC constructs these fields in
+ * `20260812020000_manager_bar_pos_report_detail_finality.sql`; the API derives
+ * `complete` from its server completeness checks. This view does not validate
+ * persisted cache or RPC JSON at runtime.
+ * @typedef {{complete: boolean, unresolved_count: number, net_sales: number, sale_count: number, returns_total: number, open_count: number, by_payment: Array<{method: string, amount: number}>, as_of: string}} ManagerPosSnapshotExpectedView
+ */
+
+/** @param {{lodgeId: string}} props */
 function BarReports({ lodgeId }) {
-  const [snapshot, setSnapshot] = useState(null)
+  const [snapshot, setSnapshot] = useState(/** @type {ManagerPosSnapshotExpectedView | null} */ (null))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [updatedAt, setUpdatedAt] = useState(null)
+  const [updatedAt, setUpdatedAt] = useState(/** @type {string | null} */ (null))
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const result = await getManagerPosSnapshot(lodgeId, { forceFresh: true })
+      const result = /** @type {ManagerPosSnapshotExpectedView} */ (await getManagerPosSnapshot(lodgeId, { forceFresh: true }))
       setSnapshot(result)
       setUpdatedAt(result?.as_of || new Date().toISOString())
     } catch (loadError) {
       setSnapshot(null)
-      setError(loadError?.message || 'Bar sales report could not load from the server.')
+      // The API wraps rejected RPC responses with Error objects via
+      // errorWithMessage; this preserves the existing message behavior.
+      const errorView = /** @type {Error|null|undefined} */ (loadError)
+      setError(errorView?.message || 'Bar sales report could not load from the server.')
     } finally {
       setLoading(false)
     }
   }, [lodgeId])
   useEffect(() => { load() }, [load])
   const complete = snapshot?.complete === true
+  /** @param {number|null|undefined} value */
   const fmt = (value) => `P ${Number(value || 0).toLocaleString('en-BW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   return <div className="flex min-h-screen flex-col bg-gray-950 pb-24"><div className="bg-gray-900 px-4 pb-4 pt-12"><div className="flex items-start justify-between gap-3"><div><h1 className="text-lg font-bold text-white">Bar sales report</h1><p className="text-xs text-gray-400">Server-confirmed sales, returns and tender controls</p><p className="mt-1 text-[11px] text-gray-500">{updatedAt ? `As of ${new Date(updatedAt).toLocaleString('en-GB')}` : 'Not refreshed'}</p></div><button type="button" onClick={load} className="rounded-full bg-white/5 p-2 text-gray-300" aria-label="Refresh Bar sales report"><RefreshCw size={18} className={loading ? 'animate-spin' : ''} /></button></div></div><div className="space-y-3 px-4 py-4">{error && <div className="rounded-2xl border border-rose-900 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">{error}</div>}{snapshot && !complete && <div className="rounded-2xl border border-amber-900 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">This report is incomplete ({snapshot.unresolved_count || 0} unresolved source rows). Monetary totals and decisions are withheld.</div>}<section className="grid grid-cols-2 gap-3"><div className="rounded-2xl bg-gray-800 p-4"><p className="text-xs text-gray-400">Net sales</p><p className="mt-1 text-xl font-bold text-emerald-200">{complete ? fmt(snapshot.net_sales) : 'Unavailable'}</p></div><div className="rounded-2xl bg-gray-800 p-4"><p className="text-xs text-gray-400">Completed sales</p><p className="mt-1 text-xl font-bold text-white">{complete ? snapshot.sale_count : 'Unavailable'}</p></div><div className="rounded-2xl bg-gray-800 p-4"><p className="text-xs text-gray-400">Returns</p><p className="mt-1 text-xl font-bold text-rose-200">{complete ? fmt(snapshot.returns_total) : 'Unavailable'}</p></div><div className="rounded-2xl bg-gray-800 p-4"><p className="text-xs text-gray-400">Open tabs</p><p className="mt-1 text-xl font-bold text-amber-200">{complete ? snapshot.open_count : 'Unavailable'}</p></div></section><section className="rounded-2xl bg-gray-800 p-4"><h2 className="text-sm font-semibold text-white">Tender controls</h2>{complete && Array.isArray(snapshot.by_payment) && snapshot.by_payment.length ? <div className="mt-3 space-y-2">{snapshot.by_payment.map((row) => <div key={row.method} className="flex justify-between text-sm"><span className="capitalize text-gray-400">{String(row.method).replace(/_/g, ' ')}</span><span className="font-semibold text-white">{fmt(row.amount)}</span></div>)}</div> : <p className="mt-2 text-sm text-gray-500">{complete ? 'No posted tenders in this period.' : 'Unavailable until the report is complete.'}</p>}</section><p className="text-xs text-gray-500">Detailed transaction exports and corrections remain in the desktop Bar app. This mobile report never mixes lodging payments with POS sales.</p></div></div>
 }
 
+/** @param {{label: import('react').ReactNode, value: import('react').ReactNode, sub?: import('react').ReactNode, color?: string}} props */
 function StatRow({ label, value, sub, color = 'text-white' }) {
   return (
     <div className="flex items-center justify-between py-3 border-b border-gray-800 last:border-0">
@@ -46,6 +100,7 @@ function StatRow({ label, value, sub, color = 'text-white' }) {
   )
 }
 
+/** @param {{title: import('react').ReactNode, children: import('react').ReactNode}} props */
 function Section({ title, children }) {
   return (
     <div className="bg-gray-800 rounded-2xl p-4 mb-3">
@@ -55,6 +110,7 @@ function Section({ title, children }) {
   )
 }
 
+/** @param {{current: number|null, previous: number|null, label: string, formatValue: (value: number|null) => string, accent?: 'green'|'blue'|'red'|'amber'|'cyan'|'indigo'}} props */
 function ComparisonBar({ current, previous, label, formatValue, accent = 'green' }) {
   const max = Math.max(Math.abs(current || 0), Math.abs(previous || 0), 1)
   const currentPct = Math.min(((current || 0) / max) * 100, 100)
@@ -63,6 +119,7 @@ function ComparisonBar({ current, previous, label, formatValue, accent = 'green'
   const diffPct = previous ? Math.round((diff / Math.abs(previous)) * 100) : null
   const trendUp = diff > 0
   const trendDown = diff < 0
+  /** @type {Record<'green'|'blue'|'red'|'amber'|'cyan'|'indigo', {bar: string, track: string, text: string}>} */
   const accentColors = {
     green: { bar: 'bg-green-500', track: 'bg-green-900/40', text: 'text-green-400' },
     blue: { bar: 'bg-blue-500', track: 'bg-blue-900/40', text: 'text-blue-400' },
@@ -102,6 +159,7 @@ function ComparisonBar({ current, previous, label, formatValue, accent = 'green'
   )
 }
 
+/** @param {{segments: Array<{label: string, value: number|null, color: string}>, total: number}} props */
 function RevenueMixBar({ segments, total }) {
   if (!total || total <= 0) return null
   return (
@@ -135,20 +193,26 @@ function RevenueMixBar({ segments, total }) {
 
 export default function Reports() {
   const { user } = useAuth()
-  if (isRestaurantProductFamily(user?.product_family) && String(user?.hospitality_mode || '').toLowerCase() === 'bar_only') return <BarReports lodgeId={user?.lodge_id} />
+  // This route is mounted by AuthenticatedApp after AppShell confirms the
+  // provider session; this assertion records that existing route invariant.
+  const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
+  if (isRestaurantProductFamily(authenticatedUser.product_family) && String(authenticatedUser.hospitality_mode || '').toLowerCase() === 'bar_only') return <BarReports lodgeId={authenticatedUser.lodge_id} />
   return <LodgingReports />
 }
 
 function LodgingReports() {
   const { user } = useAuth()
+  // LodgingReports is rendered only under the same authenticated route tree.
+  const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
   const { isEnabled } = useFeatures()
-  const [data, setData] = useState(null)
+  const [data, setData] = useState(/** @type {ReportsSnapshotExpectedView | null} */ (null))
   const [loading, setLoading] = useState(true)
-  const [lastUpdated, setLastUpdated] = useState(null)
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string | null} */ (null))
   const [loadError, setLoadError] = useState('')
-  const [usage, setUsage] = useState({ monthlyBookings: 0, rooms: 0, users: 0, plan: 'Starter' })
+  const [usage, setUsage] = useState(/** @type {ReportsUsageView} */ ({ monthlyBookings: 0, rooms: 0, users: 0, plan: 'Starter' }))
+  const lodgeId = authenticatedUser.lodge_id
   // Server product_family on the session is authoritative.
-  const restaurantMode = isRestaurantProductFamily(user?.product_family)
+  const restaurantMode = isRestaurantProductFamily(authenticatedUser.product_family)
   const now = new Date()
 
   const load = useCallback(async () => {
@@ -157,31 +221,43 @@ function LodgingReports() {
     try {
       const today = new Date()
       const [snapshot, dashboard, bookings, rooms, staff] = await Promise.all([
-        getReportsSnapshot(user.lodge_id, {
+        getReportsSnapshot(lodgeId, {
           today: format(today, 'yyyy-MM-dd'),
           forceFresh: true
         }),
-        getDashboardSnapshot(user.lodge_id).catch(() => null),
-        listBookings(user.lodge_id).catch(() => []),
-        listRooms(user.lodge_id).catch(() => []),
-        listStaff(user.lodge_id).catch(() => [])
+        getDashboardSnapshot(lodgeId).catch(() => null),
+        listBookings(lodgeId).catch(() => []),
+        listRooms(lodgeId).catch(() => []),
+        listStaff(lodgeId).catch(() => [])
       ])
-      setData(snapshot)
-      const plan = dashboard?.entitlement?.plan || user?.plan || 'Starter'
+      setData(/** @type {ReportsSnapshotExpectedView | null} */ (snapshot))
+      const dashboardView = /** @type {DashboardSnapshotExpectedView} */ (dashboard)
+      // The entitlement/session producers use string plan identifiers. This
+      // expected view does not validate cached entitlement or session JSON.
+      const plan = /** @type {string} */ (dashboardView?.entitlement?.plan || authenticatedUser.plan || 'Starter')
       setUsage({
-        monthlyBookings: countMonthlyUsageBookings(bookings || [], new Date()),
+        // The list API returns rows read from the bookings table or its existing
+        // local cache. The helper itself checks the fields it uses; this view
+        // assertion does not validate persisted JSON.
+        monthlyBookings: countMonthlyUsageBookings(/** @type {BookingUsageExpectedView[]} */ (bookings || []), new Date()),
         rooms: Array.isArray(rooms) ? rooms.length : 0,
         users: Array.isArray(staff) ? staff.length : 0,
         plan
       })
-      setLastUpdated(readCacheEntry(user.lodge_id, 'reports_snapshot', null)?.updatedAt || null)
-    } catch (e) {
-      console.error('Reports load error:', e)
-      setLoadError(e?.message || 'Reports could not load.')
+      // writeCacheEntry stores updatedAt as an ISO string. readCacheEntry also
+      // accepts legacy/untrusted cache JSON, which remains unvalidated here.
+      const cacheEntry = /** @type {{updatedAt?: string}|null} */ (readCacheEntry(lodgeId, 'reports_snapshot', null))
+      setLastUpdated(cacheEntry?.updatedAt || null)
+    } catch (loadError) {
+      console.error('Reports load error:', loadError)
+      // API read failures are wrapped with Error values; leave their messages
+      // and fallback copy unchanged.
+      const errorView = /** @type {Error|null|undefined} */ (loadError)
+      setLoadError(errorView?.message || 'Reports could not load.')
     } finally {
       setLoading(false)
     }
-  }, [user.lodge_id, user?.plan])
+  }, [lodgeId, authenticatedUser.plan])
 
   useEffect(() => { load() }, [load])
 
@@ -195,7 +271,9 @@ function LodgingReports() {
     )
   }
 
+  /** @param {number|null|undefined} n */
   const fmt = (n) => `P ${Number(n || 0).toLocaleString()}`
+  /** @param {number|null|undefined} n */
   const pct = (n) => `${n}%`
   const maintenanceTotal = Number(data?.maintenanceCosts || 0)
   const retainedThisMonth = Number(data?.monthRetainedRevenue || 0)

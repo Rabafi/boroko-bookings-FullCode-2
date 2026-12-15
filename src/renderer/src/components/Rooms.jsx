@@ -56,6 +56,28 @@ const emptyForm = {
   rate_per_tent: '',
   rate_per_vehicle: ''
 }
+/** Form fields retain the existing string/number mix used by native inputs. */
+/** @typedef {{room_number: string, room_type: string, room_type_id: string|null, floor_section_id: string|null, rate_per_night: string|number, max_occupancy: string|number, status: string, maintenance_issue: string, maintenance_description: string, maintenance_priority: string, description: string, photos: string[], amenities: string[], accommodation_kind: string, capacity_adults: string|number, capacity_children: string|number, max_tents: string|number, max_vehicles: string|number, is_powered: boolean, site_surface: string, shared_facilities: boolean, rate_mode: string, rate_per_person: string|number, rate_per_tent: string|number, rate_per_vehicle: string|number}} RoomFormExpectedView */
+/**
+ * Expected read projection returned by rooms:getAll. The main query selects
+ * these columns and may fall back to persisted cache; this view does not
+ * validate either source.
+ * @typedef {{id: string, room_number: string, room_type: string, room_type_id?: string|null, floor_section_id?: string|null, rate_per_night: number|string, max_occupancy: number|string, status: string, description?: string|null, photos?: unknown, photo?: string|null, amenities?: unknown, accommodation_kind?: string|null, capacity_adults?: number|string|null, capacity_children?: number|string|null, max_tents?: number|string|null, max_vehicles?: number|string|null, is_powered?: boolean, site_surface?: string|null, shared_facilities?: boolean, rate_mode?: string|null, rate_per_person?: number|string|null, rate_per_tent?: number|string|null, rate_per_vehicle?: number|string|null, housekeeping_status?: string|null, housekeeping_notes?: string|null}} RoomInventoryExpectedView
+/** @typedef {{id: string, name: string, active?: boolean}} RoomLookupExpectedView */
+/** @typedef {{rate_per_night: number|string, name?: string|null}} RoomRateOverrideExpectedView */
+/** @typedef {{roomId?: unknown, sourceNodeId?: unknown}} RoomMeshLockExpectedView */
+/**
+ * Expected UI read projection only. `getMeshHealthSnapshot` forwards active
+ * locks from runtime state without validating the rows; this view covers the
+ * two fields the room board reads.
+ * @typedef {{activeLocks: RoomMeshLockExpectedView[], peerCount: number, nodeId?: unknown}} RoomMeshStatusExpectedView
+ */
+/**
+ * Producer fields are tied to the shared result contract. The error/lodge
+ * properties below are compatibility reads only and are not producer guarantees.
+ * @typedef {import('../../../shared/desktopIpcContracts.js').UsageLimitSnapshot & {error?: unknown, lodge_id?: unknown, lodge_name?: unknown}} RoomUsageSnapshotExpectedView
+ */
+/** @typedef {RoomUsageSnapshotExpectedView | {error: unknown} | null} RoomUsageSnapshotBoundaryExpectedView */
 
 export default function Rooms() {
   const features = useFeatures()
@@ -141,7 +163,7 @@ function RoomsTab() {
   const navigate = useNavigate()
   const access = useAccess()
   const { settings } = useSettings()
-  const [rooms, setRooms] = useState([])
+  const [rooms, setRooms] = useState(/** @type {RoomInventoryExpectedView[]} */ ([]))
   const tabPropertyType = normalizePropertyType(settings?.property_type || settings?.business_type || 'lodge')
   // Mix-aware wording from the loaded inventory: sites-only, rooms-only or
   // mixed. Per-row names still come from accommodation.js kind labels.
@@ -161,24 +183,25 @@ function RoomsTab() {
   const tabInventoryLabel = tabPresentation?.inventoryLabel || 'Rooms'
   const tabBoardLabel = tabPresentation?.navHints?.boardLabel || 'Room Board'
   const tabFirstUnit = tabPresentation?.dashboardHints || { firstUnitTitle: 'Add your first room', firstUnitCopy: 'Create the room list before bookings, housekeeping, and availability can work properly.', firstUnitAction: 'Add rooms' }
-  const [usageSnapshot, setUsageSnapshot] = useState(null)
+  const [usageSnapshot, setUsageSnapshot] = useState(/** @type {RoomUsageSnapshotExpectedView|null} */ (null))
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false)
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState(null)
-  const [form, setForm] = useState(emptyForm)
+  const [form, setForm] = useState(/** @type {RoomFormExpectedView} */ (emptyForm))
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [loading, setLoading] = useState(false)
-  const [confirmDialog, setConfirmDialog] = useState(null)
-  const [selectedRoom, setSelectedRoom] = useState(null)
-  const [density, setDensity] = useState('comfortable')
+  const [confirmDialog, setConfirmDialog] = useState(/** @type {{title: string, message: string, confirmLabel: string, onConfirm: () => Promise<void>}|null} */ (null))
+  const [selectedRoom, setSelectedRoom] = useState(/** @type {RoomInventoryExpectedView|null} */ (null))
+  const [density, setDensity] = useState(/** @type {'compact'|'comfortable'} */ ('comfortable'))
   const [activeView, setActiveView] = useState('all')
-  const [meshStatus, setMeshStatus] = useState({ activeLocks: [], peerCount: 0 })
-  const [dbRoomTypes, setDbRoomTypes] = useState([])
-  const [floorSections, setFloorSections] = useState([])
-  const [activeRateByRoom, setActiveRateByRoom] = useState({})
+  const [meshStatus, setMeshStatus] = useState(/** @type {RoomMeshStatusExpectedView} */ ({ activeLocks: [], peerCount: 0 }))
+  const [dbRoomTypes, setDbRoomTypes] = useState(/** @type {RoomLookupExpectedView[]} */ ([]))
+  const [floorSections, setFloorSections] = useState(/** @type {RoomLookupExpectedView[]} */ ([]))
+  const [activeRateByRoom, setActiveRateByRoom] = useState(/** @type {Record<string, RoomRateOverrideExpectedView|null>} */ ({}))
   const photoInputRef = useRef(null)
 
+  /** @param {FileList} files */
   const processRoomPhotos = (files) => {
     const fileArr = Array.from(files)
     let rejected = 0
@@ -225,11 +248,11 @@ function RoomsTab() {
     let cancelled = false
     const loadMeshStatus = async () => {
       const status = await window.api?.sync?.getStatus?.().catch(() => null)
-      if (!cancelled) setMeshStatus(status?.mesh || { activeLocks: [], peerCount: 0 })
+      if (!cancelled) setMeshStatus(/** @type {RoomMeshStatusExpectedView} */ (status?.mesh || { activeLocks: [], peerCount: 0 }))
     }
     loadMeshStatus()
     const unsubscribe = window.api?.sync?.onStatusChanged?.((status) => {
-      setMeshStatus(status?.mesh || { activeLocks: [], peerCount: 0 })
+      setMeshStatus(/** @type {RoomMeshStatusExpectedView} */ (status?.mesh || { activeLocks: [], peerCount: 0 }))
     })
     return () => {
       cancelled = true
@@ -252,7 +275,8 @@ function RoomsTab() {
       window.api.roomTypes?.getAll?.().catch(() => null),
       window.api.floorSections?.getAll?.().catch(() => null)
     ])
-    setRooms(data)
+    // Read-site view only; cache fallback rows are not runtime-validated.
+    setRooms(/** @type {RoomInventoryExpectedView[]} */ (data))
     // Notify the shell so sidebar/header wording follows the same loaded
     // inventory mix (Layout listens for `boroko:rooms-changed`).
     try {
@@ -280,8 +304,10 @@ function RoomsTab() {
     }))
     setActiveRateByRoom(Object.fromEntries(entries))
     setListLoading(false)
-    window.api.usage.getSnapshot?.().then((snapshot) => {
-      if (!snapshot?.error) setUsageSnapshot(snapshot)
+    window.api.usage.getSnapshot?.().then((/** @type {RoomUsageSnapshotBoundaryExpectedView} */ snapshot) => {
+      // The producer contract documents the successful envelope. Optional
+      // lodge fields remain consumer-only compatibility reads, not producer guarantees.
+      if (!snapshot?.error) setUsageSnapshot(/** @type {RoomUsageSnapshotExpectedView|null} */ (snapshot))
     }).catch(() => {})
   }
 
@@ -925,7 +951,7 @@ function RoomsTab() {
                       accept="image/*"
                       multiple
                       className="hidden"
-                      onChange={(e) => processRoomPhotos(e.target.files)}
+                      onChange={(e) => processRoomPhotos(/** @type {FileList} */ (e.target.files))}
                     />
                   </label>
                 )}

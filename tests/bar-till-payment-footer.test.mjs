@@ -24,13 +24,18 @@ test('Take payment stays rendered and reachable after a tender error', () => {
   // drawer gate also fails closed here (with a visible reason) so the
   // operator never taps into a domain refusal; unresolved-attempt retries
   // keep their own banner action and are never gated.
+  // W02/W07: the inline disabled expression was extracted to the named
+  // paymentDisabled gate (same terms, plus verified-total and tab-quote
+  // blockers); the button stays mounted and binds that gate.
   assert.match(
     source,
-    /disabled=\{\s*submitting \|\|\s*!tenderBreakdownResult\.ok \|\|\s*\(drawerGateNeeded && !recoveredAttempt\)\s*\}/,
+    /const paymentDisabled =\s*\n\s*submitting \|\|[\s\S]*?!tenderBreakdownResult\.ok \|\|[\s\S]*?\(drawerGateNeeded && !recoveredAttempt\)/,
   )
+  assert.match(source, /disabled=\{paymentDisabled\}/)
   assert.match(source, /minHeight: "60px",/)
   assert.match(source, /Take payment/)
   assert.match(source, /Drawer not open — open it in Staff shift close before taking payment\./)
+  assert.match(source, /Drawer not open\. Open it in Staff shift close before taking payment\./)
   assert.match(source, /Open the cash drawer in Staff shift close before taking payment\./)
 })
 

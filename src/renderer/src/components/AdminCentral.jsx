@@ -1,7 +1,11 @@
 // @ts-check
-import { useEffect, useState, useCallback, useMemo, lazy, Suspense } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef, useReducer, lazy, Suspense } from 'react'
+import { createInitialRouteState, legacySectionForRoute, reduceCcRoute } from './command-central/routeReducer.js'
+import { CC_ADVANCED_DESTINATIONS, CC_EVERYDAY_DESTINATIONS, CC_SECONDARY_DESTINATIONS, destinationForSection } from './command-central/destinations.js'
+import { routeActionForResult } from './command-central/searchAdapter.js'
+import SearchOverlay from './command-central/SearchOverlay.jsx'
 import { useAuth } from '../app-context'
-import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
+import { safeLoadAll } from '../utils/safeLoad'
 import { timeAgo as sharedTimeAgo, formatMoney, fmtDate } from '../utils/timeAgo'
 import { useToast } from './shared/Toast'
 import { DarkConfirmDialog } from './shared/DarkConfirmDialog'
@@ -44,7 +48,7 @@ import { normalizeSupportMessages, supportMessageSide, supportSenderMeta, suppor
 import {
   LayoutDashboard, Building2, CreditCard, ToggleRight, Megaphone,
   LifeBuoy, Activity, LogOut, Shield, RefreshCw, Plus, Trash2,
-  Copy, CheckCircle, XCircle, Key, ChevronRight, X, AlertTriangle,
+  Copy, CheckCircle, XCircle, Key, ChevronRight, X, AlertTriangle, AlertCircle,
   Clock, TrendingUp, Users, Home, Wrench, DollarSign, Edit3,
   Mail, Send, CheckCircle2, Eye, EyeOff, Receipt, FileText,
   BarChart3, Filter, Wallet, Printer, Bell, Server, Rocket,
@@ -53,8 +57,16 @@ import {
 import { formatLocalDate, localToday } from '../utils/localDate'
 import { TRIAL_LENGTH_DAYS, DEFAULT_TAX_RATE, ACTION_ICON } from '../constants/adminConstants'
 import ErrorBoundary from './shared/ErrorBoundary'
+import { ADMIN_READ_SPECS, callDecodedAdminApi, createScopedReadGuard } from '../utils/adminApi'
+import { useScopedRead } from '../utils/useScopedRead'
+import { groupAmountsByCurrency, minorToDecimalString, parseMoneyAmount, presentMoneyAmount, recurringLinesText, summarizeLicenseRecurring } from '../utils/adminMetrics'
+import { clearCommercialIntent, createSubmitGuard, getOrCreateCommercialIntent } from '../utils/commercialBillingIntent'
+import { buildCanonicalActivityFilters, escapeSpreadsheetCell, filterAndPageActivityLogs, previewActivityExport } from '../utils/adminAuditScope'
 import { BIZ_EMOJI, BIZ_LABEL, ALL_FEATURES, FEAT_LABEL, INVOICE_CURRENCIES } from '../constants/adminConstants'
-import { resolveProductFamily } from '../../../shared/productIdentity'
+import { resolveProductFamily, getProductFamilyLabel } from '../../../shared/productIdentity'
+import { broadcastRowState, buildCredentialChooserOptions, buildEmailConfigPayload, buildLeadUpdatePayload, createLeadEditState, dedupeOverdueFollowUps, filterLeadHistory, freezeBroadcastReview, isBroadcastReviewCurrent, isLeadSaveConfirmed, isLeadWorkStage, isOpenTicketStatus, leadEditConflict, normalizeLeadStage, reduceLeadEdit, resolveChosenCredentialUser, resolveEmailSecretStateOnLoad, resolveSupportSavePlan, sortRowsWithIdTieBreak, summarizeLeads, supportIntentFingerprint, validateLeadEdit } from '../utils/commandCentralCards'
+import { availableManagedSetupWorkflows, managedSetupFormKey, managedSetupUnavailableNotice } from '../utils/managedSetup'
+import { evaluateTestResetEligibility, isResetPreviewExpired, maskDiagnosticId, validateResetPreviewBinding } from '../../../shared/testResetGuard'
 
 // ── Subscription Tiers ────────────────────────────────────────────────────────
 const TIERS = SUBSCRIPTION_PLAN_ORDER
@@ -92,7 +104,7 @@ const DEFAULT_PLAN = 'Starter'
  * Dashboard rows mirror the fields consumed from normalized admin queries and
  * the get_command_central_audit_log RPC. These are expected IPC views only.
  * @typedef {{bookings: number, rooms: number, users: number}} CompanyUsageMetrics
- * @typedef {{label: string, recommendedPlan: string, reason: string, tone?: string, strong?: boolean, details?: string, currentUsage?: CompanyUsageMetrics, currentUsagePct?: CompanyUsageMetrics, metrics?: unknown[]}} CompanyUsageRecommendation
+ * @typedef {{label: string, recommendedPlan: string|null, reason: string, tone?: string, strong?: boolean, details?: string, currentUsage?: CompanyUsageMetrics, currentUsagePct?: CompanyUsageMetrics, metrics?: unknown[]}} CompanyUsageRecommendation
  * @typedef {{ id: string, auth_user_id: string|null, name: string|null, email: string|null, role: string, status: string|null, lodge_id: string, created_at: string|null, pwa_enabled: boolean|null, pwa_password_set_at: string|null, pwa_disabled_reason: string|null, pwa_password_reset_by: string|null }} CompanySecurityUser
  * @typedef {{ lodge_id: string, lodge_name: string }} AdminCompanyIdentity
  * @typedef {{ lodge_id: string, lodge_name: string, company_name: string, business_type: string, property_type: string, city: string, country: string, email: string, phone: string, operating_profile: Record<string, unknown>, updated_at: string|null, setup_complete: boolean, trial_started_at: string|null, deleted: boolean }} AdminCompanyRecord
@@ -100,7 +112,7 @@ const DEFAULT_PLAN = 'Starter'
  * @typedef {{lodge_id: string, event_group: string, kept_booking_id: string, removed_booking_count: number}} DuplicateEventRepairRowExpected
  * @typedef {{success: true, repaired: DuplicateEventRepairRowExpected[]}|{success: false, error: string}} DuplicateEventRepairResultExpected
  * @typedef {Record<string, unknown> & {percentUsed?: number}} CompanyUsageStatus
- * @typedef {{ rooms: number, users: number, bookings_30d: number, monthly_confirmed_bookings: number, monthly_created_bookings: number, plan: string, usage: {monthlyBookings: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}, usage_limits: Record<string, number|null>, usage_status: {bookings: CompanyUsageStatus, booking_target_month: CompanyUsageStatus, booking_creation_month: CompanyUsageStatus, rooms: CompanyUsageStatus, users: CompanyUsageStatus}, warning: string, recommendation: Record<string, unknown>, next_recommended_plan: string, monthly_reset_copy: string, expenses_30d: number, open_maintenance: number, last_booking_date: string|null}} CompanyUsageStats
+ * @typedef {{ rooms: number, users: number, bookings_30d: number, monthly_confirmed_bookings: number, monthly_created_bookings: number, plan: string, usage: {monthlyBookings: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}, usage_limits: Record<string, number|null>, usage_status: {bookings: CompanyUsageStatus, booking_target_month: CompanyUsageStatus, booking_creation_month: CompanyUsageStatus, rooms: CompanyUsageStatus, users: CompanyUsageStatus}, warning: string, recommendation: Record<string, unknown>, next_recommended_plan: string, monthly_reset_copy: string, expenses_30d: number, open_maintenance: number, open_support?: number, last_booking_date: string|null}} CompanyUsageStats
  * @typedef {{ id: string, lodge_id: string|null, lodge_name: string, business_type: string, subscription_plan: string, subscription_state: string, payment_status: string, is_active: boolean, monthly_fee: number|string|null, currency: string|null, issued_at: string|null, expires_at: string|null, next_due_date: string|null, last_payment_date: string|null, created_at?: string|null, updated_at?: string|null }} CompanyLicenseUsageView
  * @typedef {{ id: string, invoice_number: string, lodge_id: string, lodge_name: string, product_id: string, status: string, currency: string, issued_date: string|null, due_date: string|null, amount: number|string, balance_due: number|string|null, package_name: string|null, description: string|null, paid_date?: unknown, notes?: unknown }} CommercialInvoiceRow
  * @typedef {{ rows?: unknown }} CommercialInvoiceListExpected
@@ -109,7 +121,7 @@ const DEFAULT_PLAN = 'Starter'
  * @typedef {{ id: string, date: string, category: string|null, amount: number|string, description: string, currency?: unknown, vendor?: unknown }} AdminExpenseRow
  * @typedef {{ type: 'invoice'|'expense', id: string }} BookkeepingConfirmState
  * @typedef {CompanyLicenseUsageView & {billing_cycle?: unknown}} AdminDashboardLicense
- * @typedef {{id: string, status: string, priority: string}} AdminDashboardSupportTicket
+ * @typedef {{id: string, status: string, priority: string, category?: string|null}} AdminDashboardSupportTicket
  * @typedef {{id: string, lodge_id: string|null, lodge_name: string|null, action: string, created_at: string}} AdminDashboardActivityLog
  * @typedef {DateConstructor & {new(value: string|null): Date}} CompanyDateConstructor
  */
@@ -273,6 +285,7 @@ function usagePriorityScore(key = '') {
 }
 const timeAgo = sharedTimeAgo
 
+/** @param {{text: string}} props */
 function CopyBtn({ text }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -289,17 +302,17 @@ function CopyBtn({ text }) {
 /** @param {{onClose: () => void}} props */
 function ShortcutsModal({ onClose }) {
   const shortcuts = [
-    { keys: ['Ctrl', 'K'], desc: 'Open Global Search' },
+    { keys: ['Ctrl', 'K'], desc: 'Search without leaving the current record' },
     { keys: ['?'], desc: 'Show keyboard shortcuts' },
-    { keys: ['1'], desc: 'Go to Dashboard' },
-    { keys: ['2'], desc: 'Go to Companies' },
-    { keys: ['3'], desc: 'Go to Licensing' },
-    { keys: ['4'], desc: 'Go to Finance' },
-    { keys: ['5'], desc: 'Go to Client Desk' },
-    { keys: ['6'], desc: 'Go to Communications' },
-    { keys: ['7'], desc: 'Go to Platform Operations' },
-    { keys: ['8'], desc: 'Go to Activity Log' },
-    { keys: ['9'], desc: 'Go to Admin Tools' },
+    { keys: ['1'], desc: 'Go to Today' },
+    { keys: ['2'], desc: 'Go to Customers' },
+    { keys: ['3'], desc: 'Go to Access & billing' },
+    { keys: ['4'], desc: 'Go to Finance Office' },
+    { keys: ['5'], desc: 'Go to Support' },
+    { keys: ['6'], desc: 'Go to Advanced → Communications' },
+    { keys: ['7'], desc: 'Go to Devices' },
+    { keys: ['8'], desc: 'Go to History' },
+    { keys: ['9'], desc: 'Go to Advanced → Admin Tools' },
     { keys: ['Esc'], desc: 'Close modal / drawer' },
   ]
   return (
@@ -334,6 +347,7 @@ function StatCard({ label, value, color = 'text-white', sub }) {
 /** @param {{title: string, onClose: () => void, children: import('react').ReactNode, wide?: boolean}} props */
 function Modal({ title, onClose, children, wide }) {
   useEffect(() => {
+    /** @param {KeyboardEvent} e */
     const handleKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); onClose?.() } }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
@@ -343,7 +357,7 @@ function Modal({ title, onClose, children, wide }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={onClose}>
       <div
         className={`bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl p-6 ${wide ? 'max-w-2xl' : 'max-w-lg'} w-full max-h-[85vh] overflow-y-auto`}
-        onClick={(e) => e.stopPropagation()}
+        onClick={/** @param {import('react').MouseEvent<HTMLDivElement>} e */ (e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
           <h3 className="text-base font-semibold text-white">{title}</h3>
@@ -388,22 +402,20 @@ function getTrialInfo(company, licenses) {
 // ════════════════════════════════════════════════════════════════════
 // SECTION: Dashboard
 // ════════════════════════════════════════════════════════════════════
-/** @param {{companies: AdminCompanyRecord[], licenses: AdminDashboardLicense[], tickets: AdminDashboardSupportTicket[], activityLogs: AdminDashboardActivityLog[], onOpenCompany?: (company: AdminCompanyRecord) => void}} props */
-function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany }) {
+/** @param {{companies: AdminCompanyRecord[], licenses: AdminDashboardLicense[], tickets: AdminDashboardSupportTicket[], activityLogs: AdminDashboardActivityLog[], onOpenCompany?: (company: AdminCompanyRecord) => void, chartsOnly?: boolean, onNavigate?: (section: string) => void}} props */
+function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany, chartsOnly = false, onNavigate }) {
   const today = localToday()
   const active = licenses.filter(l => l.is_active).length
   const expiring = licenses.filter(l => l.expires_at && l.is_active && new Date(l.expires_at) > new Date() && (new Date(l.expires_at).getTime() - new Date().getTime()) < 30 * 864e5).length
   const overdue = licenses.filter(l => l.next_due_date && l.next_due_date < today && l.payment_status !== 'free' && l.is_active).length
   const activeFinancial = licenses.filter(l => l.is_active && l.payment_status !== 'free')
-  const financialCurrencies = [...new Set(activeFinancial.map((license) => String(license.currency || 'BWP').toUpperCase()))]
-  const financialCurrency = financialCurrencies.length === 1 ? financialCurrencies[0] : financialCurrencies.length > 1 ? 'MIXED' : 'BWP'
-  const mrr = activeFinancial.reduce((sum, l) => {
-    const amt = Number(l.monthly_fee || 0)
-    if (l.billing_cycle === 'annual') return sum + (amt / 12)
-    return sum + amt
-  }, 0)
-  const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'in_progress').length
-  const urgentTickets = tickets.filter(t => t.priority === 'urgent' || t.priority === 'critical').length
+  // CC14: MRR is the authoritative monthly recurring subscription amount,
+  // presented per currency from licence records (utils/adminMetrics.js).
+  // No fee-sum labelled revenue, no mixed-currency total, no BWP default:
+  // rows without a declared currency are excluded and counted.
+  const recurring = summarizeLicenseRecurring(licenses)
+  const openTickets = tickets.filter(t => isOpenTicketStatus(t.status)).length
+  const urgentTickets = tickets.filter(t => isOpenTicketStatus(t.status) && ['urgent', 'critical'].includes(String(t.priority || '').toLowerCase())).length
   const trialsExpired = companies.filter(c => getTrialInfo(c, licenses).label === 'Trial Expired').length
   const trialsActive = companies.filter(c => getTrialInfo(c, licenses).label.startsWith('Trial:')).length
   const byType = companies.reduce((a, c) => { const t = c.business_type || 'lodge'; a[t] = (a[t] || 0) + 1; return a }, {})
@@ -429,48 +441,9 @@ function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany }
     admin_audit: 'Admin Audit', default: 'Activity'
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Quick actions */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <p className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold mr-1">Quick Actions</p>
-        {[
-          { label: 'Companies', section: 'companies', icon: Building2 },
-          { label: 'Tickets', section: 'tickets', icon: LifeBuoy },
-          { label: 'Finance', section: 'finance', icon: DollarSign },
-          { label: 'Broadcasts', section: 'broadcasts', icon: Megaphone },
-        ].map(({ label, section, icon: Icon }) => (
-          <button key={section} onClick={() => window.__adminNavigate?.(section)}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700 transition-colors border border-gray-700">
-            <Icon size={12} /> {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Financial KPIs */}
-      <div>
-        <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2 font-semibold">Financial Health</p>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <StatCard label="Monthly Revenue" value={`${financialCurrency} ${mrr.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`} color="text-green-400" />
-          <StatCard label="Paying Customers" value={activeFinancial.length} color="text-green-400" />
-          <StatCard label="Overdue Payments" value={overdue} color={overdue > 0 ? 'text-red-400' : 'text-gray-500'} />
-          <StatCard label="Active Licenses" value={active} color="text-green-400" />
-        </div>
-      </div>
-
-      {/* Operational KPIs */}
-      <div>
-        <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2 font-semibold">Operations</p>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <StatCard label="Registered Companies" value={companies.length} color="text-white" />
-          <StatCard label="In Trial" value={trialsActive} color={trialsActive > 0 ? 'text-blue-400' : 'text-gray-500'} />
-          <StatCard label="Trial Expired" value={trialsExpired} color={trialsExpired > 0 ? 'text-red-400' : 'text-gray-500'} />
-          <StatCard label="Expiring (30d)" value={expiring} color={expiring > 0 ? 'text-yellow-400' : 'text-gray-500'} />
-          <StatCard label="Open Tickets" value={openTickets} color={openTickets > 0 ? 'text-orange-400' : 'text-gray-500'} />
-        </div>
-      </div>
-
-      {/* Charts */}
+  // Charts are rendered only on the Summary tab (CC06); Today leads with work.
+  const chartsSection = (
+    <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         {Object.keys(byType).length > 0 && (
           <div className="bg-gray-800 rounded-xl p-4">
@@ -509,9 +482,56 @@ function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany }
           )}
         </div>
       </div>
+      <p className="text-xs text-gray-500">{urgentTickets} urgent live ticket(s) · charts are also counted in Summary definitions.</p>
+    </div>
+  )
+  if (chartsOnly) return chartsSection
 
-      {/* Today's Action Items */}
-      <AdminToday />
+  return (
+    <div className="space-y-6">
+      {/* Quick actions */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <p className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold mr-1">Quick Actions</p>
+        {[
+          { label: 'Companies', section: 'companies', icon: Building2 },
+          { label: 'Tickets', section: 'tickets', icon: LifeBuoy },
+          { label: 'Finance', section: 'finance', icon: DollarSign },
+          { label: 'Broadcasts', section: 'broadcasts', icon: Megaphone },
+        ].map(({ label, section, icon: Icon }) => (
+          <button key={section} onClick={() => window.__adminNavigate?.(section)}
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700 transition-colors border border-gray-700">
+            <Icon size={12} /> {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Ranked work first (CC06) */}
+      <AdminToday onNavigate={onNavigate} />
+
+      {/* Financial KPIs */}
+      <div>
+        <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2 font-semibold">Financial Health</p>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatCard label="Recurring subscriptions (MRR)" value={recurringLinesText(recurring) || 'Unavailable'} color="text-green-400" sub={recurring.lines.length ? `ARR: ${recurring.lines.map((l) => l.arrText).join(' · ')}${recurring.excludedCount ? ` · ${recurring.excludedCount} without declared currency excluded` : ''}` : 'No declared-currency subscriptions'} />
+          <StatCard label="Paying Customers" value={activeFinancial.length} color="text-green-400" />
+          <StatCard label="Overdue Payments" value={overdue} color={overdue > 0 ? 'text-red-400' : 'text-gray-500'} />
+          <StatCard label="Active Licenses" value={active} color="text-green-400" />
+        </div>
+      </div>
+
+      {/* Operational KPIs */}
+      <div>
+        <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2 font-semibold">Operations</p>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <StatCard label="Registered Companies" value={companies.length} color="text-white" />
+          <StatCard label="In Trial" value={trialsActive} color={trialsActive > 0 ? 'text-blue-400' : 'text-gray-500'} />
+          <StatCard label="Trial Expired" value={trialsExpired} color={trialsExpired > 0 ? 'text-red-400' : 'text-gray-500'} />
+          <StatCard label="Expiring (30d)" value={expiring} color={expiring > 0 ? 'text-yellow-400' : 'text-gray-500'} />
+          <StatCard label="Open Tickets" value={openTickets} color={openTickets > 0 ? 'text-orange-400' : 'text-gray-500'} />
+        </div>
+      </div>
+
+      {/* Charts live behind the Summary tab on the Today surface (CC06). */}
 
       <div className="grid grid-cols-2 gap-5">
         {/* Recently registered */}
@@ -561,13 +581,25 @@ function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany }
 // ════════════════════════════════════════════════════════════════════
 // SECTION: Companies
 // ════════════════════════════════════════════════════════════════════
-function Companies({ companies, licenses, loading, onReload }) {
+/** @param {{companies: AdminCompanyRecord[], licenses: CompanyLicenseUsageView[], loading: boolean, onReload: () => Promise<void>, onOpenFullProfile: (company: AdminCompanyRecord) => void}} props */
+function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }) {
   const toast = useToast()
-  const [selected, setSelected] = useState(/** @type {AdminCompanyRecord|null} */ (null))
+  // CC07: one selected target, held by immutable company ID and re-derived
+  // from the directory on every render, so a reload can never leave a stale
+  // snapshot (or another company's detail) on screen.
+  const [selectedId, setSelectedId] = useState(/** @type {string|null} */ (null))
+  // CC07: a row clicked on a server-paged page may sit beyond the parent
+  // prop window (legacy <=1000 cap), so the clicked row is kept as a
+  // fallback derivation source keyed by the same immutable lodge_id. The
+  // prop row always wins when present; the snapshot only matches while its
+  // lodge_id is the selected one.
+  const [selectedSnapshot, setSelectedSnapshot] = useState(/** @type {AdminCompanyRecord|null} */ (null))
+  const selected = useMemo(
+    () => companies.find((c) => String(c.lodge_id) === String(selectedId || ''))
+      || (selectedSnapshot && String(selectedSnapshot.lodge_id) === String(selectedId || '') ? selectedSnapshot : null),
+    [companies, selectedId, selectedSnapshot]
+  )
   const [detailTab, setDetailTab] = useState('overview')
-  const [stats, setStats] = useState(/** @type {CompanyUsageStats|null} */ (null))
-  const [statsLoading, setStatsLoading] = useState(false)
-  const [statsError, setStatsError] = useState('')
   const [usageStatsByLodge, setUsageStatsByLodge] = useState(/** @type {Record<string, CompanyUsageStats>} */ ({}))
   const [peakBookingUsageByLodge, setPeakBookingUsageByLodge] = useState({})
   const [usageFilter, setUsageFilter] = useState('all')
@@ -588,22 +620,11 @@ function Companies({ companies, licenses, loading, onReload }) {
   const [lifecycleLoading, setLifecycleLoading] = useState(false)
   const [repairLoading, setRepairLoading] = useState(false)
 
-  // ─── reset state ────────────────────────────────────────────────────────────
-  const [resetTarget, setResetTarget] = useState(/** @type {AdminCompanyIdentity|null} */ (null))
-  const [newPassword, setNewPassword] = useState('')
-  const [resetLoading, setResetLoading] = useState(false)
-  const [showResetPassword, setShowResetPassword] = useState(false)
-  const [pwaTarget, setPwaTarget] = useState(/** @type {AdminCompanyIdentity|null} */ (null))
-  const [companyUsers, setCompanyUsers] = useState(/** @type {CompanySecurityUser[]} */ ([]))
-  const [pwaUsersLoading, setPwaUsersLoading] = useState(false)
-  const [pwaUsersError, setPwaUsersError] = useState('')
-  const [pwaSaving, setPwaSaving] = useState(false)
-  const [selectedCompanyUserId, setSelectedCompanyUserId] = useState('')
-  const [pwaEnabled, setPwaEnabled] = useState(false)
-  const [pwaPassword, setPwaPassword] = useState('')
-  const [pwaDisabledReason, setPwaDisabledReason] = useState('')
-  const [showPwaPassword, setShowPwaPassword] = useState(false)
-
+  // CC09: the hosted password and manager-app (PWA) credential editors that
+  // used to live here had no opener anywhere in this view and chose their
+  // target implicitly, so they are removed. Only the target-bound staff PIN
+  // opener below remains wired; hosted password/PWA recovery belongs to the
+  // account holder's sign-in recovery route, never a local Bar PIN change.
   // ─── staff PIN reset state ────────────────────────────────────────────────
   const [pinResetTarget, setPinResetTarget] = useState(/** @type {AdminCompanyIdentity|null} */ (null))
   const [pinResetUsers, setPinResetUsers] = useState(/** @type {CompanySecurityUser[]} */ ([]))
@@ -615,70 +636,45 @@ function Companies({ companies, licenses, loading, onReload }) {
   const [pinResetSaving, setPinResetSaving] = useState(false)
   const [pinResetError, setPinResetError] = useState('')
 
-  const eligibleUsers = useMemo(
-    () => companyUsers.filter((user) => user.role === 'manager' || user.role === 'admin'),
-    [companyUsers]
+  // Company Activity is a scoped audit read for the selected company only
+  // (CC01/CC04): never derived from the fleet-wide latest-200 list held by
+  // the parent. The scoped-read guard cancels on close/scope change.
+  const companyActivityKey = selected && detailTab === 'activity' ? `company-activity:${selected.lodge_id}` : null
+  const { data: companyActivity, error: companyActivityError, loading: companyActivityLoading, reload: reloadCompanyActivity } = useScopedRead(
+    companyActivityKey,
+    async (key) => {
+      const lodgeId = key.slice('company-activity:'.length)
+      return callDecodedAdminApi('getActivityLogs', [{ lodge_id: lodgeId, limit: 10 }], { ...ADMIN_READ_SPECS.getActivityLogs, scopeId: lodgeId })
+    },
+    { enabled: companyActivityKey !== null }
   )
-  const activePwaUser = useMemo(
-    () => eligibleUsers.find((user) => user.id === selectedCompanyUserId) || null,
-    [eligibleUsers, selectedCompanyUserId]
+
+  // CC07 scoped detail loader (CC04 guard): stats apply only while this
+  // exact company key+sequence is current, so switching companies or closing
+  // the panel can never surface another company's numbers.
+  const companyStatsKey = selected ? `company-stats:${selected.lodge_id}` : null
+  const { data: stats, error: statsErrorRaw, loading: statsLoading, reload: reloadStats } = useScopedRead(
+    companyStatsKey,
+    async (key) => {
+      const lodgeId = key.slice('company-stats:'.length)
+      return callDecodedAdminApi('getCompanyStats', [lodgeId], { container: 'object', requiredFields: ['rooms', 'users'] })
+    },
+    { enabled: companyStatsKey !== null }
   )
+  const statsError = statsErrorRaw || ''
 
-  /** @param {CompanySecurityUser|null} user */
-  const applyPwaUser = (user) => {
-    setSelectedCompanyUserId(user?.id || '')
-    setPwaEnabled(user?.pwa_enabled === true)
-    setPwaPassword('')
-    setPwaDisabledReason(user?.pwa_disabled_reason || '')
-    setShowPwaPassword(false)
-  }
-
-  /** @param {string} targetLodgeId */
-  const loadCompanyUsers = useCallback(async (targetLodgeId) => {
-    setPwaUsersLoading(true)
-    setPwaUsersError('')
-    try {
-      const rows = await window.api.admin.getCompanyUsers(targetLodgeId)
-      if (!Array.isArray(rows)) throw new Error('Company user response was not authoritative')
-      // The array guard checks only its container. Its row view follows the
-      // main-process users projection and does not claim row validation.
-      const nextUsers = /** @type {CompanySecurityUser[]} */ (rows)
-      setCompanyUsers(nextUsers)
-      const nextEligible = nextUsers.filter((user) => user.role === 'manager' || user.role === 'admin')
-      if (nextEligible.length === 0) {
-        applyPwaUser(null)
-        return
-      }
-
-      const nextSelected = nextEligible.find((user) => user.id === selectedCompanyUserId) || nextEligible[0]
-      applyPwaUser(nextSelected)
-    } catch (error) {
-      setCompanyUsers([])
-      applyPwaUser(null)
-      setPwaUsersError(error?.message || 'Company users are unavailable.')
-    } finally {
-      setPwaUsersLoading(false)
-    }
-  }, [selectedCompanyUserId])
+  useEffect(() => {
+    if (!selected || !stats) return
+    setUsageStatsByLodge((current) => current[selected.lodge_id] === stats
+      ? current
+      : { ...current, [selected.lodge_id]: stats })
+  }, [selected, stats])
 
   /** @param {AdminCompanyRecord} company */
-  const openDetail = async (company) => {
-    setSelected(company)
+  const openDetail = (company) => {
+    setSelectedSnapshot(company)
+    setSelectedId(company.lodge_id)
     setDetailTab('overview')
-    setStats(null)
-    setStatsError('')
-    setStatsLoading(true)
-    try {
-      // Expected projection from main/domains/admin.js:getCompanyStats; this
-      // assertion does not validate the IPC value at runtime.
-      const s = /** @type {CompanyUsageStats} */ (await window.api.admin.getCompanyStats(company.lodge_id))
-      setStats(s)
-      setUsageStatsByLodge((current) => ({ ...current, [company.lodge_id]: s }))
-    } catch (error) {
-      setStatsError(error?.message || 'Company statistics are unavailable')
-    } finally {
-      setStatsLoading(false)
-    }
   }
 
   useEffect(() => {
@@ -722,9 +718,77 @@ function Companies({ companies, licenses, loading, onReload }) {
     return true
   }), [companyUsageRows, usageFilter, companySearch])
 
-  const { sorted: sortedCompanies, sortKey: companySortKey, sortDir: companySortDir, toggleSort: toggleCompanySort } = useTableSort(visibleCompanies, 'lodge_name')
+  // CC07: stable sort with lodge_id tie-break over the fetched directory.
+  // Server paging now exists (getCompaniesPage via admin:getCompanies with
+  // paging params: search/deleted/sort/range + exact total in Main); the
+  // directory table below pages through it and falls back to this prop
+  // window only when the bridge returns the legacy bare array or fails.
+  // The prop list still feeds usage counts, attention rows and exports,
+  // which remain bounded by its <=1000-row window (documented residual).
+  const [companySortKey, setCompanySortKey] = useState('lodge_name')
+  const [companySortDir, setCompanySortDir] = useState(/** @type {'asc'|'desc'} */ ('asc'))
+  const toggleCompanySort = (/** @type {string} */ key) => {
+    if (key === companySortKey) setCompanySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    else { setCompanySortKey(key); setCompanySortDir('asc') }
+  }
+  const sortedCompanies = useMemo(
+    () => sortRowsWithIdTieBreak(visibleCompanies, companySortKey, companySortDir, 'lodge_id'),
+    [visibleCompanies, companySortKey, companySortDir]
+  )
 
   const { page: companyPage, setPage: setCompanyPage, totalPages: companyTotalPages, paginated: paginatedCompanies, total: companyTotal } = usePagination(sortedCompanies)
+
+  // CC07 server-paged directory: page/search/deleted/sort live in Main
+  // (getCompaniesPage) instead of filtering the prop window. The scoped-read
+  // guard drops stale pages when filters change mid-flight. A bare-array
+  // reply (legacy bridge) or any failure falls back to paginatedCompanies.
+  const COMPANY_DIRECTORY_PAGE_SIZE = 25
+  const [directoryPage, setDirectoryPage] = useState(1)
+  const [debouncedCompanySearch, setDebouncedCompanySearch] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedCompanySearch(companySearch), 300)
+    return () => clearTimeout(timer)
+  }, [companySearch])
+  useEffect(() => { setDirectoryPage(1) }, [debouncedCompanySearch, showDisabled, companySortKey, companySortDir])
+  const directoryKey = `companies-directory:${showDisabled ? 'archived' : 'active'}:${companySortKey}:${companySortDir}:${directoryPage}:${debouncedCompanySearch}`
+  const { data: directoryResult, error: directoryError } = useScopedRead(
+    directoryKey,
+    async () => {
+      try {
+        const result = await window.api.admin.getCompanies({
+          page: directoryPage,
+          pageSize: COMPANY_DIRECTORY_PAGE_SIZE,
+          search: debouncedCompanySearch,
+          deleted: showDisabled,
+          sort: companySortKey,
+          direction: companySortDir
+        })
+        if (Array.isArray(result)) return { ok: true, value: { companies: null, total: null, totalPages: null } }
+        if (!result || !Array.isArray(result.companies)) return { ok: false, error: 'Company directory paging returned an unexpected shape.' }
+        return { ok: true, value: result }
+      } catch (error) {
+        return { ok: false, error: (/** @type {{message?: string}} */ (error))?.message || 'Company directory paging failed' }
+      }
+    },
+    { enabled: true }
+  )
+  const directoryEnvelope = directoryResult && Array.isArray(directoryResult.companies) ? directoryResult : null
+  const directoryRowsAll = directoryEnvelope ? directoryEnvelope.companies : null
+  // The usage filter is rollup-derived (licenses + inspected stats), so it
+  // can only filter the fetched page here; page/total stay server totals
+  // for the unfiltered directory (labelled in the UI).
+  const pagedTableRows = useMemo(() => {
+    if (!directoryRowsAll) return null
+    return directoryRowsAll.filter((c) => {
+      if (usageFilter === 'all') return true
+      const rollup = getCompanyUsageRollup(usageStatsByLodge[c.lodge_id] || null, licenses, c)
+      if (usageFilter === 'pro') return rollup.plan === 'Pro'
+      if (usageFilter === 'near_limit') return rollup.key === 'near_limit' || rollup.key === 'critical'
+      return rollup.key === usageFilter
+    })
+  }, [directoryRowsAll, usageFilter, usageStatsByLodge, licenses])
+  const usingDirectoryPaging = pagedTableRows !== null
+  const tableRows = pagedTableRows || paginatedCompanies
 
   const usageFilterCounts = useMemo(() => companyUsageRows.reduce((acc, row) => {
     acc.total += 1
@@ -750,14 +814,6 @@ function Companies({ companies, licenses, loading, onReload }) {
     ? 'Unlimited'
     : `${selectedPeakBookingPercent}%`
 
-  /** @param {AdminCompanyIdentity} company */
-  const openPwaManager = async (company) => {
-    setPwaTarget(company)
-    setCompanyUsers([])
-    applyPwaUser(null)
-    await loadCompanyUsers(company.lodge_id)
-  }
-
   const handleLifecycleAction = async () => {
     if (lifecycleLoading || !companyTarget) return
     setLifecycleLoading(true)
@@ -780,7 +836,7 @@ function Companies({ companies, licenses, loading, onReload }) {
       setConfirmName('')
       setLifecycleReason('')
       setLifecycleOperationId('')
-      setSelected(null)
+      setSelectedId(null)
       onReload?.()
     } catch (err) {
       console.error(err)
@@ -813,7 +869,7 @@ function Companies({ companies, licenses, loading, onReload }) {
         : 'No duplicate event booking groups found.'
       )
       onReload?.()
-      if (selected?.lodge_id === company.lodge_id) openDetail(company)
+      if (selected?.lodge_id === company.lodge_id) reloadStats()
     } catch (err) {
       console.error(err)
       toast.error((/** @type {{message?: string}} */ (err)).message || 'Repair failed')
@@ -906,12 +962,13 @@ function Companies({ companies, licenses, loading, onReload }) {
     try {
       const rows = await window.api.admin.getCompanyUsers(company.lodge_id)
       if (!Array.isArray(rows)) throw new Error('Company user response was not authoritative')
-      // Preserve the existing row filtering; only the array element view is
-      // supplied from the main-process users projection above.
-      const active = /** @type {CompanySecurityUser[]} */ (rows).filter((user) => String(user.status || 'active').toLowerCase() === 'active')
-      setPinResetUsers(active)
-      setPinResetUserId(active[0]?.id || '')
-      if (active.length === 0) setPinResetUsersError('This company has no active staff accounts.')
+      // CC09: keep every account in the chooser (inactive ones flagged, never
+      // filtered away) and select none — the operator must choose explicitly,
+      // and changing company leaves no option selected.
+      const allUsers = /** @type {CompanySecurityUser[]} */ (rows)
+      setPinResetUsers(allUsers)
+      setPinResetUserId('')
+      if (allUsers.length === 0) setPinResetUsersError('This company has no staff accounts.')
     } catch (error) {
       setPinResetUsersError(error?.message || 'Company users are unavailable.')
     } finally {
@@ -943,83 +1000,24 @@ function Companies({ companies, licenses, loading, onReload }) {
     setPinResetSaving(true)
     setPinResetError('')
     try {
-      const result = await window.api.admin.resetCompanyUserPin(pinResetTarget.lodge_id, pinResetUserId, pin)
+      // CC09: re-resolve the chosen immutable ID against a fresh user list at
+      // execution time. If the account disappeared, changed company or was
+      // disabled mid-edit the reset is refused — never substituted.
+      const freshRows = await window.api.admin.getCompanyUsers(pinResetTarget.lodge_id)
+      if (!Array.isArray(freshRows)) throw new Error('Company user response was not authoritative')
+      const resolved = resolveChosenCredentialUser(/** @type {CompanySecurityUser[]} */ (freshRows), pinResetUserId, pinResetTarget.lodge_id)
+      if (!resolved.ok) {
+        setPinResetError(resolved.message)
+        return
+      }
+      const result = await window.api.admin.resetCompanyUserPin(pinResetTarget.lodge_id, String(resolved.user.id), pin)
       if (result?.success === false) throw new Error(result.error || 'Could not reset staff PIN')
-      const who = pinResetUsers.find((user) => user.id === pinResetUserId)
-      toast.success(`Staff PIN reset for ${who?.name || 'staff member'}. Share it with the verified manager only, then reply on their support ticket.`)
+      toast.success(`Staff PIN reset for ${resolved.user.name || 'staff member'}. Share it with the verified manager only, then reply on their support ticket.`)
       closePinReset()
     } catch (err) {
       setPinResetError(err?.message || 'Could not reset staff PIN')
     } finally {
       setPinResetSaving(false)
-    }
-  }
-
-  const confirmReset = async () => {
-    const password = newPassword.trim()
-    if (!password || password.length < 6) {
-      toast.warning('Password must be at least 6 characters')
-      return
-    }
-    setResetLoading(true)
-    try {
-      // This handler is rendered only inside the truthy resetTarget modal; the
-      // assertion preserves the existing property access and does no validation.
-      const target = /** @type {AdminCompanyIdentity} */ (resetTarget)
-      const users = /** @type {CompanySecurityUser[]} */ (await window.api.admin.getCompanyUsers(target.lodge_id))
-      const admin = users.find(u => u.role === 'admin')
-      if (!admin) {
-        toast.error('No admin user found for this company')
-        setResetLoading(false)
-        return
-      }
-      const result = await window.api.admin.resetCompanyUserPassword(target.lodge_id, admin.id, password)
-      if (result?.success === false) {
-        throw new Error(result.error || 'Failed to reset password')
-      }
-      toast.success('Admin password reset successfully')
-      setResetTarget(null)
-      setNewPassword('')
-    } catch (err) {
-      console.error(err)
-      toast.error('Failed to reset password')
-    } finally {
-      setResetLoading(false)
-    }
-  }
-
-  const savePwaAccess = async () => {
-    if (!pwaTarget || !selectedCompanyUserId) return
-    if (pwaPassword && pwaPassword.trim().length < 6) {
-      toast.warning('Manager mobile app password must be at least 6 characters')
-      return
-    }
-    if (pwaEnabled && !pwaPassword.trim() && !activePwaUser?.pwa_password_set_at) {
-      toast.warning('Set a manager mobile app password before enabling access')
-      return
-    }
-
-    setPwaSaving(true)
-    try {
-      const result = await window.api.admin.updateCompanyUserPwaAccess(
-        pwaTarget.lodge_id,
-        selectedCompanyUserId,
-        {
-          pwa_enabled: pwaEnabled,
-          pwa_password: pwaPassword.trim(),
-          pwa_disabled_reason: pwaEnabled ? '' : pwaDisabledReason.trim()
-        }
-      )
-      if (result?.success === false) {
-        throw new Error(result.error || 'Could not update manager mobile app access')
-      }
-      await loadCompanyUsers(pwaTarget.lodge_id)
-      toast.success('Manager mobile app access updated')
-    } catch (err) {
-      console.error(err)
-      toast.error(err.message || 'Failed to update manager mobile app access')
-    } finally {
-      setPwaSaving(false)
     }
   }
 
@@ -1118,6 +1116,12 @@ function Companies({ companies, licenses, loading, onReload }) {
               />
             </div>
           </div>
+          {directoryError && !usingDirectoryPaging && (
+            <p className="mt-2 text-[11px] text-amber-300">Directory paging unavailable ({directoryError}); showing the loaded company list.</p>
+          )}
+          {usingDirectoryPaging && (
+            <p className="mt-2 text-[11px] text-gray-500">Directory pages load from Command Central ({directoryEnvelope?.total ?? '—'} total). The usage filter above applies to this page only; clear it to page the full directory.</p>
+          )}
           <div className="flex flex-wrap gap-2">
             {[
               { id: 'all', label: 'All' },
@@ -1189,7 +1193,7 @@ function Companies({ companies, licenses, loading, onReload }) {
             </div>
           </div>
         )}
-        {visibleCompanies.length === 0 && !loading ? (
+        {tableRows.length === 0 && !loading ? (
           <div className="px-6 py-16 text-center text-gray-500">
             <Building2 size={32} className="mx-auto mb-3 opacity-40" />
             <p>{showDisabled ? 'No companies found.' : 'No active companies found.'}</p>
@@ -1211,7 +1215,7 @@ function Companies({ companies, licenses, loading, onReload }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-700">
-              {paginatedCompanies.map((c) => (
+              {tableRows.map((c) => (
                 (() => {
                   const rollup = getCompanyUsageRollup(usageStatsByLodge[c.lodge_id], licenses, c)
                   const assignedPlan = getAssignedPlanForLodge(licenses, c?.lodge_id)
@@ -1232,6 +1236,8 @@ function Companies({ companies, licenses, loading, onReload }) {
                   <td className="px-4 py-3">
                     <p className="font-semibold text-white">{c.lodge_name || '—'}</p>
                     {c.company_name && <p className="text-xs text-gray-400">{c.company_name}</p>}
+                    {/* Product beside the name so duplicate names stay distinct. */}
+                    <p className="text-[11px] text-purple-300">{getProductFamilyLabel(resolveProductFamily(c.property_type || c.business_type))}</p>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
@@ -1270,7 +1276,11 @@ function Companies({ companies, licenses, loading, onReload }) {
             </tbody>
           </table>
         )}
-        <Pagination page={companyPage} totalPages={companyTotalPages} onPageChange={setCompanyPage} />
+        <Pagination
+          page={usingDirectoryPaging ? directoryPage : companyPage}
+          totalPages={usingDirectoryPaging ? (directoryEnvelope?.totalPages || 1) : companyTotalPages}
+          onPageChange={usingDirectoryPaging ? setDirectoryPage : setCompanyPage}
+        />
       </div>
 
       {/* Detail panel */}
@@ -1278,7 +1288,7 @@ function Companies({ companies, licenses, loading, onReload }) {
         <div className="w-72 shrink-0 bg-gray-800 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white text-sm">Company Detail</h3>
-            <button onClick={() => setSelected(null)} className="text-gray-500 hover:text-gray-300"><X size={16} /></button>
+            <button onClick={() => setSelectedId(null)} className="text-gray-500 hover:text-gray-300"><X size={16} /></button>
           </div>
           <div>
             <p className="text-lg font-bold text-white">{selected.lodge_name}</p>
@@ -1310,18 +1320,23 @@ function Companies({ companies, licenses, loading, onReload }) {
               <div className="rounded-lg border border-red-900/50 bg-red-950/30 p-3">
                 <p className="text-xs font-semibold text-red-300">Live statistics unavailable</p>
                 <p className="mt-1 text-[11px] text-red-200/80">{statsError}</p>
-                <button type="button" onClick={() => openDetail(selected)} className="mt-2 text-[11px] text-red-300 underline hover:text-white">Retry</button>
+                <button type="button" onClick={() => reloadStats()} className="mt-2 text-[11px] text-red-300 underline hover:text-white">Retry</button>
               </div>
             ) : stats ? (
               <>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { icon: Home, label: 'Rooms', value: stats.rooms },
+                    // Lodging-specific tiles stay off Bar (hospitality-pos):
+                    // rooms and booking volumes say nothing about a till.
+                    ...(resolveProductFamily(selected.property_type || selected.business_type) === 'hospitality-pos' ? [] : [
+                      { icon: Home, label: 'Rooms', value: stats.rooms },
+                      { icon: TrendingUp, label: 'Monthly bookings used', value: stats.monthly_confirmed_bookings },
+                      { icon: TrendingUp, label: 'Bookings (30d)', value: stats.bookings_30d }
+                    ]),
                     { icon: Users, label: 'Staff', value: stats.users },
-                    { icon: TrendingUp, label: 'Monthly bookings used', value: stats.monthly_confirmed_bookings },
-                    { icon: TrendingUp, label: 'Bookings (30d)', value: stats.bookings_30d },
                     { icon: DollarSign, label: 'Expenses (30d)', value: stats.expenses_30d?.toFixed(0) },
-                    { icon: Wrench, label: 'Open Tickets', value: stats.open_maintenance }
+                    { icon: Wrench, label: 'Open maintenance tickets', value: stats.open_maintenance },
+                    { icon: LifeBuoy, label: 'Open support tickets', value: stats.open_support }
                   ].map(({ icon: Icon, label, value }) => (
                     <div key={label} className="bg-gray-700 rounded-lg p-2">
                       <div className="flex items-center gap-1.5 mb-1">
@@ -1387,7 +1402,7 @@ function Companies({ companies, licenses, loading, onReload }) {
                   {tab}
                 </button>
               ))}
-              <button onClick={() => setViewClient360(selected)}
+              <button onClick={() => onOpenFullProfile(selected)}
                 className="flex-1 text-[10px] py-1.5 rounded-md transition-colors text-purple-400 hover:text-purple-300">
                 Full Profile
               </button>
@@ -1431,14 +1446,21 @@ function Companies({ companies, licenses, loading, onReload }) {
             ) : (
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 <p className="text-[10px] text-gray-400 uppercase tracking-wider">Recent Activity</p>
-                {activityLogs.filter(log => log.lodge_id === selected.lodge_id).slice(0, 10).length === 0 ? (
+                {companyActivityLoading ? (
+                  <p className="text-xs text-gray-500">Loading activity…</p>
+                ) : companyActivityError ? (
+                  <div className="space-y-1">
+                    <p className="text-xs text-red-300">{companyActivityError}</p>
+                    <button onClick={() => reloadCompanyActivity()} className="text-xs text-red-400 hover:text-white underline">Retry</button>
+                  </div>
+                ) : !companyActivity || companyActivity.length === 0 ? (
                   <p className="text-xs text-gray-500">No activity for this company</p>
                 ) : (
-                  activityLogs.filter(log => log.lodge_id === selected.lodge_id).slice(0, 10).map(log => (
+                  companyActivity.slice(0, 10).map(log => (
                     <div key={log.id} className="flex items-start gap-2 py-1">
                       <span className="text-xs mt-0.5">{ACTION_ICON[log.action] || '📌'}</span>
                       <div className="min-w-0">
-                        <p className="text-[11px] text-gray-300 truncate">{log.action.replace(/_/g, ' ')}</p>
+                        <p className="text-[11px] text-gray-300 truncate">{String(log.action || 'activity').replace(/_/g, ' ')}</p>
                         <p className="text-[10px] text-gray-500">{timeAgo(log.created_at)}{log.actor_email ? ` · ${log.actor_email}` : ''}</p>
                       </div>
                     </div>
@@ -1477,6 +1499,15 @@ function Companies({ companies, licenses, loading, onReload }) {
                 <p>This deletes this company from Supabase and removes the matching local profile/cache from this computer.</p>
               </div>
             )}
+            {/* Reasoned preview bound to the frozen operation ID: the same
+                lifecycleOperationId is reused on every retry of this intent. */}
+            <div className="rounded-lg border border-gray-700 bg-gray-900/60 p-3 text-xs text-gray-300 space-y-1">
+              <p><span className="text-gray-500">Company:</span> <span className="text-white font-semibold">{companyTarget.lodge_name}</span> <span className="font-mono text-gray-500">({String(companyTarget.lodge_id || '').slice(0, 8)}…)</span></p>
+              <p><span className="text-gray-500">Product:</span> {getProductFamilyLabel(resolveProductFamily(companyTarget.property_type || companyTarget.business_type))}</p>
+              <p><span className="text-gray-500">Current state:</span> {companyTarget.deleted ? 'Archived' : 'Active'} · <span className="text-gray-500">Active subscription(s):</span> {licenses.filter((l) => String(l.lodge_id) === String(companyTarget.lodge_id) && l.is_active !== false).length}</p>
+              <p><span className="text-gray-500">Operation:</span> <span className="font-mono">{lifecycleOperationId.slice(0, 8)}…</span> (kept for safe retries)</p>
+              {lifecycleMode === 'archive' && <p className="text-amber-200/90">Archiving a hosted company does not disable an offline till that is already on site.</p>}
+            </div>
             <p className="text-sm text-gray-300">
               Type <b className="text-white">{companyTarget.lodge_name}</b> to confirm
             </p>
@@ -1541,18 +1572,20 @@ function Companies({ companies, licenses, loading, onReload }) {
             ) : (
               <>
                 <div>
-                  <p className="text-xs text-gray-400 mb-1">Staff account</p>
+                  <p className="text-xs text-gray-400 mb-1">Staff account — choose explicitly</p>
                   <select
                     value={pinResetUserId}
                     onChange={(event) => setPinResetUserId(event.target.value)}
                     className="w-full bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
-                    {pinResetUsers.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.name} ({user.role})
+                    <option value="" disabled>Choose the staff account…</option>
+                    {buildCredentialChooserOptions(pinResetUsers).map((option) => (
+                      <option key={option.id} value={option.id} disabled={!option.active}>
+                        {option.label}
                       </option>
                     ))}
                   </select>
+                  <p className="text-[11px] text-gray-500 mt-1">Each option shows name, masked identifier, role, status and company scope. This changes the hosted staff PIN only — it never changes a local Bar PIN or a hosted sign-in password.</p>
                 </div>
                 <div className="relative">
                   <input
@@ -1592,187 +1625,6 @@ function Companies({ companies, licenses, loading, onReload }) {
                 {pinResetSaving ? 'Resetting...' : 'Reset PIN'}
               </button>
             </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* Reset admin password modal */}
-      {resetTarget && (
-        <Modal
-          title={`Reset Admin Password — ${resetTarget.lodge_name}`}
-          onClose={() => { setResetTarget(null); setNewPassword(''); setShowResetPassword(false) }}
-        >
-          <div className="space-y-4">
-            <div className="relative">
-              <input
-                type={showResetPassword ? 'text' : 'password'}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 pr-10 text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="New password (min 6 characters)"
-                autoFocus
-              />
-              <button
-                type="button"
-                onClick={() => setShowResetPassword((value) => !value)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-200"
-              >
-                {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-            <div className="flex gap-3">
-              <button
-                onClick={() => { setResetTarget(null); setNewPassword(''); setShowResetPassword(false) }}
-                className="flex-1 py-2 px-4 rounded-lg text-sm text-gray-300 bg-gray-700 hover:bg-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmReset}
-                disabled={resetLoading}
-                className="flex-1 py-2 px-4 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors"
-              >
-                {resetLoading ? 'Resetting...' : 'Reset Password'}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {pwaTarget && (
-        <Modal
-          title={`Manager mobile app access — ${pwaTarget.lodge_name}`}
-          onClose={() => {
-            setPwaTarget(null)
-            setCompanyUsers([])
-            applyPwaUser(null)
-            setPwaPassword('')
-            setPwaDisabledReason('')
-            setShowPwaPassword(false)
-          }}
-          wide
-        >
-          <div className="space-y-4">
-            {pwaUsersLoading ? (
-              <p className="text-sm text-gray-400">Loading eligible company users…</p>
-            ) : pwaUsersError ? (
-              <div className="bg-amber-900/30 border border-amber-700 rounded-lg p-4 text-sm text-amber-200">
-                <p>Company users could not be verified.</p>
-                <p className="text-xs mt-1">{pwaUsersError}</p>
-                <button onClick={() => loadCompanyUsers(pwaTarget.lodge_id)} className="text-xs underline mt-3">Retry</button>
-              </div>
-            ) : eligibleUsers.length === 0 ? (
-              <div className="bg-amber-900/30 border border-amber-700 rounded-lg p-4 text-sm text-amber-200">
-                This company does not currently have any Manager or Admin users who are eligible for the manager mobile app.
-              </div>
-            ) : (
-              <>
-                <Field label="Eligible User">
-                  <select
-                    className={inp}
-                    value={selectedCompanyUserId}
-                    onChange={(event) => {
-                      const nextUser = eligibleUsers.find((user) => user.id === event.target.value) || null
-                      applyPwaUser(nextUser)
-                    }}
-                  >
-                    {eligibleUsers.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.name} ({user.role})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                {activePwaUser && (
-                  <div className="rounded-xl border border-gray-700 bg-gray-800/80 p-4 space-y-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-white">{activePwaUser.name}</p>
-                        <p className="text-xs text-gray-400 mt-1">{activePwaUser.email} · {activePwaUser.role}</p>
-                      </div>
-                      <span className={`text-xs px-2 py-1 rounded-full font-semibold ${activePwaUser.pwa_enabled ? 'bg-indigo-500/20 text-indigo-300' : 'bg-gray-700 text-gray-300'}`}>
-                        {activePwaUser.pwa_enabled ? 'Manager mobile app enabled' : 'Manager mobile app disabled'}
-                      </span>
-                    </div>
-
-                    <label className="flex items-start gap-3 text-sm text-gray-300">
-                      <input
-                        type="checkbox"
-                        checked={pwaEnabled}
-                        onChange={(event) => {
-                          setPwaEnabled(event.target.checked)
-                          if (event.target.checked) setPwaDisabledReason('')
-                        }}
-                        className="mt-1"
-                      />
-                      <span>
-                        Enable manager mobile app for this user
-                        <span className="block text-xs text-gray-500 mt-1">Command Central can override the lodge plan, but login still stays limited to Manager and Admin roles.</span>
-                      </span>
-                    </label>
-
-                    <Field label={`Manager mobile app password${activePwaUser.pwa_password_set_at ? ' (leave blank to keep current)' : ''}`}>
-                      <div className="relative">
-                        <input
-                          type={showPwaPassword ? 'text' : 'password'}
-                          className={`${inp} pr-10`}
-                          value={pwaPassword}
-                          onChange={(event) => setPwaPassword(event.target.value)}
-                          placeholder={activePwaUser.pwa_password_set_at ? 'Leave blank to keep current password' : 'Min 6 characters'}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPwaPassword((value) => !value)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
-                        >
-                          {showPwaPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                        </button>
-                      </div>
-                    </Field>
-
-                    <p className="text-xs text-gray-500">
-                      {activePwaUser.pwa_password_set_at
-                        ? `Current manager mobile app password last updated ${fmt(activePwaUser.pwa_password_set_at)}.`
-                        : 'No manager mobile app password has been set yet.'}
-                    </p>
-
-                    {!pwaEnabled && (
-                      <Field label="Disable Reason">
-                        <input
-                          className={inp}
-                          value={pwaDisabledReason}
-                          onChange={(event) => setPwaDisabledReason(event.target.value)}
-                          placeholder="Why is manager mobile app access turned off for this user?"
-                        />
-                      </Field>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => {
-                      setPwaTarget(null)
-                      setCompanyUsers([])
-                      applyPwaUser(null)
-                      setPwaPassword('')
-                      setPwaDisabledReason('')
-                    }}
-                    className="flex-1 py-2 px-4 rounded-lg text-sm text-gray-300 bg-gray-700 hover:bg-gray-600"
-                  >
-                    Close
-                  </button>
-                  <button
-                    onClick={savePwaAccess}
-                    disabled={pwaSaving || !activePwaUser}
-                    className="flex-1 py-2 px-4 rounded-lg text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 transition-colors"
-                  >
-                    {pwaSaving ? 'Saving...' : 'Save manager mobile app access'}
-                  </button>
-                </div>
-              </>
-            )}
           </div>
         </Modal>
       )}
@@ -2012,14 +1864,26 @@ function FeatureFlags({ companies, licenses }) {
 // ════════════════════════════════════════════════════════════════════
 // SECTION: Broadcasts
 // ════════════════════════════════════════════════════════════════════
-function Broadcasts() {
+/**
+ * CC17 composer split: compose → audience/schedule review (frozen) → post
+ * or local draft. The stored banner has no audience/product/zone/start
+ * columns, so anything the store cannot honour stays a local draft with
+ * copy-only output — never a speculative enqueue. Cancel makes zero calls.
+ * @param {{companies?: AdminCompanyRecord[]}} props
+ */
+function Broadcasts({ companies = [] } = {}) {
   const toast = useToast()
   const [broadcasts, setBroadcasts] = useState([])
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ title: '', message: '', expires_at: '' })
+  const defaultZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { return '' } })()
+  const emptyForm = { title: '', message: '', productScope: 'all', audience: 'all_companies', zone: defaultZone, startAt: '', expiresAt: '' }
+  const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [confirmState, setConfirmState] = useState(null)
+  const [reviewSnapshot, setReviewSnapshot] = useState(/** @type {Record<string, unknown>|null} */ (null))
+  const [reviewError, setReviewError] = useState('')
+  const [localDrafts, setLocalDrafts] = useState(/** @type {Array<Record<string, unknown>>} */ ([]))
+  const [archiveTarget, setArchiveTarget] = useState(/** @type {Record<string, unknown>|null} */ (null))
   const [loadError, setLoadError] = useState('')
 
   const load = useCallback(async () => {
@@ -2038,28 +1902,107 @@ function Broadcasts() {
 
   useEffect(() => { load() }, [load])
 
-  const handleCreate = async (e) => {
-    e.preventDefault(); setSaving(true)
+  // Frozen audience basis: enabled companies in scope; disabled companies
+  // are the exclusions. An empty/unloaded directory freezes as unknown.
+  const audienceCounts = () => {
+    if (!Array.isArray(companies) || companies.length === 0) return { recipientCount: null, excludedCount: null }
+    /** @param {AdminCompanyRecord} c */
+    const isDisabled = (c) => String(/** @type {Record<string, unknown>} */ (c).status || '').trim().toLowerCase() === 'disabled'
+    const disabled = companies.filter(isDisabled)
+    const recipients = companies.filter(c => !isDisabled(c)
+      && (form.productScope === 'all' || resolveProductFamily(c.property_type || c.business_type) === form.productScope))
+    return { recipientCount: recipients.length, excludedCount: disabled.length }
+  }
+
+  /** @param {string} key @param {string} value */
+  const setField = (key, value) => setForm(prev => ({ ...prev, [key]: value }))
+
+  const reviewNow = () => {
+    setReviewError('')
+    const frozen = freezeBroadcastReview(form, { ...audienceCounts(), nowMs: Date.now() })
+    if (!frozen.ok || !frozen.snapshot) {
+      setReviewError(Object.values(frozen.errors).join(' '))
+      setReviewSnapshot(null)
+      return
+    }
+    setReviewSnapshot(frozen.snapshot)
+  }
+
+  // Cancel = zero calls: it only closes the composer and drops the review.
+  const cancelComposer = () => {
+    setShowForm(false)
+    setReviewSnapshot(null)
+    setReviewError('')
+  }
+
+  /** @param {string} text */
+  const copyDraftText = async (text) => {
     try {
-      const r = await window.api.admin.createBroadcast({ ...form, expires_at: form.expires_at || null })
-      if (r?.error) { console.error('Broadcast create failed:', r.error); toast.error('Failed to create broadcast: ' + r.error); setSaving(false); return }
-      setForm({ title: '', message: '', expires_at: '' }); setShowForm(false); setSaving(false); load(); toast.success('Announcement posted successfully')
-    } catch (e) { console.error('Broadcast create error:', e); toast.error('Failed to create broadcast'); setSaving(false) }
+      await navigator.clipboard.writeText(text)
+      toast.success('Announcement text copied — nothing was sent.')
+    } catch {
+      toast.error('Copy is unavailable here — select the preview text manually. Nothing was sent.')
+    }
+  }
+
+  const postReviewed = async () => {
+    if (!reviewSnapshot) return
+    // Re-review guard: any audience/schedule/content change since the
+    // freeze (including recipient-count drift) stale-blocks posting.
+    const current = isBroadcastReviewCurrent(reviewSnapshot, form, { ...audienceCounts(), nowMs: Date.now() })
+    if (!current.current) {
+      setReviewError(current.reason)
+      setReviewSnapshot(null)
+      return
+    }
+    if (reviewSnapshot.scheduleMode !== 'post_now') {
+      setLocalDrafts(prev => [reviewSnapshot, ...prev])
+      setReviewSnapshot(null)
+      toast.success('Saved as a local draft — nothing was posted or sent.')
+      return
+    }
+    setSaving(true)
+    try {
+      const r = await window.api.admin.createBroadcast({
+        title: String(reviewSnapshot.title || ''),
+        message: String(reviewSnapshot.message || ''),
+        expires_at: reviewSnapshot.expiresIso || null
+      })
+      if (r?.error || r?.success === false || r?.ok === false) {
+        toast.error('Failed to create broadcast: ' + (r.error || 'refused'))
+        return
+      }
+      setForm(emptyForm); setReviewSnapshot(null); setShowForm(false); load(); toast.success('Announcement posted successfully')
+    } catch (e) { toast.error('Failed to create broadcast: ' + (e?.message || 'unknown error')) }
+    finally { setSaving(false) }
   }
 
   const toggle = async (b) => {
-    try { await window.api.admin.updateBroadcast(b.id, { is_active: !b.is_active }); load() }
-    catch (e) { console.error('Broadcast toggle error:', e); toast.error('Failed to toggle broadcast') }
-  }
-  const del = (b) => setConfirmState({ type: 'broadcast', item: b })
-  const confirmDeleteBroadcast = async () => {
-    if (!confirmState?.item) return
-    try { await window.api.admin.deleteBroadcast(confirmState.item.id); load() }
-    catch (e) { toast.error('Failed to delete broadcast') }
-    setConfirmState(null)
+    try {
+      const r = await window.api.admin.updateBroadcast(b.id, { is_active: !b.is_active })
+      if (r?.error || r?.success === false || r?.ok === false) { toast.error('Failed to toggle broadcast: ' + (r.error || 'refused')); return }
+      load()
+    } catch (e) { toast.error('Failed to toggle broadcast: ' + (e?.message || 'unknown error')) }
   }
 
-  const isActive = (b) => b.is_active && (!b.expires_at || new Date(b.expires_at) > new Date())
+  // Governed archive review replaces the old trash/delete button (which had
+  // no rendered confirmation): archiving deactivates the banner and keeps
+  // the row in history. Permanent deletion is not offered from here.
+  const confirmArchive = async () => {
+    if (!archiveTarget) return
+    const target = archiveTarget
+    setArchiveTarget(null)
+    try {
+      const r = await window.api.admin.updateBroadcast(target.id, { is_active: false })
+      if (r?.error || r?.success === false || r?.ok === false) { toast.error('Archive failed: ' + (r.error || 'refused')); return }
+      toast.success('Announcement archived (deactivated) — kept in history below.')
+      load()
+    } catch (e) { toast.error('Archive failed: ' + (e?.message || 'unknown error')) }
+  }
+
+  const reviewStaleReason = reviewSnapshot
+    ? isBroadcastReviewCurrent(reviewSnapshot, form, { ...audienceCounts(), nowMs: Date.now() })
+    : null
 
   return (
     <div className="space-y-4">
@@ -2078,22 +2021,107 @@ function Broadcasts() {
       )}
 
       {showForm && (
-        <div className="bg-gray-800 border border-gray-700 rounded-xl p-5">
-          <form onSubmit={handleCreate} className="space-y-4">
-            <Field label="Title *">
-              <input className={inp} placeholder="System maintenance tonight…" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} required />
-            </Field>
-            <Field label="Message *">
-              <textarea className={`${inp} h-20 resize-none`} placeholder="Details of the announcement…" value={form.message} onChange={e => setForm({ ...form, message: e.target.value })} required />
-            </Field>
-            <Field label="Expires At (optional — leave blank for permanent)">
-              <input type="datetime-local" className={inp} value={form.expires_at} onChange={e => setForm({ ...form, expires_at: e.target.value })} />
-            </Field>
+        <div className="bg-gray-800 border border-gray-700 rounded-xl p-5 space-y-4">
+          <form onSubmit={e => { e.preventDefault(); reviewNow() }} className="space-y-4">
+            <div>
+              <p className="text-xs font-semibold text-white mb-2">1 · Compose</p>
+              <div className="space-y-3">
+                <Field label="Title *">
+                  <input className={inp} placeholder="System maintenance tonight…" value={form.title} onChange={e => setField('title', e.target.value)} required />
+                </Field>
+                <Field label="Message *">
+                  <textarea className={`${inp} h-20 resize-none`} placeholder="Details of the announcement…" value={form.message} onChange={e => setField('message', e.target.value)} required />
+                </Field>
+                <div>
+                  <p className="text-xs text-gray-400 block mb-1">Preview (as wrapped on a lodge banner)</p>
+                  <div className="rounded-lg bg-gray-900 border border-gray-700 px-3 py-2">
+                    <p className="text-sm font-semibold text-white break-words">{form.title || 'Announcement title'}</p>
+                    <p className="text-xs text-gray-300 whitespace-pre-wrap break-words">{form.message || 'Announcement message…'}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-white mb-2">2 · Audience &amp; schedule</p>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Product Scope *">
+                  <select className={inp} value={form.productScope} onChange={e => setField('productScope', e.target.value)}>
+                    <option value="all">All products (every lodge user)</option>
+                    <option value="hospitality-pos">{getProductFamilyLabel('hospitality-pos')}</option>
+                    <option value="lodge-camp">{getProductFamilyLabel('lodge-camp')}</option>
+                    <option value="hotel">{getProductFamilyLabel('hotel')}</option>
+                  </select>
+                </Field>
+                <Field label="Audience *">
+                  <select className={inp} value={form.audience} onChange={e => setField('audience', e.target.value)}>
+                    <option value="all_companies">All companies</option>
+                    <option value="selected_companies">Selected companies (local draft only)</option>
+                  </select>
+                </Field>
+                <Field label="Business Time Zone *">
+                  <input className={inp} value={form.zone} onChange={e => setField('zone', e.target.value)} placeholder="Africa/Gaborone" />
+                </Field>
+                <Field label="Start (blank = immediate)">
+                  <input type="datetime-local" className={inp} value={form.startAt} onChange={e => setField('startAt', e.target.value)} />
+                </Field>
+                <Field label="Expires At (blank = no expiry)">
+                  <input type="datetime-local" className={inp} value={form.expiresAt} onChange={e => setField('expiresAt', e.target.value)} />
+                </Field>
+              </div>
+              <p className="text-[11px] text-gray-500 mt-2">
+                Product targeting, selected audiences and future starts cannot be honoured by the banner store yet — those reviews save a local draft only and post nothing.
+              </p>
+            </div>
+            {reviewError && <p className="text-xs text-red-300" role="alert">{reviewError}</p>}
             <div className="flex gap-3">
-              <button type="button" onClick={() => setShowForm(false)} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
-              <button type="submit" disabled={saving} className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>{saving ? 'Posting…' : 'Post Announcement'}</button>
+              <button type="button" onClick={cancelComposer} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
+              <button type="submit" className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium`}>Review Audience &amp; Schedule</button>
             </div>
           </form>
+
+          {reviewSnapshot && (
+            <div className="border-t border-gray-700 pt-4 space-y-3" role="group" aria-label="Broadcast review">
+              <p className="text-xs font-semibold text-white">3 · Review — frozen at {new Date(String(reviewSnapshot.frozenAtIso || '')).toLocaleString()}</p>
+              {reviewStaleReason && !reviewStaleReason.current && (
+                <p className="text-[11px] text-amber-300" role="alert">{reviewStaleReason.reason}</p>
+              )}
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-gray-400">
+                <div>Mode: <span className="text-gray-200">{reviewSnapshot.scheduleMode === 'post_now' ? 'Post now to every lodge user' : 'Local draft only (nothing will be posted)'}</span></div>
+                <div>Recipients (frozen): <span className="text-gray-200">{typeof reviewSnapshot.recipientCount === 'number' ? reviewSnapshot.recipientCount : 'unavailable — company directory not loaded'}</span></div>
+                <div>Exclusions (disabled companies): <span className="text-gray-200">{typeof reviewSnapshot.excludedCount === 'number' ? reviewSnapshot.excludedCount : 'unavailable'}</span></div>
+                <div>Product: <span className="text-gray-200">{String(reviewSnapshot.productScope || '')}</span></div>
+                <div>Audience: <span className="text-gray-200">{String(reviewSnapshot.audience || '')}</span></div>
+                <div>Zone: <span className="text-gray-200">{String(reviewSnapshot.zone || '')}</span></div>
+                <div>Start: <span className="text-gray-200">{reviewSnapshot.startIso ? new Date(String(reviewSnapshot.startIso)).toLocaleString() : 'Immediate'}</span></div>
+                <div>Expiry: <span className="text-gray-200">{reviewSnapshot.expiresIso ? new Date(String(reviewSnapshot.expiresIso)).toLocaleString() : 'No expiry'}</span></div>
+              </dl>
+              {Array.isArray(reviewSnapshot.modeReasons) && reviewSnapshot.modeReasons.map(reason => (
+                <p key={String(reason)} className="text-[11px] text-amber-300">{String(reason)}</p>
+              ))}
+              <div className="flex flex-wrap gap-3">
+                <button onClick={postReviewed} disabled={saving || !reviewStaleReason?.current}
+                  className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>
+                  {saving ? 'Posting…' : reviewSnapshot.scheduleMode === 'post_now' ? 'Post Announcement' : 'Save Local Draft'}
+                </button>
+                <button onClick={() => copyDraftText(`${String(reviewSnapshot.title || '')}\n${String(reviewSnapshot.message || '')}`)}
+                  className={`px-4 ${btn('ghost')} py-2 rounded-lg text-sm`}>
+                  Copy Text
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {localDrafts.length > 0 && (
+        <div className="bg-gray-800 border border-gray-700 rounded-xl p-4 space-y-2" role="group" aria-label="Local broadcast drafts">
+          <p className="text-xs font-semibold text-white">Local drafts (not posted or sent)</p>
+          {localDrafts.map((d, i) => (
+            <div key={i} className="flex items-center gap-3">
+              <p className="flex-1 min-w-0 text-xs text-gray-300 truncate">{String(d.title || 'Untitled')} — {String(d.message || '')}</p>
+              <button onClick={() => copyDraftText(`${String(d.title || '')}\n${String(d.message || '')}`)} className="text-xs text-purple-400 hover:text-purple-300 shrink-0">Copy</button>
+            </div>
+          ))}
         </div>
       )}
 
@@ -2107,14 +2135,15 @@ function Broadcasts() {
         ) : (
           <div className="divide-y divide-gray-700">
             {broadcasts.map(b => {
-              const active = isActive(b)
+              const rowState = broadcastRowState(b)
+              const active = rowState === 'active'
               return (
                 <div key={b.id} className={`px-5 py-4 flex items-start gap-4 ${!active ? 'opacity-50' : ''}`}>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
                       <p className="font-semibold text-white text-sm">{b.title}</p>
                       <span className={`text-xs px-2 py-0.5 rounded-full ${active ? 'bg-green-500/20 text-green-300' : 'bg-gray-500/20 text-gray-500'}`}>
-                        {active ? 'Active' : 'Inactive'}
+                        {rowState === 'active' ? 'Active' : rowState === 'expired' ? 'Expired' : 'Inactive'}
                       </span>
                     </div>
                     <p className="text-xs text-gray-400 line-clamp-2">{b.message}</p>
@@ -2123,10 +2152,12 @@ function Broadcasts() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <button onClick={() => toggle(b)} className="p-1.5 text-gray-400 hover:text-white" title={active ? 'Deactivate' : 'Activate'}>
+                    <button onClick={() => toggle(b)} className="p-1.5 text-gray-400 hover:text-white" title={active ? 'Deactivate' : 'Activate'} aria-label={active ? 'Deactivate announcement' : 'Activate announcement'}>
                       {active ? <XCircle size={16} /> : <CheckCircle size={16} />}
                     </button>
-                    <button onClick={() => del(b)} className="p-1.5 text-red-500 hover:text-red-400"><Trash2 size={14} /></button>
+                    <button onClick={() => setArchiveTarget(b)} className="text-xs text-gray-400 hover:text-white px-1.5 py-1" title="Archive review — deactivate and keep in history">
+                      Archive review
+                    </button>
                   </div>
                 </div>
               )
@@ -2134,6 +2165,14 @@ function Broadcasts() {
           </div>
         )}
       </div>
+      <DarkConfirmDialog
+        open={!!archiveTarget}
+        title="Archive this announcement?"
+        message={archiveTarget ? `Archive “${String(archiveTarget.title || 'this announcement')}”? It will be deactivated and kept in the history above. Permanent deletion is not offered from here.` : ''}
+        confirmLabel="Archive (deactivate)"
+        onConfirm={confirmArchive}
+        onCancel={() => setArchiveTarget(null)}
+      />
     </div>
   )
 }
@@ -2156,17 +2195,31 @@ function Broadcasts() {
  * reads; JavaScript keeps the original null-to-"null" property-key coercion.
  */
 /** @param {{companies: AdminCompanyRecord[], onOpenCompany?: (company: AdminCompanyRecord) => void}} props */
-function SupportTickets({ companies, onOpenCompany }) {
+function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }) {
   const toast = useToast()
+  const { user } = useAuth()
   const [tickets, setTickets] = useState(/** @type {SupportTicketExpectedView[]} */ ([]))
   const [filter, setFilter] = useState(/** @type {SupportTicketFilter} */ ({ status: '', priority: '', q: '' }))
   const [detail, setDetail] = useState(/** @type {SupportTicketExpectedView|null} */ (null))
   const [notes, setNotes] = useState('')
+  const [internalNote, setInternalNote] = useState(false)
+  const [archiveReason, setArchiveReason] = useState('')
   const [newStatus, setNewStatus] = useState(/** @type {string|null} */ (''))
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
-  const [confirmState, setConfirmState] = useState(/** @type {SupportTicketConfirmState} */ (null))
   const [loadError, setLoadError] = useState('')
+  // CC10: scoped drafts keyed by actor+company+ticket. A draft survives
+  // case switches, failure and restart (localStorage, nonsecret text only),
+  // is restored only for its own ticket/operator, and is cleared on
+  // confirmed save. Nothing is written to a URL.
+  const draftsRef = useRef(/** @type {Map<string, {notes: string, status: string|null, internalNote: boolean}>} */ (new Map()))
+  const draftStorageKey = (/** @type {SupportTicketExpectedView} */ t) => `cc10-support-draft:${String(user?.id || 'master')}:${t.lodge_id}:${t.id}`
+  // One frozen intent keeps one operation ID: retries reuse it while the
+  // fingerprint is unchanged, so the deployed idempotency contract resolves
+  // a lost acknowledgement to the original message instead of duplicating it.
+  const pendingIntentRef = useRef(/** @type {{fingerprint: string, operationId: string}|null} */ (null))
+  /** @param {SupportTicketExpectedView} t @returns {string} */
+  const draftKey = (t) => `${t.lodge_id}:${t.id}`
 
   const load = useCallback(async () => {
     setLoadError('')
@@ -2184,36 +2237,125 @@ function SupportTickets({ companies, onOpenCompany }) {
   useEffect(() => { load() }, [load])
 
   /** @param {SupportTicketExpectedView} t */
-  const openDetail = (t) => { setDetail(t); setNotes(''); setNewStatus(t.status); setSaveError('') }
+  const openDetail = (t) => {
+    let draft = draftsRef.current.get(draftKey(t))
+    if (!draft) {
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(draftStorageKey(t)) || 'null')
+        if (saved && typeof saved === 'object') {
+          draft = { notes: String(saved.notes || ''), status: saved.status ?? null, internalNote: saved.internalNote === true }
+        }
+      } catch { draft = undefined }
+    }
+    setDetail(t)
+    setNotes(draft?.notes ?? '')
+    setInternalNote(draft?.internalNote === true)
+    setArchiveReason('')
+    setNewStatus(draft?.status ?? t.status)
+    setSaveError('')
+  }
+
+  // CC05: a search-opened ticket ID opens its exact thread once loaded.
+  const openedFromSearchRef = useRef(/** @type {string|null} */ (null))
+  useEffect(() => {
+    if (!initialOpenTicketId || openedFromSearchRef.current === String(initialOpenTicketId)) return
+    const match = tickets.find((t) => String(t.id) === String(initialOpenTicketId))
+    if (match) { openedFromSearchRef.current = String(initialOpenTicketId); openDetail(match) }
+  }, [initialOpenTicketId, tickets])
+
+  /** @param {string} nextNotes @param {string|null} nextStatus @param {boolean} [nextInternal] */
+  const rememberDraft = (nextNotes, nextStatus, nextInternal) => {
+    if (!detail) return
+    const draft = { notes: nextNotes, status: nextStatus, internalNote: nextInternal === true }
+    draftsRef.current.set(draftKey(detail), draft)
+    try { window.localStorage.setItem(draftStorageKey(detail), JSON.stringify(draft)) } catch { /* in-memory draft still retained */ }
+  }
+  /** @param {SupportTicketExpectedView} t */
+  const clearDraft = (t) => {
+    draftsRef.current.delete(draftKey(t))
+    try { window.localStorage.removeItem(draftStorageKey(t)) } catch { /* noop */ }
+  }
+
+  const savePlan = detail
+    ? resolveSupportSavePlan({ body: notes, status: newStatus, currentStatus: detail.status, internal: internalNote })
+    : null
 
   const updateTicket = async () => {
+    const current = /** @type {SupportTicketExpectedView|null} */ (detail)
+    if (!current || saving) return
+    const plan = resolveSupportSavePlan({ body: notes, status: newStatus, currentStatus: current.status, internal: internalNote })
+    if (plan.mode === 'noop') {
+      setSaveError('Write a reply or change the status before saving.')
+      return
+    }
     setSaving(true)
     setSaveError('')
-    const body = notes.trim()
     try {
-      const result = /** @type {SupportTicketMutationExpectedResult} */ (body && window.api.admin.addSupportTicketMessage
-        ? await window.api.admin.addSupportTicketMessage((/** @type {SupportTicketExpectedView} */ (detail)).id, {
-          lodge_id: (/** @type {SupportTicketExpectedView} */ (detail)).lodge_id,
-          body,
-          status: newStatus,
-          metadata: { source: 'command_central_support_tickets' }
+      /** @type {SupportTicketMutationExpectedResult} */
+      let result
+      if (plan.mode === 'message') {
+        // CC10: a nonempty body must never degrade to a status-only update.
+        // If the message adapter is unavailable this is a refusal, and the
+        // scoped draft stays exactly as typed.
+        if (typeof window.api.admin.addSupportTicketMessage !== 'function') {
+          throw new Error('Reply sending is unavailable in this window. Your draft is kept — restart the desktop app and retry.')
+        }
+        const fingerprint = supportIntentFingerprint(current.id, plan)
+        if (!pendingIntentRef.current || pendingIntentRef.current.fingerprint !== fingerprint) {
+          pendingIntentRef.current = { fingerprint, operationId: crypto.randomUUID() }
+        }
+        result = await window.api.admin.addSupportTicketMessage(current.id, {
+          lodge_id: current.lodge_id,
+          body: plan.body,
+          status: plan.internal ? null : (plan.status || null),
+          visibility: plan.internal ? 'internal' : 'customer',
+          operation_id: pendingIntentRef.current.operationId,
+          metadata: { source: 'command_central_support_tickets', intent: plan.kind }
         })
-        : await window.api.admin.updateSupportTicket((/** @type {SupportTicketExpectedView} */ (detail)).id, { status: newStatus }))
+      } else {
+        result = await window.api.admin.updateSupportTicket(current.id, { status: plan.status })
+      }
       if (result?.success === false) throw new Error(result.error || 'Could not save ticket update')
-      setSaving(false); setDetail(null); load()
+      pendingIntentRef.current = null
+      clearDraft(current)
+      setDetail(null); load()
     } catch (error) {
+      // Draft, status choice and operation ID all stay retained for a safe
+      // retry of the identical intent; nothing was silently downgraded.
       setSaveError((/** @type {Error|null|undefined} */ (error))?.message || 'Could not save ticket update')
+    } finally {
       setSaving(false)
     }
   }
 
-  /** @param {SupportTicketExpectedView} t */
-  const del = (t) => setConfirmState({ type: 'ticket', item: t })
-  const confirmDeleteTicket = async () => {
-    if (!confirmState?.item) return
-    await window.api.admin.deleteSupportTicket(confirmState.item.id)
-    load()
-    setConfirmState(null)
+  // CC10: archive/restore are audited status transitions with an explicit
+  // reason — never deletes, and never via the status dropdown.
+  const transitionArchive = async (/** @type {'archive'|'restore'} */ mode) => {
+    const current = /** @type {SupportTicketExpectedView|null} */ (detail)
+    if (!current || saving) return
+    const reason = archiveReason.trim()
+    if (reason.length < 8) {
+      setSaveError(`Give an ${mode} reason of at least 8 characters before ${mode === 'archive' ? 'archiving' : 'restoring'} this case.`)
+      return
+    }
+    if (typeof window.api.admin.archiveSupportTicket !== 'function' || typeof window.api.admin.restoreSupportTicket !== 'function') {
+      setSaveError('Archive/restore is unavailable in this window. Restart the desktop app and retry — nothing was changed.')
+      return
+    }
+    setSaving(true)
+    setSaveError('')
+    try {
+      const result = await (mode === 'archive'
+        ? window.api.admin.archiveSupportTicket(current.id, reason)
+        : window.api.admin.restoreSupportTicket(current.id, reason))
+      if (result?.success === false) throw new Error(result.error || `Could not ${mode} this case`)
+      clearDraft(current)
+      setDetail(null); load()
+    } catch (error) {
+      setSaveError((/** @type {Error|null|undefined} */ (error))?.message || `Could not ${mode} this case`)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const filtered = tickets.filter((/** @type {SupportTicketExpectedView} */ t) => {
@@ -2223,7 +2365,7 @@ function SupportTickets({ companies, onOpenCompany }) {
     return true
   })
 
-  const openCount = tickets.filter(t => ['open', 'acknowledged', 'in_progress'].includes(t.status)).length
+  const openCount = tickets.filter(t => isOpenTicketStatus(t.status)).length
 
   const { sorted: sortedTickets, sortKey: ticketSortKey, sortDir: ticketSortDir, toggleSort: toggleTicketSort } = useTableSort(filtered, 'created_at', 'desc')
 
@@ -2240,7 +2382,7 @@ function SupportTickets({ companies, onOpenCompany }) {
           <input className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500 w-48" placeholder="Search…" value={filter.q} onChange={e => setFilter({ ...filter, q: e.target.value })} />
           <select className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-300 focus:outline-none" value={filter.status} onChange={e => setFilter({ ...filter, status: e.target.value })}>
             <option value="">All Status</option>
-            {['open', 'acknowledged', 'in_progress', 'resolved', 'closed'].map(s => <option key={s} value={s}>{s}</option>)}
+            {['open', 'acknowledged', 'in_progress', 'resolved', 'closed', 'archived'].map(s => <option key={s} value={s}>{s}</option>)}
           </select>
           <select className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-300 focus:outline-none" value={filter.priority} onChange={e => setFilter({ ...filter, priority: e.target.value })}>
             <option value="">All Priority</option>
@@ -2338,8 +2480,11 @@ function SupportTickets({ companies, onOpenCompany }) {
                     <span className={`text-xs px-2 py-0.5 rounded-full ${/** @type {SupportTicketLookupView} */ (STATUS_COLOR)[/** @type {string} */ (t.status)] || 'bg-gray-500/20 text-gray-400'}`}>{t.status}</span>
                   </td>
                   <td className="px-4 py-3 text-xs text-gray-500">{timeAgo(t.created_at)}</td>
+                  {/* CC10: no archive action exists for tickets (only permanent
+                      deletion, whose policy is marked for explicit review), so
+                      the old trash button is removed rather than wired to delete. */}
                   <td className="px-4 py-3 text-center">
-                    <button onClick={e => { e.stopPropagation(); del(t) }} className="p-1 text-red-500 hover:text-red-400"><Trash2 size={13} /></button>
+                    <button onClick={() => openDetail(t)} className="text-xs text-purple-300 hover:text-purple-200 hover:underline">Open</button>
                   </td>
                 </tr>
               ))}
@@ -2442,13 +2587,26 @@ function SupportTickets({ companies, onOpenCompany }) {
                   </div>
                 )}
                 <Field label="Update Status">
-                  <select className={inp} value={newStatus} onChange={e => setNewStatus(e.target.value)}>
+                  <select className={inp} value={newStatus} onChange={e => { setNewStatus(e.target.value); rememberDraft(notes, e.target.value, internalNote) }}>
                     {['open', 'acknowledged', 'in_progress', 'resolved', 'closed'].map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </Field>
+                <label className="flex items-center gap-2 text-xs text-gray-300">
+                  <input type="checkbox" checked={internalNote} onChange={e => { setInternalNote(e.target.checked); rememberDraft(notes, newStatus, e.target.checked) }} />
+                  Internal note only — never shown to the customer
+                </label>
                 <Field label="Reply">
-                  <textarea className={`${inp} h-24 resize-none`} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Write the next reply in this inbox conversation…" />
+                  <textarea className={`${inp} h-24 resize-none`} value={notes} onChange={e => { setNotes(e.target.value); rememberDraft(e.target.value, newStatus, internalNote) }} placeholder="Write the next reply in this inbox conversation…" />
                 </Field>
+                <p className="text-[11px] text-gray-500">
+                  {savePlan?.kind === 'internal_note' ? 'This saves an internal note only — the customer thread and status are unchanged.' : savePlan?.kind === 'reopen' ? 'This reply reopens the case and returns it to live work.' : savePlan?.kind === 'reply' ? 'This sends one reply together with the status above.' : savePlan?.kind === 'status' ? 'Status change only — no reply will be sent.' : 'Write a reply or change the status to save. Your draft is kept if saving fails.'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input className={`${inp} flex-1 min-w-[220px]`} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} placeholder={detail.status === 'archived' ? 'Restore reason (8+ characters)' : 'Archive reason (8+ characters)'} />
+                  {detail.status === 'archived'
+                    ? <button type="button" onClick={() => void transitionArchive('restore')} disabled={saving} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Restore case</button>
+                    : <button type="button" onClick={() => void transitionArchive('archive')} disabled={saving} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Archive case</button>}
+                </div>
                 {saveError && (
                   <ErrorNotice className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
                     {saveError}
@@ -2456,14 +2614,15 @@ function SupportTickets({ companies, onOpenCompany }) {
                 )}
                 <div className="flex gap-3">
                   <button onClick={() => setDetail(null)} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
-                  <button onClick={updateTicket} disabled={saving} className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>{saving ? 'Saving...' : notes.trim() ? 'Send Reply' : 'Save Status'}</button>
+                  <button onClick={updateTicket} disabled={saving} className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>{saving ? 'Saving...' : savePlan?.kind === 'reopen' ? 'Reopen & Send Reply' : savePlan?.kind === 'internal_note' ? 'Save Internal Note' : savePlan?.kind === 'status' ? 'Save Status' : 'Send Reply'}</button>
                 </div>
               </div>
             )
           })()}
         </Modal>
       )}
-      <DarkConfirmDialog open={!!confirmState?.type === 'ticket'} title="Delete ticket?" message="This cannot be undone." confirmLabel="Delete" onConfirm={confirmDeleteTicket} onCancel={() => setConfirmState(null)} />
+      {/* CC10: the ticket delete dialog is removed with the trash action.
+        Its open condition compared a boolean to the string 'ticket'. */}
     </div>
   )
 }
@@ -2475,43 +2634,104 @@ function ActivityLog({ companies, onOpenCompany }) {
   const [logs, setLogs] = useState([])
   const [summary, setSummary] = useState([])
   const [filter, setFilter] = useState({ lodge_id: '', start: '', end: '' })
-  const [limit, setLimit] = useState(100)
+  const [limit, setLimit] = useState(200)
   const [logSearch, setLogSearch] = useState('')
+  const [logPage, setLogPage] = useState(1)
   const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(false)
+  // CC23 export scope: explicit Current selection vs All matching (fetched
+  // with the same canonical filters), previewed with exact counts below.
+  const [exportScope, setExportScope] = useState('current')
+  const [allMatching, setAllMatching] = useState(null)
+  const [allMatchingLoading, setAllMatchingLoading] = useState(false)
+
+  // One canonical filter set drives list, summary decision and export.
+  // Backend gaps (documented, bounded): get_command_central_audit_log has no
+  // search/product parameter and orders by created_at only; the summary RPC
+  // accepts only start/end. Search therefore runs over the fetched set
+  // BEFORE paging, ordering is stabilised client-side by (created_at, id),
+  // and the summary is hidden for views it cannot represent.
+  const canonical = useMemo(
+    () => buildCanonicalActivityFilters({ lodgeId: filter.lodge_id, start: filter.start, end: filter.end, search: logSearch }),
+    [filter, logSearch]
+  )
+
+  useEffect(() => { setLogPage(1); setAllMatching(null) }, [filter, logSearch])
 
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError('')
-    const [logsResult, summaryResult] = await Promise.allSettled([
-      window.api.admin.getActivityLogs({ ...filter, limit }),
-      window.api.admin.getAuditSummary({ start: filter.start || null, end: filter.end || null })
-    ])
+    const calls = [window.api.admin.getActivityLogs({ lodge_id: canonical.lodge_id, start: canonical.start, end: canonical.end, limit, offset: 0 })]
+    if (canonical.summarySupported) calls.push(window.api.admin.getAuditSummary({ start: canonical.start, end: canonical.end }))
+    const results = await Promise.allSettled(calls)
     const errors = []
-    if (logsResult.status === 'fulfilled') setLogs(Array.isArray(logsResult.value) ? logsResult.value : [])
-    else errors.push(`entries: ${logsResult.reason?.message || 'unavailable'}`)
-    if (summaryResult.status === 'fulfilled') setSummary(Array.isArray(summaryResult.value) ? summaryResult.value : [])
-    else errors.push(`summary: ${summaryResult.reason?.message || 'unavailable'}`)
+    if (results[0].status === 'fulfilled') setLogs(Array.isArray(results[0].value) ? results[0].value : [])
+    else { errors.push(`entries: ${results[0].reason?.message || 'unavailable'}`); setLogs([]) }
+    if (canonical.summarySupported) {
+      if (results[1]?.status === 'fulfilled') setSummary(Array.isArray(results[1].value) ? results[1].value : [])
+      else { errors.push(`summary: ${results[1]?.reason?.message || 'unavailable'}`); setSummary([]) }
+    } else setSummary([])
     setLoadError(errors.length > 0 ? `Authoritative audit data is unavailable (${errors.join('; ')}).` : '')
     setLoading(false)
-  }, [filter, limit])
+  }, [canonical, limit])
 
   useEffect(() => { load() }, [load])
 
-  const { page: logPage, setPage: setLogPage, totalPages: logTotalPages, paginated: paginatedLogs } = usePagination(logs)
+  // Fetch every row matching the canonical filters (offset pages, same
+  // server filters; search applied afterwards) for the All-matching export.
+  const fetchAllMatching = useCallback(async () => {
+    setAllMatchingLoading(true)
+    try {
+      const collected = []
+      const pageSize = 200
+      for (let offset = 0; offset < 5000; offset += pageSize) {
+        const pageRows = await window.api.admin.getActivityLogs({ lodge_id: canonical.lodge_id, start: canonical.start, end: canonical.end, limit: pageSize, offset })
+        if (!Array.isArray(pageRows)) throw new Error('audit export read returned an unexpected shape')
+        collected.push(...pageRows)
+        if (pageRows.length < pageSize) break
+      }
+      const { filtered } = filterAndPageActivityLogs(collected, { search: canonical.search, page: 1, pageSize: 1 })
+      setAllMatching(filtered)
+    } catch (e) {
+      setLoadError(`All-matching export rows could not be verified (${e?.message || 'unavailable'}).`)
+      setAllMatching(null)
+    }
+    setAllMatchingLoading(false)
+  }, [canonical])
 
-  const filteredLogs = logSearch
-    ? paginatedLogs.filter(log =>
-        log.action?.toLowerCase().includes(logSearch.toLowerCase()) ||
-        log.actor_email?.toLowerCase().includes(logSearch.toLowerCase()) ||
-        log.lodge_name?.toLowerCase().includes(logSearch.toLowerCase()) ||
-        log.entity_type?.toLowerCase().includes(logSearch.toLowerCase())
-      )
-    : paginatedLogs
+  useEffect(() => { if (exportScope === 'all' && !allMatching && !allMatchingLoading) fetchAllMatching() }, [exportScope, allMatching, allMatchingLoading, fetchAllMatching])
+
+  // Search BEFORE paging over the full fetched set, stable (time,id) order.
+  const { rows: paginatedLogs, filtered: filteredLogsAll, page: safeLogPage, totalPages: logTotalPages, total: filteredLogTotal } =
+    filterAndPageActivityLogs(logs, { search: canonical.search, page: logPage, pageSize: 25 })
+  const filteredLogs = paginatedLogs
+
+  const exportPreview = previewActivityExport({
+    mode: exportScope,
+    currentCount: filteredLogsAll.length,
+    matchingCount: allMatching ? allMatching.length : null,
+    filters: canonical
+  })
+  const exportRowsFor = (cols) => {
+    const source = exportScope === 'all' ? (allMatching || []) : filteredLogsAll
+    return source.map((row) => {
+      const out = {}
+      for (const col of cols) {
+        out[col.key] = col.key === 'details'
+          ? escapeSpreadsheetCell(typeof row.details === 'string' ? row.details : JSON.stringify(row.details ?? ''))
+          : escapeSpreadsheetCell(row[col.key] ?? '')
+      }
+      return out
+    })
+  }
 
   return (
     <div className="space-y-4">
-      {/* Audit summary cards */}
+      {/* Audit summary cards — hidden for filtered views the summary RPC
+          cannot represent (company/search/product); see canonical note. */}
+      {!canonical.summarySupported && (
+        <p className="text-[11px] text-gray-500">Audit summary hidden for this filtered view: the summary source accepts dates only, so it cannot represent the company/search filter. Clear the filters to see it.</p>
+      )}
       {summary.length > 0 && (
         <div className="bg-gray-800 rounded-xl p-4">
           <p className="text-xs text-gray-400 uppercase tracking-wider mb-3 font-semibold">Audit Summary</p>
@@ -2541,7 +2761,19 @@ function ActivityLog({ companies, onOpenCompany }) {
         <input type="date" className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-300 focus:outline-none" value={filter.start} onChange={e => setFilter({ ...filter, start: e.target.value })} />
         <span className="text-gray-600 text-sm">to</span>
         <input type="date" className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-300 focus:outline-none" value={filter.end} onChange={e => setFilter({ ...filter, end: e.target.value })} />
-        <button onClick={() => setFilter({ lodge_id: '', start: '', end: '' })} className="text-xs text-gray-500 hover:text-gray-300">Reset</button>
+        <button onClick={() => { setFilter({ lodge_id: '', start: '', end: '' }); setLogSearch('') }} className="text-xs text-gray-500 hover:text-gray-300">Reset</button>
+        <select
+          aria-label="Export scope"
+          className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-300 focus:outline-none"
+          value={exportScope}
+          onChange={e => setExportScope(e.target.value)}
+        >
+          <option value="current">Current selection</option>
+          <option value="all">All matching</option>
+        </select>
+        <span className="text-[11px] text-gray-500">
+          {exportPreview.label}: {exportScope === 'all' && allMatchingLoading ? 'loading…' : (exportPreview.count ?? '—')} rows · {exportPreview.description}
+        </span>
         <button
           onClick={async () => {
             const { exportAdminExcel } = await import('../utils/adminExport.js')
@@ -2555,9 +2787,10 @@ function ActivityLog({ companies, onOpenCompany }) {
               { key: 'lodge_id', header: 'Lodge ID' },
               { key: 'details', header: 'Details' }
             ]
-            await exportAdminExcel('Admin Audit Log', logs, { columns: cols })
+            await exportAdminExcel('Admin Audit Log', exportRowsFor(cols), { columns: cols })
           }}
-          className="text-xs px-2 py-1 rounded bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors"
+          disabled={exportScope === 'all' && (!allMatching || allMatchingLoading)}
+          className="text-xs px-2 py-1 rounded bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50"
         >
           Excel
         </button>
@@ -2572,9 +2805,10 @@ function ActivityLog({ companies, onOpenCompany }) {
               { key: 'lodge_name', header: 'Lodge' },
               { key: 'details', header: 'Details' }
             ]
-            await exportAdminPdf('Admin Audit Log', logs, { columns: cols })
+            await exportAdminPdf('Admin Audit Log', exportRowsFor(cols), { columns: cols })
           }}
-          className="text-xs px-2 py-1 rounded bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors"
+          disabled={exportScope === 'all' && (!allMatching || allMatchingLoading)}
+          className="text-xs px-2 py-1 rounded bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50"
         >
           PDF
         </button>
@@ -2632,7 +2866,24 @@ function ActivityLog({ companies, onOpenCompany }) {
             ))}
           </div>
         )}
+        {logs.length > 0 && filteredLogs.length === 0 && !loading && (
+          <div className="px-6 py-10 text-center text-gray-500 text-sm">No entries match the current search in the loaded set. Clear the search or load more rows.</div>
+        )}
       </div>
+
+      {!loading && logs.length > 0 && (
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <p className="text-[11px] text-gray-500">
+            Showing {filteredLogs.length ? (safeLogPage - 1) * 25 + 1 : 0}–{(safeLogPage - 1) * 25 + filteredLogs.length} of {filteredLogTotal} matching (loaded {logs.length})
+          </p>
+          {logs.length >= limit && limit < 1000 && (
+            <button onClick={() => setLimit((n) => Math.min(1000, n + 200))} disabled={loading} className="text-xs px-2 py-1 rounded bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50">
+              Load more rows
+            </button>
+          )}
+        </div>
+      )}
+      <Pagination page={safeLogPage} totalPages={logTotalPages} onPageChange={setLogPage} />
     </div>
   )
 }
@@ -2646,34 +2897,84 @@ const EMPTY_CONFIG = { host: '', port: '587', user: '', pass: '', from: '', to: 
 function EmailSettings() {
   const [config, setConfig] = useState(EMPTY_CONFIG)
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [showPass, setShowPass] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [status, setStatus] = useState(null) // { ok: bool, msg: string }
+  // CC17 explicit secret states. The read path never returns a credential
+  // ('' or the unchanged sentinel only); save/test carry the chosen state.
+  const [secretState, setSecretState] = useState(/** @type {'unchanged'|'unset'|'replace'|'clear'} */ ('unset'))
+  const [hadSavedPassword, setHadSavedPassword] = useState(false)
 
-  useEffect(() => {
-    window.api.email.getConfig().then(c => {
-      if (c) setConfig(c)
+  const loadConfig = useCallback(async () => {
+    setLoadError('')
+    try {
+      const c = await window.api.email.getConfig('central')
+      if (c) {
+        const loadedState = resolveEmailSecretStateOnLoad(c.pass)
+        setHadSavedPassword(loadedState === 'unchanged')
+        setSecretState(loadedState)
+        setConfig({ ...EMPTY_CONFIG, ...c, pass: c.pass || '' })
+      } else {
+        setHadSavedPassword(false)
+        setSecretState('unset')
+      }
+    } catch (e) {
+      // A failed read is explicit — never a silent empty form that looks saved.
+      setLoadError(e?.message || 'Email configuration could not be loaded.')
+    } finally {
       setLoaded(true)
-    }).catch(() => setLoaded(true))
+    }
   }, [])
+
+  useEffect(() => { loadConfig() }, [loadConfig])
 
   const inp = 'w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500'
   const set = (k, v) => setConfig(prev => ({ ...prev, [k]: v }))
 
+  /** Effective state for the payload: a first password typed from unset is a replace. */
+  const effectiveSecretState = () => secretState === 'unset' ? (config.pass ? 'replace' : 'clear') : secretState
+
   const save = async () => {
     setSaving(true); setStatus(null)
-    const r = await window.api.email.saveConfig(config).catch(() => ({ success: false, error: 'Unknown error' }))
-    setStatus(r.success ? { ok: true, msg: 'Settings saved!' } : { ok: false, msg: r.error || 'Save failed.' })
+    const built = buildEmailConfigPayload(config, /** @type {'unchanged'|'replace'|'clear'} */ (effectiveSecretState()))
+    if (!built.ok) {
+      setStatus({ ok: false, msg: built.errors.join(' ') })
+      setSaving(false)
+      return
+    }
+    try {
+      const r = await window.api.email.saveConfig(built.payload, 'central')
+      if (r?.success) {
+        if (built.secretState === 'replace') { setSecretState('unchanged'); setHadSavedPassword(true); set('pass', '********') }
+        if (built.secretState === 'clear') { setSecretState('unset'); setHadSavedPassword(false); set('pass', '') }
+        setStatus({ ok: true, msg: 'Settings saved!' })
+      } else {
+        setStatus({ ok: false, msg: r?.error || 'Save failed.' })
+      }
+    } catch (e) {
+      setStatus({ ok: false, msg: e?.message || 'Save failed.' })
+    }
     setSaving(false)
   }
 
   const test = async () => {
     setTesting(true); setStatus(null)
-    const r = await window.api.email.test(config).catch(() => ({ success: false, error: 'Unknown error' }))
-    setStatus(r.success
-      ? { ok: true, msg: 'Test email sent! Check your inbox.' }
-      : { ok: false, msg: r.error || 'Test failed. Check your SMTP settings.' })
+    const built = buildEmailConfigPayload(config, /** @type {'unchanged'|'replace'|'clear'} */ (effectiveSecretState()))
+    if (!built.ok) {
+      setStatus({ ok: false, msg: built.errors.join(' ') })
+      setTesting(false)
+      return
+    }
+    try {
+      const r = await window.api.email.test(built.payload, 'central')
+      setStatus(r?.success
+        ? { ok: true, msg: `Test email sent to ${config.to || 'the configured recipient'}! Check that inbox.` }
+        : { ok: false, msg: r?.error || 'Test failed. Check your SMTP settings.' })
+    } catch (e) {
+      setStatus({ ok: false, msg: e?.message || 'Test failed. Check your SMTP settings.' })
+    }
     setTesting(false)
   }
 
@@ -2690,6 +2991,23 @@ function EmailSettings() {
           <p className="text-xs text-gray-400">Receive alerts for support tickets & upgrade requests</p>
         </div>
       </div>
+
+      <div className="mb-4 rounded-xl border border-blue-700/30 bg-blue-900/20 px-4 py-3">
+        <p className="text-xs text-blue-200 font-semibold mb-1">Scope for this screen</p>
+        <p className="text-xs text-gray-400">
+          These are Command Central&apos;s own email settings, stored separately from this installation&apos;s lodge email
+          settings: host or credential changes here affect central license/invoice sending only, never lodge sending
+          from this PC. Until the first central save, an as-yet-unconfigured central store reads the legacy shared
+          settings. Saved passwords are never returned to this screen.
+        </p>
+      </div>
+
+      {loadError && (
+        <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3" role="alert">
+          <p className="text-xs text-amber-200">Configuration could not be loaded · {loadError}</p>
+          <button onClick={loadConfig} className="text-xs text-amber-100 underline shrink-0">Retry</button>
+        </div>
+      )}
 
       <div className="bg-gray-800/60 border border-gray-700 rounded-2xl p-5 space-y-4">
         {/* SMTP Server */}
@@ -2736,17 +3054,52 @@ function EmailSettings() {
                   className={`${inp} pr-9`}
                   type={showPass ? 'text' : 'password'}
                   placeholder="App password or SMTP password"
-                  value={config.pass}
+                  value={secretState === 'clear' ? '' : config.pass}
+                  disabled={secretState === 'unchanged' || secretState === 'clear'}
+                  readOnly={secretState === 'unchanged' || secretState === 'clear'}
                   onChange={e => set('pass', e.target.value)}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPass(p => !p)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
-                >
-                  {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
+                {secretState !== 'unchanged' && secretState !== 'clear' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPass(p => !p)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                  >
+                    {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                )}
               </div>
+              {secretState === 'unchanged' && (
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs text-gray-400">A password is saved on this computer. Its value is never shown here, and saving keeps it unchanged.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => { setSecretState('replace'); set('pass', '') }}
+                      className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-200 hover:bg-gray-600 transition-colors">Replace password</button>
+                    <button type="button" onClick={() => setSecretState('clear')}
+                      className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-red-300 hover:bg-gray-600 transition-colors">Clear saved password</button>
+                  </div>
+                </div>
+              )}
+              {secretState === 'replace' && (
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs text-gray-400">Type the new password. It replaces the saved one only when you save.</p>
+                  {hadSavedPassword && (
+                    <button type="button" onClick={() => { setSecretState('unchanged'); set('pass', '********') }}
+                      className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-200 hover:bg-gray-600 transition-colors">Keep saved password instead</button>
+                  )}
+                </div>
+              )}
+              {secretState === 'clear' && (
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs text-amber-300">The saved password will be cleared when you save. Until then nothing has changed.</p>
+                  <button type="button" onClick={() => { setSecretState(hadSavedPassword ? 'unchanged' : 'unset'); set('pass', hadSavedPassword ? '********' : '') }}
+                    className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-200 hover:bg-gray-600 transition-colors">Undo clear</button>
+                </div>
+              )}
+              {secretState === 'unset' && (
+                <p className="text-xs text-gray-500 mt-1">No password is saved yet. Enter one to save it, or leave blank.</p>
+              )}
               <p className="text-xs text-gray-500 mt-1">For Gmail, use a 16-character App Password (not your account password).</p>
             </div>
           </div>
@@ -2949,11 +3302,15 @@ function Bookkeeping({ companies }) {
   const [paymentError, setPaymentError] = useState('')
   const [sendingEmail, setSendingEmail] = useState({})
   const [emailSent, setEmailSent] = useState({})
-  const [createForm, setCreateForm] = useState({
-    lodge_id: '', lodge_name: '', package_name: DEFAULT_PLAN, amount: '', currency: 'BWP',
-    status: 'paid', issued_date: localToday(),
-    due_date: '', paid_date: localToday(), description: '', notes: ''
-  })
+  // CC15: the create form carries only what the server contract consumes
+  // (company, product, due date, reason). Amount/currency/status/paid_date
+  // remnants were misleading editable state the authoritative generation
+  // RPC never read — removed so operators cannot author invoice truth here.
+  const [createForm, setCreateForm] = useState({ lodge_id: '', due_date: '', notes: '' })
+  const createInvoiceGuardRef = useRef(null)
+  if (!createInvoiceGuardRef.current) createInvoiceGuardRef.current = createSubmitGuard()
+  const recordPaymentGuardRef = useRef(null)
+  if (!recordPaymentGuardRef.current) recordPaymentGuardRef.current = createSubmitGuard()
   const [createSaving, setCreateSaving] = useState(false)
   const [createError, setCreateError] = useState('')
 
@@ -3013,22 +3370,52 @@ function Bookkeeping({ companies }) {
 
   /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleCreateInvoice = async (e) => {
-    e.preventDefault(); setCreateError(''); setCreateSaving(true)
-    if (!createForm.lodge_id) { setCreateError('Select a company with an active commercial subscription.'); setCreateSaving(false); return }
-    if (String(createForm.notes || '').trim().length < 8) { setCreateError('Provide a billing reason of at least 8 characters.'); setCreateSaving(false); return }
-    const company = companies.find((entry) => entry.lodge_id === createForm.lodge_id)
-    const r = await window.api.admin.generateCommercialInvoice({
-      operation_id: crypto.randomUUID(),
-      lodge_id: createForm.lodge_id,
-      product_id: resolveProductFamily(company?.property_type || company?.business_type),
-      due_date: createForm.due_date || null,
-      reason: createForm.notes
-    }).catch(e => ({ error: e.message }))
-    if (r?.error || r?.success === false) { setCreateError(r?.error || 'Could not post commercial invoice.'); setCreateSaving(false); return }
-    setShowCreate(false)
-    setCreateForm({ lodge_id: '', lodge_name: '', package_name: DEFAULT_PLAN, amount: '', currency: 'BWP', status: 'posted', issued_date: localToday(), due_date: '', paid_date: '', description: '', notes: '' })
-    loadData()
-    setCreateSaving(false)
+    e.preventDefault()
+    // CC15: synchronous duplicate-submit guard (state alone is not sync).
+    if (!createInvoiceGuardRef.current?.tryStart()) return
+    setCreateError(''); setCreateSaving(true)
+    try {
+      if (!createForm.lodge_id) { setCreateError('Select a company with an active commercial subscription.'); return }
+      if (String(createForm.notes || '').trim().length < 8) { setCreateError('Provide a billing reason of at least 8 characters.'); return }
+      const company = companies.find((entry) => entry.lodge_id === createForm.lodge_id)
+      const productId = resolveProductFamily(company?.property_type || company?.business_type)
+      const frozenPayload = {
+        lodge_id: createForm.lodge_id,
+        product_id: productId,
+        due_date: createForm.due_date || null,
+        reason: String(createForm.notes).trim()
+      }
+      // Durable intent: one stable operation ID per frozen payload, kept
+      // across ambiguous outcomes for reconciliation ( never per-submit UUID).
+      const intent = getOrCreateCommercialIntent({
+        kind: 'commercial_invoice_generate',
+        targetKey: `${frozenPayload.lodge_id}:${frozenPayload.product_id}`,
+        payload: frozenPayload
+      })
+      if (!intent.ok) { setCreateError(intent.error); return }
+      let r
+      try {
+        r = await window.api.admin.generateCommercialInvoice({ ...frozenPayload, operation_id: intent.operationId })
+      } catch (sendError) {
+        // Ambiguous: the invoice may have posted. Keep the intent and ID.
+        setCreateError(`Outcome unknown — the request may have posted (operation ${intent.operationId}). Retry with the same details to reconcile by operation ID; do not change the details or submit as new. (${sendError?.message || 'transport failed'})`)
+        return
+      }
+      if (r?.error || r?.success === false) {
+        // Known refusal resolves the ambiguity: clear so a corrected
+        // submission can use a fresh reviewed intent.
+        clearCommercialIntent({ kind: 'commercial_invoice_generate', targetKey: `${frozenPayload.lodge_id}:${frozenPayload.product_id}` })
+        setCreateError(/** @type {{error?: string}} */ (r)?.error || 'Could not post commercial invoice.')
+        return
+      }
+      clearCommercialIntent({ kind: 'commercial_invoice_generate', targetKey: `${frozenPayload.lodge_id}:${frozenPayload.product_id}` })
+      setShowCreate(false)
+      setCreateForm({ lodge_id: '', due_date: '', notes: '' })
+      loadData()
+    } finally {
+      setCreateSaving(false)
+      createInvoiceGuardRef.current?.finish()
+    }
   }
 
   const handleSaveEdit = async () => {
@@ -3039,11 +3426,10 @@ function Bookkeeping({ companies }) {
 
   /** @param {CommercialInvoiceRow} invoice */
   const openPayment = (invoice) => {
-    const balance = Number(invoice?.balance_due ?? invoice?.amount ?? 0)
     setPaymentInvoice(invoice)
     setPaymentError('')
     setPaymentForm({
-      amount: balance > 0 ? balance.toFixed(2) : '',
+      amount: String(invoice?.balance_due ?? ''),
       method: 'bank_transfer',
       reference: '',
       reason: `Payment received for ${invoice?.invoice_number || 'commercial invoice'}`
@@ -3054,25 +3440,63 @@ function Bookkeeping({ companies }) {
   const handleRecordPayment = async (event) => {
     event.preventDefault()
     if (!paymentInvoice) return
-    const amount = Number(paymentForm.amount)
-    if (!Number.isFinite(amount) || amount <= 0) { setPaymentError('Enter a positive payment amount.'); return }
-    if (String(paymentForm.method || '').trim().length < 2) { setPaymentError('Select a payment method.'); return }
-    if (String(paymentForm.reason || '').trim().length < 8) { setPaymentError('Provide a payment reason of at least 8 characters.'); return }
+    // CC15: synchronous duplicate-submit guard before any await.
+    if (!recordPaymentGuardRef.current?.tryStart()) return
     setPaymentSaving(true); setPaymentError('')
-    const result = await window.api.admin.recordCommercialPayment({
-      operation_id: crypto.randomUUID(),
-      invoice_id: paymentInvoice.id,
-      amount,
-      currency: paymentInvoice.currency,
-      method: paymentForm.method,
-      reference: paymentForm.reference.trim() || null,
-      reason: paymentForm.reason.trim()
-    }).catch(error => ({ success: false, error: error.message }))
-    setPaymentSaving(false)
-    if (!result?.success) { setPaymentError(result?.error || 'Could not record the commercial payment.'); return }
-    toast.success('Commercial payment recorded.')
-    setPaymentInvoice(null)
-    await loadData()
+    try {
+      // Money parsing via the validated scale-aware parser (rejects
+      // malformed, excess precision, unsupported currency, <= 0).
+      const parsed = parseMoneyAmount(paymentForm.amount, paymentInvoice.currency)
+      if (!parsed.ok) { setPaymentError(parsed.error); return }
+      const balanceText = String(paymentInvoice.balance_due ?? '')
+      const balanceParsed = parseMoneyAmount(balanceText, paymentInvoice.currency)
+      if (!balanceParsed.ok) { setPaymentError('The outstanding balance from the server cannot be validated. Refresh before paying.'); return }
+      if (parsed.minor > balanceParsed.minor) { setPaymentError('Payment cannot exceed the outstanding commercial invoice balance.'); return }
+      if (String(paymentForm.method || '').trim().length < 2) { setPaymentError('Select a payment method.'); return }
+      if (String(paymentForm.reason || '').trim().length < 8) { setPaymentError('Provide a payment reason of at least 8 characters.'); return }
+      const frozenPayload = {
+        invoice_id: paymentInvoice.id,
+        amount: minorToDecimalString(parsed.minor, parsed.scale),
+        currency: parsed.currency,
+        method: paymentForm.method,
+        reference: paymentForm.reference.trim() || null,
+        reason: paymentForm.reason.trim()
+      }
+      const intent = getOrCreateCommercialIntent({
+        kind: 'commercial_payment_record',
+        targetKey: String(paymentInvoice.id),
+        payload: frozenPayload
+      })
+      if (!intent.ok) { setPaymentError(intent.error); return }
+      let result
+      try {
+        result = await window.api.admin.recordCommercialPayment({ ...frozenPayload, operation_id: intent.operationId })
+      } catch (sendError) {
+        // Ambiguous outcome: keep the durable intent + operation ID so a
+        // retry reconciles instead of duplicating the payment.
+        setPaymentError(`Outcome unknown — the payment may have been recorded (operation ${intent.operationId}). Retry with the same amount and details to reconcile; do not change them. (${sendError?.message || 'transport failed'})`)
+        return
+      }
+      if (!result?.success) {
+        // Known refusal: ambiguity resolved, allow a corrected fresh intent.
+        // Payment status is never authored in React — server text only.
+        clearCommercialIntent({ kind: 'commercial_payment_record', targetKey: String(paymentInvoice.id) })
+        setPaymentError(result?.error || 'Could not record the commercial payment.')
+        return
+      }
+      clearCommercialIntent({ kind: 'commercial_payment_record', targetKey: String(paymentInvoice.id) })
+      // Partial/remaining/settled values come from the response (then a
+      // re-read via loadData), never from React-computed status.
+      const remainingText = presentMoneyAmount({ amount: result.remaining_balance, currency: result.currency })
+      toast.success(remainingText
+        ? `Commercial payment recorded. Remaining balance: ${remainingText}${result.status ? ` (${result.status})` : ''}.`
+        : 'Commercial payment recorded.')
+      setPaymentInvoice(null)
+      await loadData()
+    } finally {
+      setPaymentSaving(false)
+      recordPaymentGuardRef.current?.finish()
+    }
   }
 
   /** @param {string} id */
@@ -3228,10 +3652,7 @@ function Bookkeeping({ companies }) {
                 {createError && <ErrorNotice className="bg-red-900/50 border border-red-700 text-red-300 rounded-lg px-3 py-2 text-xs">{createError}</ErrorNotice>}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Company *">
-                    <select className={inp} value={createForm.lodge_id} onChange={e => {
-                      const c = companies.find(c => c.lodge_id === e.target.value)
-                      setCreateForm(f => ({ ...f, lodge_id: e.target.value, lodge_name: c?.lodge_name || c?.company_name || '' }))
-                    }} required>
+                    <select className={inp} value={createForm.lodge_id} onChange={e => setCreateForm(f => ({ ...f, lodge_id: e.target.value }))} required>
                       <option value="">— Select —</option>
                       {[...(companies || [])].sort((a, b) => (a.lodge_name || '').localeCompare(b.lodge_name || '')).map(c => (
                         <option key={c.lodge_id} value={c.lodge_id}>{c.lodge_name || c.company_name || c.lodge_id}</option>
@@ -3436,7 +3857,7 @@ function Bookkeeping({ companies }) {
       {subTab === 'reports' && (
         <div className="space-y-4">
           <div className="flex justify-between items-center">
-            <p className="text-gray-400 text-sm">Revenue from paid invoices</p>
+            <p className="text-gray-400 text-sm">Paid receipts from commercial invoices (separate book — not MRR, not booking revenue)</p>
             <button onClick={() => window.print()} className={`flex items-center gap-2 ${btn()} px-4 py-2 rounded-lg text-sm font-medium transition-colors print:hidden`}>
               <FileText size={14} /> Export as PDF
             </button>
@@ -3445,8 +3866,8 @@ function Bookkeeping({ companies }) {
           {/* KPI cards */}
           <div className="grid grid-cols-2 gap-3 print:grid-cols-4">
             {[
-              { label: 'Total Revenue', value: summary ? `${summary.currency} ${Number(summary.total).toFixed(2)}` : '—', color: 'text-green-400' },
-              { label: 'This Month', value: summary ? `${summary.currency} ${Number(thisMonthTotal).toFixed(2)}` : '—', color: 'text-blue-400' },
+              { label: 'Paid receipts (total)', value: summary ? (presentMoneyAmount({ amount: summary.total, currency: summary.currency }) || 'Unavailable') : '—', color: 'text-green-400' },
+              { label: 'Paid receipts (this month)', value: summary ? (presentMoneyAmount({ amount: thisMonthTotal, currency: summary.currency }) || 'Unavailable') : '—', color: 'text-blue-400' },
               { label: 'Paid Invoices', value: invoices.filter(i => i.status === 'paid').length, color: 'text-green-400' },
               { label: 'Pending', value: pendingCount, color: pendingCount > 0 ? 'text-yellow-400' : 'text-gray-400' }
             ].map(({ label, value, color }) => (
@@ -3457,47 +3878,46 @@ function Bookkeeping({ companies }) {
             ))}
           </div>
 
-          {/* Revenue by Plan */}
+          {/* Paid receipts by Plan (CC14: per-currency lines, no float sums) */}
           <div className="bg-gray-800 rounded-xl overflow-hidden print:border print:border-gray-300">
             <div className="px-4 py-3 border-b border-gray-700 print:border-gray-300">
-              <p className="text-sm font-semibold text-white print:text-black">Revenue by Plan</p>
+              <p className="text-sm font-semibold text-white print:text-black">Paid receipts by Plan</p>
             </div>
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-xs text-gray-500 border-b border-gray-700 print:border-gray-300">
                   <th className="px-4 py-2 text-left font-medium">Plan</th>
-                  <th className="px-4 py-2 text-right font-medium">Revenue</th>
+                  <th className="px-4 py-2 text-right font-medium">Paid receipts</th>
                   <th className="px-4 py-2 text-right font-medium">Invoices</th>
                 </tr>
               </thead>
               <tbody>
                 {TIERS.map(plan => {
-                  const planTotal = invoices
-                    .filter(i => normalizePlanName(i.package_name) === plan && i.status === 'paid')
-                    .reduce((sum, invoice) => sum + Number(invoice.amount || 0), 0)
-                  const planCount = invoices.filter(i => normalizePlanName(i.package_name) === plan && i.status === 'paid').length
+                  const planInvoices = invoices.filter(i => normalizePlanName(i.package_name) === plan && i.status === 'paid')
+                  const planGrouped = groupAmountsByCurrency(planInvoices, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
+                  const planCount = planInvoices.length
                   return (
                     <tr key={plan} className="border-t border-gray-700 print:border-gray-300">
                       <td className="px-4 py-3 text-gray-200 font-medium print:text-black">{plan}</td>
-                      <td className="px-4 py-3 text-right text-white font-semibold print:text-black">{summary?.currency || '—'} {Number(planTotal).toFixed(2)}</td>
+                      <td className="px-4 py-3 text-right text-white font-semibold print:text-black">{planGrouped.lines.length ? planGrouped.lines.map((l) => l.text).join(' · ') : 'Unavailable'}</td>
                       <td className="px-4 py-3 text-right text-gray-400 print:text-gray-600">{planCount}</td>
                     </tr>
                   )
                 })}
                 <tr className="border-t-2 border-gray-600 print:border-gray-400 bg-gray-700/50 print:bg-gray-50">
                   <td className="px-4 py-3 text-white font-bold print:text-black">Total</td>
-                  <td className="px-4 py-3 text-right text-green-400 font-bold print:text-green-700">{summary?.currency || '—'} {Number(summary?.total || 0).toFixed(2)}</td>
+                  <td className="px-4 py-3 text-right text-green-400 font-bold print:text-green-700">{presentMoneyAmount({ amount: summary?.total, currency: summary?.currency }) || 'Unavailable'}</td>
                   <td className="px-4 py-3 text-right text-gray-400 font-semibold print:text-gray-700">{invoices.filter(i => i.status === 'paid').length}</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          {/* Monthly revenue */}
+          {/* Monthly paid receipts (dated flow) */}
           {summary?.byMonth?.length > 0 && (
             <div className="bg-gray-800 rounded-xl overflow-hidden print:border print:border-gray-300">
               <div className="px-4 py-3 border-b border-gray-700 print:border-gray-300">
-                <p className="text-sm font-semibold text-white print:text-black">Monthly Revenue</p>
+                <p className="text-sm font-semibold text-white print:text-black">Monthly paid receipts</p>
               </div>
               <table className="w-full text-sm">
                 <thead>
@@ -3510,7 +3930,7 @@ function Bookkeeping({ companies }) {
                   {[...summary.byMonth].reverse().map(({ month, amount }) => (
                     <tr key={month} className="border-t border-gray-700 print:border-gray-300">
                       <td className="px-4 py-3 text-gray-200 print:text-black">{new Date(month + '-01').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</td>
-                      <td className="px-4 py-3 text-right text-white font-semibold print:text-black">{summary.currency} {Number(amount).toFixed(2)}</td>
+                      <td className="px-4 py-3 text-right text-white font-semibold print:text-black">{presentMoneyAmount({ amount, currency: summary.currency }) || 'Unavailable'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -3524,11 +3944,11 @@ function Bookkeeping({ companies }) {
         <Modal title={`Record payment · ${paymentInvoice.invoice_number}`} onClose={() => !paymentSaving && setPaymentInvoice(null)}>
           <form onSubmit={handleRecordPayment} className="space-y-3">
             <div className="rounded-lg border border-gray-700 bg-gray-800/60 px-3 py-2 text-xs text-gray-300">
-              Outstanding balance: <span className="font-semibold text-white">{paymentInvoice.currency} {Number(paymentInvoice.balance_due ?? paymentInvoice.amount ?? 0).toFixed(2)}</span>
+              Outstanding balance: <span className="font-semibold text-white">{presentMoneyAmount({ amount: paymentInvoice.balance_due ?? paymentInvoice.amount, currency: paymentInvoice.currency }) || 'Unavailable — balance currency not declared'}</span>
             </div>
             {paymentError && <ErrorNotice className="bg-red-900/50 border border-red-700 text-red-300 rounded-lg px-3 py-2 text-xs">{paymentError}</ErrorNotice>}
-            <Field label="Amount *">
-              <input type="number" min="0.01" step="0.01" className={inp} value={paymentForm.amount} onChange={e => setPaymentForm(v => ({ ...v, amount: e.target.value }))} required />
+            <Field label={`Amount (${paymentInvoice.currency || 'declare currency'}) *`}>
+              <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={paymentForm.amount} onChange={e => setPaymentForm(v => ({ ...v, amount: e.target.value }))} required placeholder="0.00" />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Payment method *">
@@ -3654,44 +4074,25 @@ function Bookkeeping({ companies }) {
 // ════════════════════════════════════════════════════════════════════
 // MAIN: AdminCentral
 // ════════════════════════════════════════════════════════════════════
-const NAV_GROUPS = [
-  {
-    label: 'Command',
-    items: [
-      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, tip: 'Business metrics, executive cockpit, and company overview' },
-      { id: 'companies', label: 'Companies', icon: Building2, tip: 'Manage lodge and hotel accounts' },
-      { id: 'licensing', label: 'Licensing', icon: CreditCard, tip: 'Manage plans, trials, license keys, and subscription requests' },
-      { id: 'finance', label: 'Finance Office', icon: DollarSign, tip: 'Revenue reports, invoices, and bookkeeping' },
-    ]
-  },
-  {
-    label: 'Client Work',
-    items: [
-      { id: 'client-desk', label: 'Client Desk', icon: LifeBuoy, tip: 'Support tickets and sales leads' },
-      { id: 'communications', label: 'Communications', icon: Bell, tip: 'Notifications, broadcasts, and email delivery settings' },
-    ]
-  },
-  {
-    label: 'Operations',
-    items: [
-      { id: 'platform', label: 'Platform Operations', icon: Server, tip: 'System health, surfaces, fleet, and releases' },
-      { id: 'recovery', label: 'Data Recovery', icon: Shield, tip: 'Validate and restore customer backups into quarantined disposable lodges' },
-      { id: 'activity', label: 'Activity Log', icon: Activity, tip: 'Audit trail of all admin actions' },
-    ]
-  },
-  {
-    label: 'Implementation',
-    items: [
-      { id: 'implementation', label: 'Add-ons', icon: Rocket, tip: 'Website builds, payment setup, and Enterprise workflow readiness' },
-    ]
-  },
-  {
-    label: 'Tools',
-    items: [
-      { id: 'tools', label: 'Admin Tools', icon: Search, tip: 'Global search, bulk actions, and test reset' },
-    ]
-  }
-]
+// Six everyday destinations + Advanced footer (destinations.js). Icons are
+// mapped here; labels/sections/aliases live in the pure destination module.
+const DESTINATION_ICONS = {
+  today: LayoutDashboard,
+  customers: Building2,
+  prospects: Users,
+  'managed-setup': Rocket,
+  support: LifeBuoy,
+  'access-billing': CreditCard,
+  'subscription-requests': FileText,
+  finance: DollarSign,
+  devices: Server,
+  history: Activity,
+  communications: Bell,
+  'releases-notices': Rocket,
+  'starter-recovery': Shield,
+  'admin-tools': Search,
+  'test-reset': Trash2
+}
 
 /** @param {{tabs: Array<{id: string, label: string, icon?: import('lucide-react').LucideIcon}>, active: string, onChange: (id: string) => void}} props */
 function SectionTabs({ tabs, active, onChange }) {
@@ -3714,25 +4115,33 @@ function SectionTabs({ tabs, active, onChange }) {
   )
 }
 
-/** @param {{companies: AdminCompanyRecord[], licenses: AdminDashboardLicense[], tickets: AdminDashboardSupportTicket[], activityLogs: AdminDashboardActivityLog[], onOpenCompany?: (company: AdminCompanyRecord) => void, initialTab?: string}} props */
-function DashboardHub({ companies, licenses, tickets, activityLogs, onOpenCompany, initialTab = 'overview' }) {
+/** @param {{companies: AdminCompanyRecord[], licenses: AdminDashboardLicense[], tickets: AdminDashboardSupportTicket[], activityLogs: AdminDashboardActivityLog[], onOpenCompany?: (company: AdminCompanyRecord) => void, initialTab?: string, onNavigate?: (section: string) => void}} props */
+function DashboardHub({ companies, licenses, tickets, activityLogs, onOpenCompany, initialTab = 'overview', onNavigate }) {
   const [tab, setTab] = useState(initialTab)
+  useEffect(() => { setTab(initialTab) }, [initialTab])
   const tabs = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'executive', label: 'Executive Cockpit', icon: BarChart3 }
+    { id: 'overview', label: 'Today', icon: LayoutDashboard },
+    { id: 'executive', label: 'Summary', icon: BarChart3 }
   ]
   return (
     <div>
       <SectionTabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === 'overview'
-        ? <Dashboard companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} onOpenCompany={onOpenCompany} />
-        : <ExecutiveCockpit companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} />}
+        ? <Dashboard companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} onOpenCompany={onOpenCompany} onNavigate={onNavigate} />
+        : (
+          <div className="space-y-5">
+            <Dashboard companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} onOpenCompany={onOpenCompany} chartsOnly />
+            <ExecutiveCockpit companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} />
+          </div>
+        )}
     </div>
   )
 }
 
+/** @param {{companies:AdminCompanyRecord[],licenses:AdminDashboardLicense[],tickets:AdminDashboardSupportTicket[],onRefresh:()=>void,initialTab?:string}} props */
 function LicensingHub({ companies, licenses, tickets, onRefresh, initialTab = 'workbench' }) {
   const [tab, setTab] = useState(initialTab)
+  useEffect(() => { setTab(initialTab) }, [initialTab])
   const tabs = [
     { id: 'workbench', label: 'Licensing Workbench', icon: CreditCard },
     { id: 'requests', label: 'Subscription Requests', icon: FileText }
@@ -3747,8 +4156,9 @@ function LicensingHub({ companies, licenses, tickets, onRefresh, initialTab = 'w
   )
 }
 
-function ClientDesk({ companies, onOpenCompany, initialTab = 'support' }) {
+function ClientDesk({ companies, onOpenCompany, initialTab = 'support', openRecordId = null, openRecordType = null }) {
   const [tab, setTab] = useState(initialTab)
+  useEffect(() => { setTab(initialTab) }, [initialTab])
   const tabs = [
     { id: 'support', label: 'Support Tickets', icon: LifeBuoy },
     { id: 'leads', label: 'Marketing Leads', icon: Users }
@@ -3757,14 +4167,15 @@ function ClientDesk({ companies, onOpenCompany, initialTab = 'support' }) {
     <div>
       <SectionTabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === 'support'
-        ? <SupportTickets companies={companies} onOpenCompany={onOpenCompany} />
-        : <Leads />}
+        ? <SupportTickets companies={companies} onOpenCompany={onOpenCompany} initialOpenTicketId={openRecordType === 'ticket' ? openRecordId : null} />
+        : <Leads companies={companies} initialOpenLeadId={openRecordType === 'lead' ? openRecordId : null} />}
     </div>
   )
 }
 
 function CommunicationsHub({ companies, onOpenCompany, initialTab = 'notifications' }) {
   const [tab, setTab] = useState(initialTab)
+  useEffect(() => { setTab(initialTab) }, [initialTab])
   const tabs = [
     { id: 'notifications', label: 'Notifications', icon: Bell },
     { id: 'broadcasts', label: 'Broadcasts', icon: Megaphone },
@@ -3774,7 +4185,7 @@ function CommunicationsHub({ companies, onOpenCompany, initialTab = 'notificatio
     <div>
       <SectionTabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === 'notifications' && <Notifications onOpenCompany={onOpenCompany} companies={companies} />}
-      {tab === 'broadcasts' && <Broadcasts />}
+      {tab === 'broadcasts' && <Broadcasts companies={companies} />}
       {tab === 'email' && <EmailSettings />}
     </div>
   )
@@ -3782,6 +4193,7 @@ function CommunicationsHub({ companies, onOpenCompany, initialTab = 'notificatio
 
 function PlatformOperations({ companies, onOpenCompany, initialTab = 'health' }) {
   const [tab, setTab] = useState(initialTab)
+  useEffect(() => { setTab(initialTab) }, [initialTab])
   const tabs = [
     { id: 'health', label: 'System Health', icon: Shield },
     { id: 'surfaces', label: 'Surface Intelligence', icon: Activity },
@@ -3799,22 +4211,43 @@ function PlatformOperations({ companies, onOpenCompany, initialTab = 'health' })
   )
 }
 
-function ImplementationAddons({ companies = [] }) {
+// CC22: "Managed setup" — only the implementation workflows available for
+// the selected company's product. Website Build and Payment Links
+// Readiness are Lodge/Hotel checklists, never a Bar add-on catalogue, and
+// local Bar selling carries no hosted-payment dependency. Every form is
+// keyed by operator+tenant+product+workflow and remounted on any change,
+// which cancels reads and clears provider/verification/modal state.
+function ManagedSetup({ companies = [] }) {
+  const { user } = useAuth()
   const [tab, setTab] = useState('website')
   const [selectedLodgeId, setSelectedLodgeId] = useState('')
-  const tabs = [
-    { id: 'website', label: 'Website Build', icon: Rocket },
-    { id: 'payment-readiness', label: 'Payment Links Readiness', icon: CheckSquare },
-    { id: 'gateway', label: 'Payment Gateway Setup', icon: CreditCard }
-  ]
+  const selectedCompany = companies.find((company) => company.lodge_id === selectedLodgeId) || null
+  const rawProduct = selectedCompany?.property_type || selectedCompany?.business_type || selectedCompany?.product_id
+  // Fail closed: an unknown product gets no workflows rather than a default family.
+  const productId = selectedCompany && rawProduct ? resolveProductFamily(rawProduct) : ''
+  const workflows = availableManagedSetupWorkflows(productId)
+  const activeWorkflow = workflows.find((workflow) => workflow.id === tab) || workflows[0] || null
+
+  useEffect(() => {
+    if (activeWorkflow && activeWorkflow.id !== tab) setTab(activeWorkflow.id)
+  }, [activeWorkflow, tab])
+
+  const formKeyFor = (/** @type {string} */ workflowId) => managedSetupFormKey({
+    operatorId: user?.id,
+    tenantId: selectedLodgeId,
+    productId,
+    workflowId
+  })
+
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-purple-500/30 bg-purple-500/10 p-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-purple-300">Implementation & Add-ons</p>
-        <h2 className="mt-2 text-xl font-bold text-white">Website, payment, and Enterprise workflow readiness</h2>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-purple-300">Managed setup</p>
+        <h2 className="mt-2 text-xl font-bold text-white">Implementation checklists for the selected company</h2>
         <p className="mt-2 max-w-3xl text-sm text-gray-300">
-          This Command Central area is reserved for Tsa Bonno-managed add-on setup. Website Build, Payment Gateway Setup,
-          Payment Links Readiness, and Enterprise workflow checklists should be mounted here as internal/admin tools.
+          Only workflows available for the selected company&apos;s product are shown. Website Build and Payment Links
+          Readiness are implementation checklists — not a catalogue of Bar add-ons — and add-on activation stays under
+          Access &amp; billing.
         </p>
         <label className="mt-4 block max-w-xl text-xs font-semibold uppercase tracking-wide text-purple-200">
           Target company
@@ -3823,31 +4256,64 @@ function ImplementationAddons({ companies = [] }) {
             {companies.map((company) => <option key={company.lodge_id} value={company.lodge_id}>{company.name || company.lodge_name || company.lodge_id}</option>)}
           </select>
         </label>
+        {selectedCompany && (
+          <p className="mt-2 text-xs text-purple-200">
+            Product: {getProductFamilyLabel(productId)} · Workflows available: {workflows.length ? workflows.map((workflow) => workflow.label).join(', ') : 'none'}
+          </p>
+        )}
       </div>
-      <SectionTabs tabs={tabs} active={tab} onChange={setTab} />
+      {selectedLodgeId && workflows.length > 0 && (
+        <SectionTabs
+          tabs={workflows.map((workflow) => ({
+            id: workflow.id,
+            label: workflow.label,
+            icon: workflow.id === 'gateway' ? CreditCard : workflow.id === 'website' ? Rocket : CheckSquare
+          }))}
+          active={activeWorkflow?.id || tab}
+          onChange={setTab}
+        />
+      )}
       <div className="rounded-xl border border-gray-800 bg-gray-950/40">
         {!selectedLodgeId && <div className="p-8 text-center text-sm text-amber-300">Select the target company. Command Central will not infer a tenant from the desktop's active lodge.</div>}
-        {selectedLodgeId && tab === 'website' && <EnterpriseWorkflowWorkspace workflowKey="custom_website" lodgeId={selectedLodgeId} />}
-        {selectedLodgeId && tab === 'payment-readiness' && <EnterpriseWorkflowWorkspace workflowKey="payment_gateway" lodgeId={selectedLodgeId} />}
-        {selectedLodgeId && tab === 'gateway' && <PaymentGatewayConfig lodgeId={selectedLodgeId} />}
+        {selectedLodgeId && workflows.length === 0 && (
+          <div className="p-8 text-center text-sm text-gray-300">{managedSetupUnavailableNotice(productId ? getProductFamilyLabel(productId) : 'this company')}</div>
+        )}
+        {selectedLodgeId && activeWorkflow && !formKeyFor(activeWorkflow.id) && (
+          <div className="p-8 text-center text-sm text-amber-300">Operator identity is unavailable, so this form cannot be keyed safely. Sign in again before using Managed setup — no form was loaded under a fallback identity.</div>
+        )}
+        {selectedLodgeId && activeWorkflow && formKeyFor(activeWorkflow.id) && activeWorkflow.kind === 'checklist' && (
+          <EnterpriseWorkflowWorkspace
+            key={formKeyFor(activeWorkflow.id)}
+            workflowKey={activeWorkflow.workflowKey}
+            lodgeId={selectedLodgeId}
+            formKey={formKeyFor(activeWorkflow.id)}
+            prerequisites={[...activeWorkflow.prerequisites]}
+          />
+        )}
+        {selectedLodgeId && activeWorkflow && formKeyFor(activeWorkflow.id) && activeWorkflow.kind === 'provider-config' && (
+          <PaymentGatewayConfig key={formKeyFor(activeWorkflow.id)} lodgeId={selectedLodgeId} commandCentral />
+        )}
       </div>
     </div>
   )
 }
 
-function AdminTools({ companies, onNavigate, onOpenCompany, initialTab = 'search' }) {
-  const [tab, setTab] = useState(initialTab)
+// CC24: Admin Tools holds ordinary search/bulk support only. Test Reset is
+// a separate, off-by-default destination (see the section render below) —
+// never a tab inside the search/bulk group.
+function AdminTools({ companies, onNavigate, onOpenCompany, initialTab = 'search', onOpenResult }) {
+  const safeTab = initialTab === 'bulk' ? 'bulk' : 'search'
+  const [tab, setTab] = useState(safeTab)
+  useEffect(() => { setTab(safeTab) }, [safeTab])
   const tabs = [
     { id: 'search', label: 'Global Search', icon: Search },
-    { id: 'bulk', label: 'Bulk Actions', icon: CheckSquare },
-    { id: 'test-reset', label: 'Test Reset', icon: Trash2 }
+    { id: 'bulk', label: 'Bulk Actions', icon: CheckSquare }
   ]
   return (
     <div>
       <SectionTabs tabs={tabs} active={tab} onChange={setTab} />
-      {tab === 'search' && <GlobalSearch onNavigate={onNavigate} onOpenCompany={onOpenCompany} companies={companies} />}
+      {tab === 'search' && <GlobalSearch onNavigate={onNavigate} onOpenCompany={onOpenCompany} companies={companies} onOpenResult={onOpenResult} />}
       {tab === 'bulk' && <BulkActions />}
-      {tab === 'test-reset' && <TestResetMaintenance companies={companies} />}
     </div>
   )
 }
@@ -3875,14 +4341,23 @@ function FinanceOffice({ companies }) {
   )
 }
 
+// CC24: isolated, off-by-default disposable-fixture reset surface. Feature
+// and audit reads carry explicit state (unknown is never silently read as
+// disabled/empty); execution requires a preview bound by the trusted main
+// service — enabling test mode alone never approves a reset.
 function TestResetMaintenance({ companies }) {
+  const { user } = useAuth()
   const [selectedLodge, setSelectedLodge] = useState(null)
-  const [testModeEnabled, setTestModeEnabled] = useState(false)
+  const [featureState, setFeatureState] = useState('unknown')
+  const [featureError, setFeatureError] = useState('')
+  const [auditState, setAuditState] = useState('unknown')
+  const [auditError, setAuditError] = useState('')
   const [loading, setLoading] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [running, setRunning] = useState(false)
   const [flash, setFlash] = useState(null)
   const [preview, setPreview] = useState(null)
+  const [outcome, setOutcome] = useState(null)
   const [auditRows, setAuditRows] = useState([])
   const [form, setForm] = useState({
     mode: 'full_demo_reset',
@@ -3890,32 +4365,91 @@ function TestResetMaintenance({ companies }) {
     reason: '',
     confirmation: ''
   })
+  const loadSeqRef = useRef(0)
+  // Synchronous submit latches: React state (running) only disables the
+  // button after a re-render, so a fast double-click could otherwise pass
+  // every guard twice before the first dispatch settles. Refs flip in the
+  // same synchronous step as the handler entry, before any await.
+  const runResetLatchRef = useRef(false)
+  const runPreviewLatchRef = useRef(false)
   const confirmationValid = String(form.confirmation || '').trim().toUpperCase() === 'RESET TEST DATA'
+  const testModeEnabled = featureState === 'enabled'
+  const binding = preview?.reset_preview_binding || null
+  const governedContractAvailable = preview?.governed_contract_available === true || binding?.governedContractAvailable === true
+  const previewCounts = preview?.counts || preview?.deleted_counts || {}
+  const latestAuditIdentity = auditRows[0] ? `${auditRows[0].id || ''}|${auditRows[0].created_at || ''}` : 'audit:none'
+  const eligibility = evaluateTestResetEligibility({
+    featureState,
+    auditState,
+    binding,
+    // Reset approval is distinct from enable authorisation: only a binding
+    // issued by the trusted service (after capability checks) approves.
+    resetApproved: Boolean(binding),
+    confirmationValid,
+    authorisedToEnable: user?.isMasterAdmin === true,
+    governedContractAvailable
+  })
+  const previewExpired = Boolean(binding) && isResetPreviewExpired(binding)
 
   const pushFlash = (type, text) => {
     setFlash({ type, text })
     setTimeout(() => setFlash(null), 4000)
   }
 
+  // Any plan edit (mode/days/reason) or scope change invalidates the bound
+  // preview and clears confirmation; the confirmation phrase itself is the
+  // only field that may be typed after previewing.
+  const editForm = (/** @type {Record<string, unknown>} */ patch) => {
+    setPreview(null)
+    setOutcome(null)
+    setForm((current) => ({ ...current, ...patch, confirmation: '' }))
+  }
+
   const loadLodgeState = useCallback(async (company) => {
     if (!company?.lodge_id) return
+    const sequence = ++loadSeqRef.current
+    const targetId = company.lodge_id
     setLoading(true)
-    try {
-      const [features, audit] = await Promise.all([
-        window.api.admin.getLodgeFeatures(company.lodge_id).catch(() => []),
-        window.api.admin.getTestDataResetAudit(company.lodge_id, 10).catch(() => [])
-      ])
-      const enabled = Array.isArray(features) && features.some((row) => row.feature_name === 'test_mode_enabled' && row.enabled === true)
-      setTestModeEnabled(enabled)
-      setAuditRows(Array.isArray(audit) ? audit : [])
-    } finally {
-      setLoading(false)
+    setFeatureState('unknown')
+    setFeatureError('')
+    setAuditState('unknown')
+    setAuditError('')
+    const [featuresResult, auditResult] = await Promise.allSettled([
+      window.api.admin.getLodgeFeatures(targetId),
+      window.api.admin.getTestDataResetAudit(targetId, 10)
+    ])
+    if (loadSeqRef.current !== sequence) return
+    if (featuresResult.status === 'rejected') {
+      setFeatureState('error')
+      setFeatureError(featuresResult.reason?.message || 'Test-mode state could not be read.')
+    } else if (Array.isArray(featuresResult.value)) {
+      const enabled = featuresResult.value.some((row) => row.feature_name === 'test_mode_enabled' && row.enabled === true)
+      setFeatureState(enabled ? 'enabled' : 'disabled')
+    } else {
+      setFeatureState('error')
+      setFeatureError('Test-mode state returned an unexpected response.')
     }
+    if (auditResult.status === 'rejected') {
+      setAuditState('error')
+      setAuditError(auditResult.reason?.message || 'Reset audit history could not be read.')
+      setAuditRows([])
+    } else if (Array.isArray(auditResult.value)) {
+      setAuditState('ok')
+      setAuditRows(auditResult.value)
+    } else {
+      setAuditState('error')
+      setAuditError('Reset audit history returned an unexpected response.')
+      setAuditRows([])
+    }
+    setLoading(false)
   }, [])
 
   const selectLodge = (company) => {
     setSelectedLodge(company)
     setPreview(null)
+    setOutcome(null)
+    setFeatureState('unknown')
+    setAuditState('unknown')
     setForm({ mode: 'full_demo_reset', days: 30, reason: '', confirmation: '' })
     loadLodgeState(company)
   }
@@ -3932,65 +4466,144 @@ function TestResetMaintenance({ companies }) {
           { reason: 'Tsa Bonno internal test reset mode enabled' }
         )
         if (result?.success === false) throw new Error(result.error || 'Could not enable test mode')
-        setTestModeEnabled(true)
-        pushFlash('success', 'Test mode enabled for this lodge.')
+        pushFlash('success', 'Test mode enabled for this lodge. Enabling test mode does not approve a reset — a bound preview is still required.')
       } else {
         const result = await window.api.admin.clearLodgeFeature(selectedLodge.lodge_id, 'test_mode_enabled')
         if (result?.success === false) throw new Error(result.error || 'Could not disable test mode')
-        setTestModeEnabled(false)
+        setPreview(null)
         pushFlash('success', 'Test mode disabled for this lodge.')
       }
+      // Re-read explicit state; never trust the toggle response as proof.
       await loadLodgeState(selectedLodge)
     } catch (error) {
       pushFlash('error', error?.message || 'Could not update test mode.')
+      setFeatureState('error')
+      setFeatureError(error?.message || 'Test-mode state could not be confirmed after the update.')
     } finally {
       setLoading(false)
     }
   }
 
   const runPreview = async () => {
+    if (runPreviewLatchRef.current) return
     if (!selectedLodge?.lodge_id) return
+    if (!eligibility.canPreview) {
+      pushFlash('error', `Preview is blocked (${eligibility.blockedReasons.join(', ')}). No preview was requested.`)
+      return
+    }
+    if (String(form.reason || '').trim().length < 8) {
+      pushFlash('error', 'A reset reason of at least 8 characters is required before previewing; the preview binds this exact reason. No preview was requested.')
+      return
+    }
+    runPreviewLatchRef.current = true
     setPreviewLoading(true)
+    setPreview(null)
+    setOutcome(null)
     try {
       const result = await window.api.admin.getTestDataResetPreview(selectedLodge.lodge_id, {
         mode: form.mode,
-        days: Number(form.days || 30)
+        days: Number(form.days || 30),
+        reason: form.reason
       })
-      if (result?.success === false) throw new Error(result.error || 'Could not load preview')
+      if (result?.success === false || result?.error) throw new Error(result.error || 'Could not load preview')
       setPreview(result)
-      pushFlash('success', 'Reset preview loaded.')
+      setForm((current) => ({ ...current, confirmation: '' }))
+      if (result?.reset_preview_binding) {
+        pushFlash('success', 'Reset preview loaded and bound. Any edit, scope change or new data invalidates it.')
+      } else {
+        pushFlash('error', 'Preview loaded without a bound preview from the trusted service. Execution stays blocked — restart or update the desktop app, then preview again.')
+      }
     } catch (error) {
       pushFlash('error', error?.message || 'Could not load preview.')
     } finally {
+      runPreviewLatchRef.current = false
       setPreviewLoading(false)
     }
   }
 
   const runReset = async () => {
+    // Synchronous latch before any await or state update: a second click
+    // in the same tick is ignored here, and the trusted service consumes
+    // the binding synchronously as the second line of defence.
+    if (runResetLatchRef.current) return
+    runResetLatchRef.current = true
+    try {
     if (!selectedLodge?.lodge_id) return
+    if (!binding) {
+      pushFlash('error', 'Run Reset is blocked: no bound preview. Preview the impact first.')
+      return
+    }
+    if (!governedContractAvailable) {
+      pushFlash('error', 'Run Reset is unavailable: the governed transactional contract is not deployed for this preview. Diagnostics remain available; deploy the governed migration, then preview again. No reset was performed.')
+      return
+    }
+    const validation = validateResetPreviewBinding({
+      binding,
+      actorId: user?.id || binding.actorId,
+      targetId: selectedLodge.lodge_id,
+      mode: form.mode,
+      days: Number(form.days || 30),
+      counts: previewCounts,
+      revision: `${preview?.mode || form.mode}|${preview?.cutoff || ''}`,
+      auditIdentity: latestAuditIdentity
+    })
+    if (!validation.ok) {
+      setPreview(null)
+      setForm((current) => ({ ...current, confirmation: '' }))
+      pushFlash('error', `Reset preview is no longer valid (${validation.reasons.join(', ')}). No reset was performed. Preview the impact again.`)
+      return
+    }
     setRunning(true)
+    setOutcome(null)
     try {
       const result = await window.api.admin.runTestDataReset(selectedLodge.lodge_id, {
         lodge_name: selectedLodge.lodge_name,
         mode: form.mode,
         days: Number(form.days || 30),
         reason: form.reason,
-        confirmation: form.confirmation
+        confirmation: form.confirmation,
+        preview_binding_id: binding.id
       })
-      if (result?.success === false) throw new Error(result.error || 'Could not run test reset')
-      pushFlash('success', 'Test data reset completed.')
-      setPreview(result)
+      if (result?.success === false || result?.error) throw new Error(result.error || 'Could not run test reset')
+      setPreview(null)
       setForm((current) => ({ ...current, confirmation: '' }))
+      setOutcome(result?.refresh_pending
+        ? { kind: 'committed_refresh_pending', message: 'Test data reset committed, but local cache refresh is pending. Do not run the reset again; the audit history below is the evidence.' }
+        : result?.recovered_from_lost_response
+          ? { kind: 'committed', message: 'Test data reset committed and the exact receipt was recovered after a lost response — no second reset was sent. The bound preview was consumed and cannot be replayed.' }
+          : { kind: 'committed', message: 'Test data reset committed and audited. The bound preview was consumed and cannot be replayed.' })
+      pushFlash('success', 'Test data reset completed.')
       await loadLodgeState(selectedLodge)
     } catch (error) {
-      pushFlash('error', error?.message || 'Could not run test reset.')
+      const message = error?.message || 'Could not run test reset.'
+      setPreview(null)
+      setForm((current) => ({ ...current, confirmation: '' }))
+      // A refusal from the trusted service performed no mutations; anything
+      // else after dispatch is unknown until the audit history reconciles it.
+      setOutcome(message.includes('No reset was performed')
+        ? { kind: 'refused', message }
+        : { kind: 'unknown', message: `Outcome unknown: ${message} The request may have committed. Do not retry this reset — reload the audit evidence to reconcile.` })
+      pushFlash('error', message)
+      await loadLodgeState(selectedLodge)
     } finally {
       setRunning(false)
+    }
+    } finally {
+      runResetLatchRef.current = false
     }
   }
 
   return (
-    <div className="flex gap-5">
+    <div className="space-y-4">
+      <div className="rounded-xl border border-red-500/30 bg-red-950/40 p-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-red-300">Test Reset — isolated surface</p>
+        <h3 className="mt-2 text-lg font-bold text-white">Disposable test-data reset</h3>
+        <p className="mt-1 max-w-3xl text-sm text-red-100/80">
+          Off by default and separate from ordinary search and bulk support. Synthetic disposable fixtures only: eligibility is
+          verified by the trusted service, and enabling test mode never by itself approves a reset.
+        </p>
+      </div>
+      <div className="flex gap-5">
       <div className="w-64 shrink-0 bg-gray-800 rounded-xl overflow-hidden">
         <p className="px-4 py-3 text-xs text-gray-400 uppercase tracking-wider border-b border-gray-700">Select Company</p>
         <div className="divide-y divide-gray-700 max-h-[620px] overflow-y-auto">
@@ -4022,18 +4635,19 @@ function TestResetMaintenance({ companies }) {
                   <p className="text-xs font-semibold uppercase tracking-[0.18em] text-red-300">Tsa Bonno Internal Tool</p>
                   <h3 className="mt-2 text-xl font-bold text-white">{selectedLodge.lodge_name}</h3>
                   <p className="mt-1 text-sm text-red-100/80">
-                    This tool is for demos, QA, and sandbox cleanup only. It must never be used for live client finance records.
+                    This tool is for demos, QA, and sandbox cleanup only — synthetic disposable fixtures only. It must never be used for live client finance records.
                   </p>
                 </div>
                 <div className={`rounded-xl px-3 py-2 text-xs font-semibold ${testModeEnabled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
-                  {testModeEnabled ? 'Test mode enabled' : 'Test mode disabled'}
+                  {featureState === 'enabled' ? 'Test mode enabled' : featureState === 'disabled' ? 'Test mode disabled' : featureState === 'error' ? 'Test mode state unknown' : 'Loading test mode state…'}
                 </div>
               </div>
+              {featureError && <p className="mt-3 text-xs text-red-300">Test-mode state could not be read: {featureError}. Preview and reset stay blocked.</p>}
               <div className="mt-4 flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={() => toggleTestMode(true)}
-                  disabled={loading || testModeEnabled}
+                  disabled={loading || !eligibility.canEnable}
                   className={`px-4 py-2 rounded-lg text-sm font-medium ${btn()} disabled:opacity-50`}
                 >
                   Enable Test Mode
@@ -4046,17 +4660,38 @@ function TestResetMaintenance({ companies }) {
                 >
                   Disable Test Mode
                 </button>
+                {(featureState === 'error' || featureState === 'unknown' || auditState === 'error') && (
+                  <button
+                    type="button"
+                    onClick={() => loadLodgeState(selectedLodge)}
+                    disabled={loading}
+                    className={`px-4 py-2 rounded-lg text-sm font-medium ${btn('ghost')} disabled:opacity-50`}
+                  >
+                    Retry Reading State
+                  </button>
+                )}
               </div>
               <p className={`mt-3 text-xs ${testModeEnabled ? 'text-emerald-300' : 'text-amber-300'}`}>
                 {testModeEnabled
-                  ? 'Test mode is currently active for this lodge. The green badge is the persistent state; the popup message is only temporary.'
-                  : 'Enable test mode first. The reset tool stays locked until this lodge is explicitly marked for internal testing.'}
+                  ? 'Test mode is currently active for this lodge. Enabling test mode does not approve a reset — execution still requires a bound preview, the confirmation phrase, and a fresh trusted-service check.'
+                  : 'Off by default. Enable test mode first; the reset stays locked, and enabling test mode alone never approves a reset.'}
               </p>
             </div>
 
             {flash && (
               <div className={`rounded-xl px-4 py-3 text-sm font-medium ${flash.type === 'success' ? 'bg-green-500/15 text-green-300 border border-green-500/30' : 'bg-red-500/15 text-red-300 border border-red-500/30'}`}>
                 {flash.text}
+              </div>
+            )}
+
+            {outcome && (
+              <div className={`rounded-xl px-4 py-3 text-sm font-medium border ${outcome.kind === 'committed' ? 'bg-green-500/15 text-green-300 border-green-500/30' : outcome.kind === 'committed_refresh_pending' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-red-500/15 text-red-300 border-red-500/30'}`}>
+                <p>{outcome.message}</p>
+                {outcome.kind === 'unknown' && (
+                  <button type="button" onClick={() => loadLodgeState(selectedLodge)} className="mt-2 rounded-lg border border-red-400/40 bg-gray-900 px-3 py-1 text-xs font-semibold text-red-200 hover:bg-gray-800">
+                    Reload Audit Evidence
+                  </button>
+                )}
               </div>
             )}
 
@@ -4069,7 +4704,7 @@ function TestResetMaintenance({ companies }) {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <Field label="Reset Mode">
-                    <select className={inp} value={form.mode} onChange={(e) => setForm((current) => ({ ...current, mode: e.target.value }))}>
+                    <select className={inp} value={form.mode} onChange={(e) => editForm({ mode: e.target.value })}>
                       <option value="recent_activity">Reset Recent Activity</option>
                       <option value="tagged_test_data">Reset Tagged Test Data</option>
                       <option value="full_demo_reset">Full Demo Lodge Reset</option>
@@ -4082,17 +4717,17 @@ function TestResetMaintenance({ companies }) {
                       className={inp}
                       disabled={form.mode === 'full_demo_reset'}
                       value={form.days}
-                      onChange={(e) => setForm((current) => ({ ...current, days: e.target.value }))}
+                      onChange={(e) => editForm({ days: e.target.value })}
                     />
                   </Field>
                 </div>
 
-                <Field label="Reason">
+                <Field label="Reason (at least 8 characters; bound by the preview)">
                   <textarea
                     className={inp}
                     rows="3"
                     value={form.reason}
-                    onChange={(e) => setForm((current) => ({ ...current, reason: e.target.value }))}
+                    onChange={(e) => editForm({ reason: e.target.value })}
                     placeholder="Why this reset is needed"
                   />
                 </Field>
@@ -4115,7 +4750,7 @@ function TestResetMaintenance({ companies }) {
                   <button
                     type="button"
                     onClick={runPreview}
-                    disabled={!testModeEnabled || previewLoading || running}
+                    disabled={!eligibility.canPreview || previewLoading || running}
                     className={`px-4 py-2 rounded-lg text-sm font-medium ${btn('ghost')} disabled:opacity-50`}
                   >
                     {previewLoading ? 'Loading Preview…' : 'Preview Impact'}
@@ -4123,17 +4758,19 @@ function TestResetMaintenance({ companies }) {
                   <button
                     type="button"
                     onClick={runReset}
-                    disabled={!testModeEnabled || running || !confirmationValid}
+                    disabled={!eligibility.canExecute || running}
                     className="px-4 py-2 rounded-lg text-sm font-medium bg-red-600 hover:bg-red-700 text-white disabled:opacity-50"
                   >
                     {running ? 'Running Reset…' : 'Run Reset'}
                   </button>
                 </div>
-                {(!testModeEnabled || !confirmationValid) && (
+                {!eligibility.canExecute && (
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-                    {!testModeEnabled
-                      ? 'Run Reset is locked because test mode is not active for this lodge.'
-                      : 'Run Reset is locked until the confirmation phrase is entered exactly.'}
+                    {previewExpired
+                      ? 'The bound preview has expired. Preview the impact again before running the reset.'
+                      : preview && !governedContractAvailable
+                        ? 'Run Reset is unavailable: preview diagnostics are shown, but the governed transactional contract is not deployed for this preview. Deploy it (and classify this lodge disposable), then preview again.'
+                        : `Run Reset is locked (${eligibility.blockedReasons.join(', ')}). Preview first, then type the confirmation phrase exactly.`}
                   </div>
                 )}
 
@@ -4143,8 +4780,15 @@ function TestResetMaintenance({ companies }) {
                       <AlertTriangle size={15} />
                       <p className="text-sm font-semibold">Reset impact preview</p>
                     </div>
+                    <p className="mt-2 text-xs text-gray-400">
+                      Target: {selectedLodge.lodge_name} · Mode: {String(preview.mode || form.mode).replace(/_/g, ' ')} · Days: {Number(form.days || 30)}
+                      {binding && <> · Bound preview {maskDiagnosticId(binding.id)} · Expires {fmt(binding.expiresAt)}{previewExpired ? ' (expired — preview again)' : ''}</>}
+                      {!binding && ' · No bound preview was issued, so execution stays blocked.'}
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">Original financial audit evidence is preserved by the reset; protected exclusions are not deleted. Any edit, scope change or new data invalidates this preview.</p>
+                    {!governedContractAvailable && <p className="mt-1 text-xs text-amber-300">Governed transactional contract unavailable for this preview — Run Reset stays locked; these diagnostics are retained only.</p>}
                     <div className="mt-4 grid grid-cols-2 md:grid-cols-3 gap-3">
-                      {Object.entries(preview.deleted_counts || preview.counts || {}).map(([key, value]) => (
+                      {Object.entries(preview.counts || preview.deleted_counts || {}).map(([key, value]) => (
                         <div key={key} className="rounded-lg bg-gray-800 px-3 py-2">
                           <p className="text-xs uppercase tracking-wide text-gray-500">{key.replace(/_/g, ' ')}</p>
                           <p className="mt-1 text-lg font-semibold text-white">{Number(value || 0)}</p>
@@ -4160,7 +4804,18 @@ function TestResetMaintenance({ companies }) {
                   <h4 className="text-white font-semibold">Reset Audit</h4>
                   <p className="text-sm text-gray-400 mt-1">Every reset stays logged even after test data is removed.</p>
                 </div>
-                {auditRows.length === 0 ? (
+                {auditState === 'error' ? (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-6 text-center text-sm text-red-300">
+                    <p>Reset audit history could not be read{auditError ? `: ${auditError}` : ''}. Preview and reset stay blocked until this read succeeds.</p>
+                    <button type="button" onClick={() => loadLodgeState(selectedLodge)} disabled={loading} className="mt-3 rounded-lg border border-red-400/40 bg-gray-900 px-3 py-1 text-xs font-semibold text-red-200 hover:bg-gray-800 disabled:opacity-50">
+                      Retry Audit Read
+                    </button>
+                  </div>
+                ) : auditState !== 'ok' ? (
+                  <div className="rounded-xl border border-dashed border-gray-700 px-4 py-8 text-center text-sm text-gray-500">
+                    Loading reset audit history…
+                  </div>
+                ) : auditRows.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-gray-700 px-4 py-8 text-center text-sm text-gray-500">
                     No reset runs logged for this lodge yet.
                   </div>
@@ -4172,7 +4827,7 @@ function TestResetMaintenance({ companies }) {
                           <p className="text-sm font-semibold text-white">{String(row.reset_mode || '').replace(/_/g, ' ')}</p>
                           <span className="text-xs text-gray-500">{fmt(row.created_at)}</span>
                         </div>
-                        <p className="mt-1 text-xs text-gray-400">By {row.triggered_by_name || 'System'}</p>
+                        <p className="mt-1 text-xs text-gray-400">By {row.triggered_by ? maskDiagnosticId(row.triggered_by) : (row.triggered_by_name || 'System')}</p>
                         {row.reason && <p className="mt-2 text-sm text-gray-300">{row.reason}</p>}
                         <div className="mt-3 grid grid-cols-2 gap-2">
                           {Object.entries(row.deleted_counts || {}).slice(0, 6).map(([key, value]) => (
@@ -4191,6 +4846,7 @@ function TestResetMaintenance({ companies }) {
           </>
         )}
       </div>
+      </div>
     </div>
   )
 }
@@ -4198,6 +4854,19 @@ function TestResetMaintenance({ companies }) {
 // ════════════════════════════════════════════════════════════════════
 // Sales CRM — pipeline view
 // ════════════════════════════════════════════════════════════════════
+/**
+ * Expected IPC row view from admin.getMarketingLeads: the main handler calls
+ * db.getMarketingLeads, whose query selects `marketing_leads.*`. Fields are
+ * based on the table and CRM migrations; the IPC result is not runtime-validated.
+ * `country` is retained as unknown because the checked-in table migrations do
+ * not establish that column.
+ * @typedef {{id: string, lodge_name: string, contact_name: string, email: string, phone?: string|null|undefined, interest?: string|null|undefined, notes?: string|null|undefined, source: string, status: string, stage: string, created_at: string, updated_at?: string|null|undefined, follow_up_at?: string|null|undefined, sales_notes?: string|null|undefined, estimated_value?: number|string|null|undefined, probability?: number|null|undefined, lost_reason?: string|null|undefined, converted_lodge_id?: string|null|undefined, owner_id?: string|null|undefined, currency?: string|null|undefined, crm_version?: number|null|undefined, country?: unknown}} MarketingLeadExpectedData
+ * @typedef {{leads?: MarketingLeadExpectedData[]|null|undefined}} MarketingLeadListExpectedData
+ * @typedef {{stage?: string, interest?: string}} MarketingLeadFilters
+ * @typedef {{stage?: string, follow_up_at?: string, sales_notes?: string, estimated_value?: number|string, probability?: number, lost_reason?: string, owner_id?: string, currency?: string}} MarketingLeadEditForm
+ * @typedef {{time: string, action: string, detail: string}} MarketingLeadActivityEntry
+ * @typedef {{lead: MarketingLeadExpectedData|null, onClose: () => void, onUpdate: (id: string, stage: string) => Promise<void>}} LeadDrawerProps
+ */
 const STAGES = [
   { id: 'new', label: 'New', color: 'bg-blue-500/20 text-blue-300', dot: 'bg-blue-400' },
   { id: 'contacted', label: 'Contacted', color: 'bg-amber-500/20 text-amber-300', dot: 'bg-amber-400' },
@@ -4207,22 +4876,26 @@ const STAGES = [
   { id: 'lost', label: 'Lost', color: 'bg-red-500/20 text-red-300', dot: 'bg-red-400' }
 ]
 
+/** @param {LeadDrawerProps} props */
 function LeadDrawer({ lead, onClose, onUpdate }) {
   if (!lead) return null
-  const stage = lead.stage || lead.status || 'new'
+  // CC11: one shared stage normaliser (converted→won, dropped→lost archived).
+  const stage = normalizeLeadStage(lead).stage || lead.stage || lead.status || 'new'
   const stageObj = STAGES.find(s => s.id === stage)
-  const isOverdue = lead.follow_up_at && new Date(lead.follow_up_at) < new Date() && !['won', 'lost'].includes(stage)
+  const isOverdue = lead.follow_up_at && new Date(lead.follow_up_at) < new Date() && isLeadWorkStage(lead)
 
-  const activityTimeline = [
+  const activityTimeline = /** @type {MarketingLeadActivityEntry[]} */ ([
     lead.created_at && { time: lead.created_at, action: 'Lead created', detail: `from ${lead.source || 'website'}` },
     lead.updated_at && lead.updated_at !== lead.created_at && { time: lead.updated_at, action: 'Last updated', detail: lead.sales_notes ? 'notes added' : 'details changed' },
     lead.follow_up_at && { time: lead.follow_up_at, action: isOverdue ? 'Follow-up overdue' : 'Follow-up scheduled', detail: new Date(lead.follow_up_at).toLocaleDateString() },
-  ].filter(Boolean).sort((a, b) => new Date(b.time) - new Date(a.time))
+  ].filter(Boolean)).sort((a, b) => new Date(b.time) - new Date(a.time))
 
+  // CC11: these buttons only update the stage. They do not contact the lead
+  // or create a calendar appointment, and the labels say so.
   const quickActions = [
     { label: 'Mark Contacted', stage: 'contacted', hidden: stage !== 'new' },
-    { label: 'Schedule Demo', stage: 'demo_scheduled', hidden: !['new', 'contacted'].includes(stage) },
-    { label: 'Send Proposal', stage: 'proposal_sent', hidden: !['demo_scheduled'].includes(stage) },
+    { label: 'Mark Demo Scheduled', stage: 'demo_scheduled', hidden: !['new', 'contacted'].includes(stage) },
+    { label: 'Mark Proposal Prepared', stage: 'proposal_sent', hidden: !['demo_scheduled'].includes(stage) },
     { label: 'Mark Won', stage: 'won', hidden: ['won', 'lost'].includes(stage) },
     { label: 'Mark Lost', stage: 'lost', hidden: ['won', 'lost'].includes(stage) },
   ].filter(a => !a.hidden)
@@ -4246,7 +4919,7 @@ function LeadDrawer({ lead, onClose, onUpdate }) {
             </div>
             <div className="bg-gray-750 border border-gray-700 rounded-lg p-2 text-center">
               <p className="text-[10px] text-gray-400 uppercase">Value</p>
-              <p className="text-xs font-bold text-white">{lead.estimated_value ? `$${Number(lead.estimated_value).toLocaleString()}` : '—'}</p>
+              <p className="text-xs font-bold text-white">{lead.estimated_value ? `${Number(lead.estimated_value).toLocaleString()}${lead.currency ? ` ${lead.currency}` : ''}` : '—'}</p>
             </div>
             <div className="bg-gray-750 border border-gray-700 rounded-lg p-2 text-center">
               <p className="text-[10px] text-gray-400 uppercase">Probability</p>
@@ -4258,6 +4931,7 @@ function LeadDrawer({ lead, onClose, onUpdate }) {
           {quickActions.length > 0 && (
             <div>
               <p className="text-[10px] text-gray-500 uppercase mb-2">Quick Actions</p>
+              <p className="text-[11px] text-gray-500 mb-2">Stage-only updates — no message is sent and no calendar invite is created. Won and Lost go through the same validation as the editor.</p>
               <div className="flex flex-wrap gap-2">
                 {quickActions.map(a => (
                   <button key={a.stage} onClick={() => onUpdate(lead.id, a.stage)}
@@ -4320,72 +4994,154 @@ function LeadDrawer({ lead, onClose, onUpdate }) {
   )
 }
 
-function Leads() {
-  const [leads, setLeads] = useState([])
+function Leads({ companies = [], initialOpenLeadId = null } = {}) {
+  const { user } = useAuth()
+  const [leads, setLeads] = useState(/** @type {MarketingLeadExpectedData[]} */ ([]))
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(/** @type {string|null} */ (null))
   const [filterStage, setFilterStage] = useState('')
   const [filterInterest, setFilterInterest] = useState('')
-  const [updating, setUpdating] = useState(null)
+  const [updating, setUpdating] = useState(/** @type {string|null} */ (null))
   const [viewMode, setViewMode] = useState('table') // table | pipeline
-  const [editingLead, setEditingLead] = useState(null)
-  const [editForm, setEditForm] = useState({})
-  const [selectedLead, setSelectedLead] = useState(null)
+  const [editingLead, setEditingLead] = useState(/** @type {MarketingLeadExpectedData|null} */ (null))
+  // CC11: one reducer owns the whole edit draft (stage, follow-up + zone,
+  // owner, probability, value/currency, notes, lost reason, customer link).
+  const [editDraft, dispatchEdit] = useReducer(reduceLeadEdit, undefined, () => createLeadEditState(null))
+  const [saveError, setSaveError] = useState('')
+  const [saveNotice, setSaveNotice] = useState('')
+  const [selectedLead, setSelectedLead] = useState(/** @type {MarketingLeadExpectedData|null} */ (null))
+  const [showHistory, setShowHistory] = useState(false)
+  const [historySearch, setHistorySearch] = useState('')
+  const [dismissedOverdueKeys, setDismissedOverdueKeys] = useState(/** @type {string[]} */ ([]))
+
+  const leadsReadGuardRef = useRef(null)
+  if (!leadsReadGuardRef.current) leadsReadGuardRef.current = createScopedReadGuard()
 
   const load = useCallback(async () => {
+    const filters = /** @type {MarketingLeadFilters} */ ({})
+    if (filterStage) filters.stage = filterStage
+    if (filterInterest) filters.interest = filterInterest
+    const request = leadsReadGuardRef.current.begin(`leads:${filters.stage || ''}|${filters.interest || ''}`)
     setLoading(true)
     setError(null)
-    try {
-      const filters = {}
-      if (filterStage) filters.stage = filterStage
-      if (filterInterest) filters.interest = filterInterest
-      const result = await window.api.admin.getMarketingLeads(filters)
-      const allLeads = Array.isArray(result) ? result : (result?.leads || [])
-      setLeads(allLeads.filter(l => l.status !== 'dropped'))
-    } catch (e) { setError(e?.message || 'Failed to load leads') }
+    const decoded = await callDecodedAdminApi('getMarketingLeads', [filters], ADMIN_READ_SPECS.getMarketingLeads)
+    // A stale response (scope changed or component closed) applies nothing,
+    // including its loading transition.
+    if (!leadsReadGuardRef.current.isCurrent(request)) return
+    if (!decoded.ok) {
+      setError(decoded.error.message || 'Failed to load leads')
+    } else {
+      // CC11: keep dropped leads in state for the searchable archive;
+      // active views derive from activeLeads below instead of losing them.
+      setLeads(/** @type {MarketingLeadExpectedData[]} */ (decoded.value))
+    }
     setLoading(false)
   }, [filterStage, filterInterest])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => () => { leadsReadGuardRef.current.invalidate() }, [])
 
-  const { sorted: sortedLeads, sortKey: leadSortKey, sortDir: leadSortDir, toggleSort: toggleLeadSort } = useTableSort(leads, 'created_at', 'desc')
+  // CC05: a search-opened lead ID opens its drawer once loaded.
+  const openedLeadFromSearchRef = useRef(/** @type {string|null} */ (null))
+  useEffect(() => {
+    if (!initialOpenLeadId || openedLeadFromSearchRef.current === String(initialOpenLeadId)) return
+    const match = leads.find((l) => String(l.id) === String(initialOpenLeadId))
+    if (match) { openedLeadFromSearchRef.current = String(initialOpenLeadId); setSelectedLead(match) }
+  }, [initialOpenLeadId, leads])
+
+  // CC11 derived views: active pipeline excludes archived (dropped) rows;
+  // counts come from the shared summary so every surface agrees.
+  const activeLeads = leads.filter(l => !normalizeLeadStage(l).archived)
+  const leadSummary = summarizeLeads(leads)
+  const archivedHistory = filterLeadHistory(leads, historySearch)
+  const interestOptions = [...new Set(activeLeads.map(l => String(l.interest || '').trim()).filter(Boolean))].sort()
+  const knownCustomerIds = companies.map(c => String(c.lodge_id || c.id || '')).filter(Boolean)
+
+  const { sorted: sortedLeads, sortKey: leadSortKey, sortDir: leadSortDir, toggleSort: toggleLeadSort } = useTableSort(activeLeads, 'created_at', 'desc')
 
   const { page: leadPage, setPage: setLeadPage, totalPages: leadTotalPages, paginated: paginatedLeads } = usePagination(sortedLeads)
 
-  const updateStage = async (id, stage) => {
+  /**
+   * One save path for the table select, drawer quick actions and the editor.
+   * The returned envelope is checked before anything is claimed saved; on
+   * failure the editor and draft stay exactly as typed for a safe retry.
+   * @param {string} id @param {Record<string, unknown>} payload @param {{closeDrawer?: boolean}} [opts]
+   * @returns {Promise<boolean>}
+   */
+  const saveLeadPayload = async (id, payload, opts = {}) => {
     setUpdating(id)
+    setSaveError('')
     try {
-      await window.api.admin.updateLeadCrm(id, { stage })
+      const result = await window.api.admin.updateLeadCrm(id, payload)
+      const confirmed = isLeadSaveConfirmed(result, id)
+      if (!confirmed.ok) {
+        setSaveError(confirmed.message)
+        // Refresh the list so the prior authoritative stage stays visible;
+        // the open draft is untouched by load(). A drawer quick action has
+        // no draft to keep, so close it rather than hide the refusal.
+        if (opts.closeDrawer) setSelectedLead(null)
+        await load()
+        return false
+      }
+      setSaveNotice(`Lead saved — confirmed by the server row${confirmed.row.updated_at ? ` updated ${new Date(/** @type {string} */ (confirmed.row.updated_at)).toLocaleString()}` : ''}.`)
+      if (opts.closeDrawer) setSelectedLead(null)
       await load()
+      return true
+    } catch (e) {
+      setSaveError(`${(/** @type {Error|null|undefined} */ (e))?.message || 'Lead save failed.'} Your draft is kept — retry when ready.`)
+      if (opts.closeDrawer) setSelectedLead(null)
+      return false
     } finally { setUpdating(null) }
+  }
+
+  /** @param {string} id @param {string} stage @param {{closeDrawer?: boolean}} [opts] */
+  const updateStage = async (id, stage, opts = {}) => {
+    const lead = leads.find(l => String(l.id) === String(id))
+    if (!lead) return
+    // Quick stage changes run the same validation as the editor: Won needs
+    // a verified customer link and Lost needs a reason, so those two are
+    // refused here with directions to the editor instead of saving anyway.
+    const draft = reduceLeadEdit(createLeadEditState(/** @type {Record<string, unknown>} */ (lead)), { type: 'stage', stage })
+    const validation = validateLeadEdit(draft, { knownCustomerIds })
+    if (!validation.ok) {
+      const first = Object.values(validation.errors)[0] || 'That stage change is not allowed.'
+      setSaveError(stage === 'won' || stage === 'lost' ? `${first} Open Edit to complete it.` : first)
+      // Close the drawer so the refusal is visible, not hidden behind it.
+      if (opts.closeDrawer) setSelectedLead(null)
+      return
+    }
+    await saveLeadPayload(id, buildLeadUpdatePayload(draft), opts)
   }
 
   const saveCrm = async () => {
     if (!editingLead) return
-    setUpdating(editingLead.id)
-    try {
-      await window.api.admin.updateLeadCrm(editingLead.id, editForm)
+    const validation = validateLeadEdit(editDraft, { knownCustomerIds })
+    if (!validation.ok) {
+      setSaveError(Object.values(validation.errors).join(' '))
+      return
+    }
+    if (await saveLeadPayload(editingLead.id, buildLeadUpdatePayload(editDraft))) {
       setEditingLead(null)
-      setEditForm({})
-      await load()
-    } finally { setUpdating(null) }
+      dispatchEdit({ type: 'reset' })
+    }
+    // On failure: editor + draft stay open and editable for retry (CC11-A).
   }
 
+  /** @param {MarketingLeadExpectedData} lead */
   const startEdit = (lead) => {
     setEditingLead(lead)
-    setEditForm({
-      stage: lead.stage || lead.status || 'new',
-      follow_up_at: lead.follow_up_at ? new Date(lead.follow_up_at).toISOString().slice(0, 16) : '',
-      sales_notes: lead.sales_notes || '',
-      estimated_value: lead.estimated_value || 0,
-      probability: lead.probability || 0,
-      lost_reason: lead.lost_reason || ''
-    })
+    setSaveError('')
+    dispatchEdit({ type: 'init', lead: /** @type {Record<string, unknown>} */ (lead) })
   }
 
+  /** @param {string} s */
   const stageColor = (s) => STAGES.find(st => st.id === s)?.color || 'bg-gray-500/20 text-gray-300'
 
-  const overdueFollowUps = leads.filter(l => l.follow_up_at && new Date(l.follow_up_at) < new Date() && !['won', 'lost'].includes(l.stage || l.status))
+  // Past-due follow-ups surface once per lead+instant until dismissed here.
+  const allOverdueFollowUps = dedupeOverdueFollowUps(activeLeads)
+  const overdueFollowUps = allOverdueFollowUps.filter(l => !dismissedOverdueKeys.includes(`${l.id}|${l.follow_up_at}`))
+  const freshEditRow = editingLead ? activeLeads.find(l => String(l.id) === String(editingLead.id)) : null
+  const editConflict = editingLead && freshEditRow ? leadEditConflict(editDraft, freshEditRow) : { conflict: false, message: '' }
 
   return (
     <div className="space-y-4">
@@ -4413,25 +5169,47 @@ function Leads() {
         </ErrorNotice>
       )}
 
-      {/* Overdue follow-ups */}
+      {saveNotice && (
+        <div className="bg-green-950/30 border border-green-900/40 rounded-xl p-3 flex items-center gap-3" role="status">
+          <CheckCircle size={14} className="text-green-400 shrink-0" />
+          <p className="text-green-300 text-xs flex-1">{saveNotice}</p>
+          <button onClick={() => setSaveNotice('')} className="text-xs text-green-400 hover:text-white underline">Dismiss</button>
+        </div>
+      )}
+      {saveError && !editingLead && (
+        <ErrorNotice className="bg-red-950/30 border border-red-900/40 rounded-xl p-3 flex items-center gap-3">
+          <AlertCircle size={14} className="text-red-400 shrink-0" />
+          <p className="text-red-300 text-xs flex-1">{saveError}</p>
+          <button onClick={() => setSaveError('')} className="text-xs text-red-400 hover:text-white underline">Dismiss</button>
+        </ErrorNotice>
+      )}
+
+      {/* Overdue follow-ups — surfaced once per lead+instant until dismissed */}
       {overdueFollowUps.length > 0 && (
         <div className="bg-amber-950/30 border border-amber-900/40 rounded-xl p-3">
-          <p className="text-xs font-semibold text-amber-400 mb-1">{overdueFollowUps.length} overdue follow-up(s)</p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold text-amber-400">{overdueFollowUps.length} overdue follow-up(s)</p>
+            <button onClick={() => setDismissedOverdueKeys(prev => [...prev, ...overdueFollowUps.map(l => `${l.id}|${l.follow_up_at}`)])}
+              className="text-[11px] text-amber-300 hover:text-white underline shrink-0">Dismiss for this session</button>
+          </div>
           <p className="text-[11px] text-amber-300/70">{overdueFollowUps.map(l => l.contact_name || l.lodge_name).join(', ')}</p>
         </div>
+      )}
+      {leadSummary.reviewCount > 0 && (
+        <p className="text-[11px] text-amber-300" role="status">{leadSummary.reviewCount} lead(s) have an unrecognised stage and need review — they are excluded from pipeline counts until reconciled.</p>
       )}
 
       {/* Pipeline summary cards */}
       {viewMode === 'pipeline' && (
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
           {STAGES.map(s => {
-            const stageLeads = leads.filter(l => (l.stage || l.status) === s.id)
+            const stageLeads = activeLeads.filter(l => normalizeLeadStage(l).stage === s.id)
             const totalVal = stageLeads.reduce((sum, l) => sum + (Number(l.estimated_value) || 0), 0)
             return (
               <div key={s.id} className={`rounded-xl p-3 ${s.color.split(' ')[0]} border border-transparent`}>
                 <p className="text-[10px] uppercase font-semibold">{s.label}</p>
                 <p className="text-xl font-bold">{stageLeads.length}</p>
-                {totalVal > 0 && <p className="text-[10px] opacity-70">${totalVal.toLocaleString()}</p>}
+                {totalVal > 0 && <p className="text-[10px] opacity-70">{totalVal.toLocaleString()}</p>}
               </div>
             )
           })}
@@ -4439,18 +5217,55 @@ function Leads() {
       )}
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button onClick={() => setFilterStage('')}
           className={`text-xs px-3 py-1.5 rounded-lg transition-colors ${!filterStage ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'}`}>
-          All ({leads.length})
+          All ({activeLeads.length})
         </button>
         {STAGES.map(s => (
           <button key={s.id} onClick={() => setFilterStage(s.id)}
             className={`text-xs px-3 py-1.5 rounded-lg transition-colors ${filterStage === s.id ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'}`}>
-            {s.label} ({leads.filter(l => (l.stage || l.status) === s.id).length})
+            {s.label} ({leadSummary.counts[s.id] || 0})
           </button>
         ))}
+        <div className="w-px h-5 bg-gray-700" />
+        <label htmlFor="lead-interest-filter" className="text-xs text-gray-400">Interest</label>
+        <select id="lead-interest-filter" value={filterInterest} onChange={e => setFilterInterest(e.target.value)}
+          className="text-xs bg-gray-800 border border-gray-700 text-gray-300 rounded-lg px-2 py-1.5 focus:outline-none">
+          <option value="">All interests</option>
+          {interestOptions.map(interest => <option key={interest} value={interest}>{interest}</option>)}
+        </select>
+        <button onClick={() => setShowHistory(v => !v)}
+          className={`text-xs px-3 py-1.5 rounded-lg transition-colors ${showHistory ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'}`}>
+          Archived history ({leadSummary.archivedCount})
+        </button>
       </div>
+
+      {showHistory && (
+        <div className="bg-gray-800 border border-gray-700 rounded-xl p-4 space-y-3" role="group" aria-label="Archived dropped leads">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold text-white">Archived dropped leads</p>
+            <label htmlFor="lead-history-search" className="text-xs text-gray-400">Search archive</label>
+            <input id="lead-history-search" type="search" value={historySearch} onChange={e => setHistorySearch(e.target.value)} placeholder="Name, company or email…"
+              className="text-xs bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-purple-500" />
+          </div>
+          {archivedHistory.length === 0 ? (
+            <p className="text-[11px] text-gray-500">No archived dropped leads match this search.</p>
+          ) : (
+            <div className="divide-y divide-gray-700">
+              {archivedHistory.map(l => (
+                <div key={l.id} className="py-2 flex flex-wrap items-baseline gap-x-3 text-xs">
+                  <span className="text-white font-medium">{l.contact_name}</span>
+                  <span className="text-gray-400">{l.lodge_name}</span>
+                  <span className="text-gray-500">{l.email}</span>
+                  <span className="text-red-300">Lost (archived)</span>
+                  {l.lost_reason && <span className="text-gray-500">{l.lost_reason}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Table view */}
       {viewMode === 'table' && (
@@ -4479,7 +5294,7 @@ function Leads() {
               </thead>
               <tbody className="divide-y divide-gray-700">
                 {paginatedLeads.map(lead => {
-                  const stage = lead.stage || lead.status || 'new'
+                  const stage = normalizeLeadStage(lead).stage || 'new'
                   return (
                     <tr key={lead.id} className="hover:bg-gray-750 cursor-pointer" onClick={() => setSelectedLead(lead)}>
                       <td className="px-4 py-3">
@@ -4494,7 +5309,7 @@ function Leads() {
                           {STAGES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                         </select>
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-300">{lead.estimated_value ? `$${Number(lead.estimated_value).toLocaleString()}` : '—'}</td>
+                      <td className="px-4 py-3 text-xs text-gray-300">{lead.estimated_value ? `${Number(lead.estimated_value).toLocaleString()}${lead.currency ? ` ${lead.currency}` : ''}` : '—'}</td>
                       <td className="px-4 py-3 text-xs">
                         {lead.follow_up_at ? (
                           <span className={new Date(lead.follow_up_at) < new Date() ? 'text-red-400' : 'text-gray-300'}>
@@ -4505,7 +5320,7 @@ function Leads() {
                       <td className="px-4 py-3 text-xs text-gray-400">{lead.interest || '—'}</td>
                       <td className="px-4 py-3 text-[10px] text-gray-500">{lead.source || 'website'}</td>
                       <td className="px-4 py-3">
-                        <button onClick={() => startEdit(lead)} className="text-xs text-purple-400 hover:text-purple-300">Edit</button>
+                        <button onClick={(e) => { e.stopPropagation(); startEdit(lead) }} className="text-xs text-purple-400 hover:text-purple-300">Edit</button>
                       </td>
                     </tr>
                   )
@@ -4520,7 +5335,7 @@ function Leads() {
       {viewMode === 'pipeline' && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
           {STAGES.map(s => {
-            const stageLeads = leads.filter(l => (l.stage || l.status) === s.id)
+            const stageLeads = activeLeads.filter(l => normalizeLeadStage(l).stage === s.id)
             return (
               <div key={s.id} className="bg-gray-800 rounded-xl p-3">
                 <p className={`text-xs font-semibold uppercase mb-2 ${s.color.split(' ')[1]}`}>{s.label} ({stageLeads.length})</p>
@@ -4529,7 +5344,7 @@ function Leads() {
                     <div key={lead.id} className="bg-gray-750 border border-gray-700 rounded-lg p-2 cursor-pointer hover:border-gray-600" onClick={() => startEdit(lead)}>
                       <p className="text-xs text-white font-medium truncate">{lead.contact_name}</p>
                       <p className="text-[10px] text-gray-500 truncate">{lead.lodge_name}</p>
-                      {lead.estimated_value > 0 && <p className="text-[10px] text-green-400 mt-1">${Number(lead.estimated_value).toLocaleString()}</p>}
+                      {lead.estimated_value > 0 && <p className="text-[10px] text-green-400 mt-1">{Number(lead.estimated_value).toLocaleString()}{lead.currency ? ` ${lead.currency}` : ''}</p>}
                     </div>
                   ))}
                 </div>
@@ -4550,40 +5365,88 @@ function Leads() {
               <button onClick={() => setEditingLead(null)} className="text-gray-500 hover:text-gray-300"><X size={16} /></button>
             </div>
             <div className="space-y-4">
+              {editConflict.conflict && (
+                <div className="bg-amber-950/30 border border-amber-900/40 rounded-lg p-3" role="alert">
+                  <p className="text-amber-300 text-xs">{editConflict.message}</p>
+                </div>
+              )}
+              {saveError && (
+                <div className="bg-red-950/30 border border-red-900/40 rounded-lg p-3" role="alert">
+                  <p className="text-red-300 text-xs">{saveError} Your draft is kept — correct it and retry, or cancel.</p>
+                </div>
+              )}
               <div>
-                <label className="text-xs text-gray-400 block mb-1">Stage</label>
-                <select className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
-                  value={editForm.stage} onChange={e => setEditForm(f => ({ ...f, stage: e.target.value }))}>
+                <label htmlFor="lead-edit-stage" className="text-xs text-gray-400 block mb-1">Stage</label>
+                <select id="lead-edit-stage" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                  value={editDraft.stage} onChange={e => dispatchEdit({ type: 'stage', stage: e.target.value })}>
                   {STAGES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                 </select>
+                <p className="text-[11px] text-gray-500 mt-1">Stage-only changes do not send messages or create calendar appointments.</p>
               </div>
               <div>
-                <label className="text-xs text-gray-400 block mb-1">Follow-up Date</label>
-                <input type="datetime-local" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
-                  value={editForm.follow_up_at} onChange={e => setEditForm(f => ({ ...f, follow_up_at: e.target.value }))} />
+                <label htmlFor="lead-edit-owner" className="text-xs text-gray-400 block mb-1">Owner</label>
+                <select id="lead-edit-owner" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                  value={editDraft.owner_id} onChange={e => dispatchEdit({ type: 'field', field: 'owner_id', value: e.target.value })}>
+                  <option value="">Unassigned</option>
+                  {editDraft.owner_id && String(user?.id || '') !== editDraft.owner_id && (
+                    <option value={editDraft.owner_id}>Current owner ({editDraft.owner || editDraft.owner_id})</option>
+                  )}
+                  {user?.id && <option value={String(user.id)}>Assign to me ({String(user.email || 'signed-in master admin')})</option>}
+                </select>
+                <p className="text-[11px] text-gray-500 mt-1">The owner is saved on the lead once the database lead update is applied; until then owner changes are refused with your draft kept.</p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-gray-400 block mb-1">Estimated Value ($)</label>
-                  <input type="number" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
-                    value={editForm.estimated_value} onChange={e => setEditForm(f => ({ ...f, estimated_value: Number(e.target.value) }))} />
+                  <label htmlFor="lead-edit-follow-up" className="text-xs text-gray-400 block mb-1">Follow-up Date &amp; Time</label>
+                  <input id="lead-edit-follow-up" type="datetime-local" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                    value={editDraft.follow_up_at} onChange={e => dispatchEdit({ type: 'field', field: 'follow_up_at', value: e.target.value })} />
                 </div>
                 <div>
-                  <label className="text-xs text-gray-400 block mb-1">Probability (%)</label>
-                  <input type="number" min="0" max="100" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
-                    value={editForm.probability} onChange={e => setEditForm(f => ({ ...f, probability: Number(e.target.value) }))} />
+                  <label htmlFor="lead-edit-timezone" className="text-xs text-gray-400 block mb-1">Follow-up Time Zone (required)</label>
+                  <input id="lead-edit-timezone" type="text" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                    value={editDraft.follow_up_timezone} onChange={e => dispatchEdit({ type: 'field', field: 'follow_up_timezone', value: e.target.value })} placeholder="Africa/Gaborone" />
                 </div>
               </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="lead-edit-value" className="text-xs text-gray-400 block mb-1">Estimated Value</label>
+                  <input id="lead-edit-value" type="number" min="0" step="any" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                    value={editDraft.estimated_value} onChange={e => dispatchEdit({ type: 'field', field: 'estimated_value', value: Number(e.target.value) })} />
+                </div>
+                <div>
+                  <label htmlFor="lead-edit-currency" className="text-xs text-gray-400 block mb-1">Currency</label>
+                  <input id="lead-edit-currency" type="text" maxLength={3} className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 uppercase"
+                    value={editDraft.currency} onChange={e => dispatchEdit({ type: 'field', field: 'currency', value: e.target.value.toUpperCase() })} placeholder="BWP" />
+                </div>
+                <div>
+                  <label htmlFor="lead-edit-probability" className="text-xs text-gray-400 block mb-1">Probability (%)</label>
+                  <input id="lead-edit-probability" type="number" min="0" max="100" step="1" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                    value={editDraft.probability} onChange={e => dispatchEdit({ type: 'field', field: 'probability', value: Number(e.target.value) })} />
+                </div>
+              </div>
+              <p className="text-[11px] text-gray-500">Currency is stored on the lead with the amount once the database lead update is applied; until then currency changes refuse the save with your draft kept.</p>
               <div>
-                <label className="text-xs text-gray-400 block mb-1">Sales Notes</label>
-                <textarea className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 h-20"
-                  value={editForm.sales_notes} onChange={e => setEditForm(f => ({ ...f, sales_notes: e.target.value }))} />
+                <label htmlFor="lead-edit-notes" className="text-xs text-gray-400 block mb-1">Sales Notes</label>
+                <textarea id="lead-edit-notes" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 h-20"
+                  value={editDraft.sales_notes} onChange={e => dispatchEdit({ type: 'field', field: 'sales_notes', value: e.target.value })} />
               </div>
-              {editForm.stage === 'lost' && (
+              {editDraft.stage === 'won' && (
                 <div>
-                  <label className="text-xs text-gray-400 block mb-1">Lost Reason</label>
-                  <input type="text" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
-                    value={editForm.lost_reason} onChange={e => setEditForm(f => ({ ...f, lost_reason: e.target.value }))} />
+                  <label htmlFor="lead-edit-customer" className="text-xs text-gray-400 block mb-1">Linked Customer Company (required to mark Won)</label>
+                  <select id="lead-edit-customer" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                    value={editDraft.converted_lodge_id} onChange={e => dispatchEdit({ type: 'field', field: 'converted_lodge_id', value: e.target.value })}>
+                    <option value="">Choose the verified customer company…</option>
+                    {companies.map(c => (
+                      <option key={c.lodge_id || c.id} value={c.lodge_id || c.id}>{c.lodge_name || c.lodge_id || c.id}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {editDraft.stage === 'lost' && (
+                <div>
+                  <label htmlFor="lead-edit-lost-reason" className="text-xs text-gray-400 block mb-1">Lost Reason (required)</label>
+                  <input id="lead-edit-lost-reason" type="text" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
+                    value={editDraft.lost_reason} onChange={e => dispatchEdit({ type: 'field', field: 'lost_reason', value: e.target.value })} />
                 </div>
               )}
               <div className="flex gap-2 pt-2">
@@ -4603,13 +5466,7 @@ function Leads() {
 
       {selectedLead && (
         <LeadDrawer lead={selectedLead} onClose={() => setSelectedLead(null)}
-          onUpdate={async (id, stage) => {
-            setUpdating(id)
-            await window.api.admin.updateLeadCrm(id, { stage })
-            setSelectedLead(null)
-            await load()
-            setUpdating(null)
-          }} />
+          onUpdate={(id, stage) => updateStage(id, stage, { closeDrawer: true })} />
       )}
     </div>
   )
@@ -4617,35 +5474,54 @@ function Leads() {
 
 export default function AdminCentral() {
   const { logout } = useAuth()
-  const [section, setSection] = useState('dashboard')
-  const [companies, setCompanies] = useState([])
-  const [licenses, setLicenses] = useState([])
-  const [tickets, setTickets] = useState([])
-  const [activityLogs, setActivityLogs] = useState([])
+  // section/setSection derive from the CC03 route reducer above.
+  const [companies, setCompanies] = useState(/** @type {AdminCompanyRecord[]} */ ([]))
+  const [licenses, setLicenses] = useState(/** @type {AdminDashboardLicense[]} */ ([]))
+  const [tickets, setTickets] = useState(/** @type {AdminDashboardSupportTicket[]} */ ([]))
+  const [activityLogs, setActivityLogs] = useState(/** @type {AdminDashboardActivityLog[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(null)
   const [loadWarnings, setLoadWarnings] = useState(null)
-  const [viewClient360, setViewClient360] = useState(/** @type {AdminCompanyRecord|null} */ (null))
+  const [routeState, dispatchRoute] = useReducer(reduceCcRoute, undefined, () => createInitialRouteState('dashboard'))
+  const section = legacySectionForRoute(routeState.route)
+  const setSection = useCallback((s) => dispatchRoute({ type: 'NAVIGATE', section: s }), [])
+  const viewClient360 = routeState.route.recordType === 'company'
+    ? (companies.find((c) => String(c.lodge_id || c.id || '') === String(routeState.route.recordId)) || null)
+    : null
+  const openCompanyRecord = useCallback((company) => {
+    const id = company?.lodge_id || company?.id
+    if (id) dispatchRoute({ type: 'OPEN_RECORD', recordType: 'company', recordId: String(id) })
+  }, [])
+  const [searchOpen, setSearchOpen] = useState(false)
+  const openSearchResult = useCallback((result) => {
+    const action = routeActionForResult(result)
+    setSearchOpen(false)
+    if (action) dispatchRoute(action)
+  }, [])
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [connected, setConnected] = useState(true)
   const [reauthVerified, setReauthVerified] = useState(false)
   const [reauthExpiresAt, setReauthExpiresAt] = useState(null)
+  const [reauthNowMs, setReauthNowMs] = useState(() => Date.now())
   const [showReauth, setShowReauth] = useState(false)
   const [reauthPassword, setReauthPassword] = useState('')
   const [reauthLoading, setReauthLoading] = useState(false)
   const [reauthError, setReauthError] = useState('')
   // Expose navigate for Dashboard quick actions
-  useEffect(() => { window.__adminNavigate = (s) => setSection(s); return () => { delete window.__adminNavigate } }, [])
+  useEffect(() => { window.__adminNavigate = (s) => dispatchRoute({ type: 'NAVIGATE', section: s }); return () => { delete window.__adminNavigate } }, [])
 
   // Keyboard shortcuts
   useEffect(() => {
     const handleKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      // CC05: Ctrl+K opens search as an overlay over the current record;
+      // it must not navigate away. The /search section stays in the sidebar.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.isComposing) {
         e.preventDefault()
-        setSection('search')
+        setSearchOpen(true)
         return
       }
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return
+      if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); dispatchRoute({ type: 'BACK' }); return }
       if (e.key === '?') { e.preventDefault(); setShowShortcuts(true); return }
       const sectionMap = { '1': 'dashboard', '2': 'companies', '3': 'licensing', '4': 'finance', '5': 'client-desk', '6': 'communications', '7': 'platform', '8': 'activity', '9': 'tools' }
       if (sectionMap[e.key]) { e.preventDefault(); setSection(sectionMap[e.key]) }
@@ -4666,12 +5542,20 @@ export default function AdminCentral() {
         window.api.admin.getActivityLogs({ limit: 200 })
       )
       const [c, l, t, a] = data
-      setCompanies(Array.isArray(c) ? c : [])
-      setLicenses(Array.isArray(l) ? l : [])
-      setTickets(Array.isArray(t) ? t : [])
-      setActivityLogs(Array.isArray(a) ? a : [])
-      if (hasPartialFailures(errors)) {
-        setLoadWarnings(getFailureSummary(errors, ['Companies', 'Licenses', 'Tickets', 'Activity Logs']))
+      // CC04 residuals: a rejected or malformed slot is a failure, never a
+      // valid empty list. Only an actual array replaces state (valid empty
+      // included); failures keep the last-good rows and surface by name.
+      const failedLabels = []
+      if (errors[0] || !Array.isArray(c)) failedLabels.push('Companies')
+      else setCompanies(/** @type {AdminCompanyRecord[]} */ (c))
+      if (errors[1] || !Array.isArray(l)) failedLabels.push('Licenses')
+      else setLicenses(/** @type {AdminDashboardLicense[]} */ (l))
+      if (errors[2] || !Array.isArray(t)) failedLabels.push('Tickets')
+      else setTickets(/** @type {AdminDashboardSupportTicket[]} */ (t))
+      if (errors[3] || !Array.isArray(a)) failedLabels.push('Activity Logs')
+      else setActivityLogs(/** @type {AdminDashboardActivityLog[]} */ (a))
+      if (failedLabels.length > 0) {
+        setLoadWarnings(`Failed to load: ${failedLabels.join(', ')}. Showing last known results where available — use Retry to refresh.`)
       }
     } catch (err) {
       console.error('Command Central load failed:', err)
@@ -4684,6 +5568,7 @@ export default function AdminCentral() {
   useEffect(() => { loadAll() }, [loadAll])
 
   const refreshReauthStatus = useCallback(async () => {
+    setReauthNowMs(Date.now())
     try {
       const status = await window.api.admin.getCommandCentralReauthStatus()
       setReauthVerified(status?.verified === true)
@@ -4709,6 +5594,7 @@ export default function AdminCentral() {
       if (!result?.ok) throw new Error(result?.error || 'Master password was not accepted')
       setReauthVerified(true)
       setReauthExpiresAt(result.expires_at || null)
+      setReauthNowMs(Date.now())
       setReauthPassword('')
       setShowReauth(false)
     } catch (error) {
@@ -4718,40 +5604,117 @@ export default function AdminCentral() {
     }
   }
 
-  // Connection status ping
+  // Connection status ping (CC04 residual, bounded): the result is discarded
+  // — this only drives the Live/Offline indicator, never data state (loadAll
+  // is the refresh path). The old fixed 120s interval blindly re-fetched the
+  // full company list forever, including after repeated failures. Now: skip
+  // while hidden, exponential backoff on consecutive failures (capped), and
+  // an immediate re-check when the window becomes visible again.
   useEffect(() => {
+    const PING_INTERVAL_MS = 120000
+    const PING_MAX_BACKOFF_MS = 900000
     let active = true
     let inFlight = false
-    const ping = async () => {
-      if (!active || inFlight || document.visibilityState === 'hidden') return
+    let consecutiveFailures = 0
+    /** @type {ReturnType<typeof setTimeout>|null} */
+    let timer = null
+    async function ping() {
+      if (!active || inFlight) return
+      if (document.visibilityState === 'hidden') {
+        schedulePing(PING_INTERVAL_MS)
+        return
+      }
       inFlight = true
       try {
-        await window.api.admin.getCompanies()
-        if (active) setConnected(true)
+        const result = await window.api.admin.getCompanies()
+        if (!active) return
+        if (Array.isArray(result)) {
+          consecutiveFailures = 0
+          setConnected(true)
+          schedulePing(PING_INTERVAL_MS)
+        } else {
+          consecutiveFailures += 1
+          setConnected(false)
+          schedulePing(Math.min(PING_INTERVAL_MS * 2 ** consecutiveFailures, PING_MAX_BACKOFF_MS))
+        }
       } catch {
-        if (active) setConnected(false)
+        if (!active) return
+        consecutiveFailures += 1
+        setConnected(false)
+        schedulePing(Math.min(PING_INTERVAL_MS * 2 ** consecutiveFailures, PING_MAX_BACKOFF_MS))
       } finally {
         inFlight = false
       }
     }
-    ping()
-    const interval = setInterval(ping, 120000)
+    /** @param {number} delay */
+    function schedulePing(delay) {
+      if (!active) return
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => { void ping() }, delay)
+    }
+    void ping()
     const handleVisible = () => {
-      if (document.visibilityState === 'visible') ping()
+      if (document.visibilityState === 'visible') {
+        if (timer) clearTimeout(timer)
+        void ping()
+      }
     }
     document.addEventListener('visibilitychange', handleVisible)
     return () => {
       active = false
-      clearInterval(interval)
+      if (timer) clearTimeout(timer)
       document.removeEventListener('visibilitychange', handleVisible)
     }
   }, [])
 
-  const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'in_progress').length
-  const upgradeCount = tickets.filter(t => t.category === 'Upgrade Request' && (t.status === 'open' || t.status === 'in_progress')).length
+  const reauthExpiresMs = typeof reauthExpiresAt === 'number' ? reauthExpiresAt : Date.parse(reauthExpiresAt || '')
+  const reauthMinutesLeft = Number.isFinite(reauthExpiresMs) ? Math.max(0, Math.ceil((reauthExpiresMs - reauthNowMs) / 60000)) : null
+  const openTickets = tickets.filter(t => isOpenTicketStatus(t.status)).length
+  const upgradeCount = tickets.filter(t => t.category === 'Upgrade Request' && isOpenTicketStatus(t.status)).length
   const today = localToday()
   const overdueCount = licenses.filter(l => l.next_due_date && l.next_due_date < today && l.payment_status !== 'free' && l.is_active).length
   const expiringCount = licenses.filter(l => l.expires_at && l.is_active && new Date(l.expires_at) > new Date() && (new Date(l.expires_at) - new Date()) < 7 * 864e5).length
+
+  // Destination sidebar (CC03 alignment): six everyday destinations with
+  // indented secondaries, plus Advanced in the footer. Badges use the shared
+  // live-status predicate above; unknown/failed sources are not shown as 0.
+  const activeItemId = destinationForSection(section).itemId
+  /** @param {string} itemId */
+  const badgeForItem = (itemId) => {
+    if (itemId === 'support' && openTickets > 0) return { count: openTickets, title: `${openTickets} live support ticket(s)`, className: 'bg-orange-500' }
+    if (itemId === 'access-billing' && expiringCount > 0) return { count: expiringCount, title: `${expiringCount} licence(s) expiring within 7 days`, className: 'bg-yellow-500' }
+    if ((itemId === 'access-billing' || itemId === 'subscription-requests') && upgradeCount > 0) return { count: upgradeCount, title: `${upgradeCount} upgrade request(s)`, className: 'bg-purple-500' }
+    if (itemId === 'finance' && overdueCount > 0) return { count: overdueCount, title: `${overdueCount} overdue payment(s)`, className: 'bg-red-500' }
+    return null
+  }
+  /**
+   * @param {{id: string, label: string, section: string, tip?: string}} item
+   * @param {boolean} [secondary]
+   */
+  const renderNavItem = (item, secondary = false) => {
+    const Icon = DESTINATION_ICONS[item.id] || LayoutDashboard
+    const badge = badgeForItem(item.id)
+    const active = activeItemId === item.id
+    return (
+      <button
+        key={item.id}
+        type="button"
+        aria-label={item.label}
+        aria-current={active ? 'page' : undefined}
+        title={item.tip || item.label}
+        onClick={() => setSection(item.section)}
+        className={`flex items-center gap-3 rounded-lg transition-colors w-full text-left ${secondary ? 'ml-5 px-3 py-2 text-[13px]' : 'px-3 py-2.5 text-sm'} ${active ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
+      >
+        <Icon size={16} className="shrink-0" aria-hidden="true" />
+        <span className="flex-1 truncate">{item.label}</span>
+        {badge && (
+          <span className={`${badge.className} text-white text-xs font-bold px-1.5 py-0.5 rounded-full`} title={badge.title} aria-label={badge.title}>
+            {badge.count}
+          </span>
+        )}
+      </button>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-gray-950 text-white flex flex-col print:bg-white print:text-black print:min-h-0">
@@ -4771,14 +5734,27 @@ export default function AdminCentral() {
             <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500' : 'bg-red-500 animate-pulse'}`} />
             {connected ? 'Live' : 'Offline'}
           </span>
-          <button onClick={() => setShowShortcuts(true)} className="text-gray-600 hover:text-gray-400 text-xs px-2 py-1 rounded hover:bg-gray-800 transition-colors" title="Keyboard shortcuts (?)">
+          <button
+            onClick={() => setSearchOpen(true)}
+            aria-label="Search Command Central (Control K)"
+            title="Search customers, cases, invoices and devices without leaving the current record (Ctrl+K)"
+            className="flex items-center gap-2 text-gray-400 hover:text-white text-xs px-3 py-1.5 rounded-lg border border-gray-700 bg-gray-800/60 hover:bg-gray-800 transition-colors max-w-56"
+          >
+            <Search size={13} aria-hidden="true" />
+            <span className="truncate">Find customer, case, invoice or device</span>
+            <kbd className="font-mono text-[10px] text-gray-500 shrink-0">Ctrl K</kbd>
+          </button>
+          <button onClick={() => setShowShortcuts(true)} className="text-gray-600 hover:text-gray-400 text-xs px-2 py-1 rounded hover:bg-gray-800 transition-colors" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
             <kbd className="font-mono text-[10px]">?</kbd>
           </button>
           <button onClick={loadAll} className="flex items-center gap-2 text-gray-400 hover:text-white text-xs px-3 py-1.5 rounded-lg hover:bg-gray-800 transition-colors">
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
           </button>
           <button onClick={() => { setShowReauth(true); setReauthError('') }} className={`flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg transition-colors ${reauthVerified ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' : 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'}`} title={reauthVerified && reauthExpiresAt ? `Sensitive changes unlocked until ${new Date(reauthExpiresAt).toLocaleTimeString()}` : 'Confirm the master password to unlock sensitive changes'}>
-            <Key size={13} /> {reauthVerified ? 'Changes unlocked' : 'Unlock changes'}
+            <Key size={13} /> {reauthVerified ? (reauthMinutesLeft === null ? 'Changes unlocked' : `Changes unlocked · ${reauthMinutesLeft} min left`) : 'Unlock changes'}
+          </button>
+          <button onClick={logout} className="text-gray-300 hover:text-white text-xs px-3 py-1.5 rounded-lg hover:bg-gray-800 transition-colors" title="Return to sign-in to choose another authorized workspace">
+            Switch workspace
           </button>
           <button onClick={logout} className="flex items-center gap-2 text-red-400 hover:text-red-300 text-xs px-3 py-1.5 rounded-lg hover:bg-gray-800 transition-colors">
             <LogOut size={13} /> Sign out
@@ -4818,81 +5794,67 @@ export default function AdminCentral() {
 
       <div className="flex flex-1 min-h-0 print:block">
         {/* Sidebar */}
-        <div className="w-60 shrink-0 bg-gray-900 border-r border-gray-800 flex flex-col py-4 gap-4 px-2 print:hidden overflow-y-auto">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="space-y-1">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wide text-gray-600">{group.label}</p>
-              {group.items.map(({ id, label, icon: Icon, tip }) => {
-                const ticketBadge = id === 'client-desk' && openTickets > 0 ? openTickets : null
-                const upgradeBadge = id === 'licensing' && upgradeCount > 0 ? upgradeCount : null
-                const overdueBadge = id === 'finance' && overdueCount > 0 ? overdueCount : null
-                const expiringBadge = id === 'licensing' && expiringCount > 0 ? expiringCount : null
-                const activeBadge = ticketBadge || upgradeBadge || overdueBadge || expiringBadge
-                return (
-                  <button
-                    key={id}
-                    onClick={() => setSection(id)}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors w-full text-left ${section === id ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white hover:bg-gray-800'
-                      }`}
-                  >
-                    <Icon size={16} className="shrink-0" />
-                    <span className="flex-1 truncate" title={tip}>{label}</span>
-                    {upgradeBadge && (
-                      <span className="bg-purple-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full" title={`${upgradeBadge} upgrade request(s)`}>
-                        {upgradeBadge}
-                      </span>
-                    )}
-                    {ticketBadge && !upgradeBadge && (
-                      <span className="bg-orange-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full">{ticketBadge}</span>
-                    )}
-                    {overdueBadge && !ticketBadge && !upgradeBadge && (
-                      <span className="bg-red-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full" title={`${overdueBadge} overdue payment(s)`}>
-                        {overdueBadge}
-                      </span>
-                    )}
-                    {expiringBadge && !ticketBadge && !upgradeBadge && !overdueBadge && (
-                      <span className="bg-yellow-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full" title={`${expiringBadge} license(s) expiring soon`}>
-                        {expiringBadge}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          ))}
-        </div>
+        <nav aria-label="Command Central destinations" className="w-60 shrink-0 bg-gray-900 border-r border-gray-800 flex flex-col py-4 gap-4 px-2 print:hidden overflow-y-auto">
+          <div className="space-y-1">
+            <p className="px-3 text-[10px] font-semibold uppercase tracking-wide text-gray-600">Everyday</p>
+            {CC_EVERYDAY_DESTINATIONS.map((destination) => (
+              <div key={destination.id} className="space-y-1">
+                {renderNavItem(destination)}
+                {(CC_SECONDARY_DESTINATIONS[destination.id] || []).map((item) => renderNavItem(item, true))}
+              </div>
+            ))}
+          </div>
+          <div className="mt-auto pt-4 border-t border-gray-800 space-y-1">
+            <p className="px-3 text-[10px] font-semibold uppercase tracking-wide text-gray-600">Advanced</p>
+            {CC_ADVANCED_DESTINATIONS.map((item) => renderNavItem(item))}
+          </div>
+        </nav>
 
         {/* Main content */}
         <div className="flex-1 min-w-0 p-6 overflow-y-auto print:p-0 print:overflow-visible print:block">
+          {routeState.stack.length > 0 && (
+            <button type="button" className="mb-3 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700" onClick={() => dispatchRoute({ type: 'BACK' })}>
+              ← Back
+            </button>
+          )}
           {loading && companies.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-gray-500 animate-pulse space-y-3">
               <RefreshCw size={28} className="animate-spin text-purple-400" />
               <p className="text-sm">Loading Command Central…</p>
             </div>
-          ) : viewClient360 ? (
+          ) : routeState.route.recordType === 'company' ? (
+            viewClient360 ? (
             <Suspense fallback={<div className="flex items-center justify-center h-full text-sm text-gray-500">Loading company workspace…</div>}>
-              <ErrorBoundary><Client360 company={viewClient360} licenses={licenses} onBack={() => setViewClient360(null)} /></ErrorBoundary>
+              <ErrorBoundary><Client360 company={viewClient360} licenses={licenses} onBack={() => dispatchRoute({ type: 'BACK' })} /></ErrorBoundary>
             </Suspense>
+            ) : (
+              <div className="flex flex-col items-center justify-center h-full gap-3 text-sm text-gray-600">
+                <p>This company record is not available in the current list.</p>
+                <button type="button" className="rounded border border-gray-300 px-3 py-1.5 font-semibold" onClick={() => dispatchRoute({ type: 'BACK' })}>Back</button>
+              </div>
+            )
           ) : (
           <Suspense fallback={<div className="flex items-center justify-center h-full text-sm text-gray-500">Loading Command Central workspace…</div>}>
           <>
-            {(section === 'dashboard' || section === 'cockpit') && <ErrorBoundary><DashboardHub companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} onOpenCompany={(company) => setViewClient360(company)} initialTab={section === 'cockpit' ? 'executive' : 'overview'} /></ErrorBoundary>}
-            {section === 'companies' && <ErrorBoundary><Companies companies={companies} licenses={licenses} loading={loading} onReload={loadAll} /></ErrorBoundary>}
+            {(section === 'dashboard' || section === 'cockpit') && <ErrorBoundary><DashboardHub companies={companies} licenses={licenses} tickets={tickets} activityLogs={activityLogs} onOpenCompany={openCompanyRecord} onNavigate={setSection} initialTab={section === 'cockpit' ? 'executive' : 'overview'} /></ErrorBoundary>}
+            {section === 'companies' && <ErrorBoundary><Companies companies={companies} licenses={licenses} loading={loading} onReload={loadAll} onOpenFullProfile={openCompanyRecord} /></ErrorBoundary>}
             {(section === 'licensing' || section === 'subscription-requests') && <ErrorBoundary><LicensingHub companies={companies} licenses={licenses} tickets={tickets} onRefresh={loadAll} initialTab={section === 'subscription-requests' ? 'requests' : 'workbench'} /></ErrorBoundary>}
             {(section === 'finance' || section === 'bookkeeping' || section === 'accounting') && <ErrorBoundary><FinanceOffice companies={companies} /></ErrorBoundary>}
-            {(section === 'tickets' || section === 'leads' || section === 'client-desk') && <ErrorBoundary><ClientDesk companies={companies} onOpenCompany={(company) => setViewClient360(company)} initialTab={section === 'leads' ? 'leads' : 'support'} /></ErrorBoundary>}
-            {(section === 'notifications' || section === 'broadcasts' || section === 'email-alerts' || section === 'communications') && <ErrorBoundary><CommunicationsHub companies={companies} onOpenCompany={(company) => setViewClient360(company)} initialTab={section === 'broadcasts' ? 'broadcasts' : section === 'email-alerts' ? 'email' : 'notifications'} /></ErrorBoundary>}
-            {section === 'activity' && <ErrorBoundary><ActivityLog companies={companies} onOpenCompany={(company) => setViewClient360(company)} /></ErrorBoundary>}
-            {(section === 'health' || section === 'surfaces' || section === 'fleet' || section === 'releases' || section === 'platform') && <ErrorBoundary><PlatformOperations onOpenCompany={(company) => setViewClient360(company)} companies={companies} initialTab={['health', 'surfaces', 'fleet', 'releases'].includes(section) ? section : 'health'} /></ErrorBoundary>}
+            {(section === 'tickets' || section === 'leads' || section === 'client-desk') && <ErrorBoundary><ClientDesk companies={companies} onOpenCompany={openCompanyRecord} initialTab={section === 'leads' ? 'leads' : 'support'} openRecordId={routeState.route.recordId} openRecordType={routeState.route.recordType} /></ErrorBoundary>}
+            {(section === 'notifications' || section === 'broadcasts' || section === 'email-alerts' || section === 'communications') && <ErrorBoundary><CommunicationsHub companies={companies} onOpenCompany={openCompanyRecord} initialTab={section === 'broadcasts' ? 'broadcasts' : section === 'email-alerts' ? 'email' : 'notifications'} /></ErrorBoundary>}
+            {section === 'activity' && <ErrorBoundary><ActivityLog companies={companies} onOpenCompany={openCompanyRecord} /></ErrorBoundary>}
+            {(section === 'health' || section === 'surfaces' || section === 'fleet' || section === 'releases' || section === 'platform') && <ErrorBoundary><PlatformOperations onOpenCompany={openCompanyRecord} companies={companies} initialTab={['health', 'surfaces', 'fleet', 'releases'].includes(section) ? section : 'health'} /></ErrorBoundary>}
             {section === 'recovery' && <ErrorBoundary><StarterRecoveryWorkspace companies={companies} unlocked={reauthVerified} /></ErrorBoundary>}
-            {section === 'implementation' && <ErrorBoundary><ImplementationAddons companies={companies} /></ErrorBoundary>}
-            {(section === 'search' || section === 'bulk' || section === 'test-reset' || section === 'tools') && <ErrorBoundary><AdminTools onNavigate={(s) => setSection(s)} onOpenCompany={(company) => setViewClient360(company)} companies={companies} initialTab={['search', 'bulk', 'test-reset'].includes(section) ? section : 'search'} /></ErrorBoundary>}
+            {section === 'implementation' && <ErrorBoundary><ManagedSetup companies={companies} /></ErrorBoundary>}
+            {(section === 'search' || section === 'bulk' || section === 'tools') && <ErrorBoundary><AdminTools onNavigate={(s) => setSection(s)} onOpenCompany={openCompanyRecord} onOpenResult={openSearchResult} companies={companies} initialTab={section === 'bulk' ? 'bulk' : 'search'} /></ErrorBoundary>}
+            {section === 'test-reset' && <ErrorBoundary><TestResetMaintenance companies={companies} /></ErrorBoundary>}
           </>
           </Suspense>
           )}
         </div>
       </div>
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      {searchOpen && <SearchOverlay onClose={() => setSearchOpen(false)} onOpenResult={openSearchResult} />}
     </div>
   )
 }

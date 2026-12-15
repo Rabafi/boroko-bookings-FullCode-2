@@ -6,6 +6,7 @@ import { productLogoLight } from '../assets/productLogos'
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
+import SavedLocalBarLoginChoice from './hospitality-pos/SavedLocalBarLoginChoice'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const IS_LODGE = BUILD_PRODUCT.id === 'lodge-camp'
@@ -47,7 +48,13 @@ export default function LodgeChooser() {
     setWorkingId(profile.lodge_id)
     try {
       await selectProfile(profile.lodge_id)
-      navigate(profile.status === 'draft' ? '/setup' : '/login')
+      if (profile.status === 'draft') {
+        navigate('/setup')
+      } else {
+        // Mark the picked business as this sign-in's explicit destination. The
+        // saved/active profile alone stays a local convenience, not a choice.
+        navigate('/login', { state: { signInLodgeId: profile.lodge_id } })
+      }
     } catch (e) {
       setError(e.message || (IS_LODGE
         ? 'Could not switch to that property on this computer.'
@@ -150,7 +157,7 @@ export default function LodgeChooser() {
                 </div>
                 <h2 className="text-lg font-semibold text-gray-800">No properties on this computer yet</h2>
                 <p className="text-sm text-gray-500 mt-2">
-                  Create your first business to start setup, or sign in to Command Central if you are a Tsa Bonno admin.
+                  Create your first business to start setup, or choose Sign in for an existing staff or administrator account.
                 </p>
               </div>
             ) : (
@@ -320,17 +327,21 @@ export default function LodgeChooser() {
           {profilesLoading ? (
             <div className="py-12 text-center text-gray-500 text-sm">Loading local {BUSINESS_NOUN} profiles...</div>
           ) : sortedProfiles.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-6 py-12 text-center">
-              <div className={`mx-auto mb-3 w-14 h-14 rounded-2xl flex items-center justify-center ${emptyIcon}`}>
-                <Building2 size={24} />
+            <div className={IS_HPOS ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : undefined}>
+              {IS_HPOS && <SavedLocalBarLoginChoice fromBusinessPicker />}
+              <div className="rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-6 py-12 text-center">
+                <div className={`mx-auto mb-3 w-14 h-14 rounded-2xl flex items-center justify-center ${emptyIcon}`}>
+                  <Building2 size={24} />
+                </div>
+                <h2 className="text-lg font-semibold text-gray-800">{IS_HPOS ? 'No other saved business profiles' : `No ${BUSINESS_NOUN_PLURAL} on this computer yet`}</h2>
+                <p className="text-sm text-gray-500 mt-2">
+                  Create your first {BUSINESS_NOUN} to start setup, or choose Sign in for an existing staff or administrator account.
+                </p>
               </div>
-              <h2 className="text-lg font-semibold text-gray-800">No {BUSINESS_NOUN_PLURAL} on this computer yet</h2>
-              <p className="text-sm text-gray-500 mt-2">
-                Create your first {BUSINESS_NOUN} to start setup, or sign in to Command Central if you are a Tsa Bonno admin.
-              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {IS_HPOS && <SavedLocalBarLoginChoice fromBusinessPicker />}
               {sortedProfiles.map((profile) => {
                 const isActive = activeProfile?.lodge_id === profile.lodge_id
                 return (

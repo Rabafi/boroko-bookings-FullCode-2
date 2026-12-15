@@ -1,0 +1,71 @@
+{
+  "nonce": "1794436122499-70d29980b5",
+  "results": [
+    {
+      "name": "server authority draft installs on an isolated PostgreSQL 17.6 schema",
+      "status": "PASS",
+      "sql": "20261111120000_day_use_server_authority.sql"
+    },
+    {
+      "name": "config compare-and-swap draft installs on the isolated schema",
+      "status": "PASS",
+      "sql": "20261111160000_day_use_config_compare_and_swap.sql"
+    },
+    {
+      "name": "shared resource contract draft installs on the isolated schema",
+      "status": "PASS",
+      "sql": "20261111180000_day_use_shared_resource_contract.sql"
+    },
+    {
+      "name": "create exact replay at a full session is accepted; changed financial/status/hourly/duration fields are rejected; stock is consumed once",
+      "status": "PASS",
+      "total": 50,
+      "stock_after_replay": 8
+    },
+    {
+      "name": "concurrent same-operation retries return one commit plus one exact replay",
+      "status": "PASS",
+      "results": [
+        {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "total": 30,
+          "success": true,
+          "balance_due": 30
+        },
+        {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "total": 30,
+          "success": true,
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "name": "concurrent last-place create yields one winner",
+      "status": "PASS",
+      "outcomes": [
+        "fulfilled",
+        "rejected"
+      ]
+    },
+    {
+      "name": "shared resource trigger rejects overlap across surfaces and permits adjacent intervals",
+      "status": "PASS",
+      "day_use_overlap": "rejected",
+      "adjacent_event_interval": "accepted"
+    },
+    {
+      "name": "shared resource identity is lodge scoped",
+      "status": "PASS",
+      "second_lodge": "22222222-2222-4222-8222-222222222222"
+    },
+    {
+      "name": "role and lodge scope guards reject unauthorized and cross-lodge creates",
+      "status": "PASS"
+    },
+    {
+      "status": "FAIL",
+      "error": "Error: Delete receipt or cancellation stock policy failed\n    at file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/scripts/day-use-disposable-sql-20261112.mjs:227:117\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    }
+  ]
+}

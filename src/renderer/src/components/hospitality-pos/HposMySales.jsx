@@ -1,7 +1,9 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronRight, CircleDollarSign, Printer, ReceiptText, RefreshCw, Search } from 'lucide-react'
-import { useSettings } from '../../app-context'
+import { useAuth, useSettings } from '../../app-context'
+import { createLocalHposMySalesApi } from './bar-local/hposMySalesApi.js'
+import { createHposSaleCorrectionApi } from './bar-local/hposSaleCorrectionApi.js'
 import { HposButton, HposEmptyState, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
 import { POSReceipt } from '../shared/POSReceipt'
 import { classifyPosTransaction, hasRecordedPosTenderEnvelope } from '../../../../shared/posFinancialTruth'
@@ -35,7 +37,27 @@ const paymentLabel = (order = {}) => {
 
 export default function HposMySales() {
   const { settings } = useSettings()
-  const currency = settings?.currency || 'P'
+  const { user } = useAuth()
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  const localSalesApi = useMemo(() => {
+    if (!localAuthority || !settings?.outlet_id || !user?.id) return null
+    try {
+      return createLocalHposMySalesApi(window.api.barLocal, {
+        businessId: settings?.lodge_id || settings?.id,
+        outletId: settings?.outlet_id, staffId: user?.id, deviceId: settings?.device_id
+      })
+    } catch { return null }
+  }, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, settings?.device_id, user?.id])
+  const localCorrectionApi = useMemo(() => {
+    if (!localAuthority || !settings?.outlet_id || !user?.id) return null
+    try {
+      return createHposSaleCorrectionApi(window.api.barLocal, {
+        businessId: settings?.lodge_id || settings?.id,
+        outletId: settings?.outlet_id, actorStaffId: user?.id
+      })
+    } catch { return null }
+  }, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, user?.id])
+  const currency = settings?.currency || ''
   const timeZone = settings?.timezone || 'Africa/Gaborone'
   const today = dateKeyInTimeZone(new Date(), timeZone)
   const [start, setStart] = useState(today)
@@ -54,9 +76,40 @@ export default function HposMySales() {
   const [voiding, setVoiding] = useState(false)
   const [voidError, setVoidError] = useState('')
 
+  const loadSeqRef = useRef(0)
+  const loadScopeRef = useRef('')
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
+    const scopeKey = [user?.id || '', settings?.outlet_id || '', start, end].join('|')
+    const scopeChanged = loadScopeRef.current !== scopeKey
+    loadScopeRef.current = scopeKey
     setLoading(true); setError('')
     try {
+      // Authority first (R14): local mode never falls through to the
+      // generic shared-history bridge, even when scope/adapters are absent.
+      if (localAuthority) {
+        if (!localSalesApi) {
+          setOrders([]); setSelected(null)
+          setReadCompleteness({ source: 'unavailable', complete: false })
+          setError('Your local Bar session is incomplete. Sign in again on this Bar, then refresh. No cloud history was used.')
+          return
+        }
+        if (scopeChanged) { setOrders([]); setSelected(null) }
+        const rows = await localSalesApi.list({ from: start, to: end })
+        if (seq !== loadSeqRef.current) return
+        setOrders(rows)
+        try {
+          const wantedReceipt = window.sessionStorage.getItem('hpos:my-sales:receipt')
+          if (wantedReceipt) {
+            window.sessionStorage.removeItem('hpos:my-sales:receipt')
+            const match = rows.find((row) => String(row.id) === wantedReceipt || String(row.sale_id || '') === wantedReceipt)
+            if (match) selectOrder(match)
+          }
+        } catch { /* deep link is best-effort; the list still shows */ }
+        setReadCompleteness({ source: 'local_authority', complete: true })
+        setMessage('Showing this Bar’s saved sales.')
+        return
+      }
       const cached = await window.api?.pos?.getSharedTillHistory?.(start, end, { refresh: false })
       setOrders(cached?.orders || [])
       setReadCompleteness({ source: cached?.source || 'local_cache', complete: cached?.complete === true })
@@ -73,11 +126,12 @@ export default function HposMySales() {
         setMessage('Offline: showing this terminal’s saved sales.')
       }
     } catch (loadError) {
+      if (seq !== loadSeqRef.current) return
       setOrders([])
       setReadCompleteness({ source: 'error', complete: false })
       setError(loadError?.message || 'Unlock Till with your Staff PIN to view your sales.')
-    } finally { setLoading(false) }
-  }, [start, end])
+    } finally { if (seq === loadSeqRef.current) setLoading(false) }
+  }, [start, end, localAuthority, localSalesApi, user?.id, settings?.outlet_id])
 
   useEffect(() => { load() }, [load])
   const visibleOrders = useMemo(() => {
@@ -100,6 +154,18 @@ export default function HposMySales() {
     if (!selected?.id || !approvalPin || !voidReason.trim()) { setVoidError('A manager, supervisor or admin PIN and a reason are required.'); return }
     setVoiding(true); setVoidError('')
     try {
+      // Authority first (R14): in local mode the generic PIN void is never
+      // invoked, and a missing local adapter fails before any PIN use.
+      if (localAuthority) {
+        if (!localCorrectionApi) throw new Error('The local correction service is unavailable. Sign in again on this Bar; no cloud correction was used.')
+        const localResult = await localCorrectionApi.cancel({
+          sale: selected, reason: voidReason.trim(), disposition: stockDisposition,
+          afterClose: false, pin: approvalPin
+        })
+        if (localResult?.success === false) throw new Error(localResult?.error || 'The correction could not be approved.')
+        setMessage('Sale corrected on this Bar.')
+        closeReceipt(); await load(); return
+      }
       const result = await window.api?.pos?.approveVoidWithPin?.({ order_id: selected.id, pin: approvalPin, reason: voidReason.trim(), direct_stock_disposition: stockDisposition, outlet_id: selected.outlet_id || null })
       if (!result?.success) throw new Error(result?.error || 'The correction could not be approved.')
       setMessage(result?.offline ? 'Correction is pending server confirmation.' : 'Sale corrected. Receipt, stock outcome and audit trail are updated.')

@@ -3,6 +3,11 @@ import { FileText, Eye, Download, File } from 'lucide-react'
 import { rpc } from '../lib/publicApi.js'
 import { useGuestPortal } from './GuestPortalSession.jsx'
 
+/** @typedef {{id: string, document_type: string, document_number: string|null, status: string|null, created_at: string|null, download_url?: unknown, view_url?: unknown}} GuestDocumentExpectedView */
+/** @typedef {{success?: boolean, error?: string, documents?: GuestDocumentExpectedView[]|null}} GuestDocumentsResponseExpectedView */
+/** @typedef {{message: string}} GuestApiErrorExpectedView */
+
+/** @type {Record<string, import('lucide-react').LucideIcon>} */
 const DOC_ICONS = {
   invoice: FileText,
   receipt: FileText,
@@ -11,6 +16,7 @@ const DOC_ICONS = {
   statement: FileText
 }
 
+/** @type {Record<string, string>} */
 const DOC_LABELS = {
   invoice: 'Invoice',
   receipt: 'Receipt',
@@ -20,9 +26,14 @@ const DOC_LABELS = {
 }
 
 export default function GuestDocuments() {
-  const { token } = useGuestPortal()
+  // The provider supplies the URL token after attempting session validation;
+  // its response JSON is not runtime-validated here.
+  const { token } = /** @type {{token: string}} */ (useGuestPortal())
+  /** @type {[GuestDocumentExpectedView[], import('react').Dispatch<import('react').SetStateAction<GuestDocumentExpectedView[]>>]} */
   const [documents, setDocuments] = useState([])
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [loading, setLoading] = useState(true)
+  /** @type {[string|null, import('react').Dispatch<import('react').SetStateAction<string|null>>]} */
   const [error, setError] = useState(null)
 
   useEffect(() => {
@@ -33,11 +44,20 @@ export default function GuestDocuments() {
       try {
         const { data, error: rpcErr } = await rpc('get_guest_portal_documents', { p_token: token })
         if (cancelled) return
-        if (rpcErr) { setError(rpcErr.message); return }
-        if (!data || data.success === false) { setError(data?.error || 'Could not load documents.'); return }
-        setDocuments(data.documents || [])
+        if (rpcErr) {
+          setError(/** @type {GuestApiErrorExpectedView} */ (rpcErr).message)
+          return
+        }
+        // The RPC returns these selected fields; document URLs are not included
+        // in its current projection and remain unknown if an alternate payload
+        // supplies them. No runtime response validation is added here.
+        if (!data || /** @type {GuestDocumentsResponseExpectedView} */ (data).success === false) {
+          setError((/** @type {GuestDocumentsResponseExpectedView|null} */ (data))?.error || 'Could not load documents.')
+          return
+        }
+        setDocuments(/** @type {GuestDocumentsResponseExpectedView} */ (data).documents || [])
       } catch (e) {
-        if (!cancelled) setError(e.message || 'Network error.')
+        if (!cancelled) setError(/** @type {{message?: string|null}} */ (e).message || 'Network error.')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -98,7 +118,7 @@ export default function GuestDocuments() {
               <div className="flex gap-2">
                 {doc.download_url && (
                   <a
-                    href={doc.download_url}
+                    href={/** @type {string} */ (doc.download_url)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-white text-[var(--muted)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--text)]"
@@ -109,7 +129,7 @@ export default function GuestDocuments() {
                 )}
                 {doc.view_url && (
                   <a
-                    href={doc.view_url}
+                    href={/** @type {string} */ (doc.view_url)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-white text-[var(--muted)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--text)]"

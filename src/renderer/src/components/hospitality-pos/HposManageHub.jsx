@@ -31,11 +31,15 @@ import {
   PiggyBank,
   Scale,
   Coins,
+  GraduationCap,
 } from 'lucide-react';
-import { useAccess, useSettings } from '../../app-context';
+import { useAccess, useAuth, useSettings } from '../../app-context';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import { isCommercialFeatureIncluded } from '../../../../shared/commercialAccess';
-import { BAR_POS_ADDON_CATALOG, getBarAddonForFeature } from '../../../../shared/commercialEntitlements';
+import { BAR_POS_ADDON_CATALOG, getBarAddonDisplayPrice, getBarAddonForFeature } from '../../../../shared/commercialEntitlements';
+import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
+import { buildTodayTasks, classifyTodaySectionError, formatTodayCheckedAt, groupTodayTasks, todayTaskReasonText } from './bar-local/todayTasks.js';
+import { createBarLocalAccountsPayableApi } from '../restaurant-accounting/barLocalAccountsPayableApi.js';
 import { formatCommercialMoney } from '../../../../shared/commercialPackages';
 import { BAR_BASE_SETUP_STAGE_KEYS, getHposMoreItems } from '../../../../shared/barModeProfile';
 import { BarAddonBadge } from './HposUi';
@@ -249,8 +253,13 @@ function isAllowed(access, capability) {
 export default function HposManageHub() {
   const navigate = useNavigate();
   const access = useAccess();
+  const { user } = useAuth();
   const { settings } = useSettings();
   const barOnly = isBarOnlyMode(settings);
+  // Match the shell/header/readiness authority signal. A local authority mode
+  // must never route Manage's setup summary through hosted POS setup IPC just
+  // because the user projection has not yet copied its localAuthority flag.
+  const localBarAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
   const canManagePos = canAccessCapability(access, 'pos.manage');
   // No commercial package key means isCommercialFeatureIncluded() fails
   // closed (commercialAccess.js) and the filtered workspace list is empty
@@ -294,6 +303,7 @@ export default function HposManageHub() {
     () => BAR_POS_ADDON_CATALOG.map((addon) => ({
       ...addon,
       ...BAR_ADDON_VALUE[addon.addonKey],
+      displayPrice: getBarAddonDisplayPrice(addon),
       enabled: activeAddonKeys.has(addon.addonKey),
     })),
     [activeAddonKeys],
@@ -330,6 +340,31 @@ export default function HposManageHub() {
     if (!canManagePos) return;
     setDailyLoading(true);
     try {
+      if (localBarAuthority) {
+        const progress = await window.api?.barLocal?.refreshReadiness?.();
+        const businessId = String(settings?.business_id || settings?.id || settings?.lodge_id || user?.business_id || '');
+        const outletId = String(settings?.outlet_id || user?.outlet_id || '');
+        const valid = progress && typeof progress === 'object' && !Array.isArray(progress)
+          && typeof progress.ready === 'boolean'
+          && Number.isSafeInteger(progress.authority_epoch) && progress.authority_epoch > 0
+          && progress.business_id === businessId && Boolean(businessId)
+          && progress.outlet_id === outletId && Boolean(outletId)
+          && typeof progress.authority_id === 'string'
+          && typeof progress.schema_version === 'string' && progress.schema_version.length > 0
+          && Number.isSafeInteger(progress.commit_sequence) && progress.commit_sequence >= 0
+          && Array.isArray(progress.blockers) && progress.blockers.every((blocker) => typeof blocker === 'string')
+          && progress.ready === (progress.blockers.length === 0)
+          && progress.cloud_export === 'integration_disabled';
+        if (!valid) throw new Error('The local Bar service returned incomplete readiness evidence for this business and outlet.');
+        setDailyOpening(null);
+        setSetupReadStatus({ source: 'local_bar_readiness', complete: false, online: true, rows: [], ready: progress.ready, blockers: progress.blockers });
+        setSetupSummary({ completed: 0, total: BAR_BASE_SETUP_STAGE_KEYS.length });
+        // A core readiness response cannot certify each stage, especially
+        // hardware, cash-up or a completed first shift. Keep Manage available
+        // and let the original readiness route present each stage separately.
+        setSetupComplete(false);
+        return;
+      }
       const [rows, progress, hardware] = await Promise.all([
         barOnly ? Promise.resolve([]) : window.api?.pos?.getChecklists?.() || [],
         (async () => {
@@ -367,14 +402,89 @@ export default function HposManageHub() {
       setSetupComplete(status.complete === true && requiredKeys.length > 0 && completedCount === requiredKeys.length);
     } catch (loadError) {
       setDailyOpening(null);
-      setSetupReadStatus({ source: 'unavailable', complete: false, online: null, rows: [], error: loadError?.message || 'Setup evidence could not be verified.' });
-      setSetupSummary({ completed: 0, total: barOnly ? BAR_BASE_SETUP_STAGE_KEYS.length : 0 });
+      setSetupReadStatus({ source: 'unavailable', complete: false, online: null, rows: [], error: localBarAuthority
+        ? 'Local Bar readiness could not be verified. Check the local service and refresh.'
+        : (loadError?.message || 'Setup evidence could not be verified.') });
+      setSetupSummary({ completed: 0, total: (barOnly || localBarAuthority) ? BAR_BASE_SETUP_STAGE_KEYS.length : 0 });
       setSetupComplete(false);
     }
     finally { setDailyLoading(false); }
-  }, [barOnly, canManagePos]);
+  }, [barOnly, canManagePos, localBarAuthority, settings?.business_id, settings?.id, settings?.lodge_id, settings?.outlet_id, user?.business_id, user?.outlet_id]);
 
   useEffect(() => { loadDailyOpening(); }, [loadDailyOpening]);
+
+  // Today (W14a): verified local reads only, per-section failure isolation.
+  const [todaySnapshot,setTodaySnapshot]=useState(null);
+  const [practiceBusy,setPracticeBusy]=useState(false);
+  const [practiceNotice,setPracticeNotice]=useState('');
+  const [practiceError,setPracticeError]=useState('');
+  const openPracticeBar=useCallback(async()=>{
+    setPracticeBusy(true);setPracticeNotice('');setPracticeError('');
+    try{
+      if(typeof window.api?.barLocal?.trainingLaunch!=='function')throw new Error('Practice Bar is not available in this app build.');
+      await window.api.barLocal.trainingLaunch();
+      setPracticeNotice('Practice Bar is opening in a new window. Live trading stays in this window.');
+    }catch(e){setPracticeError(e?.message||'Practice Bar could not be opened.')}
+    finally{setPracticeBusy(false)}
+  },[]);
+  const [todayLoading,setTodayLoading]=useState(false);
+  const [todayShowAll,setTodayShowAll]=useState({});
+  const loadToday=useCallback(async()=>{
+    // Generation fence (audit §3): every load bumps the generation and
+    // pins the expected scope (authority/business/outlet/operator +
+    // effective cashup/accounting access). A delayed old-actor response
+    // can neither publish nor clear the newer load's state. The store
+    // lives on globalThis because this surface mounts once per window.
+    const todayFence=globalThis.__hposTodayFence??={generation:0,scopeKey:'',hasPublished:false};
+    const todayGeneration=++todayFence.generation;
+    const todayScopeKey=[localBarAuthority?'local':'hosted',String(settings?.lodge_id||settings?.id||''),String(settings?.outlet_id||''),String(user?.id||''),canAccessCapability(access,'pos.cashup')?'cashup':'',canAccessCapability(access,'accounting.manage')?'accounting':''].join('|');
+    if(todayFence.scopeKey!==todayScopeKey){todayFence.scopeKey=todayScopeKey;if(todayFence.hasPublished)setTodaySnapshot(null)}
+    if(!localBarAuthority||!window.api?.barLocal){setTodaySnapshot(null);setTodayLoading(false);return}
+    setTodayLoading(true);
+    const bridge=window.api.barLocal;
+    const sections={};
+    const collect=async(name,fn)=>{try{sections[name]={state:'ok',value:await fn()}}catch(e){sections[name]={state:classifyTodaySectionError(e),message:String(e?.message||'').slice(0,160)}}};
+    await Promise.all([
+      collect('intents',async()=>{if(typeof bridge.getOpenIntents!=='function')throw new Error('unavailable');const rows=await bridge.getOpenIntents();if(!Array.isArray(rows))throw new Error('invalid');return rows}),
+      collect('tabs',()=>loadCompleteBarList((n,f)=>bridge.query(n,f),'tabs.list',{status:'open'})),
+      collect('lowStock',()=>loadCompleteBarList((n,f)=>bridge.query(n,f),'stock.list',{low_only:true})),
+      (async()=>{
+        if(!canAccessCapability(access,'pos.cashup')){sections.cashups={state:'denied'};return}
+        await collect('cashups',()=>loadCompleteBarList((n,f)=>bridge.query(n,f),'cashup.pending',{}));
+      })(),
+      (async()=>{
+        if(!canAccessCapability(access,'accounting.manage')){sections.bills={state:'denied'};return}
+        await collect('bills',async()=>{
+          const api=createBarLocalAccountsPayableApi(bridge,{businessId:String(settings?.lodge_id||settings?.id||''),outletId:String(settings?.outlet_id||''),staffId:String(user?.id||'')});
+          const loaded=await api.load();
+          return loaded.summary;
+        });
+      })(),
+    ]);
+    if(todayGeneration!==todayFence.generation) return;
+    todayFence.hasPublished=true;
+    setTodaySnapshot({sections,asOf:new Date().toISOString()});
+    setTodayLoading(false);
+  },[localBarAuthority,access,settings?.lodge_id,settings?.id,settings?.outlet_id,user?.id]);
+  useEffect(()=>{void loadToday()},[loadToday]);
+  const todayTasks=useMemo(()=>buildTodayTasks({
+    now:Date.now(),
+    unresolvedIntents:todaySnapshot?.sections?.intents?.state==='ok'?todaySnapshot.sections.intents.value:[],
+    openTabs:todaySnapshot?.sections?.tabs?.state==='ok'?todaySnapshot.sections.tabs.value:[],
+    lowStockCount:todaySnapshot?.sections?.lowStock?.state==='ok'?todaySnapshot.sections.lowStock.value.length:0,
+    cashupPendingCount:todaySnapshot?.sections?.cashups?.state==='ok'?todaySnapshot.sections.cashups.value.length:0,
+    billsSummary:todaySnapshot?.sections?.bills?.state==='ok'?todaySnapshot.sections.bills.value:null,
+  }),[todaySnapshot]);
+  const todayGroups=useMemo(()=>groupTodayTasks(todayTasks,3),[todayTasks]);
+  const TODAY_ROUTES={ 'till-recovery':'/hpos/pos', 'low-stock':'/hpos/stock', 'open-tabs':'/hpos/checks', cashups:'/hpos/cash', 'due-bills':'/restaurant/accounts-payable' };
+  const TODAY_LABELS={ 'before-opening':'Before opening', 'during-shift':'During shift', 'before-close':'Before close' };
+  const TODAY_SECTION_LABELS={intents:'unresolved payments',tabs:'open tabs',lowStock:'low stock',bills:'supplier bills',cashups:'cash-up reviews'};
+  const todaySectionNotes=(stage)=>{
+    const names=stage==='during-shift'?['intents','tabs','lowStock','bills']:stage==='before-close'?['cashups']:[];
+    const denied=[];const failed=[];
+    for(const name of names){const s=todaySnapshot?.sections?.[name]?.state;if(s==='denied')denied.push(TODAY_SECTION_LABELS[name]);else if(s==='failed')failed.push(TODAY_SECTION_LABELS[name])}
+    return {denied,failed};
+  };
 
   return (
     <div className="hpos-manage-hub">
@@ -392,6 +502,22 @@ export default function HposManageHub() {
               Need purchases &amp; P&amp;L? See add-ons below <ArrowDown size={12} />
             </button>
           )}
+          {localBarAuthority && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[#e7d7ca] bg-[#fffaf5] px-3 py-2">
+              <GraduationCap size={16} className="text-[#8c3827]" />
+              <span className="text-sm text-slate-700"><strong>Practice Bar</strong> — train staff on a separate practice database. Live trading stays in this window.</span>
+              <button
+                type="button"
+                className="rounded-lg bg-[#c95635] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60"
+                disabled={practiceBusy}
+                onClick={openPracticeBar}
+              >
+                {practiceBusy ? 'Opening…' : 'Open practice Bar'}
+              </button>
+              {practiceNotice && <span className="text-xs text-slate-600" role="status">{practiceNotice}</span>}
+              {practiceError && <span className="text-xs font-semibold text-[#8b3027]" role="alert">{practiceError}</span>}
+            </div>
+          )}
         </div>
         <div className="hpos-manage-heading-stat"><LayoutDashboard size={20} /><span><strong>{items.length}</strong> available workspaces</span></div>
       </header>
@@ -402,7 +528,15 @@ export default function HposManageHub() {
           <div><strong>{barOnly ? 'Bar setup readiness complete' : 'Restaurant setup readiness complete'}</strong><small>{setupSummary.completed} of {setupSummary.total || '—'} evidence stages detected. The readiness board can be reopened from the setup route if a manager needs to review the proof.</small></div>
         </section>
       ) : (
-        <button type="button" className="hpos-manage-setup-link" onClick={() => navigate('/hpos/setup-readiness')}><ClipboardCheck size={18} /><span><strong>{setupReadStatus?.complete === true ? (barOnly ? 'Bar setup readiness' : 'Restaurant setup readiness') : 'Setup readiness unavailable'}</strong><small>{setupReadStatus?.complete === true ? `${setupSummary.completed} of ${setupSummary.total || '—'} evidence stages complete. ${barOnly ? 'Finish the focused staff, product, stock, payment and cash-control checks before the first live sale.' : 'Track the evidence-based launch controls that remain before a financially safe go-live.'}` : `${setupReadStatus?.error || 'Authoritative setup evidence is not available.'} Reconnect and refresh before relying on readiness.`}</small></span><ArrowUpRight size={17} /></button>
+        <button type="button" className="hpos-manage-setup-link" onClick={() => navigate('/hpos/setup-readiness')}><ClipboardCheck size={18} /><span><strong>{localBarAuthority ? 'Bar setup readiness' : setupReadStatus?.complete === true ? (barOnly ? 'Bar setup readiness' : 'Restaurant setup readiness') : 'Setup readiness unavailable'}</strong><small>{localBarAuthority && setupReadStatus?.source === 'local_bar_readiness'
+          ? (setupReadStatus.blockers?.includes('empty_catalogue')
+            ? 'Local Bar service is connected. Add the first product before trading; device and cash-up proof are checked separately.'
+            : setupReadStatus.ready === true
+              ? 'Local Bar service reports trade readiness. Device, cash-up and commissioning proof remain separate.'
+              : `Local Bar service is connected; trade readiness has blockers: ${(setupReadStatus.blockers || []).join(', ')}.`)
+          : setupReadStatus?.complete === true
+            ? `${setupSummary.completed} of ${setupSummary.total || '—'} evidence stages complete. ${barOnly ? 'Finish the focused staff, product, stock, payment and cash-control checks before the first live sale.' : 'Track the evidence-based launch controls that remain before a financially safe go-live.'}`
+            : `${setupReadStatus?.error || 'Authoritative setup evidence is not available.'} Reconnect and refresh before relying on readiness.`}</small></span><ArrowUpRight size={17} /></button>
       ))}
 
       {canManagePos && !barOnly && !dailyLoading && (
@@ -412,6 +546,32 @@ export default function HposManageHub() {
           <button type="button" onClick={() => navigate('/hpos/control')}>{dailyOpening?.status === 'completed' ? 'Review' : 'Open checks'}</button>
         </section>
       )}
+
+      {localBarAuthority&&<section className="hpos-manage-group" aria-label="Today">
+        <h2>Today</h2>
+        {todayLoading&&!todaySnapshot?<p className="text-sm text-slate-500">Checking today’s work…</p>:todaySnapshot&&(()=>{
+          const stages=['before-opening','during-shift','before-close'];
+          const notesByStage=Object.fromEntries(stages.map((s)=>[s,todaySectionNotes(s)]));
+          const visibleStages=stages.filter((s)=>todayTasks.some((t)=>t.stage===s)||notesByStage[s].denied.length>0||notesByStage[s].failed.length>0);
+          const footer=<p className="text-xs text-slate-500">Checked {formatTodayCheckedAt(todaySnapshot.asOf,Date.now())||'just now'} · <button type="button" className="font-bold underline" onClick={()=>void loadToday()}>Refresh</button></p>;
+          if(visibleStages.length===0)return <><p className="text-sm text-slate-600 flex items-center gap-2"><CheckCircle2 size={16} /> Today’s checks are clear — nothing needs attention right now.</p>{footer}</>;
+          return <>{visibleStages.map((stage)=>(
+            <div key={stage}>
+              <h3>{TODAY_LABELS[stage]}</h3>
+              {notesByStage[stage].denied.length>0&&<p className="text-sm text-slate-500">Not available here: {notesByStage[stage].denied.join(', ')} (package or role).</p>}
+              {notesByStage[stage].failed.length>0&&<p className="text-sm font-semibold text-[#8b3027]">Couldn’t check: {notesByStage[stage].failed.join(', ')}. Refresh to retry.</p>}
+              {(todayShowAll[stage]?todayTasks.filter(t=>t.stage===stage):todayGroups[stage].visible).map(task=>(
+                <button key={task.id} type="button" className="hpos-manage-setup-link" onClick={()=>navigate(TODAY_ROUTES[task.actionKey]||'/hpos/pos')}>
+                  <span><strong>{task.kind==='unresolved-payment'?'Unresolved payment — check previous result':task.kind==='old-tab'?'Tab open over 3 hours':task.kind==='open-tabs'?`${todaySnapshot.sections.tabs?.value?.length||0} open tab(s) remain`:task.kind==='low-stock'?'Products below reorder level':task.kind==='due-bills'?'Supplier bills due':task.kind==='overdue-bills'?'Supplier bills overdue':task.kind==='cashup-review'?'Cash-ups awaiting review':task.kind}</strong><small>{todayTaskReasonText(task)}</small></span>
+                  <ArrowUpRight size={17} />
+                </button>
+              ))}
+              {!todayShowAll[stage]&&todayGroups[stage].overflow>0&&<button type="button" className="text-sm font-bold underline" onClick={()=>setTodayShowAll(s=>({...s,[stage]:true}))}>View all ({todayGroups[stage].overflow} more)</button>}
+              {todayShowAll[stage]&&todayTasks.filter(t=>t.stage===stage).length>todayGroups[stage].visible.length&&<button type="button" className="text-sm font-bold underline" onClick={()=>setTodayShowAll(s=>({...s,[stage]:false}))}>Show fewer</button>}
+            </div>
+          ))}{footer}</>;
+        })()}
+      </section>}
 
       {groups.map((group) => (
         <section key={group.id} className="hpos-manage-group">
@@ -474,7 +634,7 @@ export default function HposManageHub() {
                 </div>
                 <h3>{addon.displayName}</h3>
                 <p>{addon.summary}</p>
-                <strong>{formatCommercialMoney(addon.annualPriceBwp)}/year</strong>
+                <strong>{addon.displayPrice ? `${formatCommercialMoney(addon.displayPrice.amount)}/year` : 'Price unavailable'}</strong>
                 <button
                   type="button"
                   className="hpos-bar-package-guide__card-cta"

@@ -1,0 +1,56 @@
+name: Release Discovery
+
+# Unattended reconciliation of GitHub Releases into Command Central drafts.
+# Works when Command Central (desktop) is closed. Credentials live ONLY in
+# GitHub Actions secrets (server-side), never in clients.
+#
+# Discovery only registers + verifies DRAFTS. It never approves a rollout,
+# never sets force_update. Requires the 20261204100000 migration applied first.
+
+on:
+  schedule:
+    # Every 30 minutes. Manual "Check for releases" in Command Central uses the
+    # same logic; concurrent runs are safe (DB-enforced unique product/version
+    # + atomic reconcile + operation ids).
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      products:
+        description: Comma-separated product ids (blank = all three)
+        required: false
+        default: ''
+      tag_or_version:
+        description: Exact tag or version to reconcile (older releases / manual recovery)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    # independent per product; non-zero exit on any product failure for monitoring
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run release discovery
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_DISCOVERY_GITHUB_TOKEN }}
+          RELEASE_PRODUCTS: ${{ inputs.products }}
+          RELEASE_TAG_OR_VERSION: ${{ inputs.tag_or_version }}
+          RELEASE_JOB_IDENTITY: github-actions-release-discovery
+          RELEASE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: npm run release:discovery

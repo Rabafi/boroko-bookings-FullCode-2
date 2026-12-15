@@ -37,7 +37,7 @@ export {
   normalizeSubscriptionPlan
 };
 
-/** @param {string | null} [targetLodgeId] @param {{monthDate?: Date, creationMonthDate?: Date, forceRemoteRefresh?: boolean}} [options] */
+/** @param {string | null} [targetLodgeId] @param {{monthDate?: Date, creationMonthDate?: Date, forceRemoteRefresh?: boolean}} [options] @returns {Promise<import('../../shared/desktopIpcContracts.js').UsageLimitSnapshotData>} */
 export async function getCreationUsageSummary(targetLodgeId = state.lodgeId, { monthDate = new Date(), creationMonthDate = new Date(), forceRemoteRefresh = false } = {}) {
   const entitlement = await getTrialStatus(targetLodgeId).catch(() => null);
   const plan = normalizeSubscriptionPlan(entitlement?.plan || 'Starter');
@@ -100,7 +100,7 @@ export async function getCreationUsageSummary(targetLodgeId = state.lodgeId, { m
   };
 }
 
-/** @param {unknown} [options] */
+/** @param {unknown} [options] @returns {Promise<import('../../shared/desktopIpcContracts.js').UsageLimitSnapshot>} */
 export async function getUsageLimitSnapshot(options = {}) {
   const optionView = /** @type {UsageOptionsView | null | undefined} */ (options)
   const monthDate = optionView?.monthDate ? new Date(/** @type {string | number | Date} */ (optionView.monthDate)) : new Date();
@@ -129,7 +129,9 @@ export async function assertCreationWithinUsageLimit(resource, options = {}) {
   if (resource === 'booking') {
     const requestedUnits = Math.max(1, Math.floor(Number(options.requestedUnits) || 1));
     const status = finalized.bookingAllowance?.targetMonthStatus;
-    const rawEffectiveLimit = status?.effectiveLimit;
+    // Keep the existing defensive empty-string check without claiming that the
+    // shared status producer can return one.
+    const rawEffectiveLimit = /** @type {unknown} */ (status?.effectiveLimit);
     const effectiveLimit = Number(rawEffectiveLimit);
     const used = Math.max(0, Number(status?.used) || 0);
     const hasFiniteLimit = rawEffectiveLimit !== null && rawEffectiveLimit !== undefined && rawEffectiveLimit !== '' && Number.isFinite(effectiveLimit);

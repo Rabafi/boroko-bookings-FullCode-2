@@ -33,6 +33,8 @@ import {
   WalletCards,
   Keyboard,
   Delete,
+  Maximize,
+  Minimize2,
   X,
 } from "lucide-react";
 import { useSettings, useAuth, useAccess } from "../../app-context";
@@ -51,6 +53,9 @@ import { isCommercialFeatureIncluded } from "../../../../shared/commercialAccess
 import { canAccessCapability } from "../../../../shared/accessControl.js";
 import HposTillOperatorDialog from "./HposTillOperatorDialog";
 import { POSReceipt } from "../shared/POSReceipt";
+import { createLocalHposTillApi } from "./bar-local/nativeTillApi.js";
+import { buildProductSearchIndex, countUnfilteredMatches, filterIndexedProducts, lookupBarcode } from "./bar-local/productSearchIndex.js";
+import { buildTerminalFingerprintInput, cashOptions, centsToMoney, moneyToCents } from "./bar-local/tenderMath.js";
 import {
   createBarcodeScannerDecoder,
   normalizeBarcode,
@@ -790,12 +795,13 @@ function packBadgeLabel(line) {
  *   onSetQty: (id: string | number, quantity: string) => void,
  *   onRemove: (id: string | number) => void,
  *   onCustomize: (line: HposCartLine) => void,
+ *   onComp?: (line: HposCartLine) => void,
  *   currency: string,
  *   highlight?: boolean,
  *   highlightFresh?: boolean
  * }} props
  */
-function CartLine({ line, onUpdateQty, onSetQty, onRemove, onCustomize, currency, highlight = false, highlightFresh = false }) {
+function CartLine({ line, onUpdateQty, onSetQty, onRemove, onCustomize, onComp, currency, highlight = false, highlightFresh = false }) {
   const fmt = (n) => Number(n || 0).toFixed(2);
   const packLabel = packBadgeLabel(line);
   const isPoolLine = String(line.category || '').trim().toLowerCase() === 'pool';
@@ -936,6 +942,28 @@ function CartLine({ line, onUpdateQty, onSetQty, onRemove, onCustomize, currency
       >
         <Trash2 size={16} />
       </button>
+      {onComp && !isPoolLine && !line.combo_id && (
+        <button
+          type="button"
+          onClick={() => onComp(line)}
+          aria-label={`Comp ${line.item_name}`}
+          title="Comp this product at full menu value"
+          style={{
+            minWidth: 52,
+            minHeight: 44,
+            borderRadius: 10,
+            border: "1px solid rgba(166,118,42,.35)",
+            background: "#fdf3e3",
+            color: "#7a5710",
+            fontSize: 12,
+            fontWeight: 800,
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+        >
+          Comp
+        </button>
+      )}
       {!isPoolLine && (
         <button
           onClick={() => onCustomize(line)}
@@ -961,6 +989,63 @@ function tenderLabel(method) {
   }[method] || method;
 }
 
+function paymentFriendlyMessage(message, fallback) {
+  const raw = String(message || "").trim();
+  if (!raw) return fallback;
+  if (/OPERATOR_TRANSITIONING|till session changed|belongs to a different staff|scope could not be verified|session changed/i.test(raw)) {
+    return "Your till session changed. Unlock again.";
+  }
+  if (/menu changed while loading|local menu changed while loading|local bar menu changed/i.test(raw)) {
+    return "Products changed while checking prices. Refresh Till and rebuild this order. This price check did not start payment; check for any earlier payment before trying again.";
+  }
+  if (/menu changed while selling|menu changed under this basket|not in the published Till catalog/i.test(raw)) {
+    return "This product or its pricing changed. Refresh Till, rebuild this order, and take payment again. Nothing was charged for this blocked attempt.";
+  }
+  if (/Order total.*(positive|finite|integer|cents|range)|Order total must.*positive|Order total must.*finite|must use whole cents/i.test(raw)) {
+    return "Add at least one item with a valid price so the sale total is greater than zero. Check amounts and whole-cent values.";
+  }
+  if (/must be a finite amount in cents|must be finite amount in cents|outside the safe cent range|must use whole cents|amount_must_be_cents/i.test(raw)) {
+    return "Check money and quantity amounts. Enter ordinary numbers within the supported range; payments can only use whole cents.";
+  }
+  if (/sale price.*not.*verified|sale price.*could not.*verified|verified local sale price|checking the price and tax/i.test(raw)) {
+    return "Prices and tax still need checking. Wait for the check to finish, or refresh Till. Keep this order unchanged while checking; verify any earlier payment before retrying.";
+  }
+  if (/stock.*not.*verified|catalogue.*not.*verified|catalog.*not.*verified|menu.*not.*verified/i.test(raw)) {
+    return "The product list or stock-linked products could not be verified. Refresh Till, check Products, and retry only after checking for an earlier payment.";
+  }
+  return raw;
+}
+
+function tenderFriendlyMessage(code, message) {
+  switch (code) {
+    case "invalid_total":
+      return "Add at least one item with a valid price so the sale total is greater than zero.";
+    case "invalid_amount":
+    case "amount_out_of_range":
+      return "Check money and quantity amounts. Enter ordinary numbers within the supported range.";
+    case "amount_must_be_cents":
+      return "Check amounts. Payments can only use whole cents.";
+    case "customer_required":
+      return "Choose a customer before charging a customer account. A customer is not required for other payment methods.";
+    case "invalid_payment_method":
+      return "Choose Cash, Card, Mobile money, Split payment, or an available account option.";
+    case "invalid_split_method":
+      return "Choose Card or Mobile money for the remaining split-payment balance.";
+    case "split_cash_required":
+      return "Enter the cash part of the split payment. The remaining balance will use card or mobile money.";
+    case "voucher_amount_required":
+      return "Enter a positive voucher amount for the voucher code.";
+    case "voucher_code_required":
+      return "Enter a voucher code for the voucher amount.";
+    case "voucher_over_allocation":
+      return "Voucher amount cannot be more than the sale total.";
+    case "provider_reference_too_long":
+      return "The card or mobile-money reference must be 120 characters or fewer.";
+    default:
+      return paymentFriendlyMessage(message, "Check the payment amounts and try again.");
+  }
+}
+
 export default function HposTerminal() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -968,14 +1053,29 @@ export default function HposTerminal() {
   const { user } = useAuth();
   const access = useAccess();
   const { allowedOutletIds } = access;
+  // Same committed-authority signal as the shell, Manage hub, Products and
+  // Stock screens. Sell must use the local till adapter whenever the window
+  // is in local Bar mode, never a cloud POS call during a lagging projection.
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
+  const [verifiedOperator, setVerifiedOperator] = useState(/** @type {HposVerifiedOperatorExpected | null} */ (null));
+  const localTillApi = useMemo(
+    () => localAuthority && window.api?.barLocal
+      ? createLocalHposTillApi(window.api.barLocal, verifiedOperator?.id ? { ...user, id: verifiedOperator.id } : user)
+      : null,
+    [localAuthority, user?.id, verifiedOperator?.id],
+  );
+  // Local Bar uses the authenticated PostgreSQL bridge exclusively. The
+  // Restaurant route continues to use its existing IPC implementation.
+  const posApi = localAuthority ? localTillApi?.pos : window.api?.pos;
+  const inventoryApi = localAuthority ? localTillApi?.inventory : window.api?.inventory;
+  const outletApi = localAuthority ? localTillApi?.outlets : window.api?.outlets;
   const lodgeId = settings?.lodge_id || user?.lodge_id || null;
-  const sharedTerminalMode = [
-    "manager",
-    "admin",
-    "supervisor",
-    "super_admin",
-  ].includes(String(user?.role || "").toLowerCase());
-  const currency = settings?.currency || "P";
+  const sharedTerminalMode = localAuthority
+    ? access?.capabilities?.["pos.view"] === true || access?.capabilities?.["pos.manage"] === true
+    : ["manager", "admin", "supervisor", "super_admin"].includes(
+      String(user?.role || "").toLowerCase(),
+    );
+  const currency = settings?.currency || (localAuthority ? '' : 'P');
   const barOnly = isBarOnlyMode(settings);
   const commercialProductId = access?.entitlement?.product_id || null;
   const commercialPackageKey = access?.entitlement?.commercial_package_key || null;
@@ -1023,6 +1123,8 @@ export default function HposTerminal() {
   // Core-load failure is distinct from an empty catalogue: the grid must
   // never render "No items found" for a read that never succeeded.
   const [menuLoadFailed, setMenuLoadFailed] = useState(false);
+  const [localCatalogueVerified, setLocalCatalogueVerified] = useState(false);
+  const localCatalogueEmpty = localAuthority && localCatalogueVerified && menuItems.length === 0;
   const [coreLoadNonce, setCoreLoadNonce] = useState(0);
   // In-app destructive confirms (Clear sale / switch table) instead of
   // window.confirm: styled, keyboard-dismissable, screen-reader announced.
@@ -1035,6 +1137,16 @@ export default function HposTerminal() {
   // The basket is assembled from menu actions and persisted/resumed tab rows.
   // Existing recovery and malformed-row behavior is unchanged.
   const [cart, setCart] = useState(/** @type {HposCartLine[]} */ ([]));
+  const [localSaleQuoteState, setLocalSaleQuoteState] = useState(null);
+  const [localSaleQuoteError, setLocalSaleQuoteError] = useState("");
+  const [localTabQuoteState, setLocalTabQuoteState] = useState(null);
+  const [localTabQuoteError, setLocalTabQuoteError] = useState("");
+  const [compLineId, setCompLineId] = useState(/** @type {string | number | null} */ (null));
+  const [compReason, setCompReason] = useState("");
+  const [compManagerPin, setCompManagerPin] = useState("");
+  const [compBusy, setCompBusy] = useState(false);
+  const [compError, setCompError] = useState("");
+  const [pendingComp, setPendingComp] = useState(null);
   const [lastAdded, setLastAdded] = useState(/** @type {null | {key: string | number, at: number}} */ (null));
   // One-level local undo for the most recent basket add (mis-taps only —
   // never touches a paid order). Snackbars auto-expire; no financial state.
@@ -1070,7 +1182,7 @@ export default function HposTerminal() {
   // renderer-owned state. A failed reply is disclosed to main and marks the
   // archive incomplete; it never blocks Till work.
   useEffect(() => {
-    const api = window.api?.pos;
+    const api = posApi;
     if (!api?.onTradingBackupCollectState) return undefined;
     const dispose = api.onTradingBackupCollectState((requestId) => {
       try {
@@ -1123,9 +1235,10 @@ export default function HposTerminal() {
     }
     return undefined;
   }, []);
-  const restoreCheckedRef = useRef(false);
+  const restoredScopeRef = useRef(/** @type {string | null} */ (null));
   const undoTimerRef = useRef(null);
   const [search, setSearch] = useState("");
+  const [savedPreSearchCategory, setSavedPreSearchCategory] = useState(/** @type {string | null} */ (null));
   const [selectedOutlet, setSelectedOutlet] = useState(/** @type {HposOutletRecord | null} */ (null));
   // Pinned Till favourites are per terminal outlet so each bar station keeps
   // its own fast picks. Plain menu ids, capped like the legacy POS list.
@@ -1180,6 +1293,18 @@ export default function HposTerminal() {
     return "tab";
   });
   const [customers, setCustomers] = useState([]);
+  // W07: local Bar Sell uses the bounded searchCustomers page (debounced,
+  // limit 25, clamped to 100 by the adapter) instead of loading the complete
+  // customer list on the Sell critical path. Hosted POS has no bounded
+  // adapter and keeps its existing complete-list read unchanged.
+  const useBoundedCustomerSearch = localAuthority && typeof posApi?.searchCustomers === "function";
+  const [selectedCustomerRecord, setSelectedCustomerRecord] = useState(null);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [customerSearchError, setCustomerSearchError] = useState("");
+  const [customerSearchLoading, setCustomerSearchLoading] = useState(false);
+  const [customerNextCursor, setCustomerNextCursor] = useState(null);
+  const [customerHasMore, setCustomerHasMore] = useState(false);
+  const customerSearchSeqRef = useRef(0);
   // This is the existing desktop/cache projection consumed by modifier UI and
   // sale checks; parsing/cache content is not validated by this annotation.
   const [modifierGroups, setModifierGroups] = useState(/** @type {HposModifierGroup[]} */ ([]));
@@ -1189,6 +1314,9 @@ export default function HposTerminal() {
   // Server-authoritative stock readiness per sellable (outcome only, no
   // recipe disclosure). Base Till never infers from recipe membership.
   const [stockReadiness, setStockReadiness] = useState(/** @type {HposStockReadinessState} */ ({ status: "loading", map: new Map(), counts: new Map() }));
+  // Self-healing grace: transient stock/menu failures retry silently first;
+  // only a sustained failure (>30s) turns into a loud, blocking error.
+  const [selfHealStrict, setSelfHealStrict] = useState(false);
   const [modifierLineId, setModifierLineId] = useState(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
@@ -1276,12 +1404,23 @@ export default function HposTerminal() {
   }, [successMessage]);
   const [scannerFeedback, setScannerFeedback] = useState(null);
   const [lastNotFoundBarcode, setLastNotFoundBarcode] = useState(null);
+  // Scan recovery (W09): code-specific next action after a failed scan.
+  // Setup/receive actions are capability-gated; cashiers get guidance only.
+  // Nothing here creates or receives stock, moves the basket, or navigates
+  // without the operator — the current sale draft stays saved throughout.
+  const [scanRecovery, setScanRecovery] = useState(/** @type {null | {code:string, barcode?:string, message?:string, itemId?:string|null, itemName?:string|null, outletId?:string|null, inventoryItemId?:string|null}} */ (null));
   // Unknown-barcode creation is permission-gated: both catalog sides.
   const canCreateProduct =
     canAccessCapability(access, "pos.menu_manage") &&
     canAccessCapability(access, "inventory.manage");
   const [completedReceipt, setCompletedReceipt] = useState(/** @type {HposCompletedReceipt | null} */ (null));
   const [serviceStaff, setServiceStaff] = useState([]);
+  const [rosterLoadError, setRosterLoadError] = useState("");
+  // Optional-dependency load failures are tracked per dependency (F22): a
+  // failed customer/outlet read must not starve the menu, and each retry
+  // recovers independently without touching the basket.
+  const [customersLoadFailed, setCustomersLoadFailed] = useState(false);
+  const [outletsLoadFailed, setOutletsLoadFailed] = useState(false);
   // Who is clocked in right now (staff_user_ids) + whether the terminal is
   // online, refreshed each time the unlock dialog opens. Both stay null when
   // unknown so the dialog fails open to today's full staff list.
@@ -1289,7 +1428,6 @@ export default function HposTerminal() {
   const [unlockIsOnline, setUnlockIsOnline] = useState(null);
   const [operatorStaffId, setOperatorStaffId] = useState("");
   const [operatorPin, setOperatorPin] = useState("");
-  const [verifiedOperator, setVerifiedOperator] = useState(/** @type {HposVerifiedOperatorExpected | null} */ (null));
   const [operatorLastActivityAt, setOperatorLastActivityAt] = useState(/** @type {number | null} */ (null));
   const [tillSessionOutletId, setTillSessionOutletId] = useState(/** @type {string | null} */ (null));
   const [tillSessionExpiresAt, setTillSessionExpiresAt] = useState(/** @type {number | null} */ (null));
@@ -1311,6 +1449,35 @@ export default function HposTerminal() {
   const [terminalHardware, setTerminalHardware] = useState(/** @type {HposTerminalHardwareSettingsExpectedView} */ ({}));
   const [terminalSending, setTerminalSending] = useState(false);
   const [terminalMessage, setTerminalMessage] = useState('');
+  const [terminalUnresolved, setTerminalUnresolved] = useState(() => {
+    // Fail closed: an absent record is a verified no-attempt, but present-
+    // but-unreadable/malformed storage is an unknown charge outcome.
+    try {
+      const raw = window.localStorage?.getItem('hpos-card-terminal-request');
+      if (raw === null || raw === undefined) return false;
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return true;
+      if (typeof saved.key !== 'string' || !saved.key || typeof saved.fingerprint !== 'string' || !saved.fingerprint) return true;
+      return saved.state === 'sent' || saved.state !== 'approved'
+        || (typeof saved.approval !== 'string' || !saved.approval);
+    } catch { return true; }
+  });
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const toggleSellFullScreen = async () => {
+    try {
+      const result = await window.api?.barLocal?.toggleFullScreen?.();
+      if (result?.success === true && typeof result.fullScreen === 'boolean') setIsFullScreen(result.fullScreen);
+    } catch { /* icon state stays as last confirmed */ }
+  };
+  useEffect(() => {
+    let active = true;
+    window.api?.barLocal?.toggleFullScreen?.({ stateOnly: true })
+      .then((result) => { if (active && result?.success === true && typeof result.fullScreen === 'boolean') setIsFullScreen(result.fullScreen); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const [terminalChoice, setTerminalChoice] = useState('automatic');
+  const terminalResolvedRef = useRef(false);
   const scannerIdleTimerRef = useRef(null);
   const scannerFeedbackTimerRef = useRef(null);
   const tillActivityLastSentAtRef = useRef(0);
@@ -1348,11 +1515,17 @@ export default function HposTerminal() {
 
   useEffect(() => {
     let active = true;
-    Promise.resolve(window.api?.pos?.getHardwareSettings?.()).then((settings) => {
-      if (active && settings && typeof settings === "object") {
-        setScannerSettings(settings);
-        setTerminalHardware(settings);
+    Promise.resolve(posApi?.getHardwareSettings?.()).then(async (settings) => {
+      if (!active || !settings || typeof settings !== "object") return;
+      setScannerSettings(settings);
+      let terminalSettings = settings;
+      if (localAuthority && typeof posApi?.getPaymentTerminalSettings === "function") {
+        try {
+          const profile = await posApi.getPaymentTerminalSettings();
+          if (profile && typeof profile === "object") terminalSettings = { ...settings, ...profile };
+        } catch { /* bridge stays manual-entry only until settings verify */ }
       }
+      if (active) setTerminalHardware(terminalSettings);
     }).catch(() => {});
     return () => { active = false; };
   }, []);
@@ -1361,13 +1534,87 @@ export default function HposTerminal() {
     && Boolean(terminalHardware.payment_terminal_provider)
     && Boolean(terminalHardware.payment_terminal_bridge_url);
 
-  // One steady bridge reference per card payment: a retry after an ambiguous
-  // timeout reuses it instead of minting a fresh one, so the machine cannot
-  // read the retry as a second charge. Thrown away when the payment ends or
-  // the amount/method changes.
+  // One steady bridge reference per card tender, bound BEFORE sending to
+  // scope (business outlet/device/operator), tender target, currency and the
+  // exact amount. It is persisted durably and survives dialog close/restart;
+  // it is cleared only when the attempt resolves (approval, explicit decline,
+  // or manager reconciliation) — never merely because the dialog closed.
   const terminalRequestRef = useRef({ key: null, fingerprint: '' });
+  const terminalPayFingerprintRef = useRef('');
+  const readStoredTerminalIntent = () => {
+    // null = verified absence (key missing). Anything present but
+    // unreadable/malformed collapses to an 'unreadable' sentinel so callers
+    // fail closed instead of treating an unknown charge as no attempt.
+    let raw;
+    try { raw = window.localStorage?.getItem('hpos-card-terminal-request'); } catch { return { state: 'unreadable' }; }
+    if (raw === null || raw === undefined) return null;
+    try {
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { state: 'unreadable' };
+      if (typeof saved.key !== 'string' || !saved.key || saved.key.length > 128) return { state: 'unreadable' };
+      if (typeof saved.fingerprint !== 'string' || !saved.fingerprint || saved.fingerprint.length > 512) return { state: 'unreadable' };
+      if (saved.state !== 'sent' && saved.state !== 'approved') return { state: 'unreadable' };
+      if (saved.state === 'approved' && (typeof saved.approval !== 'string' || !saved.approval)) return { state: 'unreadable' };
+      return saved;
+    } catch { return { state: 'unreadable' }; }
+  };
+  // F08: the fingerprint is a versioned SHA-256 digest (bounded at 67
+  // chars) over a canonical JSON input — exact integer cents, full tender
+  // split, tip, scope/shift/tab binding and every price-affecting basket
+  // option (modifiers included). Delimited display strings and the old
+  // cyrb53 fallback are gone: when a safe digest cannot be produced the
+  // attempt refuses BEFORE dispatch instead of weakening the binding.
+  // In-flight 'sent'/'approved' records keep their legacy fingerprint
+  // verbatim: they mismatch the new digest and stay manager-reconcilable
+  // from the stored record, never re-sent.
+  const currentTerminalFingerprint = async (dueOverride = null) => {
+    const tenderTarget = paymentMethod === 'split' ? splitRemainderMethod : paymentMethod;
+    const due = dueOverride ?? (paymentMethod === 'split' ? total - Number(splitCashAmount || 0) : total);
+    const tabId = location.state?.tabId || selectedOpenTab?.id || '';
+    const fingerprintInput = buildTerminalFingerprintInput({
+      currency: settings?.currency || currency || 'BWP',
+      businessId: settings?.business_id || settings?.lodge_id || '',
+      outletId: settings?.outlet_id || selectedOutlet?.id || '',
+      deviceId: settings?.device_id || '',
+      authorityEpoch: settings?.authority_epoch ?? '',
+      operatorId: verifiedOperator?.id || user?.id || '',
+      shiftId: currentShift?.id || '',
+      kind: tabId ? 'tab' : 'sale',
+      tabId,
+      tabVersion: selectedOpenTab?.version ?? null,
+      method: tenderTarget,
+      paymentMethod,
+      due: String(due ?? ''),
+      splitCash: splitCashAmount || '0',
+      tip: tipAmount || '0',
+      quoteHash: localSaleQuoteState?.data?.quote_hash || '',
+      lines: cart
+    });
+    if (!fingerprintInput) {
+      throw new Error('A safe card payment fingerprint could not be created for this amount, so the terminal was NOT charged. Refresh the sale and retry.');
+    }
+    const digest = await globalThis.crypto?.subtle?.digest('SHA-256', new TextEncoder().encode(`v3:${JSON.stringify(fingerprintInput)}`));
+    if (!digest) {
+      throw new Error('A safe card payment fingerprint could not be created on this device, so the terminal was NOT charged. Restart the till and retry.');
+    }
+    const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `v3:${hex}`;
+  };
+  // F07: while a card attempt is sent/approved (or unresolved), the tender
+  // choice is frozen — switching to manual must never detach an approval.
+  const storedTerminalIntentNow = ['sent', 'approved'].includes(readStoredTerminalIntent()?.state);
+  const terminalChoiceFrozen = terminalUnresolved || storedTerminalIntentNow;
+  const clearTerminalIntent = () => {
+    terminalRequestRef.current = { key: null, fingerprint: '' };
+    terminalResolvedRef.current = true;
+    setTerminalUnresolved(false);
+    try { window.localStorage?.removeItem('hpos-card-terminal-request'); } catch { /* best-effort */ }
+  };
   useEffect(() => {
-    if (!showPayment) terminalRequestRef.current = { key: null, fingerprint: '' };
+    if (!showPayment && terminalResolvedRef.current) {
+      terminalRequestRef.current = { key: null, fingerprint: '' };
+      try { window.localStorage?.removeItem('hpos-card-terminal-request'); } catch { /* best-effort */ }
+    }
   }, [showPayment]);
 
   const sendTotalToCardMachine = async (amount) => {
@@ -1376,41 +1623,184 @@ export default function HposTerminal() {
       setTerminalMessage('No amount due to send to the card machine.');
       return;
     }
+    // W02: never send an estimated total to the card machine. A genuinely
+    // unresolved earlier attempt keeps its same-request resend path below
+    // (fingerprint-bound); every fresh send needs the verified local quote.
+    if (localAuthority && (localVerifiedTotalUnavailable || localTabQuoteUnavailable) && !terminalUnresolved) {
+      setTerminalMessage('Verified total unavailable — re-check before charging. The card was NOT charged.');
+      return;
+    }
+    // Never charge before fresh write readiness is proven: if the database
+    // is down or disk is critical, the sale could not commit afterwards and
+    // the charge would strand. Probe first; fail closed on probe failure.
+    if (localAuthority) {
+      let recovery = null;
+      try {
+        recovery = await window.api?.barLocal?.databaseRecoveryStatus?.();
+      } catch {
+        recovery = null;
+      }
+      if (!recovery || recovery.phase === 'service_down' || recovery.phase === 'database_down' || recovery.phase === 'database_disabled') {
+        setTerminalMessage('Local database is unavailable, so the card was NOT charged. Wait for it to recover, then send the total again.');
+        return;
+      }
+      if (recovery.disk?.state === 'critical') {
+        setTerminalMessage('Disk space is critically low, so the card was NOT charged. Free space first, then send the total again.');
+        return;
+      }
+    }
     setTerminalSending(true);
     setTerminalMessage('');
     try {
-      const fingerprint = [paymentMethod, due.toFixed(2), splitCashAmount || '', splitRemainderMethod || ''].join('|');
-      let requestId = terminalRequestRef.current.fingerprint === fingerprint ? terminalRequestRef.current.key : null;
-      if (!requestId) {
-        requestId = window.crypto?.randomUUID
-          ? window.crypto.randomUUID()
-          : `pos-terminal-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-        terminalRequestRef.current = { key: requestId, fingerprint };
+      const tenderTarget = paymentMethod === 'split' ? splitRemainderMethod : paymentMethod;
+      const fingerprint = await currentTerminalFingerprint(due);
+      const savedIntent = readStoredTerminalIntent();
+      if (savedIntent?.state === 'unreadable') {
+        setTerminalUnresolved(true);
+        setTerminalMessage('The saved card attempt record is unreadable, so the earlier charge outcome is unknown. Do not charge again — ask a manager to reconcile, or check the card machine first.');
+        return;
       }
-      const result = await window.api?.pos?.sendPaymentTerminalTotal?.({ amount: due, request_id: requestId });
-      if (result?.success) {
-        const approval = result.approval_code || result.reference || '';
-        if (approval) {
-          setPaymentReferences((previous) => {
-            const target = paymentMethod === 'split' ? splitRemainderMethod : paymentMethod;
-            if (target !== 'card') return previous;
-            return { ...previous, card: approval };
-          });
+      if (savedIntent?.key && savedIntent.fingerprint !== fingerprint) {
+        setTerminalUnresolved(true);
+        setTerminalMessage('A previous card attempt for a different amount or tender is unresolved. Check the card machine for that amount, then reconcile below before charging again.');
+        return;
+      }
+      let requestId = terminalRequestRef.current.fingerprint === fingerprint ? terminalRequestRef.current.key : null;
+      if (!requestId && savedIntent?.key && savedIntent.fingerprint === fingerprint) requestId = savedIntent.key;
+      if (!requestId) {
+        // F08: an unrecordable fallback request id previously invited a
+        // re-send after dispatch. Without a safe identifier, do not charge.
+        if (!window.crypto?.randomUUID) {
+          setTerminalMessage('A safe card request reference could not be created on this device, so the terminal was NOT charged. Reopen the payment screen or restart the till and retry.');
+          return;
         }
-        setTerminalMessage(result.message || `Total sent to the card machine${approval ? ` — approval ${approval}` : ''}.`);
+        requestId = window.crypto.randomUUID();
+      }
+      terminalRequestRef.current = { key: requestId, fingerprint };
+      terminalResolvedRef.current = false;
+      if (savedIntent?.state === 'approved' && savedIntent?.approval && savedIntent.fingerprint === fingerprint) {
+        if (tenderTarget === 'card') setPaymentReferences((previous) => ({ ...previous, card: savedIntent.approval }));
+        setTerminalMessage(`Card machine already approved this tender — approval ${savedIntent.approval}. Complete the sale; do not charge again.`);
+        return;
+      }
+      // Persist the durable intent BEFORE the bridge call (no expiry: an
+      // unresolved attempt is reconciled by evidence, never by timeout). If
+      // the intent cannot be persisted durably, do not send the charge at all.
+      try {
+        window.localStorage?.setItem('hpos-card-terminal-request', JSON.stringify({ key: requestId, fingerprint, savedAt: Date.now(), state: 'sent' }));
+      } catch {
+        setTerminalMessage('The card request could not be saved safely on this device. The terminal was not charged; free device storage / allow local storage and retry.');
+        return;
+      }
+      // Trusted reservation tuple for Main (journal v2): the frozen
+      // fingerprint/checkout, verified quote, tip, shift and tab binding
+      // are claimed durably in Main before dispatch; tender edits are
+      // fenced while the attempt is active (terminalChoiceFrozen below).
+      const reservationTabId = location.state?.tabId || selectedOpenTab?.id || '';
+      const result = await posApi?.sendPaymentTerminalTotal?.({
+        amount: due,
+        request_id: requestId,
+        currency: settings?.currency || 'BWP',
+        fingerprint,
+        checkout_id: fingerprint,
+        quote_hash: localTabQuoteState?.data?.quote_hash || verifiedLocalSaleQuote?.quote_hash || localSaleQuoteState?.data?.quote_hash || null,
+        tip_amount: String(tipAmount || '0'),
+        shift_id: currentShift?.id || null,
+        tab_id: reservationTabId || null,
+        tab_version: selectedOpenTab?.version ?? null,
+        binding_kind: reservationTabId ? 'tab' : 'sale',
+        split_cash_amount: paymentMethod === 'split' ? String(splitCashAmount || '0') : '0',
+        operator_id: verifiedOperator?.id || user?.id || null,
+        outlet_id: settings?.outlet_id || selectedOutlet?.id || null,
+        device_id: settings?.device_id || null,
+        business_id: settings?.business_id || settings?.lodge_id || null,
+        authority_id: settings?.authority_id || null,
+        authority_epoch: settings?.authority_epoch ?? null,
+      });
+      const approval = result?.approval_code || result?.reference || '';
+      const explicitlyApproved = result?.success === true && result?.approved !== false && Boolean(approval);
+      const safelyDeclined = result?.success === false && result?.declined === true && result?.pending !== true && result?.unresolved !== true;
+      if (explicitlyApproved) {
+        // Keep the intent until the sale itself commits (cleared on the
+        // committed-sale reset below) so a failed/abandoned sale can never
+        // silently re-charge with a fresh request ID. The dialog-close effect
+        // must not clear it either (resolved flag stays false here).
+        let approvalPersisted = true;
+        try { window.localStorage?.setItem('hpos-card-terminal-request', JSON.stringify({ key: requestId, fingerprint, savedAt: Date.now(), state: 'approved', approval })); }
+        catch { approvalPersisted = false; }
+        if (tenderTarget === 'card') {
+          setPaymentReferences((previous) => ({ ...previous, card: approval }));
+        }
+        if (!approvalPersisted) {
+          // F07: the approval exists but its durable record failed — the
+          // on-disk record still says 'sent', which a restart could wrongly
+          // reconcile as no-charge. Fail closed and keep the attempt frozen.
+          setTerminalUnresolved(true);
+          setTerminalMessage(`Card machine approved — approval ${approval} — but the approval could not be saved safely on this device. Do NOT complete this sale by another tender and do NOT charge again: keep this approval reference and ask a manager to reconcile it now.`);
+        } else {
+          setTerminalUnresolved(false);
+          setTerminalMessage(result.message || `Card machine approved — approval ${approval}.`);
+        }
+      } else if (result?.not_charged_journal || result?.not_charged_service_unavailable) {
+        // Main could not journal the dispatch, so nothing was sent: safe to retry.
+        clearTerminalIntent();
+        setTerminalMessage(result?.error || 'The card dispatch could not be recorded safely on this device, so the terminal was NOT charged.');
+      } else if (safelyDeclined) {
+        clearTerminalIntent();
+        setTerminalMessage(result?.error || 'The card machine declined this payment. No charge was taken; you can try again.');
       } else {
-        setTerminalMessage(result?.error || 'The card machine did not approve the amount.');
+        setTerminalUnresolved(true);
+        setTerminalMessage(result?.error || 'The card machine result is unresolved. Check the terminal for this amount before charging again.');
       }
     } catch (terminalError) {
-      setTerminalMessage(terminalError?.message || 'Could not reach the card machine bridge.');
+      setTerminalUnresolved(true);
+      setTerminalMessage(terminalError?.message || 'Could not reach the card machine bridge. Check the terminal for this amount before charging again.');
     } finally {
       setTerminalSending(false);
     }
   };
 
+  const reconcileNoCharge = async () => {
+    const pin = window.prompt('Enter a different authorised manager PIN to confirm no charge was taken for the unresolved card attempt:');
+    if (!pin) return;
+    try {
+      const operationId = window.crypto?.randomUUID?.();
+      if (!operationId) throw new Error('A safe approval reference could not be created. The attempt stays unresolved.');
+      // Hydrate from the validated durable record first: after a restart the
+      // in-memory ref is empty, but the persisted 'sent' attempt is exact.
+      const storedIntent = readStoredTerminalIntent();
+      if (storedIntent?.state === 'unreadable') {
+        throw new Error('The saved card attempt record is unreadable, so no exact request can be reconciled from it. Check the card machine for the original amount and ask support if it stays unknown. The attempt stays unresolved.');
+      }
+      if (storedIntent?.state === 'approved') {
+        throw new Error('The saved card attempt already has provider approval for its tender. Complete that sale instead of reconciling it as no-charge.');
+      }
+      if (storedIntent?.state === 'sent' && storedIntent.key && storedIntent.fingerprint) {
+        terminalRequestRef.current = { key: storedIntent.key, fingerprint: storedIntent.fingerprint };
+      }
+      const payload = { request_id: terminalRequestRef.current.key, fingerprint: terminalRequestRef.current.fingerprint };
+      if (!payload.request_id || !payload.fingerprint) throw new Error('No unresolved card request is bound to this tender. The attempt stays unresolved.');
+      const proof = await window.api.barLocal.requestApprovalForCommand({
+        command: 'terminal.reconcile_no_charge',
+        payload,
+        pin: String(pin), operation_id: operationId,
+      });
+      if (!proof?.approval_id) throw new Error('Manager approval was not confirmed. The attempt stays unresolved.');
+      const result = await window.api.barLocal.command({
+        command: 'terminal.reconcile_no_charge', operation_id: operationId,
+        payload: { ...payload, approval_id: proof.approval_id },
+      });
+      if (result?.outcome !== 'committed_local') throw new Error(result?.error?.message || 'The reconciliation was not confirmed by the local authority. The attempt stays unresolved.');
+      clearTerminalIntent();
+      setTerminalMessage(`Manager approval recorded (${proof.approval_id}): unresolved card attempt reconciled as no charge taken. You may charge again.`);
+    } catch (reconcileError) {
+      setTerminalMessage(reconcileError?.message || 'Manager reconciliation was not confirmed. The attempt stays unresolved.');
+    }
+  };
+
   useEffect(() => {
     let active = true;
-    window.api?.pos?.getPendingPosSubmitAttempt?.()
+    posApi?.getPendingPosSubmitAttempt?.()
       .then((rawAttempt) => {
         if (!active) return;
         const attempt = /** @type {HposSubmitRecoveryResult} */ (rawAttempt);
@@ -1453,7 +1843,7 @@ export default function HposTerminal() {
     if (recoveryChecking) return;
     setRecoveryChecking(true);
     try {
-      const attempt = /** @type {HposSubmitRecoveryResult} */ (await window.api?.pos?.getPendingPosSubmitAttempt?.());
+      const attempt = /** @type {HposSubmitRecoveryResult} */ (await posApi?.getPendingPosSubmitAttempt?.());
       if (attempt?.success === false) {
         // Preserve the current message/fallback expression; this is not IPC validation.
         setSubmitError(attempt.error || "Sale recovery is unavailable. Do not create a new sale; contact a manager to reconcile the original attempt.");
@@ -1531,7 +1921,31 @@ export default function HposTerminal() {
 
   const clearTillOperatorState = useCallback(
     ({ showUnlock = false, message = "", notifyMain = true } = {}) => {
-      if (notifyMain) void window.api?.pos?.lockSharedTillOperator?.();
+      // The serving principal is changing/clearing: any Manage unlock
+      // granted under the previous operator must end with it (R02).
+      if (localAuthority) {
+        try { window.dispatchEvent(new CustomEvent('bar-till-operator-cleared')); } catch { /* listener optional */ }
+      }
+      // Persist the outgoing operator's unsent basket under THEIR scope
+      // before clearing (R04): the persist effect keys by the now-current
+      // draftOperatorId, which falls back to the base user once cleared.
+      if (verifiedOperator?.id && cart.length && selectedOutlet?.id) {
+        const saved = writeJsonSetting(basketDraftKey(lodgeId, selectedOutlet.id, verifiedOperator.id, currentShift?.id), {
+          v: 1,
+          savedAt: Date.now(),
+          shiftId: currentShift?.id || null,
+          serviceMode,
+          tabName,
+          tableName,
+          customerId: selectedCustomerId || null,
+          lines: cart,
+        });
+        if (!saved) setDraftPersistFailed(true);
+      }
+      if (notifyMain) {
+        if (localAuthority) void window.api.barLocal.deactivateTillOperator?.();
+        else void posApi?.lockSharedTillOperator?.();
+      }
       setVerifiedOperator(null);
       setOperatorStaffId("");
       setOperatorPin("");
@@ -1540,10 +1954,15 @@ export default function HposTerminal() {
       setTillSessionOutletId(null);
       setTillSessionExpiresAt(null);
       tillActivityLastSentAtRef.current = 0;
+      setCart([]);
+      setSearch("");
+      setSelectedCustomerId("");
+      setSelectedCustomerRecord(null);
+      setCompletedReceipt(null);
       if (message) setSubmitError(message);
       if (showUnlock) setShowOperatorUnlock(true);
     },
-    [],
+    [localAuthority, verifiedOperator?.id, cart, selectedOutlet?.id, currentShift?.id, lodgeId, serviceMode, tabName, tableName, selectedCustomerId],
   );
 
   const registerTillActivity = useCallback(() => {
@@ -1558,7 +1977,14 @@ export default function HposTerminal() {
     const timestamp = Date.now();
     if (timestamp - tillActivityLastSentAtRef.current < 10000) return;
     tillActivityLastSentAtRef.current = timestamp;
-    void Promise.resolve(window.api?.pos?.touchSharedTillOperator?.({
+    if (localAuthority) {
+      // The operator session is a real local session; this window is the UI
+      // inactivity lock, not a server lease.
+      setOperatorLastActivityAt(timestamp);
+      setTillSessionExpiresAt(timestamp + tillOperatorPolicy.inactivityMinutes * 60_000);
+      return;
+    }
+    void Promise.resolve(posApi?.touchSharedTillOperator?.({
       outlet_id: selectedOutlet.id,
       staff_id: verifiedOperator.id,
       shift_id: currentShift?.id,
@@ -1624,7 +2050,10 @@ export default function HposTerminal() {
   }, [lodgeId, selectedOutlet?.id]);
 
   useEffect(() => {
-    if (!tillEntitlements.canAccounts) setSelectedCustomerId("");
+    if (!tillEntitlements.canAccounts) {
+      setSelectedCustomerId("");
+      setSelectedCustomerRecord(null);
+    }
     if (!tillEntitlements.canPromos) setSelectedPromotionId("");
   }, [tillEntitlements]);
 
@@ -1729,8 +2158,14 @@ export default function HposTerminal() {
   // over everything, then pending payment recovery, then an unconsumed hold
   // intent (matched by server tab identity), and only then an unsent draft.
   useEffect(() => {
-    if (loading || !recoveryReady || !outletReady || restoreCheckedRef.current) return;
-    restoreCheckedRef.current = true;
+    // Scope-keyed restore (R04): re-check when the serving principal,
+    // outlet or shift changes so the next operator is offered THEIR draft,
+    // never the previous operator's in-memory basket.
+    const restoreScopeKey = selectedOutlet?.id && draftOperatorId
+      ? basketDraftKey(lodgeId, selectedOutlet.id, draftOperatorId, currentShift?.id)
+      : null;
+    if (loading || !recoveryReady || !outletReady || !restoreScopeKey || restoredScopeRef.current === restoreScopeKey) return;
+    restoredScopeRef.current = restoreScopeKey;
     const finish = () => setRecoveryInitialized(true);
     if (location.state?.tabId) {
       finish();
@@ -1797,13 +2232,21 @@ export default function HposTerminal() {
       : getDefaultHposServiceMode(barOnly));
     setTabName(typeof draft.tabName === "string" ? draft.tabName : "");
     setTableName(typeof draft.tableName === "string" ? draft.tableName : "");
-    if (draft.customerId && customers.some((customer) => customer.id === draft.customerId)) {
+    // W07: selection is by immutable customer id, kept apart from the
+    // bounded search page. A page miss must not silently drop the draft's
+    // customer; keep the id (and any record already known) and say so.
+    const restoredCustomer = draft.customerId
+      ? customers.find((customer) => customer.id === draft.customerId) || null
+      : null;
+    if (draft.customerId) {
       setSelectedCustomerId(draft.customerId);
+      if (restoredCustomer) setSelectedCustomerRecord(restoredCustomer);
     }
     setCart(lines);
     writeJsonSetting(scope, null);
     setPendingRestore(null);
     const notes = [];
+    if (draft.customerId && !restoredCustomer) notes.push("the saved customer was kept by customer ID — confirm it in the customer search before charging an account");
     if (dropped > 0) notes.push(`${dropped} unavailable item${dropped === 1 ? " was" : "s were"} removed`);
     if (repriced > 0) notes.push("prices were refreshed to the current catalogue");
     setSuccessMessage(
@@ -1817,7 +2260,24 @@ export default function HposTerminal() {
       setLoading(true);
       setLoadingStage("menu, stock and team");
       setMenuLoadFailed(false);
+      setLocalCatalogueVerified(false);
+      let menuVerified = false;
+      let customersFailed = false;
+      let outletsFailed = false;
+      let localMenuRequest;
       try {
+        if (localAuthority && !localTillApi) {
+          throw new Error("The authenticated local Bar Sell bridge is unavailable. Reload this local workspace before continuing.");
+        }
+        localMenuRequest = localAuthority ? posApi.getMenuItems().then((rows) => {
+          if (!Array.isArray(rows)) throw new Error("The local Bar catalogue could not be verified.");
+          menuVerified = true;
+          if (active) {
+            setMenuItems(rows);
+            setLocalCatalogueVerified(true);
+          }
+          return rows;
+        }) : null;
         const [
           data,
           outletRows,
@@ -1828,20 +2288,57 @@ export default function HposTerminal() {
           staffRows,
           readinessResult,
         ] = await Promise.all([
-          window.api?.pos?.getMenuItems?.() ?? [],
-          window.api?.outlets?.getAll?.() ?? [],
-          tillEntitlements.canAccounts ? (window.api?.pos?.getCustomers?.() ?? []) : [],
-          tillEntitlements.canPromos ? (window.api?.pos?.getPromotions?.() ?? []) : [],
+          localMenuRequest ?? posApi?.getMenuItems?.() ?? [],
+          // Outlets/customers are isolated like the roster (F22): their
+          // failure is recorded per dependency and retried independently;
+          // the verified menu and any prior rows are preserved.
+          (async () => {
+            try {
+              const rows = await outletApi?.getAll?.() ?? [];
+              if (active) setOutletsLoadFailed(false);
+              return rows;
+            } catch {
+              outletsFailed = true;
+              if (active) setOutletsLoadFailed(true);
+              return [];
+            }
+          })(),
+          // W07: bounded local search replaces this complete-list read in
+          // local mode (see the debounced search effect); hosted POS keeps
+          // the existing getCustomers load below unchanged.
+          tillEntitlements.canAccounts && !useBoundedCustomerSearch ? (async () => {
+            try {
+              const rows = await posApi?.getCustomers?.() ?? [];
+              if (active) setCustomersLoadFailed(false);
+              return rows;
+            } catch {
+              customersFailed = true;
+              if (active) setCustomersLoadFailed(true);
+              return [];
+            }
+          })() : [],
+          tillEntitlements.canPromos ? (posApi?.getPromotions?.() ?? []) : [],
           // Same authoritative read as Open Tabs, Cash & close and the rail
           // badge: active-filtered server truth plus pending local estimates.
           // An unfiltered read would also merge non-pending local orphans and
           // inflate this count past what Open Tabs shows.
-          window.api?.pos?.getTabs?.({ status: "active" }) ?? [],
+          posApi?.getTabs?.({ status: "active" }) ?? [],
           // Recipes are an entitled capability: base Bar loads server
           // readiness instead (outcome only, no disclosure).
-          !barOnly || canUseRecipes ? (window.api?.pos?.getRecipes?.() ?? []) : [],
-          window.api?.pos?.getStaff?.() ?? [],
-          window.api?.pos?.getMenuStockReadiness?.() ?? { success: false },
+          !barOnly || canUseRecipes ? (posApi?.getRecipes?.() ?? []) : [],
+          // Roster failure is decoupled: catalogue/outlet/stock reads above
+          // must still land; only Unlock Till depends on this list.
+          (async () => {
+            try {
+              const rows = await posApi?.getStaff?.() ?? [];
+              if (active) setRosterLoadError("");
+              return rows;
+            } catch (staffError) {
+              if (active) setRosterLoadError(staffError?.message || "Staff list unavailable.");
+              return [];
+            }
+          })(),
+          posApi?.getMenuStockReadiness?.() ?? { success: false },
         ]);
         if (!active) return;
         const menuReadStatus = /** @type {Pick<import('../../../../shared/desktopIpcContracts.js').UnavailablePosRead, '_available' | '_source' | '_error'>} */ (data);
@@ -1854,9 +2351,9 @@ export default function HposTerminal() {
         setMenuItems(Array.isArray(data) ? data : []);
         // Approved cached readiness: a failed read falls back to last
         // verified data (labeled stale); with no cache selling blocks.
-        const readinessCache = readJsonSetting(readinessCacheKey(lodgeId));
+        const readinessCache = localAuthority ? null : readJsonSetting(readinessCacheKey(lodgeId));
         const resolved = resolveReadinessState(readinessResult, readinessCache);
-        if (resolved.status === "ready") {
+        if (!localAuthority && resolved.status === "ready") {
           writeJsonSetting(readinessCacheKey(lodgeId), {
             at: Date.now(),
             rows: Array.isArray(readinessResult.rows) ? readinessResult.rows : [],
@@ -1868,7 +2365,7 @@ export default function HposTerminal() {
           // Promise.resolve: if this IPC binding is ever missing, resolve
           // empty instead of throwing and trapping the Till in "loading".
           const base = { status: resolved.status, map: resolved.map, counts: resolved.counts, cachedAt: resolved.cachedAt || null };
-          Promise.resolve(window.api?.pos?.getUnconfirmedPosUsage?.()).then((usageResult) => {
+          Promise.resolve(posApi?.getUnconfirmedPosUsage?.()).then((usageResult) => {
             if (!active) return;
             const usage = usageResult?.usage && typeof usageResult.usage === 'object' ? usageResult.usage : {};
             const orderCount = Number(usageResult?.orderCount || 0);
@@ -1887,6 +2384,8 @@ export default function HposTerminal() {
           }).catch(() => {
             if (active) setStockReadiness({ ...base, pendingOrders: 0, meshOrders: 0, meshDeliveries: 0 });
           });
+        } else if (localAuthority) {
+          setStockReadiness({ status: "failed", map: new Map(), counts: new Map(), error: resolved.error || null, code: resolved.code || null });
         } else {
           // First paint with no verified data: same local fallback so the
           // bar can sell immediately instead of pausing on an empty check.
@@ -1896,7 +2395,7 @@ export default function HposTerminal() {
               .filter((recipe) => recipe.menu_item_id && (recipe.ingredients || []).some((ingredient) => Number(ingredient.quantity || 0) > 0))
               .map((recipe) => recipe.menu_item_id),
           );
-          const invResult = await Promise.resolve(window.api?.inventory?.getItems?.()).catch(() => []);
+          const invResult = await Promise.resolve(inventoryApi?.getItems?.()).catch(() => []);
           const invRows = Array.isArray(invResult) ? invResult : (Array.isArray(invResult?.rows) ? invResult.rows : (Array.isArray(invResult?.items) ? invResult.items : []));
           const stockById = new Map();
           for (const row of invRows) {
@@ -1916,7 +2415,7 @@ export default function HposTerminal() {
           }
           if (fallbackCounts.size > 0) {
             const base = { status: "local", map: fallbackMap, counts: fallbackCounts, cachedAt: null };
-            const usageResult = await Promise.resolve(window.api?.pos?.getUnconfirmedPosUsage?.()).catch(() => null);
+            const usageResult = await Promise.resolve(posApi?.getUnconfirmedPosUsage?.()).catch(() => null);
             if (!active) return;
             const usage = usageResult?.usage && typeof usageResult.usage === 'object' ? usageResult.usage : {};
             const adjusted = new Map();
@@ -1954,7 +2453,8 @@ export default function HposTerminal() {
         const nextOutlets = Array.isArray(outletRows)
           ? /** @type {HposOutletRecord[]} */ (outletRows)
           : [];
-        setOutlets(nextOutlets);
+        // F22: a failed outlet read keeps the last verified outlets.
+        if (!outletsFailed) setOutlets(nextOutlets);
         const resumedTab = (Array.isArray(tabRows) ? tabRows : []).find(
           (tab) => tab.id === location.state?.tabId,
         );
@@ -2021,7 +2521,10 @@ export default function HposTerminal() {
         );
         if (preferredOutletId && !preferredOutlet)
           writeTerminalOutletPreference(lodgeId, null);
-        setCustomers(Array.isArray(customerRows) ? customerRows : []);
+        // F22: a failed customer read keeps the last verified list. Bounded
+        // local search owns `customers` as its current page, so a core
+        // reload must never blank it with the skipped complete-list read.
+        if (!customersFailed && !useBoundedCustomerSearch) setCustomers(Array.isArray(customerRows) ? customerRows : []);
         setPromotions(Array.isArray(promotionRows) ? promotionRows : []);
         setServiceStaff(
           (Array.isArray(staffRows) ? staffRows : []).filter(
@@ -2041,6 +2544,13 @@ export default function HposTerminal() {
             resumedTab.table_name && !barOnly ? "table" : "tab",
           );
           setSelectedCustomerId(resumedTab.customer_id || "");
+          // Keep the tab's customer by immutable id even when it is not on
+          // the bounded search page yet. This minimal record carries no
+          // account balances, so account charging stays fail-closed until
+          // a verified search page supplies the real customer row.
+          setSelectedCustomerRecord(resumedTab.customer_id
+            ? { id: resumedTab.customer_id, name: resumedTab.customer_name || resumedTab.tab_name || "Selected customer" }
+            : null);
           setCart(
             (Array.isArray(resumedTab.items) ? resumedTab.items : []).map(
               (item, index) => ({
@@ -2078,6 +2588,13 @@ export default function HposTerminal() {
               resumedVersion !== null &&
               resumedVersion !== undefined &&
               Number(resumedVersion) > 0,
+            version:
+              resumedVersion !== null &&
+              resumedVersion !== undefined &&
+              Number.isSafeInteger(Number(resumedVersion)) &&
+              Number(resumedVersion) > 0
+                ? Number(resumedVersion)
+                : null,
           });
           if (
             location.state?.settle === true &&
@@ -2098,22 +2615,30 @@ export default function HposTerminal() {
             waiter: null,
             found: false,
             versionOk: false,
+            version:
+              Number.isSafeInteger(Number(location.state?.tabVersion)) &&
+              Number(location.state?.tabVersion) > 0
+                ? Number(location.state.tabVersion)
+                : null,
           });
         }
         if (active) setLoadingStage("sale options");
-        const groups = (await window.api?.pos?.getModifierGroups?.()) ?? [];
+        const groups = (await posApi?.getModifierGroups?.()) ?? [];
         if (active) {
           setModifierGroups(Array.isArray(groups) ? groups : []);
           setModifiersReady("ready");
         }
       } catch (error) {
+        if (localMenuRequest && !menuVerified) await localMenuRequest.catch(() => {});
         if (active) {
-          setMenuLoadFailed(true);
+          setMenuLoadFailed(!localAuthority || !menuVerified);
           setModifiersReady("failed");
           setStockReadiness({ status: "failed", map: new Map() });
-          setSubmitError(
-            "Could not load the POS service data. Please refresh.",
-          );
+          // Local faults self-heal silently first (see self-heal effect);
+          // the strict banner + submit error arrive only if they persist.
+          setSubmitError(localAuthority
+            ? ""
+            : "Could not load the POS service data. Please refresh.");
         }
       }
       if (active) setLoading(false);
@@ -2122,7 +2647,7 @@ export default function HposTerminal() {
     return () => {
       active = false;
     };
-  }, [location.state?.tabId, outletIsAllowed, barOnly, canUseRecipes, tillEntitlements, coreLoadNonce]);
+  }, [location.state?.tabId, outletIsAllowed, barOnly, canUseRecipes, tillEntitlements, coreLoadNonce, localAuthority, localTillApi]);
 
   const retryCoreLoad = useCallback(() => {
     setMenuLoadFailed(false);
@@ -2145,7 +2670,7 @@ export default function HposTerminal() {
     const refreshOpenTabs = async () => {
       if (document.visibilityState === "hidden") return;
       try {
-        const rows = (await window.api?.pos?.getTabs?.({ status: "active" })) ?? [];
+        const rows = (await posApi?.getTabs?.({ status: "active" })) ?? [];
         if (!active || !Array.isArray(rows)) return;
         const open = rows.filter(isOpenTabRow);
         setOpenTabCount(open.length);
@@ -2191,8 +2716,10 @@ export default function HposTerminal() {
     // Same 15s + visibility cadence as the open-tabs pill. A failed read
     // hides the banner; the domain remains the backstop at Pay.
     let active = true;
+    let drawerGateInFlight = false;
     const refreshDrawerGate = async () => {
-      if (document.visibilityState === "hidden") return;
+      if (drawerGateInFlight || document.visibilityState === "hidden") return;
+      drawerGateInFlight = true;
       try {
         const outletId = selectedOutlet?.id || null;
         if (!outletId) {
@@ -2206,7 +2733,7 @@ export default function HposTerminal() {
           if (active) setDrawerGateNeeded(false);
           return;
         }
-        const state = await window.api?.pos?.getDrawerPeriodState?.(outletId);
+        const state = await posApi?.getDrawerPeriodState?.(outletId);
         if (!active) return;
         const period = state?.period || null;
         setDrawerGateNeeded(
@@ -2214,6 +2741,8 @@ export default function HposTerminal() {
         );
       } catch {
         /* A failed refresh hides the banner; the domain still refuses at Pay. */
+      } finally {
+        drawerGateInFlight = false;
       }
     };
     refreshDrawerGate();
@@ -2236,7 +2765,7 @@ export default function HposTerminal() {
     let active = true;
     const loadLowStock = async () => {
       try {
-        const rows = await window.api?.inventory?.getLowStock?.() ?? [];
+        const rows = await inventoryApi?.getLowStock?.() ?? [];
         if (!active || !Array.isArray(rows)) return;
         const map = /** @type {HposLowStockMap} */ ({});
         rows.forEach((row) => {
@@ -2280,11 +2809,11 @@ export default function HposTerminal() {
     // keep Till startup fast. The current-shift read is independent and always
     // runs: Bar must still load the correct operator/outlet shift.
     const tablePromise = shouldLoadTillTables(barOnly)
-      ? (window.api?.pos?.getTablesWithStatus?.(selectedOutlet.id) ?? [])
+      ? (posApi?.getTablesWithStatus?.(selectedOutlet.id) ?? [])
       : Promise.resolve([]);
     Promise.all([
       tablePromise,
-      window.api?.pos?.getCurrentShift?.(selectedOutlet.id, shiftCashierId) ??
+      posApi?.getCurrentShift?.(selectedOutlet.id, shiftCashierId) ??
         null,
     ])
       .then(([tableRows, shift]) => {
@@ -2321,7 +2850,7 @@ export default function HposTerminal() {
     ) return undefined;
     let active = true;
     /** @type {Promise<HposSharedTillSessionReadExpected | null | undefined>} */ (
-      Promise.resolve(window.api?.pos?.getSharedTillOperatorSession?.({
+      Promise.resolve(posApi?.getSharedTillOperatorSession?.({
         outlet_id: selectedOutlet.id,
       }))
     ).then((result) => {
@@ -2374,7 +2903,47 @@ export default function HposTerminal() {
     setOperatorBusy(true);
     setSubmitError("");
     try {
-      const activated = await window.api?.pos?.activateSharedTillOperator?.({
+      if (localAuthority) {
+        const activated = await window.api.barLocal.activateTillOperator?.({
+          staff_id: operatorStaffId,
+          outlet_id: selectedOutlet.id,
+          pin: operatorPin,
+        });
+        const operator = activated?.staff || null;
+        const operatorId = operator?.staff_id || operator?.id || null;
+        if (!operatorId || String(operatorId) !== String(operatorStaffId)) throw new Error("The local Bar did not confirm this operator. Unlock again.");
+        if (activated?.outlet_id && String(activated.outlet_id) !== String(selectedOutlet.id)) throw new Error("Your till session changed. Unlock again.");
+        setVerifiedOperator(/** @type {HposVerifiedOperatorExpected | null} */ ({
+          ...operator,
+          id: operatorId,
+          name: operator.display_name || operator.name || "Staff member",
+        }));
+        setOperatorPin("");
+        setShowOperatorUnlock(false);
+        setTillSessionOutletId(selectedOutlet.id);
+        setTillSessionExpiresAt(Date.now() + tillOperatorPolicy.inactivityMinutes * 60_000);
+        setOperatorLastActivityAt(Date.now());
+        tillActivityLastSentAtRef.current = 0;
+        let sharedNote = '';
+        if (selectedOutlet?.cash_model === 'shared_drawer') {
+          // Immediate continuation runs on a fresh adapter bound to the
+          // just-confirmed serving principal (R04) — the memoised closure
+          // above still carries the base user and would scope-refuse.
+          const servingApi = createLocalHposTillApi(window.api.barLocal, { ...user, id: operatorId });
+          const periodState = await servingApi?.pos?.getDrawerPeriodState?.(selectedOutlet.id).catch(() => null);
+          const period = periodState?.period;
+          if (period && ['open', 'rejected'].includes(String(period.status || ''))) {
+            sharedNote = (await resumeSharedTillShift(operatorId, servingApi.pos))
+              ? ' Your till shift is open under the shared drawer.'
+              : ' Your till shift could not be started automatically — start it from My Shift.';
+          } else {
+            sharedNote = ' The shared drawer is not open yet — open it in Staff shift close.';
+          }
+        }
+        setSuccessMessage(`${operator.display_name || operator.name || "Staff member"} is now serving on this till.${sharedNote || ' Open a shift if none is open.'}`);
+        return;
+      }
+      const activated = await posApi?.activateSharedTillOperator?.({
         staff_id: operatorStaffId,
         outlet_id: selectedOutlet.id,
         pin: operatorPin,
@@ -2513,7 +3082,7 @@ export default function HposTerminal() {
   /** @param {HposStockReadinessBase} base */
   const applyPendingUsage = useCallback(async (base) => {
     try {
-      const usageResult = await Promise.resolve(window.api?.pos?.getUnconfirmedPosUsage?.()).catch(() => null);
+      const usageResult = await Promise.resolve(posApi?.getUnconfirmedPosUsage?.()).catch(() => null);
       const usage = usageResult?.usage && typeof usageResult.usage === 'object' ? usageResult.usage : {};
       const orderCount = Number(usageResult?.orderCount || 0);
       const meshOrderCount = Number(usageResult?.meshOrderCount || 0);
@@ -2541,7 +3110,7 @@ export default function HposTerminal() {
   /** @param {HposTerminalMenuItem[]} menuList @param {Set<unknown>} recipeIds */
   const buildLocalFallback = useCallback(async (menuList, recipeIds) => {
     try {
-      const invResult = await Promise.resolve(window.api?.inventory?.getItems?.()).catch(() => []);
+      const invResult = await Promise.resolve(inventoryApi?.getItems?.()).catch(() => []);
       const invRows = Array.isArray(invResult)
         ? invResult
         : (Array.isArray(invResult?.rows) ? invResult.rows : (Array.isArray(invResult?.items) ? invResult.items : []));
@@ -2587,16 +3156,23 @@ export default function HposTerminal() {
     if (!silent) setStockReadiness((current) => ({ status: "loading", map: new Map(), counts: new Map(), cachedAt: null }));
     if (!silent) setSubmitError("");
     try {
-      const result = await window.api?.pos?.getMenuStockReadiness?.();
-      const resolved = resolveReadinessState(result, readJsonSetting(readinessCacheKey(lodgeId)));
+      const result = await posApi?.getMenuStockReadiness?.();
+      const resolved = resolveReadinessState(result, localAuthority ? null : readJsonSetting(readinessCacheKey(lodgeId)));
       if (resolved.status === "ready") {
-        writeJsonSetting(readinessCacheKey(lodgeId), {
-          at: Date.now(),
-          rows: Array.isArray(result.rows) ? result.rows : [],
-        });
+        if (!localAuthority) {
+          writeJsonSetting(readinessCacheKey(lodgeId), {
+            at: Date.now(),
+            rows: Array.isArray(result.rows) ? result.rows : [],
+          });
+        }
         await applyPendingUsage({ status: "ready", map: resolved.map, counts: resolved.counts, cachedAt: null });
       } else if (resolved.status === "stale") {
         await applyPendingUsage({ status: "stale", map: resolved.map, counts: resolved.counts, cachedAt: resolved.cachedAt });
+      } else if (localAuthority) {
+        setStockReadiness({ status: "failed", map: new Map(), counts: new Map(), error: resolved.error || null, code: resolved.code || null });
+        if (!silent && resolved.code !== "empty_catalogue") {
+          setSubmitError(resolved.error || "Local Bar readiness could not be verified. Refresh before selling.");
+        }
       } else {
         // Server check failed: fall back to this till's last-known stock so
         // the bar keeps selling, clearly labeled. Only a truly empty
@@ -2614,17 +3190,18 @@ export default function HposTerminal() {
         }
       }
     } catch (error) {
-      if (silent) return;
+      if (silent && !localAuthority) return;
       setStockReadiness({ status: "failed", map: new Map(), counts: new Map() });
       setSubmitError(error?.message || "Stock status could not be verified. Refresh before selling.");
     }
-  }, [applyPendingUsage, buildLocalFallback, lodgeId, menuItems, recipeMenuItemIds]);
+  }, [applyPendingUsage, buildLocalFallback, lodgeId, menuItems, recipeMenuItemIds, localAuthority, posApi]);
 
   // The other till's sales arrive over mesh between sync polls. When a merge
   // lands, re-read readiness quietly so the counts include it — gated strictly
   // on the merge marker so ordinary status traffic never triggers server reads.
   const lastMeshMergeRef = useRef(null);
   useEffect(() => {
+    if (localAuthority) return undefined;
     const off = window.api?.sync?.onStatusChanged?.((next) => {
       const marker = next?.mesh?.lastQueueMergeAt || null;
       if (!marker || marker === lastMeshMergeRef.current) return;
@@ -2635,7 +3212,230 @@ export default function HposTerminal() {
       if (status?.mesh?.lastQueueMergeAt) lastMeshMergeRef.current = status.mesh.lastQueueMergeAt;
     }).catch(() => {});
     return () => off?.();
-  }, [refreshReadiness]);
+  }, [refreshReadiness, localAuthority]);
+
+  // Self-healing loads: a failed stock check or catalogue load retries
+  // silently with backoff (and immediately on focus/visibility return), so
+  // a busy till recovers on its own after a restart, flap or slow DB. Only
+  // a sustained failure turns loud (strict banner) and sets a submit error.
+  // The fault clock is per verified scope and never rearms on retry flips;
+  // retries use a LIGHT menu/stock re-read only — never the full core load,
+  // so an active basket/tab is never rehydrated or clobbered.
+  const faultStartedRef = useRef({ key: "", at: 0 });
+  const selectedOutletRef = useRef(selectedOutlet);
+  useEffect(() => { selectedOutletRef.current = selectedOutlet; }, [selectedOutlet]);
+  const selectedCustomerIdRef = useRef(selectedCustomerId);
+  useEffect(() => { selectedCustomerIdRef.current = selectedCustomerId; }, [selectedCustomerId]);
+  // W07 bounded customer search (local authority only): debounced ~200 ms,
+  // one validated page of 25 via searchCustomers. Late/superseded replies
+  // are ignored with a generation counter plus the same outlet-scope string
+  // the self-heal reads use. A failed search keeps the prior page and the
+  // current selection/draft and surfaces an inline error — never a silent
+  // empty list.
+  useEffect(() => {
+    if (!useBoundedCustomerSearch || !tillEntitlements.canAccounts) return undefined;
+    const seq = customerSearchSeqRef.current + 1;
+    customerSearchSeqRef.current = seq;
+    const scopeAtStart = `${lodgeId}|${selectedOutletRef.current?.id || ""}`;
+    const term = customerSearch.trim();
+    setCustomerSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      Promise.resolve(posApi?.searchCustomers?.({ search: term, limit: 25 }))
+        .then((page) => {
+          if (customerSearchSeqRef.current !== seq) return;
+          if (`${lodgeId}|${selectedOutletRef.current?.id || ""}` !== scopeAtStart) return;
+          const rows = Array.isArray(page?.rows)
+            ? page.rows.filter((row) => row && typeof row.id === "string" && row.id)
+            : null;
+          if (!rows) throw new Error("Customer search could not be verified. Your current selection is kept — try again.");
+          if (page.scope?.business_id && lodgeId && page.scope.business_id !== lodgeId) {
+            throw new Error("Customer search returned another Bar's customers. Your current selection is kept — sign in again before continuing.");
+          }
+          setCustomers(rows);
+          setCustomerHasMore(page.hasMore === true);
+          setCustomerNextCursor(page.hasMore === true ? page.nextCursor : null);
+          setCustomerSearchError("");
+          setCustomersLoadFailed(false);
+          const selectedId = selectedCustomerIdRef.current;
+          const hit = selectedId ? rows.find((row) => row.id === selectedId) : null;
+          if (hit) setSelectedCustomerRecord(hit);
+        })
+        .catch((error) => {
+          if (customerSearchSeqRef.current !== seq) return;
+          if (`${lodgeId}|${selectedOutletRef.current?.id || ""}` !== scopeAtStart) return;
+          setCustomerSearchError(error?.message || "Customer search is unavailable. Your current selection is kept — try again.");
+        })
+        .finally(() => {
+          if (customerSearchSeqRef.current === seq) setCustomerSearchLoading(false);
+        });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      customerSearchSeqRef.current += 1;
+    };
+  }, [useBoundedCustomerSearch, tillEntitlements.canAccounts, customerSearch, lodgeId, selectedOutlet?.id, posApi]);
+  const loadMoreCustomers = () => {
+    if (!useBoundedCustomerSearch || !customerNextCursor || customerSearchLoading) return;
+    const seq = customerSearchSeqRef.current + 1;
+    customerSearchSeqRef.current = seq;
+    const scopeAtStart = `${lodgeId}|${selectedOutletRef.current?.id || ""}`;
+    const cursor = customerNextCursor;
+    setCustomerSearchLoading(true);
+    Promise.resolve(posApi?.searchCustomers?.({ search: customerSearch.trim(), cursor, limit: 25 }))
+      .then((page) => {
+        if (customerSearchSeqRef.current !== seq) return;
+        if (`${lodgeId}|${selectedOutletRef.current?.id || ""}` !== scopeAtStart) return;
+        const rows = Array.isArray(page?.rows)
+          ? page.rows.filter((row) => row && typeof row.id === "string" && row.id)
+          : null;
+        if (!rows) throw new Error("More customers could not be verified. Your current selection is kept — try again.");
+        setCustomers((previous) => {
+          const seen = new Set(previous.map((row) => row.id));
+          return [...previous, ...rows.filter((row) => !seen.has(row.id))];
+        });
+        setCustomerHasMore(page.hasMore === true);
+        setCustomerNextCursor(page.hasMore === true ? page.nextCursor : null);
+        setCustomerSearchError("");
+      })
+      .catch((error) => {
+        if (customerSearchSeqRef.current !== seq) return;
+        if (`${lodgeId}|${selectedOutletRef.current?.id || ""}` !== scopeAtStart) return;
+        setCustomerSearchError(error?.message || "More customers could not be loaded. Your current selection is kept — try again.");
+      })
+      .finally(() => {
+        if (customerSearchSeqRef.current === seq) setCustomerSearchLoading(false);
+      });
+  };
+  useEffect(() => {
+    const failing = menuLoadFailed || stockReadiness.status === "failed";
+    const scopeKey = `${lodgeId}|${selectedOutlet?.id || ""}`;
+    if (!failing) {
+      faultStartedRef.current = { key: "", at: 0 };
+      setSelfHealStrict(false);
+      return undefined;
+    }
+    if (faultStartedRef.current.key !== scopeKey) {
+      faultStartedRef.current = { key: scopeKey, at: Date.now() };
+    }
+    const remaining = 30000 - (Date.now() - faultStartedRef.current.at);
+    if (remaining <= 0) {
+      setSelfHealStrict(true);
+      return undefined;
+    }
+    const wasMenuFailing = menuLoadFailed;
+    const timer = window.setTimeout(() => {
+      setSelfHealStrict(true);
+      if (wasMenuFailing) {
+        setSubmitError((current) => current || "Sell data could not be loaded. If this keeps failing, update the Bar service from System Health or reload this workspace.");
+      }
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [menuLoadFailed, stockReadiness.status, lodgeId, selectedOutlet?.id]);
+
+  useEffect(() => {
+    if (!barOnly) return undefined;
+    const stockFailing = stockReadiness.status === "failed";
+    const menuFailing = menuLoadFailed;
+    const rosterFailing = Boolean(rosterLoadError);
+    const customersFailing = customersLoadFailed;
+    const outletsFailing = outletsLoadFailed;
+    if (!stockFailing && !menuFailing && !rosterFailing && !customersFailing && !outletsFailing) return undefined;
+    let active = true;
+    let timer = null;
+    let step = 0;
+    let inFlight = false;
+    const delays = [2000, 5000, 10000, 20000, 30000];
+    const scopeAtStart = `${lodgeId}|${selectedOutletRef.current?.id || ""}`;
+    const attempt = async () => {
+      if (!active || inFlight) return;
+      if (document.visibilityState === "hidden") {
+        timer = window.setTimeout(() => { void attempt(); }, 5000);
+        return;
+      }
+      inFlight = true;
+      try {
+        // Per-dependency retries (F22): each read is isolated so one
+        // failure cannot starve the others in the same attempt.
+        if (rosterFailing) {
+          try {
+            const rows = await posApi?.getStaff?.();
+            if (active && Array.isArray(rows)) {
+              setServiceStaff(rows.filter((row) => !["suspended", "inactive"].includes(String(row.status || "active").toLowerCase())));
+              setRosterLoadError("");
+            }
+          } catch { /* roster flag persists; next attempt retries */ }
+        }
+        if (customersFailing && !useBoundedCustomerSearch) {
+          try {
+            const rows = await posApi?.getCustomers?.() ?? [];
+            if (active && Array.isArray(rows)) {
+              setCustomers(rows);
+              setCustomersLoadFailed(false);
+            }
+          } catch { /* customers flag persists; next attempt retries */ }
+        }
+        let menuOk = !menuFailing;
+        let outletsOk = !outletsFailing;
+        if (menuFailing) {
+          // Light retry: catalogue rows + stock readiness only. No tab
+          // hydration, no basket/draft touched. Scope-fenced on apply.
+          try {
+            const rows = await posApi?.getMenuItems?.();
+            const scopeNow = `${lodgeId}|${selectedOutletRef.current?.id || ""}`;
+            if (active && scopeNow === scopeAtStart && Array.isArray(rows)) {
+              setMenuItems(rows);
+              if (localAuthority) setLocalCatalogueVerified(true);
+              menuOk = true;
+            }
+          } catch { /* menu flag persists; next attempt retries */ }
+        }
+        if (menuFailing || outletsFailing) {
+          // Repopulate outlets too: a first load that died at the outlet
+          // read left the selector blank, and menu/stock alone cannot heal it.
+          // The menu failure flag clears only once outlets also healed (F22).
+          try {
+            const outletRows = await outletApi?.getAll?.() ?? [];
+            if (active && Array.isArray(outletRows)) {
+              const activeOutlets = outletRows.filter((outlet) => outlet?.is_active !== false && outlet?.active !== false && outletIsAllowed(outlet.id));
+              setOutlets(activeOutlets);
+              setOutletsLoadFailed(false);
+              outletsOk = true;
+              setSelectedOutlet((current) => {
+                if (current && activeOutlets.some((outlet) => String(outlet.id) === String(current.id))) return current;
+                const preferredId = readTerminalOutletPreference(lodgeId);
+                return activeOutlets.find((outlet) => String(outlet.id) === String(preferredId)) || activeOutlets[0] || current;
+              });
+            }
+          } catch { /* outlets stay as-is; next attempt retries */ }
+        }
+        if (menuFailing && menuOk && outletsOk) setMenuLoadFailed(false);
+        if (stockFailing || menuFailing) {
+          try { await refreshReadiness({ silent: true }); } catch { /* stock flag persists */ }
+        }
+      } catch {
+        /* failure states persist; next attempt is scheduled below */
+      } finally {
+        inFlight = false;
+      }
+      if (!active) return;
+      step += 1;
+      timer = window.setTimeout(() => { void attempt(); }, delays[Math.min(step, delays.length - 1)]);
+    };
+    timer = window.setTimeout(() => { void attempt(); }, delays[0]);
+    const retrigger = () => {
+      if (document.visibilityState === "hidden") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void attempt(); }, 400);
+    };
+    document.addEventListener("visibilitychange", retrigger);
+    window.addEventListener("focus", retrigger);
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", retrigger);
+      window.removeEventListener("focus", retrigger);
+    };
+  }, [barOnly, stockReadiness.status, menuLoadFailed, rosterLoadError, customersLoadFailed, outletsLoadFailed, refreshReadiness, localAuthority, lodgeId, posApi, outletIsAllowed]);
   // Category order is operator-driven (pins + measured sellers first), never
   // hardcoded per drink type: every business gets its own fast picks.
   const favouriteIdSet = useMemo(() => new Set(favourites), [favourites]);
@@ -2688,31 +3488,19 @@ export default function HposTerminal() {
       setActiveCategory("All");
     }
   }, [activeCategory, favourites.length]);
-  const searchLower = search.trim().toLowerCase();
-  const filtered = tillMenuItems
-    .filter((item) => {
-      if (activeCategory === FAVOURITES_CATEGORY) return favouriteIdSet.has(item.id);
-      if (activeCategory === TOP_SELLERS_CATEGORY) {
-        return Number(item.popularity || 0) > TOP_SELLER_POPULARITY;
-      }
-      return activeCategory === "All" || item.category === activeCategory;
-    })
-    .filter(
-      (item) =>
-        !searchLower ||
-        item.name?.toLowerCase().includes(searchLower) ||
-        String(item.barcode || "")
-          .toLowerCase()
-          .includes(searchLower) ||
-        String(item.template_kind || "")
-          .toLowerCase()
-          .includes(searchLower),
-    )
-    .sort((a, b) =>
-      activeCategory === TOP_SELLERS_CATEGORY
-        ? Number(b.popularity || 0) - Number(a.popularity || 0)
-        : 0,
-    );
+  const productIndex = useMemo(() => buildProductSearchIndex(tillMenuItems), [tillMenuItems]);
+  const filtered = useMemo(() => filterIndexedProducts(productIndex, {
+    query: search,
+    category: activeCategory,
+    favouriteIdSet,
+    favouritesCategory: FAVOURITES_CATEGORY,
+    topSellersCategory: TOP_SELLERS_CATEGORY,
+    topSellerPopularity: TOP_SELLER_POPULARITY
+  }), [activeCategory, favouriteIdSet, productIndex, search]);
+  const unfilteredMatchCount = useMemo(
+    () => (search.trim() && activeCategory !== "All" ? countUnfilteredMatches(productIndex, search) : 0),
+    [activeCategory, productIndex, search]
+  );
 
   /** @type {(item: HposTerminalMenuItem) => void} */
   const addToCart = useCallback(
@@ -2806,9 +3594,7 @@ export default function HposTerminal() {
           code: "select_outlet_first",
           message: "Select an outlet before scanning a product.",
         };
-      const matches = tillMenuItems.filter(
-        (item) => String(item.barcode || "").trim() === barcode,
-      );
+      const matches = lookupBarcode(productIndex, barcode);
       if (matches.length === 0)
         return {
           success: false,
@@ -2825,6 +3611,8 @@ export default function HposTerminal() {
           success: false,
           code: "wrong_outlet",
           barcode,
+          outletId: firstOutlet || null,
+          itemName: matches[0]?.name || null,
           message: `This barcode belongs to ${outletName(firstOutlet)}.`,
         };
       }
@@ -2836,6 +3624,7 @@ export default function HposTerminal() {
           success: false,
           code: "duplicate_barcode",
           barcode,
+          itemName: eligible[0]?.name || null,
           message: "Two active products share this barcode. Manager setup is required.",
         };
       const match = availableEligible[0] || eligible[0];
@@ -2844,6 +3633,8 @@ export default function HposTerminal() {
           success: false,
           code: "product_unavailable",
           barcode,
+          itemId: match?.id || null,
+          itemName: match?.name || null,
           message: `${match.name || "Product"} is unavailable or sold out.`,
         };
       const stockIssue = getStockIssue(match);
@@ -2852,6 +3643,8 @@ export default function HposTerminal() {
           success: false,
           code: "stock_status_unavailable",
           barcode,
+          itemId: match.id || null,
+          itemName: match.name || null,
           message: "Stock status is unavailable. Refresh before selling.",
         };
       if (stockIssue === "issue")
@@ -2859,6 +3652,8 @@ export default function HposTerminal() {
           success: false,
           code: "stock_setup_required",
           barcode,
+          itemId: match.id || null,
+          itemName: match.name || null,
           message: `${match.name || "Product"} needs stock setup before it can be sold.`,
         };
       if (isFinishedStock(match))
@@ -2866,6 +3661,9 @@ export default function HposTerminal() {
           success: false,
           code: "product_finished",
           barcode,
+          itemId: match.id || null,
+          itemName: match.name || null,
+          inventoryItemId: match.inventory_item_id || null,
           message: `${match.name || "Product"} is finished — out of stock. Receive stock first.`,
         };
       {
@@ -2876,7 +3674,7 @@ export default function HposTerminal() {
       }
       return { success: true, barcode, item: match };
     },
-    [getStockIssue, isFinishedStock, outletName, provisionalBlock, selectedOutlet?.id, tillMenuItems],
+    [getStockIssue, isFinishedStock, outletName, productIndex, provisionalBlock, selectedOutlet?.id],
   );
 
   const handleCompletedScan = useCallback(
@@ -2899,6 +3697,16 @@ export default function HposTerminal() {
       if (!resolved.success) {
         if (resolved.code === "barcode_not_found") {
           setLastNotFoundBarcode(resolved.barcode || result.barcode || null);
+        } else {
+          setScanRecovery({
+            code: resolved.code,
+            barcode: resolved.barcode || result.barcode || "",
+            message: resolved.message || "Barcode could not be added.",
+            itemId: resolved.itemId || null,
+            itemName: resolved.itemName || null,
+            outletId: resolved.outletId || null,
+            inventoryItemId: resolved.inventoryItemId || null,
+          });
         }
         reportScanner({
           level: "error",
@@ -2908,6 +3716,7 @@ export default function HposTerminal() {
         return;
       }
       setLastNotFoundBarcode(null);
+      setScanRecovery(null);
       addToCart(resolved.item);
       reportScanner({
         level: "success",
@@ -2935,6 +3744,7 @@ export default function HposTerminal() {
         scannerIdleTimerRef.current = null;
       }
     };
+    /** @param {KeyboardEvent} event */
     const onKeyDown = (event) => {
       if (scannerSettings.barcode_scanner_enabled === false) {
         decoder.reset();
@@ -2977,6 +3787,7 @@ export default function HposTerminal() {
 
   // Barcode / exact name search: Enter completes a manual search or a scan
   // that happened while the search field was focused.
+  /** @param {string} query */
   const tryAddBySearch = useCallback(
     (query) => {
       const q = String(query || "").trim();
@@ -3086,6 +3897,70 @@ export default function HposTerminal() {
       return prev.filter((c) => c.id !== id);
     });
   }, [registerTillActivity]);
+
+  const beginComp = (line) => {
+    setCompLineId(line?.id ?? null);
+    setCompReason("");
+    setCompManagerPin("");
+    setCompError("");
+    setShowPayment(false);
+  };
+  const compTargetLine = compLineId == null
+    ? null
+    : cart.find((line) => line.id === compLineId) || null;
+  const displayCommittedComp = (record) => {
+    const receipt = record?.receipt;
+    if (!receipt) return false;
+    const receiptOrder = {
+      ...receipt,
+      sale_kind: "comp",
+      pos_order_items: Array.isArray(receipt.items) ? receipt.items : [],
+      payment_breakdown: [],
+    };
+    const lineId = record?.line_id ?? record?.line?.id;
+    if (lineId != null) setCart((previous) => previous.filter((line) => line.id !== lineId));
+    setLastReceipt(receiptOrder);
+    setCompletedReceipt({ order: receiptOrder, autoPrint: false });
+    setPendingComp(null);
+    setCompLineId(null);
+    setCompReason("");
+    setCompError("");
+    setSuccessMessage("Comp recorded: the full menu value was discounted, tax removed and no tender taken.");
+    return true;
+  };
+  const submitComp = async (event) => {
+    event.preventDefault();
+    if (!localAuthority || !posApi?.createComp || compBusy) {
+      setCompError("The local comp workflow is unavailable. Refresh the local Till before continuing.");
+      return;
+    }
+    if (!pendingComp?.operation_id && !compTargetLine) {
+      setCompError("Choose the exact standalone product line to comp.");
+      return;
+    }
+    setCompBusy(true);
+    setCompError("");
+    try {
+      const result = pendingComp?.operation_id
+        ? await posApi.resumeComp({ operationId: pendingComp.operation_id, managerPin: compManagerPin })
+        : await posApi.createComp({ line: compTargetLine, reason: compReason, managerPin: compManagerPin });
+      if (!result?.success || !result?.receipt) {
+        throw new Error(result?.error || "The comp was not confirmed. Keep the saved operation and check Sales before retrying.");
+      }
+      displayCommittedComp(result);
+    } catch (error) {
+      setCompError(error?.message || "The comp outcome could not be verified. Keep the saved operation and do not start a second comp.");
+      try {
+        const saved = await posApi.getPendingComp();
+        if (saved?.state === "committed") displayCommittedComp(saved);
+        else if (saved?.state === "refused") { setPendingComp(null); setCompError(saved.error || "The saved comp was refused and did not commit."); }
+        else setPendingComp(saved || null);
+      } catch { /* preserve the original actionable error and saved local state */ }
+    } finally {
+      setCompManagerPin("");
+      setCompBusy(false);
+    }
+  };
 
   const undoRemove = useCallback(() => {
     if (!lastRemoved) return;
@@ -3343,9 +4218,23 @@ export default function HposTerminal() {
     );
   };
 
+  // Selection is by immutable id, kept apart from the bounded search page:
+  // a customer outside the current page still resolves from the record
+  // captured when it was selected/restored/resumed.
   const selectedCustomer =
-    customers.find((customer) => customer.id === selectedCustomerId) || null;
-  const subtotal = cart.reduce(
+    customers.find((customer) => customer.id === selectedCustomerId)
+    || (selectedCustomerRecord && selectedCustomerRecord.id === selectedCustomerId ? selectedCustomerRecord : null);
+  const handleSelectCustomer = (customerId) => {
+    setSelectedCustomerId(customerId);
+    setChargeToAccount(false);
+    if (!customerId) {
+      setSelectedCustomerRecord(null);
+      return;
+    }
+    const record = customers.find((customer) => customer.id === customerId) || null;
+    if (record) setSelectedCustomerRecord(record);
+  };
+  const estimatedSubtotal = cart.reduce(
     (sum, c) =>
       sum + (Number(c.unit_price) + Number(c.modifier_total || 0)) * c.quantity,
     0,
@@ -3357,7 +4246,7 @@ export default function HposTerminal() {
       return false;
     if (promotion.ends_at && new Date(promotion.ends_at).getTime() < now)
       return false;
-    if (subtotal < Number(promotion.minimum_spend || 0)) return false;
+    if (estimatedSubtotal < Number(promotion.minimum_spend || 0)) return false;
     if (
       promotion.customer_segment &&
       String(promotion.customer_segment).toLowerCase() !==
@@ -3397,8 +4286,8 @@ export default function HposTerminal() {
                 line.quantity,
             0,
           )
-      : subtotal;
-  const promotionDiscount = selectedPromotion
+      : estimatedSubtotal;
+  const estimatedPromotionDiscount = selectedPromotion
     ? Math.min(
         promotionBase,
         selectedPromotion.discount_type === "percent"
@@ -3407,11 +4296,195 @@ export default function HposTerminal() {
           : Number(selectedPromotion.discount_value || 0),
       )
     : 0;
-  const taxRate =
+  const estimatedTaxRate =
     settings?.vat_enabled === true ? Number(settings?.vat_rate || 0) / 100 : 0;
-  const tax = (subtotal - promotionDiscount) * taxRate;
+  const estimatedTax = (estimatedSubtotal - estimatedPromotionDiscount) * estimatedTaxRate;
   const tipTotal = Math.max(0, Number(tipAmount || 0));
-  const total = subtotal - promotionDiscount + tax + tipTotal;
+  const localQuoteRequired = localAuthority && cart.length > 0
+    && !resumedTabInfo?.id && !location.state?.tabId;
+  const localSaleQuoteFingerprint = localQuoteRequired
+    ? JSON.stringify({ shiftId: currentShift?.id || null, promotionId: selectedPromotion?.id || null,
+      tipAmount: String(tipAmount || "0"), cart })
+    : "";
+  const verifiedLocalSaleQuote = localAuthority
+    && localSaleQuoteState?.fingerprint === localSaleQuoteFingerprint
+    ? localSaleQuoteState.data
+    : null;
+  const localSalePricePending = localQuoteRequired && Boolean(currentShift?.id)
+    && !verifiedLocalSaleQuote && !localSaleQuoteError;
+  // W02 (batch 15 step 2): a local counter sale charges ONLY the verified
+  // quote total. The estimated basket total is a display aid while the
+  // quote is pending, never a charge amount and never a quick-cash basis.
+  const localVerifiedTotalCents = Number.isSafeInteger(verifiedLocalSaleQuote?.totalCents)
+    ? verifiedLocalSaleQuote.totalCents
+    : null;
+  const localVerifiedTotalUnavailable = Boolean(localAuthority && localQuoteRequired && localVerifiedTotalCents === null);
+  // W02 residual (batch 15 step 2): a resumed local tab being settled has
+  // no counter quote, so its payment surface previews the read-only
+  // tabs.settlement_quote total first. Shortcuts, change and the shown
+  // totals use that VERIFIED quote total only (mirroring the counter-sale
+  // branches below); while it is unavailable/stale there is no estimated
+  // fallback and payment blocks exactly like a counter sale. Settlement
+  // itself still re-verifies a fresh quote server-side, unchanged.
+  const resumedTabIdForQuote = resumedTabInfo?.id || location.state?.tabId || null;
+  const resumedTabVersionForQuoteRaw =
+    location.state?.tabVersion ?? resumedTabInfo?.version ?? null;
+  const resumedTabVersionForQuote =
+    Number.isSafeInteger(Number(resumedTabVersionForQuoteRaw)) &&
+    Number(resumedTabVersionForQuoteRaw) > 0
+      ? Number(resumedTabVersionForQuoteRaw)
+      : null;
+  const resumedTabQuoteRequired = localAuthority && cart.length > 0
+    && Boolean(resumedTabIdForQuote)
+    && (serviceMode === "tab" || serviceMode === "table");
+  const localTabQuoteFingerprint = resumedTabQuoteRequired
+    ? JSON.stringify({
+      tabId: resumedTabIdForQuote,
+      expectedVersion: resumedTabVersionForQuote,
+      tipAmount: String(tipAmount || "0"),
+    })
+    : "";
+  const verifiedLocalTabQuote = localAuthority
+    && localTabQuoteState?.fingerprint === localTabQuoteFingerprint
+    && resumedTabQuoteRequired
+    ? localTabQuoteState.data
+    : null;
+  const localTabQuoteVerifiedTotalCents = Number.isSafeInteger(verifiedLocalTabQuote?.totalCents)
+    ? verifiedLocalTabQuote.totalCents
+    : null;
+  const localTabQuoteUnavailable = Boolean(resumedTabQuoteRequired && localTabQuoteVerifiedTotalCents === null);
+  const localTabQuotePending = resumedTabQuoteRequired && !verifiedLocalTabQuote && !localTabQuoteError;
+  const subtotal = verifiedLocalSaleQuote
+    ? verifiedLocalSaleQuote.grossSubtotalCents / 100
+    : verifiedLocalTabQuote
+      ? verifiedLocalTabQuote.subtotalCents / 100
+      : estimatedSubtotal;
+  const promotionDiscount = verifiedLocalSaleQuote
+    ? verifiedLocalSaleQuote.grossDiscountCents / 100
+    : verifiedLocalTabQuote
+      ? 0
+      : estimatedPromotionDiscount;
+  const taxRate = verifiedLocalSaleQuote
+    ? Number(verifiedLocalSaleQuote.default_tax_rate || 0)
+    : estimatedTaxRate;
+  const tax = verifiedLocalSaleQuote
+    ? verifiedLocalSaleQuote.taxCents / 100
+    : verifiedLocalTabQuote
+      ? verifiedLocalTabQuote.taxCents / 100
+      : estimatedTax;
+  const total = verifiedLocalSaleQuote
+    ? verifiedLocalSaleQuote.totalCents / 100
+    : verifiedLocalTabQuote
+      ? verifiedLocalTabQuote.totalCents / 100
+      : estimatedSubtotal - estimatedPromotionDiscount + estimatedTax + tipTotal;
+  // Quick-cash basis (W02): hosted keeps its existing total conversion;
+  // a local counter sale uses only the verified quote cents and gets NO
+  // options while unavailable. A resumed local tab likewise uses only
+  // the verified settlement-quote preview cents (null while unavailable
+  // — no estimated fallback); settlement re-verifies at payment time.
+  const cashDueCents = !localAuthority
+    ? moneyToCents(String(total))
+    : resumedTabQuoteRequired
+      ? localTabQuoteVerifiedTotalCents
+      : localVerifiedTotalCents !== null
+        ? localVerifiedTotalCents
+        : localQuoteRequired
+          ? null
+          : moneyToCents(String(total));
+
+  useEffect(() => {
+    if (!localAuthority) {
+      setLocalSaleQuoteState(null);
+      setLocalSaleQuoteError("");
+      return undefined;
+    }
+    if (!localTillApi || !localQuoteRequired || !currentShift?.id) {
+      setLocalSaleQuoteState(null);
+      setLocalSaleQuoteError("");
+      return undefined;
+    }
+    let active = true;
+    const fingerprint = localSaleQuoteFingerprint;
+    setLocalSaleQuoteState(null);
+    setLocalSaleQuoteError("");
+    Promise.resolve(posApi?.quoteSale?.({
+      items: cart,
+      promotionId: selectedPromotion?.id || null,
+      tipAmount: String(tipAmount || "0"),
+    })).then((result) => {
+      if (!active) return;
+      const data = result?.data;
+      if (result?.complete !== true || !data
+        || data.shift_id !== currentShift.id
+        || !/^[0-9a-f]{64}$/.test(String(data.quote_hash || ""))) {
+        throw new Error("The local sale price could not be verified for this shift. Refresh the Till before taking payment.");
+      }
+      setLocalSaleQuoteState({ fingerprint, data });
+    }).catch((error) => {
+      if (active) setLocalSaleQuoteError(error?.message || "The local sale price could not be verified. Refresh the Till before taking payment.");
+    });
+    return () => { active = false; };
+  }, [localAuthority, localTillApi, localQuoteRequired, cart, currentShift?.id, selectedPromotion?.id, tipAmount, localSaleQuoteFingerprint]);
+
+  // Read-only resumed-tab quote preview (W02 residual): scoped through
+  // the local till adapter (catalogue-snapshot scope + tab detail +
+  // tabs.settlement_quote envelope + pure quote validator) and guarded
+  // against late replies by the active flag and the tab/version/tip
+  // fingerprint above. No command is issued here.
+  useEffect(() => {
+    if (!localAuthority || !resumedTabQuoteRequired) {
+      setLocalTabQuoteState(null);
+      setLocalTabQuoteError("");
+      return undefined;
+    }
+    if (typeof posApi?.quoteTabSettlement !== "function" || !resumedTabVersionForQuote) {
+      setLocalTabQuoteState(null);
+      setLocalTabQuoteError("The saved tab identity or version is unavailable. Refresh Open tabs before taking payment.");
+      return undefined;
+    }
+    let active = true;
+    const fingerprint = localTabQuoteFingerprint;
+    setLocalTabQuoteState(null);
+    setLocalTabQuoteError("");
+    Promise.resolve(posApi.quoteTabSettlement({
+      tabId: resumedTabIdForQuote,
+      expectedVersion: resumedTabVersionForQuote,
+      tipAmount: String(tipAmount || "0"),
+    })).then((result) => {
+      if (!active) return;
+      const data = result?.data;
+      if (result?.complete !== true || !data
+        || String(data.tab_id || "") !== String(resumedTabIdForQuote)
+        || Number(data.tab_version) !== Number(resumedTabVersionForQuote)
+        || !Number.isSafeInteger(data.totalCents)
+        || !/^[0-9a-f]{64}$/.test(String(data.quote_hash || ""))) {
+        throw new Error("The saved tab total could not be verified. Refresh Open tabs before taking payment.");
+      }
+      setLocalTabQuoteState({ fingerprint, data });
+    }).catch((error) => {
+      if (active) setLocalTabQuoteError(error?.message || "The saved tab total could not be verified. Refresh Open tabs before taking payment.");
+    });
+    return () => { active = false; };
+  }, [localAuthority, localTillApi, resumedTabQuoteRequired, resumedTabIdForQuote, resumedTabVersionForQuote, tipAmount, localTabQuoteFingerprint]);
+
+  useEffect(() => {
+    if (!localAuthority || !localTillApi) {
+      setPendingComp(null);
+      return undefined;
+    }
+    let active = true;
+    Promise.resolve(posApi?.getPendingComp?.()).then((pending) => {
+      if (!active) return;
+      if (pending?.state === "committed") displayCommittedComp(pending);
+      else if (pending?.state === "refused") {
+        setPendingComp(null);
+        setCompError(pending.error || "The saved comp was refused and did not commit.");
+      } else setPendingComp(pending || null);
+    }).catch((error) => {
+      if (active) setCompError(error?.message || "The saved comp status could not be verified. Do not create another comp.");
+    });
+    return () => { active = false; };
+  }, [localAuthority, localTillApi, posApi]);
 
   // Feed the guest-facing screen live: the Bar Till previously never pushed
   // its basket, so the customer display sat on Welcome all sale. Same local
@@ -3419,7 +4492,7 @@ export default function HposTerminal() {
   // the other effects) because the totals below must exist first.
   useEffect(() => {
     if (!selectedOutlet?.id) return;
-    window.api?.pos?.updateCustomerDisplay?.({
+    posApi?.updateCustomerDisplay?.({
       outlet_id: selectedOutlet.id,
       table_name: tabName?.trim() || tableName?.trim() || null,
       staff_name: (verifiedOperator || user)?.name || (verifiedOperator || user)?.email || null,
@@ -3463,6 +4536,57 @@ export default function HposTerminal() {
       voucherCode,
     ],
   );
+
+  const paymentRecovering = Boolean(recoveredAttempt);
+  const paymentBlockers = [];
+  if (submitting) paymentBlockers.push("Payment is being recorded. Please wait.");
+  if (!selectedOutlet?.id) paymentBlockers.push("Choose the outlet receiving this sale.");
+  if (sharedTerminalMode && !verifiedOperator?.id) {
+    paymentBlockers.push(
+      `Choose the ${barOnly ? "bartender or cashier" : "waiter or bartender"} and verify their Staff PIN. No customer account is required.`
+    );
+  }
+  if (!currentShift?.id && !paymentRecovering) {
+    paymentBlockers.push(
+      `A signed-in ${barOnly ? "cashier or bartender" : "waiter or bartender"} must start an active shift for this outlet. No customer account is required.`
+    );
+  }
+  if (localVerifiedTotalUnavailable && !paymentRecovering) {
+    if (localSaleQuoteError) {
+      paymentBlockers.push(`Verified total unavailable — re-check before charging. ${paymentFriendlyMessage(localSaleQuoteError, "Prices and tax could not be verified. Refresh Till and try again.")}`);
+    } else if (localSalePricePending) {
+      paymentBlockers.push("Checking prices and tax with this Bar’s local service. Please wait.");
+    } else {
+      paymentBlockers.push("Verified total unavailable — re-check before charging. Wait for confirmation or refresh Till.");
+    }
+  }
+  if (localTabQuoteUnavailable && !paymentRecovering) {
+    if (localTabQuoteError) {
+      paymentBlockers.push(`Verified total unavailable — re-check before charging. ${paymentFriendlyMessage(localTabQuoteError, "The saved tab total could not be verified. Refresh Open tabs and try again.")}`);
+    } else if (localTabQuotePending) {
+      paymentBlockers.push("Checking the saved tab total with this Bar’s local service. Please wait.");
+    } else {
+      paymentBlockers.push("Verified total unavailable — re-check before charging. Wait for confirmation or refresh Open tabs.");
+    }
+  }
+  if (!tenderBreakdownResult.ok) {
+    paymentBlockers.push(tenderFriendlyMessage(tenderBreakdownResult.code, tenderBreakdownResult.error));
+  }
+  if (drawerGateNeeded && !paymentRecovering) {
+    paymentBlockers.push("Drawer not open. Open it in Staff shift close before taking payment.");
+  }
+  if (terminalUnresolved && (paymentMethod === "card" || (paymentMethod === "split" && splitRemainderMethod === "card"))) {
+    paymentBlockers.push("A card attempt for this tender is unresolved. Check the card machine result or reconcile it with a manager before charging again — manually or automatically.");
+  }
+
+  const paymentDisabled =
+    submitting ||
+    (terminalUnresolved && (paymentMethod === "card" || (paymentMethod === "split" && splitRemainderMethod === "card"))) ||
+    !tenderBreakdownResult.ok ||
+    (drawerGateNeeded && !recoveredAttempt) ||
+    (localVerifiedTotalUnavailable && !recoveredAttempt) ||
+    (localTabQuoteUnavailable && !recoveredAttempt);
+
   const itemCount = cart.reduce((sum, c) => sum + c.quantity, 0);
   // Pool-table daily cash is box cash: card, mobile money, split and account
   // charge must never be offered for a basket holding Pool lines.
@@ -3528,8 +4652,37 @@ export default function HposTerminal() {
     applyTableSwitch(nextTableName);
   };
 
+  const resumeSharedTillShift = async (operatorIdOverride = null, apiOverride = null) => {
+    if (!selectedOutlet?.id || shiftBusy) return false;
+    setShiftBusy(true);
+    try {
+      const api = apiOverride || posApi;
+      const operatorId = operatorIdOverride || verifiedOperator?.id || user?.id || null;
+      const existing = await api?.getCurrentShift?.(selectedOutlet.id, operatorId);
+      if (existing?.id) { setCurrentShift(existing); return true; }
+      const result = await api?.openShift?.({ outlet_id: selectedOutlet.id, cashier_id: operatorId, opening_float: 0 });
+      if (!result?.success) throw new Error(result?.error || 'Could not start your till shift under the shared drawer.');
+      const shift = await api?.getCurrentShift?.(selectedOutlet.id, operatorId);
+      setCurrentShift(shift || result.shift || null);
+      return Boolean(shift || result.shift);
+    } catch (error) {
+      setSubmitError(error?.message || 'Could not start your till shift under the shared drawer.');
+      return false;
+    } finally {
+      setShiftBusy(false);
+    }
+  };
+
   const openShift = async () => {
     if (!selectedOutlet?.id || shiftBusy) return;
+    // Personal float is attributed to the verified operator (shared terminal)
+    // or the signed-in user — never to an unverified base account.
+    if (sharedTerminalMode && !verifiedOperator?.id) {
+      setSubmitError("Verify the operator PIN before starting a shift.");
+      setShowShiftStart(false);
+      setShowOperatorUnlock(true);
+      return;
+    }
     // The outlet is remembered, but the float is explicit every shift: an
     // empty float never defaults (not even to zero).
     if (String(shiftFloat ?? "").trim() === "") {
@@ -3539,7 +4692,7 @@ export default function HposTerminal() {
     setShiftBusy(true);
     setSubmitError("");
     try {
-      const result = await window.api?.pos?.openShift?.({
+      const result = await posApi?.openShift?.({
         outlet_id: selectedOutlet.id,
         cashier_id: user?.id || null,
         cashier_name: user?.name || user?.email || null,
@@ -3547,7 +4700,7 @@ export default function HposTerminal() {
       });
       if (!result?.success)
         throw new Error(result?.error || "Could not start the shift.");
-      const shift = await window.api?.pos?.getCurrentShift?.(
+      const shift = await posApi?.getCurrentShift?.(
         selectedOutlet.id,
         user?.id || null,
       );
@@ -3571,11 +4724,19 @@ export default function HposTerminal() {
       return;
     }
     if (!currentShift?.id) {
-      setSubmitError(
-        "Start your shift before holding an open check so it is assigned to the right staff member and cash-up.",
-      );
-      setShowShiftStart(true);
-      return;
+      if (selectedOutlet?.cash_model === 'shared_drawer') {
+        if (drawerGateNeeded) {
+          setSubmitError("Open the shared drawer in Staff shift close before holding an open check.");
+          return;
+        }
+        if (!(await resumeSharedTillShift())) return;
+      } else {
+        setSubmitError(
+          "Start your shift before holding an open check so it is assigned to the right staff member and cash-up.",
+        );
+        setShowShiftStart(true);
+        return;
+      }
     }
     const servicePayload = resolvePosServicePayload(serviceMode, {
       tableName,
@@ -3621,7 +4782,7 @@ export default function HposTerminal() {
     setSubmitError("");
     setSuccessMessage("");
     try {
-      const result = await window.api?.pos?.saveTab?.({
+      const result = await posApi?.saveTab?.({
         id: holdTabId,
         expected_version: location.state?.tabVersion ?? selectedOpenTab?.tab_version ?? undefined,
         // Keep the loaded server version on the payload as well as the
@@ -3688,7 +4849,7 @@ export default function HposTerminal() {
       );
       if (shouldLoadTillTables(barOnly)) {
         const latestTables = await Promise.resolve(
-          window.api?.pos?.getTablesWithStatus?.(selectedOutlet.id),
+          posApi?.getTablesWithStatus?.(selectedOutlet.id),
         ).catch(() => null);
         if (Array.isArray(latestTables)) setTables(latestTables);
       }
@@ -3890,11 +5051,130 @@ export default function HposTerminal() {
         );
         return;
       }
+      // Persisted-intent guard: the durable stored attempt (not React state)
+      // is the source of truth at the payment boundary, including after a
+      // restart/remount that never re-sent to the machine.
+      const isCardTender = paymentMethod === "card" || (paymentMethod === "split" && splitRemainderMethod === "card");
+      if (isCardTender) {
+        const storedIntent = readStoredTerminalIntent();
+        if (storedIntent?.state === 'unreadable') {
+          // Unknown outcome: blocks manual entry too — a human-typed
+          // reference cannot override a possibly-charged earlier attempt.
+          setTerminalUnresolved(true);
+          setSubmitError(
+            "The saved card attempt record is unreadable, so an earlier charge outcome is unknown. Check the card machine and reconcile with a manager before completing this payment.",
+          );
+          return;
+        }
+        if (storedIntent?.state === 'sent') {
+          setTerminalUnresolved(true);
+          setSubmitError(
+            "A card attempt for this tender is unresolved. Check the card machine result or reconcile it with a manager before completing this payment.",
+          );
+          return;
+        }
+        if (storedIntent?.state === 'approved' && terminalChoice !== 'automatic') {
+          // F07: an approved card tender must complete in automatic mode (or
+          // be manager-reconciled). Manual entry here would orphan the
+          // approval: the sale payload carries no terminal link in manual.
+          setSubmitError(
+            "This card tender was already approved by the card machine. Complete it in automatic mode, or reconcile the approval with a manager — do not switch to manual entry.",
+          );
+          return;
+        }
+        if (terminalChoice === 'automatic') {
+          const fp = await currentTerminalFingerprint();
+          if (!storedIntent || storedIntent.state !== 'approved' || storedIntent.fingerprint !== fp) {
+            setSubmitError(
+              "Send the total to the card machine and wait for its approval before completing this payment, or choose Manual entry.",
+            );
+            return;
+          }
+          terminalPayFingerprintRef.current = fp;
+          if (localAuthority) {
+            // Record the provider approval in the local authority before any
+            // sale submission, bound to session operator/device/outlet and
+            // the exact tender. The browser record alone never authorizes.
+            const recordOperationId = window.crypto?.randomUUID?.();
+            if (!recordOperationId || typeof storedIntent.key !== 'string'
+              || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(storedIntent.key)) {
+              setSubmitError(
+                "The card approval reference cannot be recorded by the local authority (request reference is not a safe identifier). Do NOT charge the card again — keep the approval reference and reconcile with a manager before completing this payment.",
+              );
+              return;
+            }
+            try {
+              const dueAmount = paymentMethod === 'split' ? total - Number(splitCashAmount || 0) : total;
+              // F03/F05: a tab approval binds to the tab's own settlement
+              // quote (fetched here, before recording), never the counter
+              // sale quote. The adapter re-fetches the identical quote at
+              // settlement; a changed tab version refuses safely in SQL.
+              const intentTabId = location.state?.tabId || selectedOpenTab?.id || '';
+              let intentQuoteHash = verifiedLocalSaleQuote?.quote_hash;
+              if (intentTabId) {
+                const tabQuoteResult = await window.api.barLocal.query('tabs.settlement_quote', {
+                  tab_id: String(intentTabId),
+                  expected_version: Number(location.state?.tabVersion ?? selectedOpenTab?.tab_version),
+                  tip_amount: String(tipAmount || '0.00'),
+                });
+                intentQuoteHash = tabQuoteResult?.data?.quote_hash;
+                if (!/^[0-9a-f]{64}$/.test(String(intentQuoteHash || ''))) {
+                  throw new Error('the tab settlement quote could not be verified');
+                }
+              }
+              const recorded = await window.api.barLocal.command({
+                command: 'terminal.intent_record',
+                operation_id: recordOperationId,
+                payload: {
+                  request_id: storedIntent.key,
+                  fingerprint: fp,
+                  amount: Number(dueAmount || 0).toFixed(2),
+                  currency: String(settings?.currency || currency || 'BWP').toUpperCase().slice(0, 8),
+                  approval_ref: String(storedIntent.approval).slice(0, 128),
+                  tender_target: 'card',
+                  tip_amount: String(tipAmount || '0.00'),
+                  ...(currentShift?.id ? { shift_id: currentShift.id } : {}),
+                  ...(submitEnvelopeRef.current?.submitIntentId ? { planned_operation_id: submitEnvelopeRef.current.submitIntentId } : {}),
+                  binding_kind: intentTabId ? 'tab' : 'sale',
+                  ...(intentTabId
+                    ? { tab_id: String(intentTabId) }
+                    : {}),
+                  ...(intentQuoteHash ? { quote_hash: intentQuoteHash } : {}),
+                },
+              });
+              if (recorded?.outcome !== 'committed_local') {
+                throw new Error(recorded?.error?.message || 'not confirmed');
+              }
+            } catch (recordError) {
+              setSubmitError(
+                `The card approval could not be recorded by the local authority (${recordError?.message || 'not confirmed'}). Complete no sale yet: keep the same card approval, fix the authority problem, and retry — do not charge the card again.`,
+              );
+              return;
+            }
+          }
+        }
+      }
       if (!currentShift?.id) {
-        setSubmitError(
-          "Start your shift before taking payment so this sale is included in cash-up.",
-        );
-        setShowShiftStart(true);
+        if (selectedOutlet?.cash_model === 'shared_drawer') {
+          if (drawerGateNeeded) {
+            setSubmitError("Open the shared drawer in Staff shift close before taking payment.");
+            return;
+          }
+          if (!(await resumeSharedTillShift())) return;
+        } else {
+          setSubmitError(
+            "Start your shift before taking payment so this sale is included in cash-up.",
+          );
+          setShowShiftStart(true);
+          return;
+        }
+      }
+      if (localQuoteRequired && !verifiedLocalSaleQuote) {
+        setSubmitError(`Verified total unavailable — re-check before charging. ${localSaleQuoteError || "Wait for a verified local sale price, then refresh the basket before taking payment."}`);
+        return;
+      }
+      if (resumedTabQuoteRequired && !verifiedLocalTabQuote) {
+        setSubmitError(`Verified total unavailable — re-check before charging. ${localTabQuoteError || "Wait for a verified saved-tab total, then refresh Open tabs before taking payment."}`);
         return;
       }
       // Same fail-closed gate as the disabled Pay button: a shared outlet
@@ -3972,7 +5252,7 @@ export default function HposTerminal() {
       // Bar sales must record what the customer handed over: a blank
       // received box blocks Pay so every cash receipt carries received/change.
       if (barOnly && String(cashReceived ?? "").trim() === "") {
-        setSubmitError("Enter the cash received before taking payment — tap Exact, P20, P50, P100, P200, or type the amount.");
+        setSubmitError(`Enter the cash received before taking payment — tap Exact, ${currency}20, ${currency}50, ${currency}100, ${currency}200, or type the amount.`);
         return;
       }
       const tenderCheck = computeCashTender(cashReceived, tenderBreakdownResult.total);
@@ -4015,7 +5295,7 @@ export default function HposTerminal() {
       : null;
     if (!retryingSubmit && settlingTabId) {
       const operatorLabel = (verifiedOperator || user)?.name || (verifiedOperator || user)?.email || 'Till';
-      const lock = await Promise.resolve(window.api?.mesh?.lockTab?.(settlingTabId, operatorLabel)).catch(() => null);
+      const lock = localAuthority ? null : await Promise.resolve(window.api?.mesh?.lockTab?.(settlingTabId, operatorLabel)).catch(() => null);
       if (lock?.held) {
         setSubmitError(`This tab is being settled on the other till${lock.heldBy ? ` by ${lock.heldBy}` : ''} — wait a moment, then check Open tabs.`);
         return;
@@ -4078,7 +5358,7 @@ export default function HposTerminal() {
         sharedTerminalMode &&
         tillOperatorPolicy.mode === TILL_OPERATOR_MODES.SHIFT
       ) {
-        const renewed = await window.api?.pos?.touchSharedTillOperator?.({
+        const renewed = await posApi?.touchSharedTillOperator?.({
           outlet_id: selectedOutlet.id,
           staff_id: verifiedOperator.id,
           shift_id: currentShift.id,
@@ -4152,8 +5432,8 @@ export default function HposTerminal() {
           notes: null,
           payment_method: chargeToAccount ? "account" : paymentMethod,
           payment_breakdown: paymentBreakdown,
-          gross_total: subtotal,
-          discount_total: 0,
+          gross_total: verifiedLocalSaleQuote ? verifiedLocalSaleQuote.grossSubtotalCents / 100 : subtotal,
+          discount_total: verifiedLocalSaleQuote ? verifiedLocalSaleQuote.discountCents / 100 : 0,
           tax_rate: taxRate * 100,
           tax_total: tax,
           tip_total: tipTotal,
@@ -4189,6 +5469,20 @@ export default function HposTerminal() {
           outlet_id: selectedOutlet.id,
           outlet_name: selectedOutlet.name,
           promotion_id: selectedPromotion?.id || null,
+          ...(localAuthority && verifiedLocalSaleQuote ? {
+            local_quote: verifiedLocalSaleQuote,
+            quote_hash: verifiedLocalSaleQuote.quote_hash,
+          } : {}),
+          ...(localAuthority && terminalChoice === 'automatic' && terminalPayFingerprintRef.current ? (() => {
+            const intent = readStoredTerminalIntent();
+            return {
+              terminal_request_id: intent?.key || null,
+              terminal_approval_ref: intent?.approval ? String(intent.approval).slice(0, 128) : null,
+              terminal_currency: String(settings?.currency || currency || 'BWP').toUpperCase().slice(0, 8),
+              terminal_binding_kind: (location.state?.tabId || selectedOpenTab?.id) ? 'tab' : 'sale',
+              terminal_tab_id: (location.state?.tabId || selectedOpenTab?.id) ? String(location.state?.tabId || selectedOpenTab?.id) : null,
+            };
+          })() : {}),
           customer_segment:
             selectedCustomer?.segment ||
             selectedCustomer?.customer_segment ||
@@ -4207,7 +5501,7 @@ export default function HposTerminal() {
       // The renderer expects the documented offline envelope or SQL success
       // projection here; the direct preload forwarder does not validate it.
       const result = /** @type {HposCreateOrderExpectedResult | null | undefined} */ (
-        await window.api.pos.createOrder(orderPayload)
+        await posApi.createOrder(orderPayload, operatorPin)
       );
       if (!result?.success) {
         if (result?.code === "catalog_refresh_required" || /immutable catalog snapshot/i.test(result?.error || "")) {
@@ -4249,7 +5543,7 @@ export default function HposTerminal() {
         // receipt must not leave a stale resume behind.
         navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
       }
-      const hardware = await window.api?.pos
+      const hardware = await posApi
         ?.getHardwareSettings?.()
         .catch(() => null);
       const provisional = result.offline === true || result.provisional === true;
@@ -4316,7 +5610,7 @@ export default function HposTerminal() {
       // the customer sees it without crowding the till. The next basket
       // replaces it automatically via the live feed above.
       if (cashTenderMeta && cashTenderMeta.change_due != null && selectedOutlet?.id) {
-        window.api?.pos?.updateCustomerDisplay?.({
+        posApi?.updateCustomerDisplay?.({
           outlet_id: selectedOutlet.id,
           table_name: tabName?.trim() || tableName?.trim() || null,
           staff_name: (verifiedOperator || user)?.name || (verifiedOperator || user)?.email || null,
@@ -4337,13 +5631,13 @@ export default function HposTerminal() {
           message: 'Thank you — please take your change.',
         }).catch(() => {});
       }
-      if (!retryingSubmit && selectedCustomerId && !result.offline && tillEntitlements.canAccounts) {
+      if (!localAuthority && !retryingSubmit && selectedCustomerId && !result.offline && tillEntitlements.canAccounts) {
         // Loyalty is a post-sale repair path, so it may only use the
         // server-confirmed sale total. Never derive points from the client cart.
         const points = Number.isFinite(Number(result.total)) ? Math.floor(Number(result.total) / 10) : 0;
         if (points > 0) {
           const loyaltyResult = await Promise.resolve(
-            window.api?.pos?.awardLoyalty?.({
+            posApi?.awardLoyalty?.({
               customerId: selectedCustomerId,
               orderId: result.id,
               points,
@@ -4351,7 +5645,7 @@ export default function HposTerminal() {
             }),
           ).catch((error) => ({ success: false, error: error.message }));
           if (loyaltyResult?.success === false) {
-            const repair = await window.api?.pos?.queueLoyaltyRepair?.({
+            const repair = await posApi?.queueLoyaltyRepair?.({
               customerId: selectedCustomerId,
               orderId: result.id,
               points,
@@ -4374,6 +5668,7 @@ export default function HposTerminal() {
       noteSaleForShift(cart);
       setCart([]);
       setSelectedCustomerId("");
+      setSelectedCustomerRecord(null);
       setDeliveryAddress("");
       setDeliveryNotes("");
       setChargeToAccount(false);
@@ -4383,6 +5678,18 @@ export default function HposTerminal() {
       setSplitCashAmount("");
       setCashReceived("");
       setPaymentReferences({ card: "", mobile_money: "" });
+      // Clear only the intent whose fingerprint this committed sale consumed;
+      // an unrelated sale must never clear another tender's unresolved attempt.
+      // F07: a manual-mode sale never consumed the server intent, so it must
+      // never clear the local record either.
+      {
+        const storedIntent = readStoredTerminalIntent();
+        if (terminalChoice === 'automatic' && storedIntent?.fingerprint && terminalPayFingerprintRef.current
+          && storedIntent.fingerprint === terminalPayFingerprintRef.current) {
+          clearTerminalIntent();
+          terminalPayFingerprintRef.current = '';
+        }
+      }
       setShowPayment(false);
       if (sharedTerminalMode) {
         if (tillOperatorPolicy.mode === TILL_OPERATOR_MODES.STRICT) {
@@ -4393,16 +5700,18 @@ export default function HposTerminal() {
           setTillSessionExpiresAt(session?.expiresAt || tillSessionExpiresAt);
         }
       }
-      setSuccessMessage(
-        (retryingSubmit
+      setSuccessMessage(localAuthority
+        ? (retryingSubmit
+          ? "The original local operation completed under its saved key. Check the receipt and Sales before taking another payment."
+          : "Payment recorded on this Bar’s local authority.")
+        : (retryingSubmit
           ? "The original operation completed or replayed under its existing key. Check the receipt and Reports before taking another payment."
           : result.offline === true
             ? "Order saved locally and waiting to sync."
-            : "Order sent and payment recorded.") + postOrderNotice,
-      );
+            : "Order sent and payment recorded.") + postOrderNotice);
       if (shouldLoadTillTables(barOnly)) {
         const latestTables = await Promise.resolve(
-          window.api?.pos?.getTablesWithStatus?.(selectedOutlet.id),
+          posApi?.getTablesWithStatus?.(selectedOutlet.id),
         ).catch(() => null);
         if (Array.isArray(latestTables)) setTables(latestTables);
       }
@@ -4417,7 +5726,7 @@ export default function HposTerminal() {
       );
     } finally {
       if (tabLockId) {
-        Promise.resolve(window.api?.mesh?.unlockTab?.(tabLockId)).catch(() => {});
+        if (!localAuthority) Promise.resolve(window.api?.mesh?.unlockTab?.(tabLockId)).catch(() => {});
         tabLockId = null;
       }
       setSubmitting(false);
@@ -4436,12 +5745,21 @@ export default function HposTerminal() {
     modifierGroups,
     modifiersReady,
     noteSaleForShift,
+    localAuthority,
+    localSaleQuoteError,
+    localTabQuoteError,
+    resumedTabQuoteRequired,
+    verifiedLocalTabQuote,
+    operatorPin,
+    posApi,
     paymentMethod,
     paymentReferences,
     refreshReadiness,
     splitCashAmount,
     splitRemainderMethod,
     sharedTerminalMode,
+    terminalChoice,
+    verifiedOperator?.id,
     tillOperatorPolicy,
     tillEntitlements,
     tipTotal,
@@ -4459,6 +5777,7 @@ export default function HposTerminal() {
     tenderBreakdownResult,
     tillSessionExpiresAt,
     total,
+    verifiedLocalSaleQuote,
     user?.email,
     user?.id,
     user?.name,
@@ -4527,7 +5846,11 @@ export default function HposTerminal() {
               <input
                 ref={searchRef}
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (!search && next && activeCategory !== "All") setSavedPreSearchCategory(activeCategory);
+                  setSearch(next);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -4798,6 +6121,89 @@ export default function HposTerminal() {
                 </button>
               </div>
             )}
+            {scanRecovery && (
+              <div
+                role="status"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flex: "1 1 100%",
+                  padding: "8px 10px",
+                  borderRadius: "9px",
+                  background: "#fff8ea",
+                  border: "1px solid rgba(166, 118, 42, 0.35)",
+                  color: "#6b4a0b",
+                  fontSize: "12px",
+                  fontWeight: 700,
+                }}
+              >
+                <span style={{ flex: 1 }}>
+                  {scanRecovery.message}
+                  {scanRecovery.code === "duplicate_barcode" && " Nothing was added to this sale."}
+                  {scanRecovery.code === "wrong_outlet" && " Your current sale stays on this till — nothing was sold or moved."}
+                  {scanRecovery.code === "stock_setup_required" && !canCreateProduct && " Ask a manager to finish this product’s stock setup."}
+                  {scanRecovery.code === "product_unavailable" && " Ask a manager if you expected this product to be sellable."}
+                  {canCreateProduct && ["duplicate_barcode", "stock_setup_required", "product_finished"].includes(scanRecovery.code) && " Your current sale stays saved while you do this."}
+                </span>
+                {scanRecovery.code === "wrong_outlet" && (() => {
+                  const target = outlets.find((o) => String(o.id) === String(scanRecovery.outletId));
+                  return target ? (
+                    <button
+                      type="button"
+                      onClick={() => { chooseTerminalOutlet(target.id); setScanRecovery(null); }}
+                      style={{ minHeight: "44px", padding: "0 12px", borderRadius: "8px", border: "1px solid rgba(166, 118, 42, 0.45)", background: "#fff", color: "#6b4a0b", fontSize: "12px", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                    >
+                      Sell at {outletName(target.id)}
+                    </button>
+                  ) : null;
+                })()}
+                {canCreateProduct && scanRecovery.code === "duplicate_barcode" && (
+                  <button
+                    type="button"
+                    onClick={() => navigate("/hpos/menu", { state: { reviewBarcode: scanRecovery.barcode } })}
+                    style={{ minHeight: "44px", padding: "0 12px", borderRadius: "8px", border: "1px solid rgba(166, 118, 42, 0.45)", background: "#fff", color: "#6b4a0b", fontSize: "12px", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                  >
+                    Review duplicates
+                  </button>
+                )}
+                {canCreateProduct && scanRecovery.code === "stock_setup_required" && scanRecovery.itemId && (
+                  <button
+                    type="button"
+                    onClick={() => navigate("/hpos/menu", { state: { editProductId: scanRecovery.itemId } })}
+                    style={{ minHeight: "44px", padding: "0 12px", borderRadius: "8px", border: "1px solid rgba(166, 118, 42, 0.45)", background: "#fff", color: "#6b4a0b", fontSize: "12px", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                  >
+                    Open stock setup
+                  </button>
+                )}
+                {canCreateProduct && scanRecovery.code === "product_finished" && (
+                  <button
+                    type="button"
+                    onClick={() => navigate("/hpos/stock", scanRecovery.inventoryItemId ? { state: { receiveStockId: scanRecovery.inventoryItemId } } : {})}
+                    style={{ minHeight: "44px", padding: "0 12px", borderRadius: "8px", border: "1px solid rgba(166, 118, 42, 0.45)", background: "#fff", color: "#6b4a0b", fontSize: "12px", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                  >
+                    Receive stock
+                  </button>
+                )}
+                {(scanRecovery.code === "stock_status_unavailable" || scanRecovery.code === "product_syncing") && (
+                  <button
+                    type="button"
+                    onClick={() => { retryCoreLoad(); setScanRecovery(null); }}
+                    style={{ minHeight: "44px", padding: "0 12px", borderRadius: "8px", border: "1px solid rgba(166, 118, 42, 0.45)", background: "#fff", color: "#6b4a0b", fontSize: "12px", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                  >
+                    Refresh products
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss scan guidance"
+                  onClick={() => setScanRecovery(null)}
+                  style={{ minWidth: "44px", minHeight: "44px", borderRadius: "8px", border: "none", background: "transparent", color: "#6b4a0b", fontSize: "16px", cursor: "pointer" }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
             <select
               value={selectedOutlet?.id || ""}
               onChange={(event) => chooseTerminalOutlet(event.target.value)}
@@ -4888,36 +6294,81 @@ export default function HposTerminal() {
               serviceMode === "delivery" ||
               serviceMode === "counter") &&
               tillEntitlements.canAccounts && (
-              <select
-                value={selectedCustomerId}
-                onChange={(event) => {
-                  setSelectedCustomerId(event.target.value);
-                  setChargeToAccount(false);
-                }}
-                style={{
-                  minWidth: "170px",
-                  padding: "8px 10px",
-                  borderRadius: "8px",
-                  border: "1px solid rgba(55,70,57,.14)",
-                  background: "#fffdf8",
-                  color: "var(--bb-text)",
-                  fontSize: "12px",
-                }}
-              >
-                <option value="">
-                  {serviceMode === "counter"
-                    ? "Walk-up customer"
-                    : "Walk-in customer"}
-                </option>
-                {customers.map((customer) => (
-                  <option key={customer.id} value={customer.id}>
-                    {customer.name}
-                    {customer.loyalty_points
-                      ? ` · ${customer.loyalty_points} pts`
-                      : ""}
+              <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "170px" }}>
+                {useBoundedCustomerSearch && (
+                  <input
+                    type="search"
+                    value={customerSearch}
+                    onChange={(event) => setCustomerSearch(event.target.value)}
+                    placeholder="Search customers"
+                    aria-label="Search customers"
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "1px solid rgba(55,70,57,.14)",
+                      background: "#fffdf8",
+                      color: "var(--bb-text)",
+                      fontSize: "12px",
+                    }}
+                  />
+                )}
+                <select
+                  value={selectedCustomerId}
+                  onChange={(event) => handleSelectCustomer(event.target.value)}
+                  aria-label="Customer"
+                  style={{
+                    minWidth: "170px",
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    border: "1px solid rgba(55,70,57,.14)",
+                    background: "#fffdf8",
+                    color: "var(--bb-text)",
+                    fontSize: "12px",
+                  }}
+                >
+                  <option value="">
+                    {serviceMode === "counter"
+                      ? "Walk-up customer"
+                      : "Walk-in customer"}
                   </option>
-                ))}
-              </select>
+                  {selectedCustomer && !customers.some((customer) => customer.id === selectedCustomer.id) && (
+                    <option key={selectedCustomer.id} value={selectedCustomer.id}>
+                      {selectedCustomer.name || "Selected customer"}
+                      {selectedCustomer.loyalty_points
+                        ? ` · ${selectedCustomer.loyalty_points} pts`
+                        : ""}
+                    </option>
+                  )}
+                  {customers.map((customer) => (
+                    <option key={customer.id} value={customer.id}>
+                      {customer.name}
+                      {customer.loyalty_points
+                        ? ` · ${customer.loyalty_points} pts`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+                {useBoundedCustomerSearch && customerSearchLoading && (
+                  <span role="status" style={{ fontSize: "11px", fontWeight: 700, color: "#526157" }}>
+                    Searching customers…
+                  </span>
+                )}
+                {useBoundedCustomerSearch && customerSearchError && (
+                  <span role="alert" style={{ fontSize: "11px", fontWeight: 700, color: "#8d2f24" }}>
+                    Customer search unavailable — {customerSearchError} Your current selection is kept.
+                  </span>
+                )}
+                {useBoundedCustomerSearch && customerHasMore && customerNextCursor && (
+                  <button
+                    type="button"
+                    onClick={loadMoreCustomers}
+                    disabled={customerSearchLoading}
+                    style={{ alignSelf: "flex-start", padding: "4px 9px", borderRadius: "999px", border: "1px solid rgba(55,70,57,.2)", background: "#fff", color: "var(--bb-text)", fontSize: "11px", fontWeight: 800, cursor: customerSearchLoading ? "not-allowed" : "pointer" }}
+                  >
+                    Load more customers
+                  </button>
+                )}
+              </div>
             )}
             {sharedTerminalMode && (
               <button
@@ -4935,12 +6386,14 @@ export default function HposTerminal() {
                     // Fresh attendance for the unlock list; failures fail open.
                     setUnlockActiveStaffIds(null);
                     setUnlockIsOnline(null);
-                    Promise.resolve(window.api?.pos?.getActiveShifts?.()).then((rows) => {
+                    Promise.resolve(posApi?.getActiveShifts?.()).then((rows) => {
                       setUnlockActiveStaffIds((Array.isArray(rows) ? rows : []).map((row) => row.staff_user_id));
                     }).catch(() => setUnlockActiveStaffIds(null));
-                    Promise.resolve(window.api?.sync?.getStatus?.()).then((status) => {
-                      setUnlockIsOnline(status?.isOnline !== false);
-                    }).catch(() => setUnlockIsOnline(null));
+                    if (!localAuthority) {
+                      Promise.resolve(window.api?.sync?.getStatus?.()).then((status) => {
+                        setUnlockIsOnline(status?.isOnline !== false);
+                      }).catch(() => setUnlockIsOnline(null));
+                    }
                   }
                 }}
               >
@@ -4948,6 +6401,11 @@ export default function HposTerminal() {
                   ? `Serving as ${verifiedOperator.name || verifiedOperator.email}`
                   : "Unlock Till"}
               </button>
+            )}
+            {rosterLoadError && (
+              <span role="alert" style={{ alignSelf: "center", fontSize: "12px", fontWeight: 700, color: "#8d2f24" }}>
+                Staff list unavailable — {rosterLoadError} Catalogue and stock are unaffected.
+              </span>
             )}
             {sharedTerminalMode && verifiedOperator && (
               <button
@@ -4974,6 +6432,25 @@ export default function HposTerminal() {
                 Shift open
                 {shiftPaceItems > 0 ? ` · ${shiftPaceItems} sold` : ""}
               </span>
+            ) : sharedTerminalMode && !verifiedOperator ? null : selectedOutlet?.cash_model === 'shared_drawer' ? (
+              drawerGateNeeded ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/hpos/shift-close')}
+                  style={{ alignSelf: "center", color: "#a9442f", background: "#fff1ea", border: "1px solid rgba(169,68,47,.22)", borderRadius: 999, padding: "6px 10px", fontSize: "11px", fontWeight: 800, cursor: "pointer" }}
+                >
+                  Open shared drawer
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={shiftBusy}
+                  onClick={() => void resumeSharedTillShift()}
+                  style={{ alignSelf: "center", color: "#a9442f", background: "#fff1ea", border: "1px solid rgba(169,68,47,.22)", borderRadius: 999, padding: "6px 10px", fontSize: "11px", fontWeight: 800, cursor: "pointer" }}
+                >
+                  {shiftBusy ? "Starting…" : "Start my till shift"}
+                </button>
+              )
             ) : (
               <button
                 type="button"
@@ -4991,6 +6468,17 @@ export default function HposTerminal() {
                 }}
               >
                 Start shift
+              </button>
+            )}
+            {localAuthority && (
+              <button
+                type="button"
+                onClick={() => void toggleSellFullScreen()}
+                aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
+                title={isFullScreen ? 'Exit full screen (F11)' : 'Full screen (F11)'}
+                style={{ alignSelf: "center", width: 32, height: 32, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 999, border: "1px solid rgba(169,68,47,.22)", background: "rgba(255,255,255,.75)", color: "#a9442f", cursor: "pointer", padding: 0 }}
+              >
+                {isFullScreen ? <Minimize2 size={15} /> : <Maximize size={15} />}
               </button>
             )}
           </div>
@@ -5114,7 +6602,7 @@ export default function HposTerminal() {
             {categories.map((category) => (
               <button
                 key={category}
-                onClick={() => setActiveCategory(category)}
+                onClick={() => { setSavedPreSearchCategory(null); setActiveCategory(category); }}
                 aria-pressed={activeCategory === category}
                 style={{
                   whiteSpace: "nowrap",
@@ -5277,11 +6765,15 @@ export default function HposTerminal() {
                 }}
               >
                 <p style={{ margin: 0, fontSize: "14px", fontWeight: 800, color: "var(--bb-text)" }}>
-                  {menuLoadFailed ? "Products could not load" : "No items found"}
+                  {localCatalogueEmpty ? "Add your first product" : menuLoadFailed ? (selfHealStrict ? "Products could not load" : "Checking products…") : "No items found"}
                 </p>
                 <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
-                  {menuLoadFailed
-                    ? "The catalogue read failed — do not assume the menu is empty. Retry when the connection is back."
+                  {localCatalogueEmpty
+                    ? "The local catalogue is empty. Add drinks or other products, then record opening stock for tracked items."
+                    : menuLoadFailed
+                      ? selfHealStrict
+                        ? localAuthority ? "The local catalogue could not be verified. Refresh the local Bar service and try again." : "The catalogue read failed — do not assume the menu is empty. Retry when the connection is back."
+                        : "Trying again automatically. Products appear as soon as the catalogue is verified."
                     : search || activeCategory !== "All"
                       ? "Nothing matches the current search and category."
                       : "No products are linked for this outlet yet."}
@@ -5295,7 +6787,12 @@ export default function HposTerminal() {
                     marginTop: 14,
                   }}
                 >
-                  {menuLoadFailed && (
+                  {localCatalogueEmpty && canCreateProduct && (
+                    <button type="button" className="hpos-button hpos-button-primary" onClick={() => navigate("/hpos/menu")}>
+                      Add products
+                    </button>
+                  )}
+                  {menuLoadFailed && !localCatalogueEmpty && (
                     <button
                       type="button"
                       onClick={retryCoreLoad}
@@ -5314,12 +6811,35 @@ export default function HposTerminal() {
                       Retry loading products
                     </button>
                   )}
-                  {!menuLoadFailed && (search || activeCategory !== "All") && (
+                  {!menuLoadFailed && !localCatalogueEmpty && search && activeCategory !== "All" && filtered.length === 0 && unfilteredMatchCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!savedPreSearchCategory) setSavedPreSearchCategory(activeCategory);
+                        setActiveCategory("All");
+                      }}
+                      style={{
+                        minHeight: 44,
+                        padding: "10px 16px",
+                        borderRadius: 10,
+                        border: "1px solid rgba(201,86,53,.35)",
+                        background: "var(--bb-accent)",
+                        color: "#fff",
+                        fontSize: 13,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Show {unfilteredMatchCount} in all categories
+                    </button>
+                  )}
+                  {!menuLoadFailed && !localCatalogueEmpty && (search || activeCategory !== "All") && (
                     <button
                       type="button"
                       onClick={() => {
                         setSearch("");
-                        setActiveCategory("All");
+                        setActiveCategory(savedPreSearchCategory && categories.includes(savedPreSearchCategory) ? savedPreSearchCategory : "All");
+                        setSavedPreSearchCategory(null);
                       }}
                       style={{
                         minHeight: 44,
@@ -5627,7 +7147,24 @@ export default function HposTerminal() {
               </span>
             </div>
           )}
-          {barOnly && stockReadiness.status === "failed" && (
+          {barOnly && stockReadiness.status === "failed" && !selfHealStrict && (
+            <div
+              role="status"
+              style={{
+                margin: "12px 16px 0",
+                padding: "10px 14px",
+                borderRadius: "10px",
+                background: "rgba(166, 118, 42, 0.10)",
+                border: "1px solid rgba(166, 118, 42, 0.45)",
+                color: "#6b4a0b",
+                fontSize: "13px",
+                fontWeight: 700,
+              }}
+            >
+              Checking stock status automatically — selling resumes as soon as it’s verified.
+            </div>
+          )}
+          {barOnly && stockReadiness.status === "failed" && selfHealStrict && (
             <ErrorNotice
               style={{
                 margin: "12px 16px 0",
@@ -5644,7 +7181,7 @@ export default function HposTerminal() {
                 gap: 10,
               }}
             >
-              <span>Stock status unavailable — selling is paused.</span>
+              <span>{localCatalogueEmpty ? "Add an active product before selling." : "Stock status unavailable — selling is paused."}</span>
               <button
                 type="button"
                 onClick={refreshReadiness}
@@ -6040,6 +7577,7 @@ export default function HposTerminal() {
                   onSetQty={setQty}
                   onRemove={removeLine}
                   onCustomize={(entry) => setModifierLineId(entry.id)}
+                  onComp={localAuthority ? beginComp : undefined}
                   currency={currency}
                   highlight={lastAdded?.key != null && line.menu_item_id === lastAdded.key}
                   highlightFresh={
@@ -6051,6 +7589,74 @@ export default function HposTerminal() {
               ))
             )}
           </div>
+
+          {localAuthority && (compLineId != null || pendingComp) && (
+            <form
+              onSubmit={submitComp}
+              aria-label="Record complimentary product"
+              style={{
+                margin: "8px 12px 0",
+                padding: "12px",
+                borderRadius: 12,
+                border: "1px solid rgba(166,118,42,.35)",
+                background: "#fdf7ec",
+                color: "var(--bb-text)",
+              }}
+            >
+              <strong style={{ display: "block", fontSize: 13 }}>
+                {pendingComp?.operation_id ? "Saved comp needs resolution" : "Record a comp"}
+              </strong>
+              <p style={{ margin: "5px 0 9px", fontSize: 12, lineHeight: 1.4, color: "var(--bb-text-muted)" }}>
+                {pendingComp?.operation_id
+                  ? `Operation ${pendingComp.operation_id} is saved. Resume that exact comp; do not create another.`
+                  : `${compTargetLine?.item_name || "Selected product"}: 100% of menu value, tax removed, zero due and no tender. The stock movement stays linked; accounting follows the verified inventory cost mapping.`}
+              </p>
+              {!pendingComp?.operation_id && (
+                <p style={{ margin: "0 0 9px", fontSize: 12, lineHeight: 1.4, color: "var(--bb-text-muted)" }}>
+                  The menu value is recorded as a sales discount. The drink’s actual stock cost is a business expense (COGS) and is posted to the mapped accounts in Accounting; no account is guessed.
+                </p>
+              )}
+              {!pendingComp?.operation_id && (
+                <label style={{ display: "block", fontSize: 12, fontWeight: 700 }}>
+                  Reason for comp
+                  <textarea
+                    value={compReason}
+                    onChange={(event) => setCompReason(event.target.value)}
+                    maxLength={500}
+                    required
+                    rows={2}
+                    aria-label="Reason for comp"
+                    style={{ display: "block", width: "100%", marginTop: 4, padding: 8, borderRadius: 8, border: "1px solid rgba(55,70,57,.2)", background: "#fffdf8", color: "var(--bb-text)" }}
+                  />
+                </label>
+              )}
+              {(!pendingComp?.operation_id || pendingComp?.state === "approval_required" || pendingComp?.stage === "awaiting_approval") && (
+                <label style={{ display: "block", marginTop: 8, fontSize: 12, fontWeight: 700 }}>
+                  Different manager’s Staff PIN
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={compManagerPin}
+                    onChange={(event) => setCompManagerPin(event.target.value)}
+                    minLength={4}
+                    maxLength={12}
+                    pattern="[0-9]{4,12}"
+                    required={!pendingComp?.operation_id || pendingComp?.state === "approval_required" || pendingComp?.stage === "awaiting_approval"}
+                    aria-label="Different manager’s Staff PIN"
+                    style={{ display: "block", width: "100%", marginTop: 4, padding: 9, borderRadius: 8, border: "1px solid rgba(55,70,57,.2)", background: "#fffdf8", color: "var(--bb-text)" }}
+                  />
+                </label>
+              )}
+              {compError && <p role="alert" style={{ margin: "8px 0 0", color: "#8d2f24", fontSize: 12 }}>{compError}</p>}
+              <div style={{ display: "flex", gap: 8, marginTop: 9 }}>
+                <button type="submit" disabled={compBusy || (!pendingComp?.operation_id && (!compTargetLine || !compReason.trim()))} style={{ minHeight: 40, padding: "0 12px", border: 0, borderRadius: 8, background: "var(--bb-accent)", color: "#fffdf8", fontWeight: 800, cursor: compBusy ? "wait" : "pointer" }}>
+                  {compBusy ? "Saving comp…" : pendingComp?.operation_id ? "Resume saved comp" : "Record comp"}
+                </button>
+                {!pendingComp?.operation_id && <button type="button" onClick={() => { setCompLineId(null); setCompReason(""); setCompManagerPin(""); setCompError(""); }} style={{ minHeight: 40, padding: "0 12px", border: "1px solid rgba(55,70,57,.2)", borderRadius: 8, background: "#fffdf8", color: "var(--bb-text)", fontWeight: 700 }}>Cancel</button>}
+              </div>
+            </form>
+          )}
 
           {cart.some((line) => String(line.category || '').trim().toLowerCase() === 'pool') && (
             <div
@@ -6202,7 +7808,7 @@ export default function HposTerminal() {
                 <CheckCircle size={22} aria-hidden="true" />
               )}
               <span style={{ flex: 1 }}>
-                {submitError || successMessage}
+                {submitError ? paymentFriendlyMessage(submitError, "Payment needs attention. Check the details above.") : successMessage}
               </span>
             </div>
           )}
@@ -6304,11 +7910,39 @@ export default function HposTerminal() {
                     marginBottom: "4px",
                   }}
                 >
-                  <span>Subtotal</span>
+                  <span>{verifiedLocalSaleQuote?.taxMode === "inclusive" || verifiedLocalTabQuote?.tax_mode === "inclusive" ? "Subtotal (VAT included)" : "Subtotal"}</span>
                   <span>
                     {currency} {fmt(subtotal)}
                   </span>
                 </div>
+                {localAuthority && cart.length > 0 && (
+                  <p
+                    role={localSaleQuoteError || localTabQuoteError ? "alert" : "status"}
+                    aria-live={localSaleQuoteError || localTabQuoteError ? "assertive" : "polite"}
+                    style={{
+                      margin: "6px 0",
+                      fontSize: 12,
+                      lineHeight: 1.4,
+                      color: localSaleQuoteError || localTabQuoteError ? "#8d2f24" : "#526157",
+                    }}
+                  >
+                    {resumedTabQuoteRequired
+                      ? (localTabQuoteError
+                        ? `Verified total unavailable — re-check before charging. ${localTabQuoteError}`
+                        : localTabQuotePending
+                          ? "Checking the saved tab total with this Bar’s local service…"
+                          : verifiedLocalTabQuote
+                            ? "Saved tab total confirmed by this Bar’s local service. Payment re-checks those exact open lines before settling."
+                            : "Verified total unavailable — re-check before charging.")
+                      : resumedTabInfo?.id || location.state?.tabId
+                      ? "Saved tab pricing is retained; payment uses a fresh quote for those exact open lines."
+                      : !currentShift?.id
+                      ? "Open your shift to get a verified local sale price."
+                      : localQuoteRequired && (localSaleQuoteError || (localSalePricePending
+                        ? "Checking the price and tax with this Bar’s local service…"
+                        : verifiedLocalSaleQuote ? "Price confirmed by this Bar’s local service." : "Verified total unavailable — re-check before charging."))}
+                  </p>
+                )}
                 {taxRate > 0 && (
                   <div
                     style={{
@@ -6319,7 +7953,7 @@ export default function HposTerminal() {
                       marginBottom: "4px",
                     }}
                   >
-                    <span>VAT ({(taxRate * 100).toFixed(0)}%)</span>
+                    <span>{verifiedLocalSaleQuote?.taxMode === "inclusive" || verifiedLocalTabQuote?.tax_mode === "inclusive" ? `VAT included (${(taxRate * 100).toFixed(0)}%)` : `VAT (${(taxRate * 100).toFixed(0)}%)`}</span>
                     <span>
                       {currency} {fmt(tax)}
                     </span>
@@ -6453,14 +8087,15 @@ export default function HposTerminal() {
                     },
                   ].map((pm) => {
                     const poolBlocked = hasPoolLines && pm.id !== "cash";
+                    const tenderFenced = poolBlocked || terminalChoiceFrozen;
                     return (
                     <button
                       key={pm.id}
-                      disabled={poolBlocked}
-                      aria-disabled={poolBlocked}
-                      title={poolBlocked ? "Pool tables pay Cash only for this sale." : undefined}
+                      disabled={tenderFenced}
+                      aria-disabled={tenderFenced}
+                      title={terminalChoiceFrozen ? "A card attempt is active for this tender — it is locked until the sale completes or a manager reconciles it." : poolBlocked ? "Pool tables pay Cash only for this sale." : undefined}
                       onClick={() => {
-                        if (poolBlocked) return;
+                        if (tenderFenced) return;
                         setChargeToAccount(false);
                         setPaymentMethod(pm.id);
                         setShowPayment(true);
@@ -6488,11 +8123,11 @@ export default function HposTerminal() {
                     );
                   })}
                   <button
-                    disabled={hasPoolLines}
-                    aria-disabled={hasPoolLines}
-                    title={hasPoolLines ? "Pool tables pay Cash only for this sale." : undefined}
+                    disabled={hasPoolLines || terminalChoiceFrozen}
+                    aria-disabled={hasPoolLines || terminalChoiceFrozen}
+                    title={terminalChoiceFrozen ? "A card attempt is active for this tender — it is locked until the sale completes or a manager reconciles it." : hasPoolLines ? "Pool tables pay Cash only for this sale." : undefined}
                     onClick={() => {
-                      if (hasPoolLines) return;
+                      if (hasPoolLines || terminalChoiceFrozen) return;
                       setChargeToAccount(false);
                       setPaymentMethod("split");
                       setSplitCashAmount("");
@@ -6538,6 +8173,23 @@ export default function HposTerminal() {
                       >
                         Cash received{barOnly ? " (required)" : ""}
                       </div>
+                      {(localVerifiedTotalUnavailable || localTabQuoteUnavailable) && (
+                        <p
+                          role="alert"
+                          style={{
+                            margin: "0 0 6px",
+                            padding: "6px 10px",
+                            borderRadius: "8px",
+                            background: "#fdf3e3",
+                            border: "1px solid rgba(166, 118, 42, 0.35)",
+                            color: "#7a5710",
+                            fontSize: "12px",
+                            fontWeight: 700,
+                          }}
+                        >
+                          Verified total unavailable — re-check before charging. Quick cash is hidden until this Bar’s local service confirms the price.
+                        </p>
+                      )}
                       <div
                         style={{
                           display: "grid",
@@ -6549,13 +8201,19 @@ export default function HposTerminal() {
                           marginBottom: "6px",
                         }}
                       >
-                        {[
-                          { label: "Exact", value: total },
-                          ...QUICK_CASH_AMOUNTS.map((amount) => ({
-                            label: `P${amount}`,
-                            value: amount,
-                          })),
-                        ].map((option) => (
+                        {(() => {
+                          // W02: cashDueCents is the verified quote total for
+                          // a local counter sale and the verified tab-quote
+                          // preview total for a resumed tab (null while
+                          // unavailable — no estimated fallback); hosted
+                          // keeps its total.
+                          const dueCents = cashDueCents;
+                          return dueCents === null ? [] : cashOptions(dueCents, QUICK_CASH_AMOUNTS.map((amount) => amount * 100))
+                            .map((option) => ({
+                              label: option.exact ? "Exact" : (option.received % 100 === 0 ? `${currency}${option.received / 100}` : `${currency}${centsToMoney(option.received)}`),
+                              value: option.received / 100,
+                            }));
+                        })().map((option) => (
                           <button
                             key={option.label}
                             type="button"
@@ -6596,7 +8254,7 @@ export default function HposTerminal() {
                           background: "#fff",
                         }}
                       />
-                      {String(cashReceived).trim() !== "" &&
+                      {!localVerifiedTotalUnavailable && !localTabQuoteUnavailable && String(cashReceived).trim() !== "" &&
                         Number.isFinite(Number(cashReceived)) && (
                           <div
                             role="status"
@@ -6617,6 +8275,11 @@ export default function HposTerminal() {
                         )}
                     </div>
                   )}
+                  {terminalChoiceFrozen && (
+                    <p role="status" style={{ margin: "0 0 6px", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
+                      Card attempt active for this tender — payment method, tip and split are locked until the sale completes or a manager reconciles the attempt. Do not charge again.
+                    </p>
+                  )}
                   {canUseTips && <label
                     style={{
                       display: "block",
@@ -6636,6 +8299,7 @@ export default function HposTerminal() {
                       type="number"
                       min="0"
                       step="0.01"
+                      disabled={terminalChoiceFrozen}
                       value={tipAmount}
                       onChange={(event) => setTipAmount(event.target.value)}
                       placeholder="0.00"
@@ -6655,17 +8319,17 @@ export default function HposTerminal() {
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginBottom: "6px" }}>
                       <label style={{ fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
                         Cash amount
-                        <input type="number" min="0.01" max={Math.max(0, total - 0.01)} step="0.01" value={splitCashAmount} onChange={(event) => setSplitCashAmount(event.target.value)} placeholder="0.00" style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: "4px", border: "1px solid rgba(55,70,57,.18)", borderRadius: "8px", padding: "8px 10px", fontSize: "13px" }} />
+                        <input type="number" min="0.01" max={Math.max(0, total - 0.01)} step="0.01" disabled={terminalChoiceFrozen} value={splitCashAmount} onChange={(event) => setSplitCashAmount(event.target.value)} placeholder="0.00" style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: "4px", border: "1px solid rgba(55,70,57,.18)", borderRadius: "8px", padding: "8px 10px", fontSize: "13px" }} />
                       </label>
                       <label style={{ fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
                         Balance method
-                        <select value={splitRemainderMethod} onChange={(event) => setSplitRemainderMethod(event.target.value)} style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: "4px", border: "1px solid rgba(55,70,57,.18)", borderRadius: "8px", padding: "8px 10px", fontSize: "13px", background: "white" }}>
+                        <select value={splitRemainderMethod} disabled={terminalChoiceFrozen} onChange={(event) => setSplitRemainderMethod(event.target.value)} style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: "4px", border: "1px solid rgba(55,70,57,.18)", borderRadius: "8px", padding: "8px 10px", fontSize: "13px", background: "white" }}>
                           <option value="card">Card</option>
                           <option value="mobile_money">Mobile money</option>
                         </select>
                       </label>
                       <label style={{ gridColumn: "1 / -1", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
-                        {splitRemainderMethod === "mobile_money" ? "Mobile money reference (optional)" : "Card approval/reference (optional)"}
+                        {splitRemainderMethod === "mobile_money" ? "Mobile money reference (optional)" : "Card approval/reference (optional; typed entries are operator-confirmed)"}
                         <input
                           type="text"
                           maxLength={120}
@@ -6685,7 +8349,7 @@ export default function HposTerminal() {
                   {!chargeToAccount && paymentMethod !== "cash" && paymentMethod !== "split" && (
                     <>
                       <label style={{ display: "block", marginBottom: "6px", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
-                        {paymentMethod === "mobile_money" ? "Mobile money reference (optional)" : "Card approval/reference (optional)"}
+                        {paymentMethod === "mobile_money" ? "Mobile money reference (optional)" : "Card approval/reference (optional; typed entries are operator-confirmed)"}
                         <input
                           type="text"
                           maxLength={120}
@@ -6702,22 +8366,34 @@ export default function HposTerminal() {
                       </label>
                       {paymentMethod === "card" && (
                         <div style={{ marginBottom: "6px" }}>
-                          {terminalBridgeReady ? (
+                          <div style={{ display: "flex", gap: "12px", marginBottom: "6px", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
+                            <label><input type="radio" name="card-entry-mode" checked={terminalChoice === 'automatic'} disabled={!terminalBridgeReady || terminalChoiceFrozen} onChange={() => setTerminalChoice('automatic')} /> Send to card machine (automatic)</label>
+                            <label><input type="radio" name="card-entry-mode" checked={terminalChoice === 'manual'} disabled={terminalChoiceFrozen} onChange={() => setTerminalChoice('manual')} /> Manual entry (operator-confirmed)</label>
+                          </div>
+                          {terminalBridgeReady && terminalChoice === 'automatic' ? (
                             <button
                               type="button"
                               onClick={() => sendTotalToCardMachine(total)}
-                              disabled={terminalSending}
+                              disabled={terminalSending || ((localVerifiedTotalUnavailable || localTabQuoteUnavailable) && !paymentRecovering)}
                               style={{ width: "100%", minHeight: "44px", borderRadius: "8px", border: "1px solid rgba(55,70,57,.18)", background: "#fff", color: "var(--bb-text)", fontSize: "13px", fontWeight: 800, cursor: "pointer" }}
                             >
                               {terminalSending ? "Sending to card machine…" : `Send ${currency} ${fmt(total)} to card machine`}
                             </button>
                           ) : (
                             <p style={{ margin: 0, fontSize: "12px", color: "#5d4b52" }}>
-                              Manual card machine: charge {currency} {fmt(total)} on the machine, then enter the approval code above (optional). Set up a bridge in System Health › Devices to send the total automatically.
+                              {terminalBridgeReady
+                                ? <>Manual card entry chosen (operator-confirmed, not provider evidence): charge {currency} {fmt(total)} on the machine, then enter the approval code above (optional).</>
+                                : <>Manual card entry (operator-confirmed, not provider evidence): charge {currency} {fmt(total)} on the machine, then enter the approval code above (optional). Set up a bridge in System Health › Devices to send the total automatically.</>}
                             </p>
                           )}
                           {terminalMessage && (
                             <p role="status" style={{ margin: "6px 0 0", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>{terminalMessage}</p>
+                          )}
+                          {terminalUnresolved && (
+                            <div style={{ display: "flex", gap: "6px", marginTop: "6px", flexWrap: "wrap" }}>
+                              <button type="button" disabled={terminalSending} onClick={() => sendTotalToCardMachine(total)} style={{ minHeight: "36px", borderRadius: "8px", border: "1px solid rgba(55,70,57,.3)", background: "#fff", padding: "6px 10px", fontSize: "12px", fontWeight: 800, cursor: "pointer" }}>Re-send same request to card machine</button>
+                              <button type="button" disabled={terminalSending} onClick={() => void reconcileNoCharge()} style={{ minHeight: "36px", borderRadius: "8px", border: "1px solid rgba(55,70,57,.3)", background: "#fff", padding: "6px 10px", fontSize: "12px", fontWeight: 800, cursor: "pointer" }}>Manager confirmed: no charge taken</button>
+                            </div>
                           )}
                         </div>
                       )}
@@ -6725,11 +8401,15 @@ export default function HposTerminal() {
                   )}
                   {!chargeToAccount && paymentMethod === "split" && splitRemainderMethod === "card" && (
                     <div style={{ marginBottom: "6px" }}>
-                      {terminalBridgeReady ? (
+                      <div style={{ display: "flex", gap: "12px", marginBottom: "6px", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>
+                        <label><input type="radio" name="card-entry-mode" checked={terminalChoice === 'automatic'} disabled={!terminalBridgeReady || terminalChoiceFrozen} onChange={() => setTerminalChoice('automatic')} /> Send to card machine (automatic)</label>
+                        <label><input type="radio" name="card-entry-mode" checked={terminalChoice === 'manual'} disabled={terminalChoiceFrozen} onChange={() => setTerminalChoice('manual')} /> Manual entry (operator-confirmed)</label>
+                      </div>
+                      {terminalBridgeReady && terminalChoice === 'automatic' ? (
                         <button
                           type="button"
                           onClick={() => sendTotalToCardMachine(total - Number(splitCashAmount || 0))}
-                          disabled={terminalSending}
+                          disabled={terminalSending || ((localVerifiedTotalUnavailable || localTabQuoteUnavailable) && !paymentRecovering)}
                           style={{ width: "100%", minHeight: "44px", borderRadius: "8px", border: "1px solid rgba(55,70,57,.18)", background: "#fff", color: "var(--bb-text)", fontSize: "13px", fontWeight: 800, cursor: "pointer" }}
                         >
                           {terminalSending ? "Sending to card machine…" : "Send card balance to card machine"}
@@ -6737,6 +8417,12 @@ export default function HposTerminal() {
                       ) : null}
                       {terminalMessage && (
                         <p role="status" style={{ margin: "6px 0 0", fontSize: "12px", fontWeight: 700, color: "#5d4b52" }}>{terminalMessage}</p>
+                      )}
+                      {terminalUnresolved && (
+                        <div style={{ display: "flex", gap: "6px", marginTop: "6px", flexWrap: "wrap" }}>
+                          <button type="button" disabled={terminalSending} onClick={() => sendTotalToCardMachine(total - Number(splitCashAmount || 0))} style={{ minHeight: "36px", borderRadius: "8px", border: "1px solid rgba(55,70,57,.3)", background: "#fff", padding: "6px 10px", fontSize: "12px", fontWeight: 800, cursor: "pointer" }}>Re-send same request to card machine</button>
+                          <button type="button" disabled={terminalSending} onClick={() => void reconcileNoCharge()} style={{ minHeight: "36px", borderRadius: "8px", border: "1px solid rgba(55,70,57,.3)", background: "#fff", padding: "6px 10px", fontSize: "12px", fontWeight: 800, cursor: "pointer" }}>Manager confirmed: no charge taken</button>
+                        </div>
                       )}
                     </div>
                   )}
@@ -6846,13 +8532,53 @@ export default function HposTerminal() {
                       Drawer not open — open it in Staff shift close before taking payment.
                     </p>
                   )}
+                  {paymentBlockers.length > 0 && (
+                    <div
+                      id="payment-blockers"
+                      role="status"
+                      aria-live="polite"
+                      style={{
+                        marginTop: 8,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        border: "1px solid rgba(166, 118, 42, 0.38)",
+                        background: "#fdf3e3",
+                        color: "#5a431d",
+                        fontSize: 12,
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <strong style={{ display: "block", marginBottom: 5 }}>Payment needs attention</strong>
+                      <ul style={{ margin: 0, paddingLeft: 18 }}>
+                        {paymentBlockers.map((blocker, index) => <li key={`${blocker}-${index}`}>{blocker}</li>)}
+                      </ul>
+                      {!currentShift?.id && !paymentRecovering && (
+                        sharedTerminalMode && !verifiedOperator?.id ? (
+                          <button
+                            type="button"
+                            onClick={() => { setSubmitError(""); setShowOperatorUnlock(true); }}
+                            style={{ marginTop: 8, padding: "5px 9px", borderRadius: 7, border: "1px solid currentColor", background: "transparent", color: "inherit", fontWeight: 800 }}
+                          >
+                            Unlock Till
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => { setSubmitError(""); setShowShiftStart(true); }}
+                            style={{ marginTop: 8, padding: "5px 9px", borderRadius: 7, border: "1px solid currentColor", background: "transparent", color: "inherit", fontWeight: 800 }}
+                          >
+                            Start shift
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
                   <button
                     onClick={completeOrder}
-                    disabled={
-                      submitting ||
-                      !tenderBreakdownResult.ok ||
-                      (drawerGateNeeded && !recoveredAttempt)
-                    }
+                    disabled={paymentDisabled}
+                    aria-disabled={paymentDisabled}
+                    aria-describedby={paymentBlockers.length ? "payment-blockers" : undefined}
+                    title={paymentBlockers[0] || undefined}
                     style={{
                       width: "100%",
                       minHeight: "60px",
@@ -6864,7 +8590,8 @@ export default function HposTerminal() {
                       color: "#fffdf8",
                       fontSize: "16px",
                       fontWeight: 800,
-                      cursor: "pointer",
+                      cursor: paymentDisabled ? "not-allowed" : "pointer",
+                      opacity: paymentDisabled ? 0.62 : 1,
                       boxShadow: "0 8px 22px rgba(201, 86, 53, 0.28)",
                     }}
                   >
@@ -6937,7 +8664,7 @@ export default function HposTerminal() {
                 Before the first sale
               </p>
               <h3 id="hpos-shift-start-title" style={{ margin: "5px 0 4px", color: "var(--bb-text)" }}>
-                Start your shift
+                Start shift for {verifiedOperator?.name || user?.name || user?.email || "you"}
               </h3>
               <p
                 style={{
@@ -7558,6 +9285,7 @@ export default function HposTerminal() {
         <POSReceipt
           order={completedReceipt.order}
           autoPrint={completedReceipt.autoPrint}
+          localAuthority={localAuthority}
           onClose={() => {
             setCompletedReceipt(null);
             requestAnimationFrame(() => searchRef.current?.focus());

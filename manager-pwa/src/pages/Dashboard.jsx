@@ -20,6 +20,18 @@ const TONE = {
   slate: 'bg-gray-900 text-gray-300'
 }
 
+/** @typedef {{label: string, value: string | number, sub?: string, accent?: string, to?: string, onClick?: () => void}} KpiCardProps */
+/** @typedef {import('lucide-react').LucideIcon} DashboardIcon */
+/** @typedef {{id: string, icon: DashboardIcon, tone: keyof typeof TONE, label: string, title: string, sub: string, to: string}} DashboardAttentionItem */
+/** @typedef {{to: string, icon: DashboardIcon, label: string, sub: string}} DashboardQuickLinkProps */
+/** @typedef {{id: string, check_in: string, check_out: string, status: string, source: string, guest_name?: string | null, customer_name?: string | null, balance?: number}} DashboardBookingRow */
+/** @typedef {{id: string, name?: string | null, current_stock?: number | null, quantity?: number | null, reorder_level: number | null}} DashboardInventoryRow */
+/** @typedef {{id: string, check_in: string, guest_name?: string | null, customer_name?: string | null, balance: number}} DashboardBalanceRow */
+/** @typedef {{totalRooms: number, occupied: number, occupancyPercent: number, openMaintenanceCount: number, urgentMaintenanceCount: number, lowStockCount: number, unpaidCount: number, outstandingTotal: number, lowStock: DashboardInventoryRow[], topBalances: DashboardBalanceRow[], posComplete?: undefined, posError?: undefined, posRevenue?: undefined, todayOrderCount?: undefined, openCheckCount?: undefined, asOf?: undefined}} LodgingDashboardView */
+/** @typedef {{posComplete: boolean, posError: string, posRevenue: number | null, todayOrderCount: number | null, openCheckCount: number | null, lowStockCount: number | null, lowStock: DashboardInventoryRow[], asOf: string, totalRooms?: undefined, occupied?: undefined, occupancyPercent?: undefined, openMaintenanceCount?: undefined, urgentMaintenanceCount?: undefined, unpaidCount?: undefined, outstandingTotal?: undefined, topBalances?: undefined}} RestaurantDashboardView */
+/** @typedef {LodgingDashboardView | RestaurantDashboardView} DashboardView */
+
+/** @param {KpiCardProps} props */
 function KpiCard({ label, value, sub, accent = 'text-white', to, onClick }) {
   const className = 'bg-gray-800 rounded-2xl p-3 text-left active:scale-[0.98] transition-transform'
   const body = (
@@ -38,6 +50,7 @@ function MetricSkeleton() {
   return <div className="bg-gray-800 rounded-2xl p-3 animate-pulse h-[72px]" />
 }
 
+/** @param {{item: DashboardAttentionItem}} props */
 function AttentionRow({ item }) {
   const Icon = item.icon
   return (
@@ -58,6 +71,7 @@ function AttentionRow({ item }) {
   )
 }
 
+/** @param {DashboardQuickLinkProps} props */
 function QuickLink({ to, icon: Icon, label, sub }) {
   return (
     <Link to={to} className="rounded-2xl bg-gray-800 px-3 py-2.5 active:scale-[0.98] transition-transform">
@@ -70,18 +84,20 @@ function QuickLink({ to, icon: Icon, label, sub }) {
 
 export default function Dashboard() {
   const { user } = useAuth()
+  // AuthenticatedApp renders application routes only after AppShell confirms a session.
+  const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
   const { can, features, isEnabled } = useFeatures()
   const { unreadCount: inboxUnreadCount } = useInbox()
   const pwaEnabled = Object.keys(features).length > 0 && features.pwa === true
   const [loading, setLoading] = useState(true)
-  const [data, setData] = useState(null)
-  const [bookings, setBookings] = useState([])
-  const [lastUpdated, setLastUpdated] = useState(null)
+  const [data, setData] = useState(/** @type {DashboardView | null} */ (null))
+  const [bookings, setBookings] = useState(/** @type {DashboardBookingRow[]} */ ([]))
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string | null} */ (null))
   const [loadError, setLoadError] = useState('')
   // Authority: server product_family on the session, not a client-inferred mode.
   const restaurantMode = isRestaurantProductFamily(user?.product_family)
   const barOnly = restaurantMode && isBarHospitalityMode(user?.hospitality_mode)
-  const todayParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Gaborone', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).reduce((result, part) => ({ ...result, [part.type]: part.value }), {})
+  const todayParts = /** @type {{year: string, month: string, day: string}} */ (new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Gaborone', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).reduce((result, part) => ({ ...result, [part.type]: part.value }), {}))
   const today = `${todayParts.year}-${todayParts.month}-${todayParts.day}`
 
   const load = useCallback(async () => {
@@ -91,13 +107,16 @@ export default function Dashboard() {
       const [snapshot, bookingRows] = restaurantMode
         ? await Promise.all([
             Promise.allSettled([
-              getManagerPosSnapshot(user.lodge_id),
-              listInventory(user.lodge_id)
+              getManagerPosSnapshot(authenticatedUser.lodge_id),
+              listInventory(authenticatedUser.lodge_id)
             ]).then(([posResult, inventoryResult]) => {
-              const pos = posResult.status === 'fulfilled' ? posResult.value : null
+              // The API derives these fields from the existing POS RPC; its
+              // RPC/cache JSON is not runtime-validated by this view.
+              const pos = posResult.status === 'fulfilled' ? /** @type {{complete?: boolean, net_sales?: number, sale_count?: number, open_count?: number, as_of?: string}} */ (posResult.value) : null
               const inventory = inventoryResult.status === 'fulfilled' ? inventoryResult.value : null
               const posComplete = pos?.complete === true
-              const lowStock = (Array.isArray(inventory) ? inventory : []).filter((item) => {
+              const inventoryRows = Array.isArray(inventory) ? /** @type {DashboardInventoryRow[]} */ (inventory) : null
+              const lowStock = (inventoryRows || []).filter((item) => {
                 const reorder = Number(item.reorder_level || 0)
                 return reorder > 0 && Number(item.current_stock || 0) <= reorder
               })
@@ -107,7 +126,7 @@ export default function Dashboard() {
                 posRevenue: posComplete ? Number(pos.net_sales || 0) : null,
                 todayOrderCount: posComplete ? Number(pos.sale_count || 0) : null,
                 openCheckCount: posComplete ? Number(pos.open_count || 0) : null,
-                lowStockCount: Array.isArray(inventory) ? lowStock.length : null,
+                lowStockCount: inventoryRows ? lowStock.length : null,
                 lowStock: lowStock.slice(0, 5),
                 asOf: pos?.as_of || new Date().toISOString()
               }
@@ -115,24 +134,27 @@ export default function Dashboard() {
             Promise.resolve([])
           ])
         : await Promise.all([
-            getDashboardSnapshot(user.lodge_id),
-            listBookings(user.lodge_id).catch(() => [])
+            getDashboardSnapshot(authenticatedUser.lodge_id),
+            listBookings(authenticatedUser.lodge_id).catch(() => [])
           ])
-      setData(snapshot)
-      if (restaurantMode && snapshot?.posError) setLoadError(snapshot.posError)
-      setBookings(Array.isArray(bookingRows) ? bookingRows : [])
+      // Snapshot and cached booking payloads are expected views, not runtime
+      // validation. The existing API may return persisted JSON from cache.
+      const dashboardView = /** @type {DashboardView | null} */ (snapshot)
+      setData(dashboardView)
+      if (restaurantMode && dashboardView?.posError) setLoadError(dashboardView.posError)
+      setBookings(Array.isArray(bookingRows) ? /** @type {DashboardBookingRow[]} */ (bookingRows) : [])
       setLastUpdated(
         restaurantMode
-          ? snapshot?.asOf || null
-          : readCacheEntry(user.lodge_id, 'dashboard', null)?.updatedAt || null
+          ? dashboardView?.asOf || null
+          : /** @type {{updatedAt?: string | null} | null | undefined} */ (readCacheEntry(authenticatedUser.lodge_id, 'dashboard', null))?.updatedAt || null
       )
     } catch (error) {
       setData(null)
       setBookings([])
-      setLoadError(error?.message || 'Dashboard could not load.')
+      setLoadError(/** @type {Error | null | undefined} */ (error)?.message || 'Dashboard could not load.')
     }
     setLoading(false)
-  }, [restaurantMode, user.lodge_id])
+  }, [restaurantMode, authenticatedUser.lodge_id])
 
   useEffect(() => { load() }, [load])
 
@@ -166,6 +188,7 @@ export default function Dashboard() {
   )
 
   const attentionItems = useMemo(() => {
+    /** @type {DashboardAttentionItem[]} */
     const items = []
 
     if (!restaurantMode && overdueCheckouts.length > 0) {
@@ -259,7 +282,7 @@ export default function Dashboard() {
       <div className="bg-gray-900 px-4 pt-3 pb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-gray-400">Welcome back</p>
-          <h1 className="text-lg font-bold text-white truncate">{user.name}</h1>
+        <h1 className="text-lg font-bold text-white truncate">{/** @type {string} */ (authenticatedUser.name)}</h1>
           <DataFreshness updatedAt={lastUpdated} loading={loading} error={loadError} className="mt-0.5" />
         </div>
         <button onClick={load} className="p-2 text-gray-400"><RefreshCw size={18} className={loading ? 'animate-spin' : ''} /></button>
@@ -372,6 +395,7 @@ export default function Dashboard() {
   )
 }
 
+/** @param {DashboardBookingRow} booking @returns {string} */
 function guestLabel(booking) {
   return booking?.guest_name || booking?.customer_name || 'Guest'
 }

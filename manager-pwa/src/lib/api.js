@@ -1919,10 +1919,12 @@ export async function getFinancialActivityFeed(lodgeId, limit = 20) {
     .slice(0, limit)
 }
 
-/** @param {string} lodgeId @param {number} [limit] @param {{forceFresh?: boolean}} [options] */
+/** @param {string} lodgeId @param {number} [limit] @param {{forceFresh?: boolean}} [options] @returns {Promise<Record<string, unknown>[]>} */
 export async function getSupportRequests(lodgeId, limit = 20, options = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100)
-  return queryWithCache({
+  // The cache/RPC path is expected to carry normalized ticket records; the
+  // caller retains its existing Array.isArray check for malformed values.
+  return /** @type {Promise<Record<string, unknown>[]>} */ (queryWithCache({
     lodgeId,
     key: `support_requests:${safeLimit}`,
     fallback: [],
@@ -1936,7 +1938,7 @@ export async function getSupportRequests(lodgeId, limit = 20, options = {}) {
       if (error) throw errorWithMessage(friendlyErrorMessage(error, 'Could not load support requests.'))
       return normalizeSupportTickets(data)
     }
-  })
+  }))
 }
 
 /** @param {string} lodgeId @param {string} ticketId @param {'manager' | 'front_desk'} [audience] @param {string | null} [messageId] */
@@ -2138,7 +2140,24 @@ export async function getControlSnapshot(lodgeId) {
   }
 }
 
-/** @param {unknown} row @param {string} [email] @returns {PwaRecord} */
+/**
+ * Normalize the untrusted RPC row into the fields consumed by the Manager
+ * session flow. The RPC returns JSON records; the session-token type reflects
+ * the existing string guard while preserving its repeated reads.
+ * @param {unknown} row
+ * @param {string} [email]
+ * @returns {ReturnType<typeof normalizeSessionUser> & {
+ *   authenticated: boolean,
+ *   pwa_enabled: boolean,
+ *   pwa_password_set_at: unknown,
+ *   pwa_disabled_reason: unknown,
+ *   pwa_feature_enabled: boolean,
+ *   plan: unknown,
+ *   session_token: string | null,
+ *   session_expires_at: unknown,
+ *   session_type: unknown
+ * }}
+ */
 function normalizeManagerCandidate(row = {}, email = '') {
   const user = normalizeSessionUser({ ...Object(row), email: readField(row, 'email') || email })
   return {
@@ -2149,15 +2168,17 @@ function normalizeManagerCandidate(row = {}, email = '') {
     pwa_disabled_reason: readField(row, 'pwa_disabled_reason') || '',
     pwa_feature_enabled: readField(row, 'pwa_feature_enabled') === true,
     plan: readField(row, 'pwa_plan') || readField(row, 'plan') || 'Starter',
-    session_token: typeof readField(row, 'session_token') === 'string' && readField(row, 'session_token') ? readField(row, 'session_token') : null,
+    session_token: /** @type {string | null} */ (typeof readField(row, 'session_token') === 'string' && readField(row, 'session_token') ? readField(row, 'session_token') : null),
     session_expires_at: readField(row, 'session_expires_at') || null,
     session_type: readField(row, 'session_type') || null
   }
 }
 
-/** @param {unknown} data @param {string} [email] @returns {PwaRecord[]} */
+/** @typedef {ReturnType<typeof normalizeManagerCandidate>} ManagerPwaCandidate */
+
+/** @param {unknown} data @param {string} [email] @returns {ManagerPwaCandidate[]} */
 function extractManagerCandidates(data, email = '') {
-  /** @type {PwaRecord[]} */
+  /** @type {ManagerPwaCandidate[]} */
   const rows = []
   /** @param {unknown} value */
   const pushRow = (value) => {
@@ -2211,8 +2232,7 @@ export function getManagerPwaMembershipBlockReason(row) {
   return ''
 }
 
-/** @param {unknown} rows @returns {PwaRecord[]} */
-/** @param {PwaRecord[]} rows @returns {PwaRecord[]} */
+/** @param {ManagerPwaCandidate[]} rows @returns {ManagerPwaCandidate[]} */
 function assertMembershipsAvailable(rows) {
   if (rows.length === 0) {
     throw new Error('That email or password is incorrect, or this account has no manager access.')
@@ -2224,7 +2244,7 @@ function assertMembershipsAvailable(rows) {
  * After Supabase Auth password verification, list company memberships only.
  * Does not mint a lodge-scoped PWA session.
  */
-/** @returns {Promise<PwaRecord[]>} */
+/** @returns {Promise<ManagerPwaCandidate[]>} */
 export async function listManagerPwaMemberships() {
   const { data, error } = await supabase.rpc('list_manager_pwa_memberships')
   if (error) {
@@ -2237,7 +2257,7 @@ export async function listManagerPwaMemberships() {
  * Mint a lodge-scoped PWA session for one explicitly selected company.
  * Relies on the existing Supabase Auth session — password is not re-sent.
  */
-/** @param {unknown} lodgeId */
+/** @param {unknown} lodgeId @returns {Promise<{user: ManagerPwaCandidate}>} */
 export async function issueManagerPwaSession(lodgeId) {
   if (!lodgeId) {
     throw new Error('Select a business before continuing.')
@@ -2277,7 +2297,7 @@ export async function issueManagerPwaSession(lodgeId) {
  * memberships remain visible so the account owner can understand the access
  * state; issue_manager_pwa_session remains the final server-side gate.
  */
-/** @param {string} identifier @param {string} password */
+/** @param {string} identifier @param {string} password @returns {Promise<{memberships: ManagerPwaCandidate[], user: ManagerPwaCandidate | null}>} */
 export async function authenticateManager(identifier, password) {
   const email = identifier.trim().toLowerCase()
 
@@ -2337,7 +2357,7 @@ export async function authenticateManager(identifier, password) {
   }
 }
 
-/** @param {string | null} [sessionToken] */
+/** @param {string | null} [sessionToken] @returns {Promise<ManagerPwaCandidate | null>} */
 export async function validateManagerSession(sessionToken = null) {
   const { data, error } = await supabase.rpc('validate_app_session', {
     p_session_token: sessionToken
@@ -2353,7 +2373,7 @@ export async function validateManagerSession(sessionToken = null) {
   }
 }
 
-/** @param {string | null} [sessionToken] */
+/** @param {string | null} [sessionToken] @returns {Promise<ManagerPwaCandidate | null>} */
 export async function refreshManagerSession(sessionToken = null) {
   const { data, error } = await supabase.rpc('refresh_pwa_app_session', {
     p_session_token: sessionToken

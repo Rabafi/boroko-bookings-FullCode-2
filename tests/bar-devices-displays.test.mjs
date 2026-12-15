@@ -53,7 +53,7 @@ test('Bar Till can send the total to a bridged card machine without losing the m
   assert.match(terminal, /Send .* to card machine/, 'Till must offer to send the total when a bridge is ready');
   assert.match(terminal, /sendPaymentTerminalTotal/, 'Till must reuse the lodge terminal-bridge contract');
   assert.match(terminal, /terminalBridgeReady/, 'Till must gate the send button on provider + bridge URL');
-  assert.match(terminal, /Manual card machine/, 'Till must keep manual-mode guidance with the approval-code fallback');
+  assert.match(terminal, /Manual card entry \(operator-confirmed/, 'Till must keep manual-mode guidance with the approval-code fallback');
   assert.match(terminal, /Terminal approval code/, 'Manual approval-code entry must remain');
   assert.doesNotMatch(terminal, /sendPaymentTerminalTotal\(\{[^}]*autoSubmit/, 'Terminal send must not auto-submit the sale');
 });
@@ -159,7 +159,7 @@ test('Morning check looks without touching, daily checks cover open and close', 
 
 test('Till display feed is declared after the totals it reads (no render crash)', () => {
   const terminal = read('src/renderer/src/components/hospitality-pos/HposTerminal.jsx');
-  const totalsAt = terminal.indexOf('const total = subtotal - promotionDiscount + tax + tipTotal;');
+  const totalsAt = terminal.indexOf('const total = verifiedLocalSaleQuote');
   const feedAt = terminal.indexOf('Feed the guest-facing screen live');
   assert.ok(totalsAt >= 0, 'Till totals must exist');
   assert.ok(feedAt > totalsAt, 'Display feed effect must sit below the totals or every Sell render crashes');
@@ -236,7 +236,7 @@ test('Till IPC calls resolve empty instead of throwing on a missing binding', ()
   for (const [name, source] of [['Till', terminal], ['Health', health], ['OpenChecks', checks], ['Displays', displays]]) {
     assert.doesNotMatch(source, /window[.]api[?][.][a-z]+[?][.][a-zA-Z]+[?][.][(][)][.]then/, `${name} must wrap optional IPC calls so a missing binding resolves instead of throwing`);
   }
-  assert.match(terminal, /Promise[.]resolve[(]window[.]api[?][.]pos[?][.]getUnconfirmedPosUsage[?][.][(][)][)]/, 'Till usage read must be missing-binding safe');
+  assert.match(terminal, /Promise[.]resolve[(]posApi[?][.]getUnconfirmedPosUsage[?][.][(][)][)]/, 'Till usage read must be missing-binding safe');
   assert.match(terminal, /Promise[.]resolve[(]window[.]api[?][.]mesh[?][.]lockTab[?][.][(]/, 'Settle lock must be missing-binding safe');
 });
 

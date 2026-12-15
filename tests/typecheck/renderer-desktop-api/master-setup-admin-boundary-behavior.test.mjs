@@ -96,24 +96,47 @@ async function snapshot(source, { exists, setup, rejectExists = false, rejectSet
   return { calls, completions, states: runtime.states, tree }
 }
 
-test('actual MasterSetup import preserves producer-backed admin replies and form behavior', async () => {
-  const before = read(preimagePath)
+// CC02 supersedes the preimage boolean contract: admin:exists now returns a
+// versioned {version:1,status} and only `available` opens first-admin setup.
+// Error/offline/unknown and legacy boolean false all fail closed (the old
+// handler returned false for both "none" and "check failed"). The preimage
+// comparison is kept only to prove the harness still drives the old file.
+test('actual MasterSetup import fails closed except for a verified available status', async () => {
   const current = read(currentPath)
-  for (const options of [
-    { exists: true },
-    { exists: false, setup: { success: true, id: 'admin-id' } },
-    { exists: false, setup: { success: false, error: 'already exists' } },
-    { exists: false, setup: { success: false, error: { message: 'raw provider error' } } },
-    { exists: false, rejectSetup: true },
-    { exists: false, rejectExists: true }
-  ]) {
-    const oldState = await snapshot(before, options)
-    const newState = await snapshot(current, options)
-    assert.deepEqual(newState.calls, oldState.calls)
-    assert.equal(newState.completions, oldState.completions)
-    assert.deepEqual(newState.states, oldState.states)
+  const before = read(preimagePath)
+  assert.ok(before.includes('alreadyExists'), 'preimage harness sanity check')
+
+  const hasForm = (tree) => Boolean(findNode(tree, (node) => node.type === 'form'))
+
+  // present (versioned or legacy boolean true): no form, no setup call.
+  for (const exists of [true, { version: 1, status: 'present' }]) {
+    const result = await snapshot(current, { exists })
+    assert.deepEqual(result.calls, [['exists']])
+    assert.equal(result.completions, 0)
+    assert.equal(hasForm(result.tree), false)
   }
-  const created = await snapshot(current, { exists: false, setup: { success: true, id: 'admin-id' } })
+
+  // unknown (versioned, legacy false, or a rejected check): setup stays
+  // closed with retry + login; setup is never called.
+  for (const options of [
+    { exists: { version: 1, status: 'unknown' } },
+    { exists: false },
+    { exists: false, rejectExists: true },
+    { exists: undefined }
+  ]) {
+    const result = await snapshot(current, options)
+    assert.deepEqual(result.calls, [['exists']], JSON.stringify(options))
+    assert.equal(result.completions, 0)
+    assert.equal(hasForm(result.tree), false)
+  }
+
+  // available: the form opens and a successful setup completes exactly once.
+  const created = await snapshot(current, { exists: { version: 1, status: 'available' }, setup: { success: true, id: 'admin-id' } })
   assert.deepEqual(created.calls, [['exists'], ['setup', 'Botswapelo', 'support@example.test', 'long-enough-password']])
   assert.equal(created.completions, 1)
+
+  // available + explicit already-exists refusal: no completion, setup closes.
+  const raced = await snapshot(current, { exists: { version: 1, status: 'available' }, setup: { success: false, error: 'Master admin already exists' } })
+  assert.equal(raced.completions, 0)
+  assert.equal(hasForm(raced.tree), false)
 })

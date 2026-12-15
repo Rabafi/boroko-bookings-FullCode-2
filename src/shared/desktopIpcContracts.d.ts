@@ -59,14 +59,82 @@ export interface InventoryItemsReadStatus {
   complete: boolean;
 }
 
-export interface AdminNotificationsReadResult {
-  count: unknown;
-}
+export type AdminNotificationsReadResult =
+  | { ok: true; count: unknown }
+  | { ok: false; count: 0; error: unknown };
 
 /** The external URL handler reports a protocol rejection or successful shell call. */
 export type ShellOpenExternalResult =
   | { success: false; error: string }
   | { success: true };
+
+/**
+ * `bookings:refund` success envelopes constructed by the main booking domain.
+ * Booking IDs and nested request/RPC leaves remain unvalidated and therefore
+ * unknown; the numeric totals are produced by the existing Number/Math paths.
+ */
+export type BookingRefundSuccessResult =
+  | {
+      success: true;
+      offline: true;
+      pending_approval: true;
+      booking_id: unknown;
+      request_id: string;
+      request: unknown;
+      refund_amount: number;
+      retained_amount: number;
+      retained_percent: number;
+      method: string;
+      proof_reference: string;
+      notes: string;
+      approved_by?: never;
+      approved_by_name?: never;
+      credit_transfer?: never;
+      credit_entry_id?: never;
+      credit_balance?: never;
+    }
+  | {
+      success: true;
+      offline?: never;
+      pending_approval?: never;
+      booking_id: unknown;
+      refund_amount: number;
+      retained_amount: number;
+      retained_percent: number;
+      approved_by: unknown;
+      approved_by_name: unknown;
+      credit_transfer: boolean;
+      credit_entry_id: unknown;
+      credit_balance: unknown;
+      request_id?: never;
+      request?: never;
+      method?: never;
+      proof_reference?: never;
+      notes?: never;
+    };
+
+export type BookingRefundIpcResult =
+  | BookingRefundSuccessResult
+  | { success: false; error: unknown };
+
+/** Group totals are constructed locally; nested successful refunds retain the single-booking producer's exact union. */
+export interface BookingRefundGroupSuccessResult {
+  success: true;
+  group_id: unknown;
+  invoice_number: unknown;
+  refund_amount: number;
+  retained_amount: number;
+  results: Array<{
+    booking_id: unknown;
+    refund_amount: number;
+    retained_amount: number;
+    result: BookingRefundSuccessResult;
+  }>;
+}
+
+export type BookingRefundGroupIpcResult =
+  | BookingRefundGroupSuccessResult
+  | { success: false; error: unknown };
 
 export interface SyncGroupedCounts {
   missing_parent: number;
@@ -112,6 +180,159 @@ export interface SyncOperationJournalSummary {
   file: string | null;
 }
 
+/** Constructed peer summary; discovery metadata remains unvalidated. */
+export interface MeshPeerHealthSnapshot {
+  nodeId: unknown;
+  address: string;
+  httpPort: number;
+  lastSeenAt: string;
+  clockOffsetMs: number;
+  manual: boolean;
+  discoverySource: unknown;
+  sameSubnet: unknown;
+}
+
+/**
+ * Constructed health envelope from meshState. Active lock entries and node IDs
+ * are forwarded from runtime state without validating their contents.
+ */
+export interface MeshHealthSnapshot {
+  enabled: boolean;
+  running: boolean;
+  nodeId: unknown;
+  peerCount: number;
+  peers: MeshPeerHealthSnapshot[];
+  activeLockCount: number;
+  activeLocks: unknown[];
+  lastQueueMergeAt: string | null;
+  lastQueueRepair: unknown;
+  lastTeamSync: unknown;
+  lastError: unknown;
+  lastDiscoveryError: string | null;
+  lastBeaconAt: string | null;
+  lastPeerSeenAt: string | null;
+  httpPort: number | null;
+  localInterfaces: Array<{
+    name: string;
+    address: string;
+    netmask: string;
+    network: string;
+    broadcast: string;
+    cidr: string | null;
+    private: boolean;
+  }>;
+  discoveryTargets: string[];
+  rememberedPeerCount: number;
+  warnings: string[];
+}
+
+/** Finite statuses constructed by subscriptionPlans; no cache/RPC rows enter this shape. */
+export interface UsageLimitStatusSnapshot {
+  used: number;
+  limit: number | null;
+  grace: number | null;
+  effectiveLimit: number | null;
+  ratio: number;
+  percentUsed: number;
+  state: 'unlimited' | 'blocked' | 'grace' | 'critical' | 'warning' | 'ok';
+  blocked: boolean;
+  isBlocked: boolean;
+  isInGrace: boolean;
+  isAtLimit: boolean;
+  isAbovePlan: boolean;
+  remainingGrace: number | null;
+  badgeLabel: string;
+}
+
+export interface UsageSnapshotLimits {
+  monthlyBookings?: number | null;
+  monthlyBookingsGrace?: number | null;
+  rooms?: number | null;
+  users?: number | null;
+}
+
+export type UsageCreationMonthStatusSnapshot = Omit<UsageLimitStatusSnapshot, 'state' | 'blocked' | 'isBlocked' | 'isInGrace' | 'badgeLabel'> & {
+  state: 'informational';
+  blocked: false;
+  isBlocked: false;
+  isInGrace: false;
+  badgeLabel: 'Informational only';
+  enforced: false;
+  benchmarkState: UsageLimitStatusSnapshot['state'];
+};
+
+export interface UsageBookingAllowanceSnapshot {
+  plan: string;
+  targetMonthUsed: number;
+  createdMonthUsed: number;
+  targetMonthStatus: UsageLimitStatusSnapshot;
+  creationMonthStatus: UsageCreationMonthStatusSnapshot;
+  combinedStatus: UsageLimitStatusSnapshot;
+  isBlocked: boolean;
+  isInGrace: boolean;
+  blockReason: 'target_month' | null;
+}
+
+export interface UsageRecommendationMetricSnapshot {
+  key: 'bookings' | 'rooms' | 'users';
+  label: string;
+  used: number;
+  limit: number | null;
+  status: UsageLimitStatusSnapshot;
+  ratio: number;
+}
+
+export interface UsagePlanRecommendationSnapshot {
+  label: string;
+  tone: 'good' | 'urgent' | 'warning';
+  recommendedPlan: string | null;
+  reason: string;
+  strong: boolean;
+  details: string;
+  currentUsage: { bookings: number; rooms: number; users: number };
+  currentUsagePct?: { bookings: number; rooms: number; users: number };
+  metrics?: UsageRecommendationMetricSnapshot[];
+}
+
+/** Summary assembled by usageSupport; query and cache inputs are not exposed. */
+export interface UsageLimitSummary {
+  plan: string;
+  limits: UsageSnapshotLimits;
+  usage: {
+    monthlyBookings: number;
+    targetMonthBookings: number;
+    creationMonthBookings: number;
+    rooms: number;
+    users: number;
+  };
+  source: 'cache' | 'remote';
+  statuses: {
+    bookings: UsageLimitStatusSnapshot;
+    bookingTargetMonth: UsageLimitStatusSnapshot;
+    bookingCreationMonth: UsageBookingAllowanceSnapshot['creationMonthStatus'];
+    rooms: UsageLimitStatusSnapshot;
+    users: UsageLimitStatusSnapshot;
+  };
+  bookingAllowance: UsageBookingAllowanceSnapshot;
+  recommendation: UsagePlanRecommendationSnapshot;
+  monthlyResetCopy: string;
+}
+
+/** Summary with the extra fields returned by the usage read producer. */
+export interface UsageLimitSnapshotData extends UsageLimitSummary {
+  creationMonthSource?: 'cache' | 'remote';
+  lastUsageSyncAt: unknown;
+}
+
+/** Complete successful usage IPC result; this declaration does not validate RPC/cache data. */
+export interface UsageLimitSnapshot extends UsageLimitSnapshotData {
+  stale: boolean;
+  warning: string;
+}
+
+/** Main handler returns either the constructed snapshot or its error envelope. */
+export type UsageSnapshotResult = UsageLimitSnapshot | { error: unknown };
+
 /** Constructed outer snapshot; queue IDs and persisted metadata remain unvalidated. */
 export interface FullSyncStatusSnapshot {
   pending: number;
@@ -145,11 +366,13 @@ export interface FullSyncStatusSnapshot {
     lastError: unknown;
     lastFailedAt: unknown;
   };
-  mesh: unknown;
+  mesh: MeshHealthSnapshot;
 }
 
-/** The main handler's error fallback intentionally omits snapshot-only fields. */
-export type SyncStatusSnapshot = FullSyncStatusSnapshot | { pending: number; failed: number; isOnline: false };
+/** The main handler's error fallback intentionally omits snapshot-only fields.
+ * `_available: false` marks a failed read so the UI never renders it as a
+ * verified-empty queue. The field is optional to keep older callers valid. */
+export type SyncStatusSnapshot = FullSyncStatusSnapshot | { pending: number; failed: number; isOnline: false; mesh?: MeshHealthSnapshot; _available?: false };
 
 /** Main handler returns the constructed state/journal or its explicit access/error fallback. */
 export type SyncOfflineModeResult =
@@ -210,8 +433,9 @@ export interface SyncDetailsSnapshot {
   };
 }
 
-/** The main handler returns only queue arrays when access or snapshot production fails. */
-export type SyncDetailsResult = SyncDetailsSnapshot | { pending: unknown[]; failed: unknown[] };
+/** The main handler returns only queue arrays when access or snapshot production fails.
+ * `_available: false` distinguishes that failure from a genuinely empty queue. */
+export type SyncDetailsResult = SyncDetailsSnapshot | { pending: unknown[]; failed: unknown[]; _available?: false };
 
 /** Fixed settings projection from the local cache; values copied with `||` stay unknown. */
 export interface PosHardwareSettings {
@@ -301,16 +525,62 @@ export type AdminNotificationsCleanupResult =
  * outer shapes. The generic lookup below only indexes this map; it does not
  * assert that an arbitrary IPC/JSON value has been validated.
  */
+export type SyncRetryFailedResult =
+  | { success: true; retried: number; remaining: number }
+  | { success: false; error: unknown };
+
+export type SyncClearFailedResult =
+  | { success: true; removed: number; financialCleared: number; integrityAlertsRecorded: number; remaining: number }
+  | { success: false; error: unknown };
+
+export type SyncRunNowResult =
+  | { success: true }
+  | { success: false; error: unknown }
+  | { success: false; skipped: true; error: unknown }
+  | { success: false; skipped: true; reason: unknown; error: unknown };
+
+export type PosDiscardLocalVoidRecordResult =
+  | { success: true; resolved: 'synced'; overrideId: string; discarded?: never; disposition?: never }
+  | { success: true; discarded: string; disposition: 'orphan' | 'superseded' | 'order_stands'; orderId: unknown | null; resolved?: never; overrideId?: never }
+  | { success: false; error: unknown };
+
+export type PosSaveHardwareSettingsResult =
+  | { success: true; settings: PosHardwareSettings }
+  | { success: false; error: unknown };
+
+/** Terminal bridge JSON is returned as received; these leaf payloads are not schema-validated. */
+export type PosHardwareTestResult =
+  | { success: true; verified: true; transport: 'network' | 'path'; target: string; message: string }
+  | { success: true; verified: true; approved: true; message: unknown; approval_code: unknown; reference: unknown; terminal: unknown }
+  | { success: true; verified: false; kind: string; message: string }
+  | { success: false; error: unknown; manual?: never; message?: never }
+  | { success: false; manual: true; error: unknown; message?: never }
+  | { success: false; declined: true; error: unknown; terminal: unknown; manual?: never; message?: never };
+
+export type PosOpenDisplayResult =
+  | { success: true; kind: string; fullScreen: boolean; restored: boolean; displayId: number | null }
+  | { success: false; error: unknown };
 export interface DesktopIpcResultContracts {
   'auth:login': AuthLoginResult;
   'auth:logout': AuthLogoutResult;
   'app:getVersion': string;
   'app:getProduct': ProductInfo;
   'inventory:getItemsWithReadStatus': InventoryItemsReadStatus;
+  'bookings:refund': BookingRefundIpcResult;
+  'bookings:refundGroup': BookingRefundGroupIpcResult;
   'admin:markNotificationsRead': AdminNotificationsReadResult;
   'admin:cleanupNotifications': AdminNotificationsCleanupResult;
   'shell:openExternal': ShellOpenExternalResult;
   'sync:getStatus': SyncStatusSnapshot;
+  'sync:retryFailed': SyncRetryFailedResult;
+  'sync:clearFailed': SyncClearFailedResult;
+  'sync:runNow': SyncRunNowResult;
+  'reports:clearCriticalErrors': { success: true };
+  'pos:discardLocalVoidRecord': PosDiscardLocalVoidRecordResult;
+  'pos:saveHardwareSettings': PosSaveHardwareSettingsResult;
+  'pos:testHardware': PosHardwareTestResult;
+  'pos:openDisplay': PosOpenDisplayResult;
+  'usage:getSnapshot': UsageSnapshotResult;
   'sync:getDetails': SyncDetailsResult;
   'sync:getOfflineMode': SyncOfflineModeResult;
   'sync:setOfflineMode': SyncOfflineModeWriteResult;

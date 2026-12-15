@@ -1,17 +1,357 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Calculator, Check, Download, Printer, RefreshCw, Send, Settings2, Users } from 'lucide-react'
-import { useAccess, useSettings } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
+import { createBarLocalPayrollApi, derivePayrollReviewExceptions } from './barLocalPayrollApi.js'
+import { BarAddonBadge, HposPageHero } from '../hospitality-pos/HposUi'
 import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, today, unwrap } from './RestaurantAccountingUi'
 
-const localDateKey=value=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Gaborone',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(value).reduce((result,part)=>({...result,[part.type]:part.value}),{});return `${parts.year}-${parts.month}-${parts.day}`}
+/** @typedef {{year?:string,month?:string,day?:string}} LocalDateParts */
+/** @param {Date} value */
+const localDateKey=value=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Gaborone',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(value).reduce((result,part)=>({...result,[part.type]:part.value}),/** @type {LocalDateParts} */ ({}));return `${parts.year}-${parts.month}-${parts.day}`}
 const currentMonth=()=>{const start=today().slice(0,7);const [year,month]=start.split('-').map(Number);return {startDate:`${start}-01`,endDate:localDateKey(new Date(Date.UTC(year,month,0,12)))} }
+/** @param {unknown} v */
 const csvCell=v=>`"${String(v??'').replaceAll('"','""')}"`
 function downloadPayments(payments,period){const headers=['staff_user_id','staff_name','amount','currency','payment_reference','bank_account_name','bank_account_number','bank_branch_code'];const csv=[headers.join(','),...payments.map(p=>headers.map(h=>csvCell(p[h])).join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download=`payroll-payment-export-${period?.name||'period'}.csv`;a.click();URL.revokeObjectURL(url)}
+/** @param {unknown} v */
 const html=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 function printPayslip(record,period,businessName){if(!['approved','paid','closed'].includes(String(period?.status||'')))return;const popup=window.open('','_blank','noopener,noreferrer,width=820,height=900');if(!popup)return;const row=(label,value)=>`<tr><th>${html(label)}</th><td>${html(value)}</td></tr>`;popup.document.write(`<!doctype html><html><head><title>Payslip — ${html(record.staff_name)}</title><style>body{font:14px system-ui;color:#17202a;margin:40px}header{border-bottom:3px solid #17613f;padding-bottom:18px;margin-bottom:24px}h1{margin:0}small{color:#64748b}table{width:100%;border-collapse:collapse;margin-top:20px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left}th{width:55%;color:#475569}.net{font-size:18px;font-weight:800}.foot{margin-top:28px;padding-top:14px;border-top:1px solid #cbd5e1;font-size:11px;color:#64748b}@media print{button{display:none}}</style></head><body><header><small>CONFIDENTIAL PAYSLIP</small><h1>${html(businessName||'Business')}</h1><p>${html(period?.name||'Pay period')} · ${html(period?.start_date||'')} to ${html(period?.end_date||'')}</p></header><h2>${html(record.staff_name||'Employee')}</h2><table>${row('Regular hours',record.regular_hours)}${row('Overtime hours',record.overtime_hours)}${row('Gross pay',money(record.gross_pay))}${row('Total deductions',money(record.total_deductions))}${row('Net pay',money(record.net_pay))}</table><p class="foot">Calculation snapshot: ${html(record.snapshot_hash||'Unavailable')}<br>This payslip reports an approved calculation snapshot. It is not proof that a bank payment has settled.</p><button onclick="window.print()">Print / save PDF</button></body></html>`);popup.document.close()}
 
-export default function RestaurantPayroll(){
+const LOCAL_PAYROLL_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const LOCAL_PAYROLL_HASH=/^[a-f0-9]{64}$/
+/** @param {unknown} value */
+const csvExportCell=value=>{
+ const text=String(value??'')
+ const safe=/^[\s]*[=+\-@]/.test(text)?`'${text}`:text
+ return `"${safe.replaceAll('"','""')}"`
+}
+const localOutcomeData=response=>response?.result&&typeof response.result==='object'?response.result
+ :response?.receipt&&typeof response.receipt==='object'?response.receipt
+ :response?.data&&typeof response.data==='object'?response.data:response
+function requireLocalPayrollCommit(response){
+ if(response?.outcome==='refused')throw new Error(String(response.error?.message||'The local Bar authority refused this payroll operation.'))
+ if(response?.outcome!=='committed_local')throw new Error('The payroll result is unresolved. Retry the same saved operation before continuing.')
+ return localOutcomeData(response)
+}
+function downloadLocalPayrollExport(exported,kind,expectedSnapshotHash,expectedRunId){
+ if(!exported||exported.export_kind!==kind||!LOCAL_PAYROLL_UUID.test(String(exported.batch_id||''))
+  ||!LOCAL_PAYROLL_HASH.test(String(exported.snapshot_hash||''))||!exported.data||exported.data.export_kind!==kind
+  ||exported.data.payroll_run_id!==expectedRunId
+  ||exported.data.snapshot_hash!==expectedSnapshotHash||exported.data.calculation_version!=='local-payroll-v1'
+  ||!Array.isArray(exported.data.rows))throw new Error('The audited payroll export did not match the verified run snapshot. No file was saved.')
+ const fields=kind==='payment'
+  ?['staff_id','staff_name','amount','currency','payment_reference','bank_account_name','bank_account_number','bank_branch_code']
+  :['staff_id','staff_name','regular_hours','overtime_hours','gross','tax','social_security','pension','health_fixed','deductions','net','currency']
+ if(exported.data.rows.some(row=>!row||typeof row!=='object'||fields.some(field=>!Object.hasOwn(row,field))))
+  throw new Error('The audited payroll export is missing required columns. No file was saved.')
+ const csv=[fields.map(csvExportCell).join(','),...exported.data.rows.map(row=>fields.map(field=>csvExportCell(row[field])).join(','))].join('\r\n')
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
+ const link=document.createElement('a');link.href=url;link.download=`payroll-${kind}-${exported.data.period_start}-${exported.data.period_end}.csv`;link.click()
+ setTimeout(()=>URL.revokeObjectURL(url),0)
+}
+
+function LocalBarPayroll(){
+ const {user}=useAuth(),{settings}=useSettings(),access=useAccess()
+ const businessId=String(settings?.id||settings?.lodge_id||user?.lodge_id||'')
+ const outletId=String(settings?.outlet_id||'')
+ const staffId=String(user?.id||'')
+ const scopeKey=[businessId,outletId,staffId].join('|')
+ const canManage=canAccessCapability(access,'accounting.manage')
+ const canApprove=canAccessCapability(access,'accounting.approve')
+ const canExport=canAccessCapability(access,'export.manage')&&canAccessCapability(access,'accounting.read')
+ const apiState=useMemo(()=>{
+  try{return {api:createBarLocalPayrollApi(window.api?.barLocal,{businessId,outletId,staffId}),error:''}}
+  catch(cause){return {api:null,error:cause instanceof Error?cause.message:'Local payroll scope is unavailable.'}}
+ },[businessId,outletId,staffId])
+ const api=apiState.api,month=currentMonth()
+ const [data,setData]=useState(null),[dataScope,setDataScope]=useState(''),[loadState,setLoadState]=useState('loading')
+ const [pending,setPending]=useState(null),[pendingError,setPendingError]=useState('')
+ const [rosterRows,setRosterRows]=useState([]),[rosterState,setRosterState]=useState('idle'),[rosterError,setRosterError]=useState(''),[rosterPeriodKey,setRosterPeriodKey]=useState('')
+ const [detail,setDetail]=useState(null),[detailState,setDetailState]=useState('idle'),[selectedRunId,setSelectedRunId]=useState('')
+ const [busy,setBusy]=useState(''),[managerPin,setManagerPin]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('')
+ const [period,setPeriod]=useState({period_start:month.startDate,period_end:month.endDate,pay_date:month.endDate,
+  expense_account_code:'',payable_account_code:'',deductions_account_code:''})
+ const [terms,setTerms]=useState({staff_id:'',pay_type:'hourly',effective_from:month.startDate,effective_to:'',hourly_rate:'',monthly_salary:'',
+  overtime_multiplier:'',standard_monthly_hours:'',payment_reference:'',bank_account_name:'',bank_account_number:'',bank_branch_code:''})
+ const [config,setConfig]=useState({jurisdiction_code:'',rule_version:'',effective_from:month.startDate,effective_to:'',currency:'',tax_brackets:'',
+  social_security_rate_percent:'',pension_rate_percent:'',health_fixed_amount:'',source_reference:'',source_document_hash:''})
+ const [time,setTime]=useState({staff_id:'',regular_hours:'',overtime_hours:'0',source_reference:''})
+ const [rosterForm,setRosterForm]=useState({staff_id:'',disposition:'included',reason:''}),[exportReason,setExportReason]=useState('')
+ const loadRequest=useRef(0),rosterRequest=useRef(0),detailRequest=useRef(0),activeScope=useRef(scopeKey)
+ activeScope.current=scopeKey
+
+ const load=useCallback(async()=>{
+  const request=++loadRequest.current
+  setLoadState('loading');setError('');setNotice('');setData(null);setDataScope('');setDetail(null);setDetailState('idle');setSelectedRunId('')
+  setRosterRows([]);setRosterState('idle');setRosterError('');setRosterPeriodKey('');setPending(null);setPendingError('')
+  if(!api){setLoadState('error');setError(apiState.error||'Local payroll is unavailable. No cloud payroll data was used.');return null}
+  if(!canManage){setLoadState('denied');setError('Local payroll requires the authenticated accounting.manage capability. No payroll records were loaded.');return null}
+  try{
+   const next=await api.load()
+   if(request!==loadRequest.current||activeScope.current!==scopeKey)return null
+   let unresolved=null,unresolvedError=''
+   try{unresolved=api.pending(window.localStorage)}catch(cause){unresolvedError=cause instanceof Error?cause.message:'Saved payroll recovery data could not be read.'}
+   setData(next);setDataScope(scopeKey);setPending(unresolved);setPendingError(unresolvedError);setLoadState('loaded')
+   setConfig(current=>current.currency?current:{...current,currency:next.business_currency})
+   setTerms(current=>current.staff_id?current:{...current,staff_id:next.employees[0]?.id||''})
+   setTime(current=>current.staff_id?current:{...current,staff_id:next.employees[0]?.id||''})
+   setRosterForm(current=>current.staff_id?current:{...current,staff_id:next.employees[0]?.id||''})
+   return next
+  }catch(cause){
+   if(request!==loadRequest.current||activeScope.current!==scopeKey)return null
+   setData(null);setLoadState('error');setError(cause instanceof Error?cause.message:'Local payroll records could not be verified. Refresh before relying on them.');return null
+  }
+ },[api,apiState.error,canManage,scopeKey])
+ useEffect(()=>{
+  setData(null);setDataScope('');setPending(null);setPendingError('');setRosterRows([]);setRosterState('idle');setRosterError('');setRosterPeriodKey('')
+  setDetail(null);setDetailState('idle');setSelectedRunId('');setManagerPin('');setError('');setNotice('');setExportReason('')
+  setPeriod({period_start:month.startDate,period_end:month.endDate,pay_date:month.endDate,expense_account_code:'',payable_account_code:'',deductions_account_code:''})
+  setTerms({staff_id:'',pay_type:'hourly',effective_from:month.startDate,effective_to:'',hourly_rate:'',monthly_salary:'',overtime_multiplier:'',standard_monthly_hours:'',payment_reference:'',bank_account_name:'',bank_account_number:'',bank_branch_code:''})
+  setConfig({jurisdiction_code:'',rule_version:'',effective_from:month.startDate,effective_to:'',currency:'',tax_brackets:'',social_security_rate_percent:'',pension_rate_percent:'',health_fixed_amount:'',source_reference:'',source_document_hash:''})
+  setTime({staff_id:'',regular_hours:'',overtime_hours:'0',source_reference:''});setRosterForm({staff_id:'',disposition:'included',reason:''})
+ },[scopeKey,month.startDate,month.endDate])
+ useEffect(()=>{void load();return()=>{loadRequest.current+=1;rosterRequest.current+=1;detailRequest.current+=1}},[load])
+ useEffect(()=>{
+  const request=++rosterRequest.current
+  if(loadState!=='loaded'||!api||!data)return
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(period.period_start)||!/^\d{4}-\d{2}-\d{2}$/.test(period.period_end)||period.period_end<period.period_start){setRosterState('idle');setRosterRows([]);setRosterPeriodKey('');return}
+  const requestedPeriodKey=`${period.period_start}|${period.period_end}`
+  setRosterState('loading');setRosterError('');setRosterRows([])
+  api.getRoster(period.period_start,period.period_end).then(result=>{
+   if(request!==rosterRequest.current||activeScope.current!==scopeKey)return
+   if(result.snapshot_watermark!==data.snapshot_watermark)throw new Error('Local payroll changed while the employee roster loaded. Refresh before relying on this period.')
+   setRosterRows(result.rows);setRosterPeriodKey(requestedPeriodKey);setRosterState('loaded')
+  }).catch(cause=>{
+   if(request!==rosterRequest.current||activeScope.current!==scopeKey)return
+   setRosterRows([]);setRosterState('error');setRosterError(cause instanceof Error?cause.message:'The local employee roster could not be verified.')
+  })
+  return()=>{rosterRequest.current+=1}
+ },[api,data,loadState,period.period_start,period.period_end,scopeKey])
+
+ const latestDisposition=useMemo(()=>{
+  const latest=new Map()
+  for(const row of rosterRows){const current=latest.get(row.staff_id);if(!current||row.version>current.version)latest.set(row.staff_id,row)}
+  return latest
+ },[rosterRows])
+ const currentPeriodKey=`${period.period_start}|${period.period_end}`
+ const rosterSummary=useMemo(()=>{
+  if(rosterState!=='loaded'||rosterPeriodKey!==currentPeriodKey||!data||dataScope!==scopeKey)return null
+  const staff=data.employees.map(employee=>({employee,record:latestDisposition.get(employee.id)||null}))
+  const approved=staff.filter(item=>item.record?.status==='approved')
+  return {staff,approved:approved.length,missing:staff.length-approved.length,complete:staff.length>0&&approved.length===staff.length}
+ },[currentPeriodKey,data,dataScope,latestDisposition,rosterPeriodKey,rosterState,scopeKey])
+ const payrollExceptions=useMemo(()=>rosterSummary&&data?derivePayrollReviewExceptions({employees:data.employees,rosterRows,terms:data.terms,timeInputs:data.time_inputs,periodStart:period.period_start,periodEnd:period.period_end}):null,[data,period.period_end,period.period_start,rosterRows,rosterSummary])
+ const focusPayrollForm=id=>{document.getElementById(id)?.scrollIntoView({block:'center'})}
+ const preselectRoster=staffId=>{setRosterForm(form=>({...form,staff_id:staffId}));focusPayrollForm('payroll-roster-employee')}
+ const preselectTerms=staffId=>{setTerms(form=>({...form,staff_id:staffId,effective_from:period.period_start}));focusPayrollForm('payroll-terms-employee')}
+ const preselectTime=staffId=>{setTime(form=>({...form,staff_id:staffId}));focusPayrollForm('payroll-time-employee')}
+ const managerPinValid=/^\d{4,12}$/.test(managerPin)
+ const actionBlocked=loadState!=='loaded'||dataScope!==scopeKey||busy!==''||Boolean(pending)||Boolean(pendingError)
+ const actionBaseBlocked=loadState!=='loaded'||dataScope!==scopeKey||busy!==''||Boolean(pendingError)
+ const canSubmitPayrollCommand=command=>!actionBaseBlocked&&(!pending||pending.command===command)
+ const canSubmitPayrollOperation=(command,operationKey)=>canSubmitPayrollCommand(command)&&(!pending||api?.canResume(window.localStorage,operationKey,command)===true)
+
+ const openRun=async(runId)=>{
+  if(!api||!data||dataScope!==scopeKey||!LOCAL_PAYROLL_UUID.test(String(runId||'')))return
+  const request=++detailRequest.current;setSelectedRunId(runId);setDetail(null);setDetailState('loading');setError('')
+  try{const next=await api.getRun(runId,data.snapshot_watermark);if(request!==detailRequest.current||activeScope.current!==scopeKey)return;setDetail(next);setDetailState('loaded')}
+  catch(cause){if(request!==detailRequest.current||activeScope.current!==scopeKey)return;setDetail(null);setDetailState('error');setError(cause instanceof Error?cause.message:'The payroll snapshot or roster could not be verified.')}
+ }
+ const retryBlocked=loadState!=='loaded'||dataScope!==scopeKey||busy!==''||Boolean(pendingError)
+ const commitAction=async(actionKey,action,success,runId='',expectedCommand='')=>{
+  const sameSavedCommand=Boolean(pending&&expectedCommand&&pending.command===expectedCommand)
+  if((actionKey==='retry'?retryBlocked:(actionBaseBlocked||Boolean(pending&&!sameSavedCommand)))||!api)return
+  const requestScope=scopeKey;setBusy(actionKey);setError('');setNotice('')
+  try{
+   const result=await action(),body=requireLocalPayrollCommit(result)
+   if(activeScope.current!==requestScope)return
+   setManagerPin('');setNotice(success)
+   const refreshed=await load(),resolvedRunId=runId||body?.payroll_run_id
+   if(resolvedRunId&&refreshed&&activeScope.current===requestScope)await openRun(resolvedRunId)
+  }catch(cause){
+   if(activeScope.current!==requestScope)return
+   setError(cause instanceof Error?cause.message:'The payroll operation was not confirmed. Retry the same saved operation before continuing.')
+   try{setPending(api.pending(window.localStorage));setPendingError('')}catch(readError){setPending(null);setPendingError(readError instanceof Error?readError.message:'Saved payroll recovery data could not be read.')}
+  }finally{if(activeScope.current===requestScope){if(actionKey==='retry'||actionKey.includes('-approve:')||actionKey.startsWith('finalise:'))setManagerPin('');setBusy('')}}
+ }
+ const retrySaved=()=>{
+  const saved=pending
+  if(!saved)return
+  void commitAction('retry',async()=>{
+   const result=await api.retry(window.localStorage,managerPin),body=requireLocalPayrollCommit(result)
+   if(saved.command==='accounting.payroll.export'){
+    const parts=String(saved.operation_key||'').split(':'),kind=parts[1],runId=parts[2]
+    if(!['payment','register'].includes(kind)||!LOCAL_PAYROLL_UUID.test(String(runId||'')))throw new Error('The saved payroll export identity could not be verified. No file was saved.')
+    const refreshed=await api.load(),run=await api.getRun(runId,refreshed.snapshot_watermark)
+    if(activeScope.current!==scopeKey)throw new Error('Payroll scope changed before the saved export could be downloaded. Refresh the correct Bar and retry.')
+    downloadLocalPayrollExport(body,kind,run.snapshot_hash,runId)
+   }
+   return result
+  },'The saved payroll operation was confirmed by the local authority.')
+ }
+ const saveTerms=event=>{event.preventDefault();void commitAction('terms',()=>api.saveTerms(window.localStorage,{
+  ...terms,hourly_rate:terms.pay_type==='hourly'?terms.hourly_rate:'0',monthly_salary:terms.pay_type==='monthly_salary'?terms.monthly_salary:'0'
+ }),'Pay terms were saved for separate manager approval.','','accounting.payroll.terms.upsert')}
+ const saveConfig=event=>{event.preventDefault();void commitAction('config',()=>api.saveConfig(window.localStorage,config),'The sourced payroll rules were saved for independent approval.','','accounting.payroll.config.upsert')}
+ const saveTime=event=>{event.preventDefault();void commitAction('time',()=>api.saveTime(window.localStorage,{...time,period_start:period.period_start,period_end:period.period_end}),'The sourced hours were saved for separate manager approval.','','accounting.payroll.time.upsert')}
+ const saveRoster=event=>{event.preventDefault();void commitAction('roster',()=>api.saveRoster(window.localStorage,{...rosterForm,period_start:period.period_start,period_end:period.period_end}),'The employee disposition was saved for separate manager approval.','','accounting.payroll.roster.upsert')}
+ const calculate=event=>{event.preventDefault();void commitAction('calculate',()=>api.calculate(window.localStorage,period),'The local authority froze a calculation snapshot from approved rules, terms, hours, and the full employee roster.','','accounting.payroll.run.calculate')}
+ const approveVersion=(kind,row)=>{
+  const methods={terms:api?.approveTerms,config:api?.approveConfig,time:api?.approveTime,roster:api?.approveRoster},method=methods[kind]
+  const commands={terms:'accounting.payroll.terms.approve',config:'accounting.payroll.config.approve',time:'accounting.payroll.time.approve',roster:'accounting.payroll.roster.approve'}
+  if(method)void commitAction(`${kind}-approve:${row.id}`,()=>method(window.localStorage,row,managerPin),`${kind==='roster'?'Employee disposition':kind==='time'?'Hours':kind==='terms'?'Pay terms':'Payroll rules'} approved by a different manager.`,'',commands[kind])
+ }
+ const approveAndPost=run=>void commitAction(`finalise:${run.id}`,()=>api.finalise(window.localStorage,run,managerPin),'The approved payroll snapshot was posted as one balanced local journal. Payment and filing remain external.',run.id,'accounting.payroll_run.finalise')
+ const exportRun=kind=>{
+  if(!detail||detail.roster_complete!==true)return
+  void commitAction(`export:${kind}:${detail.id}`,async()=>{
+   const result=await api.export(window.localStorage,detail,kind,exportReason),committed=requireLocalPayrollCommit(result)
+   if(activeScope.current!==scopeKey)throw new Error('Payroll scope changed before the export could be downloaded. No file was saved.')
+   downloadLocalPayrollExport(committed,kind,detail.snapshot_hash,detail.id);return result
+  },`${kind==='payment'?'Payment instructions':'Payroll register'} exported from the audited local snapshot. Bank settlement and government filing remain external.`,'','accounting.payroll.export')
+ }
+
+ const currency=data?.business_currency||'BWP',activeEmployees=data?.employees||[],accounts=data?.accounts||[]
+ const expenseAccounts=accounts.filter(row=>row.type==='expense'&&row.active===true),liabilityAccounts=accounts.filter(row=>row.type==='liability'&&row.active===true)
+ const employeeName=id=>activeEmployees.find(row=>row.id===id)?.name||id||'Unknown employee'
+ const includedRoster=rosterSummary?.staff.filter(item=>item.record?.status==='approved'&&item.record.disposition==='included')||[]
+ const approvedInputsComplete=includedRoster.length>0&&includedRoster.every(({employee})=>{
+  const terms=data?.terms?.filter(row=>row.staff_id===employee.id&&row.status==='approved'
+   &&row.effective_from<=period.period_start&&(!row.effective_to||row.effective_to>=period.period_end))||[]
+  const hours=data?.time_inputs?.filter(row=>row.staff_id===employee.id&&row.status==='approved'
+   &&row.period_start===period.period_start&&row.period_end===period.period_end)||[]
+  return terms.length===1&&hours.length===1
+ })&&!(data?.time_inputs||[]).some(row=>row.status==='approved'&&row.period_start===period.period_start
+  &&row.period_end===period.period_end&&!activeEmployees.some(employee=>employee.id===row.staff_id))
+ const runFormReady=Boolean(rosterSummary?.complete&&approvedInputsComplete&&rosterState==='loaded'
+  &&data?.configurations?.some(row=>row.status==='approved'&&row.effective_from<=period.period_start&&(!row.effective_to||row.effective_to>=period.period_end))
+  &&expenseAccounts.some(row=>row.account_code===period.expense_account_code)
+  &&liabilityAccounts.some(row=>row.account_code===period.payable_account_code)&&period.pay_date>=period.period_end)
+ const unresolvedApprovalNeedsPin=pending&&!pending.approval_id&&(pending.command?.endsWith('.approve')||pending.command==='accounting.payroll_run.finalise')
+
+ return <div className="hpos-page-frame hpos-accounting-page">
+  <HposPageHero eyebrow="Accounting & Workforce" title="Payroll" description="Run payroll from the local Bar database using approved employee terms, hours, and business-supplied rules."
+   actions={<AccountingButton tone="secondary" onClick={()=>void load()} busy={loadState==='loading'}><RefreshCw size={15}/>Refresh</AccountingButton>}>
+   <BarAddonBadge addonName="Accounting & Workforce" featureKey="bar_accounting_workforce"/>
+  </HposPageHero>
+  <AccountingNotice type="info">Payroll records use this Bar’s local authority. Calculation requires explicitly approved policy rules and a manager-reviewed decision for every active employee. This page does not claim statutory compliance or settle bank payments or government filings.</AccountingNotice>
+  {error&&<AccountingNotice type="error">{error}</AccountingNotice>}{notice&&<AccountingNotice type="success">{notice}</AccountingNotice>}
+  {pendingError&&<AccountingNotice type="error">Saved payroll recovery could not be verified: {pendingError} No new payroll action is available until the original operation journal can be read.</AccountingNotice>}
+  {pending&&<AccountingNotice type="warning">A payroll operation is unresolved. Retry this exact saved operation before beginning another. If its protected request is missing, re-enter the original details in the matching form; only the same saved command and payload can resume.{unresolvedApprovalNeedsPin&&<label className={labelClass+' mt-3 block'}>Different manager PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength="12" className={inputClass} value={managerPin} onChange={event=>setManagerPin(event.target.value.replace(/\D/g,'').slice(0,12))}/></label>}<AccountingButton tone="secondary" className="mt-3" busy={busy==='retry'} disabled={retryBlocked||Boolean(unresolvedApprovalNeedsPin&&!managerPinValid)} onClick={retrySaved}>Retry saved payroll operation</AccountingButton></AccountingNotice>}
+  {loadState==='denied'&&<AccountingNotice type="warning">Payroll requires the local <code>accounting.manage</code> capability. No remote payroll path was used.</AccountingNotice>}
+  {loadState==='loading'?<AccountingLoading label="Loading payroll from the local Bar authority…"/>:
+   loadState==='error'?<AccountingPanel title="Payroll data unavailable"><p className="mb-3 text-sm text-rose-800">{error||'The local payroll workspace could not be verified.'}</p><AccountingButton tone="secondary" onClick={()=>void load()}><RefreshCw size={15}/>Retry local read</AccountingButton></AccountingPanel>:
+   loadState==='denied'?null:data&&<div className="space-y-4">
+    <AccountingPanel title="Payroll period" description="Choose the exact business period. Roster decisions and approved hours below use these dates.">
+     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <label className={labelClass}>Period start<input type="date" className={inputClass} value={period.period_start} onChange={event=>setPeriod({...period,period_start:event.target.value})}/></label>
+      <label className={labelClass}>Period end<input type="date" className={inputClass} value={period.period_end} onChange={event=>setPeriod({...period,period_end:event.target.value})}/></label>
+      <label className={labelClass}>Pay date<input type="date" className={inputClass} value={period.pay_date} onChange={event=>setPeriod({...period,pay_date:event.target.value})}/></label>
+     </div><p className="mt-2 text-xs text-slate-600">Business currency: <b>{currency}</b>. The pay date must be on or after the period end.</p>
+    </AccountingPanel>
+    {canApprove&&<AccountingPanel title="Independent manager approval" description="Enter the approver PIN only when approving a version or posting a payroll run. It is used for this action and never stored here.">
+     <label className={labelClass}>Different manager PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength="12" className={inputClass+' mt-1 max-w-sm'} value={managerPin} onChange={event=>setManagerPin(event.target.value.replace(/\D/g,'').slice(0,12))}/></label>
+     <p className="mt-2 text-xs text-slate-600">The manager who created the item cannot approve that same item.</p>
+    </AccountingPanel>}
+    <AccountingPanel title="Employee roster for this period" description="Every active employee needs an approved included or excluded decision. Included employees also need approved pay terms and hours before calculation.">
+     {rosterState==='loading'?<AccountingLoading label="Verifying this period’s employee roster…"/>:rosterState==='error'?<AccountingNotice type="error">{rosterError} Refresh the local payroll data and try again.</AccountingNotice>:rosterState!=='loaded'?<EmptyState title="Select a valid payroll period" description="The roster is not shown until this exact period can be verified."/>:
+      activeEmployees.length===0?<EmptyState title="No active employees" description="There are no active staff records in this verified local business roster."/>:<>
+       <AccountingNotice type={rosterSummary?.complete?'success':'warning'}>{rosterSummary?.complete?`All ${rosterSummary.approved} active employees have an approved roster decision.`:`Roster progress: ${rosterSummary?.approved||0} of ${activeEmployees.length} active employees approved. ${rosterSummary?.missing??activeEmployees.length} still need a decision or independent approval.`}</AccountingNotice>
+     <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Employee</th><th>Decision</th><th>Reason / source</th><th>Status</th><th/></tr></thead><tbody>{rosterSummary?.staff.map(({employee,record})=><tr key={employee.id} className="border-b"><td className="py-2">{employee.name}</td><td>{record?.disposition||'Not recorded'}</td><td>{record?.reason||'—'}</td><td>{record?.status||'Missing'}</td><td className="text-right">{!record&&canManage&&<AccountingButton tone="secondary" onClick={()=>setRosterForm(f=>({...f,staff_id:employee.id}))}>Decide</AccountingButton>}{record?.status==='pending'&&canApprove&&<AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.roster.approve',`roster-approve:${record.id}:v${record.version}`)||!managerPinValid} busy={busy===`roster-approve:${record.id}`} onClick={()=>approveVersion('roster',record)}>Approve</AccountingButton>}{record?.status==='pending'&&!canApprove&&<span className="text-xs text-slate-500">Awaiting independent approval</span>}</td></tr>)}</tbody></table></div>
+      </>}
+     {canManage&&<form className="mt-4 grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={saveRoster}>
+      <label className={labelClass}>Employee<select required id="payroll-roster-employee" className={inputClass} value={rosterForm.staff_id} onChange={event=>setRosterForm({...rosterForm,staff_id:event.target.value})}><option value="">Select employee</option>{activeEmployees.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      <label className={labelClass}>Disposition<select className={inputClass} value={rosterForm.disposition} onChange={event=>setRosterForm({...rosterForm,disposition:event.target.value})}><option value="included">Include in payroll</option><option value="excluded">Exclude with reason</option></select></label>
+      <label className={labelClass+' sm:col-span-2'}>Reason or source<input required minLength={rosterForm.disposition==='excluded'?8:3} className={inputClass} value={rosterForm.reason} onChange={event=>setRosterForm({...rosterForm,reason:event.target.value})} placeholder={rosterForm.disposition==='excluded'?'Explain why this employee is excluded':'Approved roster or employment source'}/></label>
+      <div className="sm:col-span-2 lg:col-span-4"><AccountingButton type="submit" busy={busy==='roster'} disabled={!canSubmitPayrollCommand('accounting.payroll.roster.upsert')||rosterState!=='loaded'||!activeEmployees.length}>Save employee decision</AccountingButton></div>
+     </form>}
+    </AccountingPanel>
+    <AccountingPanel title="Payroll exceptions" description={`Review items for ${period.period_start} to ${period.period_end} from the verified roster, approved pay terms and approved hours snapshot. Pay amounts and bank details are not shown here.`}>
+     {!payrollExceptions?<EmptyState title="Exceptions unavailable" description="Payroll exceptions appear only after the roster for this exact period is verified."/>:payrollExceptions.total===0?<AccountingNotice type="success">No payroll exceptions for this period. Every active employee has an approved roster decision, and included employees have approved pay terms and hours.</AccountingNotice>:<>
+      <AccountingNotice type="warning">{payrollExceptions.total} payroll exception{payrollExceptions.total===1?'':'s'} need attention before calculation.</AccountingNotice>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Employee</th><th>Reason</th><th/></tr></thead><tbody>{payrollExceptions.exceptions.map(exception=>{
+       const action=exception.action||{},label=action.label||'Review'
+       if(action.type==='roster')return <tr key={exception.key} className="border-b"><td className="py-2">{exception.employee_name}</td><td>{exception.reason}</td><td className="text-right">{canManage&&<AccountingButton tone="secondary" onClick={()=>preselectRoster(exception.staff_id)}>{label}</AccountingButton>}</td></tr>
+       if(action.type==='terms')return <tr key={exception.key} className="border-b"><td className="py-2">{exception.employee_name}</td><td>{exception.reason}</td><td className="text-right">{canManage&&<AccountingButton tone="secondary" onClick={()=>preselectTerms(exception.staff_id)}>{label}</AccountingButton>}</td></tr>
+       if(action.type==='time')return <tr key={exception.key} className="border-b"><td className="py-2">{exception.employee_name}</td><td>{exception.reason}</td><td className="text-right">{canManage&&<AccountingButton tone="secondary" onClick={()=>preselectTime(exception.staff_id)}>{label}</AccountingButton>}</td></tr>
+       const approveKind={roster_approve:'roster',terms_approve:'terms',time_approve:'time'}[action.type]
+       const source=approveKind==='roster'?rosterRows:approveKind==='terms'?(data.terms||[]):(data.time_inputs||[])
+       const row=source.find(item=>item.id===action.record_id)
+       const command={roster:'accounting.payroll.roster.approve',terms:'accounting.payroll.terms.approve',time:'accounting.payroll.time.approve'}[approveKind]
+       return <tr key={exception.key} className="border-b"><td className="py-2">{exception.employee_name}</td><td>{exception.reason}</td><td className="text-right">{canApprove&&row?<AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation(command,`${approveKind}-approve:${row.id}:v${row.version}`)||!managerPinValid} busy={busy===`${approveKind}-approve:${row.id}`} onClick={()=>approveVersion(approveKind,row)}>{label}</AccountingButton>:<span className="text-xs text-slate-500">Awaiting independent approval</span>}</td></tr>
+      })}</tbody></table></div>
+     </>}
+    </AccountingPanel>
+    {canManage&&<div className="grid gap-4 xl:grid-cols-2">
+     <AccountingPanel title="Effective-dated pay terms" description="New versions stay pending until a different manager approves them. Bank details are excluded from routine payroll reads.">
+      <form className="grid gap-3 sm:grid-cols-2" onSubmit={saveTerms}>
+       <label className={labelClass}>Employee<select required id="payroll-terms-employee" className={inputClass} value={terms.staff_id} onChange={event=>setTerms({...terms,staff_id:event.target.value})}><option value="">Select employee</option>{activeEmployees.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+       <label className={labelClass}>Pay type<select className={inputClass} value={terms.pay_type} onChange={event=>setTerms({...terms,pay_type:event.target.value})}><option value="hourly">Hourly</option><option value="monthly_salary">Monthly salary</option></select></label>
+       <label className={labelClass}>Effective from<input required type="date" className={inputClass} value={terms.effective_from} onChange={event=>setTerms({...terms,effective_from:event.target.value})}/></label>
+       <label className={labelClass}>Effective to (optional)<input type="date" className={inputClass} value={terms.effective_to} onChange={event=>setTerms({...terms,effective_to:event.target.value})}/></label>
+       {terms.pay_type==='hourly'?<label className={labelClass}>Hourly rate<input required inputMode="decimal" className={inputClass} value={terms.hourly_rate} onChange={event=>setTerms({...terms,hourly_rate:event.target.value})}/></label>:<label className={labelClass}>Monthly salary<input required inputMode="decimal" className={inputClass} value={terms.monthly_salary} onChange={event=>setTerms({...terms,monthly_salary:event.target.value})}/></label>}
+       <label className={labelClass}>Overtime multiplier<input required inputMode="decimal" className={inputClass} value={terms.overtime_multiplier} onChange={event=>setTerms({...terms,overtime_multiplier:event.target.value})}/></label>
+       <label className={labelClass}>Standard monthly hours<input required inputMode="decimal" className={inputClass} value={terms.standard_monthly_hours} onChange={event=>setTerms({...terms,standard_monthly_hours:event.target.value})}/></label>
+       <label className={labelClass}>Payment reference<input className={inputClass} value={terms.payment_reference} onChange={event=>setTerms({...terms,payment_reference:event.target.value})}/></label>
+       <label className={labelClass}>Bank account name<input className={inputClass} value={terms.bank_account_name} onChange={event=>setTerms({...terms,bank_account_name:event.target.value})}/></label>
+       <label className={labelClass}>Bank account number<input className={inputClass} value={terms.bank_account_number} onChange={event=>setTerms({...terms,bank_account_number:event.target.value})}/></label>
+       <label className={labelClass}>Bank branch code<input className={inputClass} value={terms.bank_branch_code} onChange={event=>setTerms({...terms,bank_branch_code:event.target.value})}/></label>
+       <div className="sm:col-span-2"><AccountingButton type="submit" busy={busy==='terms'} disabled={!canSubmitPayrollOperation('accounting.payroll.terms.upsert',`terms:${terms.staff_id}:${terms.effective_from}`)||!activeEmployees.length}>Save terms version</AccountingButton></div>
+      </form>
+      <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th>Employee</th><th>Pay basis</th><th>Effective dates</th><th>Rate</th><th>Bank details</th><th>Status</th><th/></tr></thead><tbody>{data.terms.map(row=><tr key={row.id} className="border-b"><td className="py-2">{employeeName(row.staff_id)}</td><td>{row.pay_type}</td><td>{row.effective_from}–{row.effective_to||'open'}</td><td>{row.pay_type==='hourly'?`${row.hourly_rate}/hour`:`${row.monthly_salary}/month`}<br/><small>OT × {row.overtime_multiplier}</small></td><td>{row.has_payment_details?'Saved privately':'Missing'}</td><td>{row.status}</td><td>{row.status==='pending'&&canApprove&&<AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.terms.approve',`terms-approve:${row.id}:v${row.version}`)||!managerPinValid} busy={busy===`terms-approve:${row.id}`} onClick={()=>approveVersion('terms',row)}>Approve</AccountingButton>}</td></tr>)}</tbody></table>{!data.terms.length&&<EmptyState title="No pay terms" description="Save and independently approve effective-dated terms before including an employee."/>}</div>
+     </AccountingPanel>
+     <AccountingPanel title="Versioned payroll rules" description="Use a complete business-approved policy configuration and cite its source. No statutory rates or tax bands are prefilled.">
+      <form className="grid gap-3 sm:grid-cols-2" onSubmit={saveConfig}>
+       <label className={labelClass}>Jurisdiction or policy scope<input required className={inputClass} value={config.jurisdiction_code} onChange={event=>setConfig({...config,jurisdiction_code:event.target.value})}/></label>
+       <label className={labelClass}>Rule version<input required className={inputClass} value={config.rule_version} onChange={event=>setConfig({...config,rule_version:event.target.value})}/></label>
+       <label className={labelClass}>Currency<input required readOnly className={inputClass} value={currency}/></label>
+       <label className={labelClass}>Effective from<input required type="date" className={inputClass} value={config.effective_from} onChange={event=>setConfig({...config,effective_from:event.target.value})}/></label>
+       <label className={labelClass}>Effective to (optional)<input type="date" className={inputClass} value={config.effective_to} onChange={event=>setConfig({...config,effective_to:event.target.value})}/></label>
+       <label className={labelClass}>Social security (%)<input required inputMode="decimal" className={inputClass} value={config.social_security_rate_percent} onChange={event=>setConfig({...config,social_security_rate_percent:event.target.value})}/></label>
+       <label className={labelClass}>Pension (%)<input required inputMode="decimal" className={inputClass} value={config.pension_rate_percent} onChange={event=>setConfig({...config,pension_rate_percent:event.target.value})}/></label>
+       <label className={labelClass}>Fixed health deduction<input required inputMode="decimal" className={inputClass} value={config.health_fixed_amount} onChange={event=>setConfig({...config,health_fixed_amount:event.target.value})}/></label>
+       <label className={labelClass+' sm:col-span-2'}>Progressive tax bands JSON<textarea required rows="4" className={inputClass} value={config.tax_brackets} onChange={event=>setConfig({...config,tax_brackets:event.target.value})} placeholder="Enter bands from the approved policy source; the final band has no upper limit."/></label>
+       <label className={labelClass}>Policy source reference<input required className={inputClass} value={config.source_reference} onChange={event=>setConfig({...config,source_reference:event.target.value})}/></label>
+       <label className={labelClass}>Source document SHA-256<input required maxLength="64" className={inputClass} value={config.source_document_hash} onChange={event=>setConfig({...config,source_document_hash:event.target.value.toLowerCase()})}/></label>
+       <div className="sm:col-span-2"><AccountingButton type="submit" busy={busy==='config'} disabled={!canSubmitPayrollOperation('accounting.payroll.config.upsert',`config:${config.effective_from}:${config.rule_version}`)}>Save rules version</AccountingButton></div>
+      </form>
+      <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th>Rule</th><th>Effective dates</th><th>Source</th><th>Status</th><th/></tr></thead><tbody>{data.configurations.map(row=><tr key={row.id} className="border-b"><td className="py-2">{row.jurisdiction_code} · {row.rule_version}<br/><small>{row.currency} · bands {row.tax_brackets.length}</small></td><td>{row.effective_from}–{row.effective_to||'open'}</td><td>{row.source_reference}<br/><small className="font-mono">{row.source_document_hash.slice(0,16)}…</small></td><td>{row.status}</td><td>{row.status==='pending'&&canApprove&&<AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.config.approve',`config-approve:${row.id}:v${row.version}`)||!managerPinValid} busy={busy===`config-approve:${row.id}`} onClick={()=>approveVersion('config',row)}>Approve</AccountingButton>}</td></tr>)}</tbody></table>{!data.configurations.length&&<EmptyState title="No calculation rules" description="Calculation remains locked until a sourced rules version is approved."/>}</div>
+     </AccountingPanel>
+    </div>}
+    {canManage&&<AccountingPanel title="Regular and overtime inputs" description={`Enter sourced hours for ${period.period_start} to ${period.period_end}. A different manager must approve each version.`}>
+     <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={saveTime}>
+      <label className={labelClass}>Employee<select required id="payroll-time-employee" className={inputClass} value={time.staff_id} onChange={event=>setTime({...time,staff_id:event.target.value})}><option value="">Select employee</option>{activeEmployees.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      <label className={labelClass}>Regular hours<input required inputMode="decimal" className={inputClass} value={time.regular_hours} onChange={event=>setTime({...time,regular_hours:event.target.value})}/></label>
+      <label className={labelClass}>Overtime hours<input required inputMode="decimal" className={inputClass} value={time.overtime_hours} onChange={event=>setTime({...time,overtime_hours:event.target.value})}/></label>
+      <label className={labelClass}>Source reference<input required className={inputClass} placeholder="Approved rota or timesheet" value={time.source_reference} onChange={event=>setTime({...time,source_reference:event.target.value})}/></label>
+      <div className="sm:col-span-2 lg:col-span-4"><AccountingButton type="submit" busy={busy==='time'} disabled={!canSubmitPayrollOperation('accounting.payroll.time.upsert',`time:${time.staff_id}:${period.period_start}:${period.period_end}`)||!activeEmployees.length}>Save hours</AccountingButton></div>
+     </form>
+     <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th>Employee</th><th>Period</th><th className="text-right">Regular</th><th className="text-right">Overtime</th><th>Source</th><th>Status</th><th/></tr></thead><tbody>{data.time_inputs.map(row=><tr key={row.id} className="border-b"><td className="py-2">{employeeName(row.staff_id)}</td><td>{row.period_start}–{row.period_end}</td><td className="text-right">{row.regular_hours}</td><td className="text-right">{row.overtime_hours}</td><td>{row.source_reference}</td><td>{row.status}</td><td>{row.status==='pending'&&canApprove&&<AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.time.approve',`time-approve:${row.id}:v${row.version}`)||!managerPinValid} busy={busy===`time-approve:${row.id}`} onClick={()=>approveVersion('time',row)}>Approve</AccountingButton>}</td></tr>)}</tbody></table>{!data.time_inputs.length&&<EmptyState title="No time inputs" description="Record sourced regular and overtime hours before calculating payroll."/>}</div>
+    </AccountingPanel>}
+    {canManage&&<AccountingPanel title="Calculate and post" description="Hourly gross uses regular hours plus overtime × the approved multiplier. Monthly salary uses the agreed monthly amount plus overtime. Monthly salary runs require a full calendar month.">
+     <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={calculate}>
+      <label className={labelClass}>Payroll expense account<select required className={inputClass} value={period.expense_account_code} onChange={event=>setPeriod({...period,expense_account_code:event.target.value})}><option value="">Select expense account</option>{expenseAccounts.map(row=><option key={row.account_code} value={row.account_code}>{row.account_code} — {row.name}</option>)}</select></label>
+      <label className={labelClass}>Net payable account<select required className={inputClass} value={period.payable_account_code} onChange={event=>setPeriod({...period,payable_account_code:event.target.value})}><option value="">Select payable account</option>{liabilityAccounts.map(row=><option key={row.account_code} value={row.account_code}>{row.account_code} — {row.name}</option>)}</select></label>
+      <label className={labelClass}>Deductions payable account<select className={inputClass} value={period.deductions_account_code} onChange={event=>setPeriod({...period,deductions_account_code:event.target.value})}><option value="">Select if needed</option>{liabilityAccounts.map(row=><option key={row.account_code} value={row.account_code}>{row.account_code} — {row.name}</option>)}</select></label>
+      <div className="sm:col-span-2 lg:col-span-3"><AccountingButton type="submit" busy={busy==='calculate'} disabled={!canSubmitPayrollOperation('accounting.payroll.run.calculate',`calculate:${period.period_start}:${period.period_end}`)||!runFormReady}><Calculator size={14}/>Calculate and freeze snapshot</AccountingButton>{!runFormReady&&<p className="mt-2 text-xs text-amber-800">Calculation stays disabled until the exact period has a complete approved roster, approved pay terms and hours, approved rules, and active ledger accounts.</p>}</div>
+     </form>
+     <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th>Period</th><th>Status</th><th className="text-right">Gross</th><th className="text-right">Deductions</th><th className="text-right">Net</th><th>Snapshot / journal</th><th/></tr></thead><tbody>{data.runs.map(run=><tr key={run.id} className="border-b"><td className="py-2">{run.period_start}–{run.period_end}<br/><small>Pay date {run.pay_date}</small></td><td>{run.status}<br/><small>Payment {run.payment_status} · filing {run.filing_status}</small></td><td className="text-right">{money(run.gross_total,currency)}</td><td className="text-right">{money(run.deductions_total,currency)}</td><td className="text-right font-bold">{money(run.net_total,currency)}</td><td className="font-mono text-xs">{run.snapshot_hash?run.snapshot_hash.slice(0,16)+'…':'No calculation snapshot'}{run.journal_entry_id&&<><br/>Journal {run.journal_entry_id}</>}</td><td className="text-right"><AccountingButton tone="secondary" disabled={loadState!=='loaded'||dataScope!==scopeKey||busy!==''} busy={detailState==='loading'&&selectedRunId===run.id} onClick={()=>void openRun(run.id)}>Review</AccountingButton></td></tr>)}</tbody></table>{!data.runs.length&&<EmptyState title="No payroll runs" description="Calculate from approved employee terms, sourced hours, policy rules, and the complete period roster."/>}</div>
+     {data.runs.some(run=>run.calculation_version!=='local-payroll-v1')&&<AccountingNotice type="warning">Older manually entered runs remain review-only. They have no approved local calculation snapshot and cannot be posted or exported.</AccountingNotice>}
+    </AccountingPanel>}
+    {selectedRunId&&<AccountingPanel title="Payroll snapshot review" description={detail?`Run ${detail.id} · ${detail.period_start}–${detail.period_end} · ${detail.calculation_version||'legacy manual run'} · snapshot ${detail.snapshot_hash||'not available'}`:'The selected run is shown only after its details and roster verify.'}>
+     {detailState==='loading'?<AccountingLoading label="Verifying saved payroll snapshot and roster…"/>:detailState==='error'?<p className="text-sm text-rose-800">Refresh and review this run again; no posting or export action is available.</p>:detail&&<>
+      <div className="mb-3 flex flex-wrap gap-3 text-sm"><span><b>Status:</b> {detail.status}</span><span><b>Gross:</b> {money(detail.gross_total,currency)}</span><span><b>Deductions:</b> {money(detail.deductions_total,currency)}</span><span><b>Net:</b> {money(detail.net_total,currency)}</span>{detail.journal_entry_id&&<span><b>Journal:</b> {detail.journal_entry_id}</span>}</div>
+      {detail.roster_complete?<AccountingNotice type="success">The snapshot has a complete, verified inclusion/exclusion roster.</AccountingNotice>:<AccountingNotice type="warning">This legacy or incomplete roster snapshot is review-only; posting and exports are disabled.</AccountingNotice>}
+      {detail.roster_complete&&<div className="mb-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th>Employee</th><th>Disposition</th><th>Hours / terms version</th><th className="text-right">Gross</th><th className="text-right">Deductions</th><th className="text-right">Net</th></tr></thead><tbody>{detail.roster.map(row=>{const line=detail.lines.find(item=>item.staff_id===row.staff_id);return <tr key={row.staff_id} className="border-b"><td className="py-2">{row.staff_name}</td><td>{row.disposition}<br/><small>{row.reason}</small></td><td>{line?`${line.regular_hours} regular · ${line.overtime_hours} overtime · terms v${line.terms_version} · hours v${line.time_input_version}`:'Excluded from calculation'}</td><td className="text-right">{line?money(line.gross,currency):'—'}</td><td className="text-right">{line?money(line.deductions,currency):'—'}</td><td className="text-right">{line?money(line.net,currency):'—'}</td></tr>})}</tbody></table></div>}
+      {detail.status==='prepared'&&detail.roster_complete&&canManage&&canApprove&&<AccountingButton disabled={!canSubmitPayrollOperation('accounting.payroll_run.finalise',`finalise:${detail.id}:v${detail.version}`)||!managerPinValid} busy={busy===`finalise:${detail.id}`} onClick={()=>approveAndPost(detail)}>Approve and post to local ledger</AccountingButton>}
+      {detail.status==='finalised'&&detail.roster_complete&&canExport&&<div className="mt-4 border-t border-slate-200 pt-4"><label className={labelClass}>Reason for audited export<input required minLength="8" className={inputClass+' mt-1 max-w-xl'} value={exportReason} onChange={event=>setExportReason(event.target.value)}/></label><div className="mt-3 flex flex-wrap gap-2"><AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.export',`export:register:${detail.id}:v${detail.version}`)||exportReason.trim().length<8} busy={busy===`export:register:${detail.id}`} onClick={()=>exportRun('register')}><Download size={14}/>Register CSV</AccountingButton><AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.export',`export:payment:${detail.id}:v${detail.version}`)||exportReason.trim().length<8} busy={busy===`export:payment:${detail.id}`} onClick={()=>exportRun('payment')}><Download size={14}/>Payment instructions CSV</AccountingButton></div><p className="mt-2 text-xs text-slate-600">Exporting payment instructions does not make a payment. Confirm settlement outside this local payroll workflow.</p></div>}
+     </>}
+    </AccountingPanel>}
+   </div>}
+ </div>
+}
+
+function CloudRestaurantPayroll(){
  const access=useAccess(),canManage=canAccessCapability(access,'accounting.payroll_manage'),canExport=canAccessCapability(access,'accounting.payroll_export')
  const {settings}=useSettings()
  const [accounts,setAccounts]=useState([]),[data,setData]=useState({employees:[],periods:[],configurations:[],terms:[],time_inputs:[],gl_settings:null}),[periodId,setPeriodId]=useState(''),[records,setRecords]=useState([]),[attendance,setAttendance]=useState([])
@@ -48,5 +388,10 @@ export default function RestaurantPayroll(){
    </div>}
   </div>}
  </AccountingPage>
+}
+
+export default function RestaurantPayroll(){
+ const {user}=useAuth(),{settings}=useSettings()
+ return user?.localAuthority===true||settings?.authority_mode==='bar_local'?<LocalBarPayroll/>:<CloudRestaurantPayroll/>
 }
 

@@ -3,14 +3,34 @@ import { useAuth } from './AuthContext'
 import { buildAccessSnapshot, getRoleMeta, storeAccessSnapshot } from '../lib/access'
 import { getEntitlement } from '../lib/api'
 
-const FeaturesContext = createContext({})
-export const useFeatures = () => useContext(FeaturesContext)
+/** @typedef {Record<string, unknown> & {success?: unknown, status?: unknown, entitlement_unverified?: unknown, effective_features?: unknown}} ManagerEntitlement */
+/** @typedef {ReturnType<typeof buildAccessSnapshot>} AccessSnapshot */
+/**
+ * @typedef {Object} FeaturesContextValue
+ * @property {Record<string, unknown>} features
+ * @property {ManagerEntitlement|null} entitlement
+ * @property {AccessSnapshot|null} access
+ * @property {boolean} loading
+ * @property {(capability: string) => boolean} can
+ * @property {(feature: string) => boolean} isEnabled
+ * @property {ReturnType<typeof getRoleMeta>} roleMeta
+ */
 
+const FeaturesContext = createContext({})
+/**
+ * All route consumers are rendered under FeaturesProvider by App.jsx. This
+ * type view preserves the existing empty default object and adds no runtime
+ * provider check.
+ * @returns {FeaturesContextValue}
+ */
+export const useFeatures = () => /** @type {FeaturesContextValue} */ (useContext(FeaturesContext))
+
+/** @param {{children: import('react').ReactNode}} props */
 export function FeaturesProvider({ children }) {
   const { user } = useAuth()
-  const [features, setFeatures] = useState({})
-  const [entitlement, setEntitlement] = useState(null)
-  const [access, setAccess] = useState(null)
+  const [features, setFeatures] = useState(/** @type {Record<string, unknown>} */ ({}))
+  const [entitlement, setEntitlement] = useState(/** @type {ManagerEntitlement|null} */ (null))
+  const [access, setAccess] = useState(/** @type {AccessSnapshot|null} */ (null))
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -28,12 +48,16 @@ export function FeaturesProvider({ children }) {
       setLoading(true)
       // Prefer live entitlement RPC.  Session feature hints are not an
       // entitlement proof and are only used when the RPC/cache is verified.
-      const nextEntitlement = await getEntitlement(user.lodge_id).catch(() => null)
+      // The API returns RPC/cache JSON and checks only its access-state flags;
+      // this expected-data view does not claim the rest of the payload is validated.
+      const nextEntitlement = /** @type {ManagerEntitlement|null} */ (
+        await getEntitlement(user.lodge_id).catch(() => null)
+      )
       if (cancelled) return
 
       const verifiedEntitlement = nextEntitlement && nextEntitlement.success !== false && nextEntitlement.entitlement_unverified !== true
       const nextFeatures = verifiedEntitlement && nextEntitlement?.effective_features && typeof nextEntitlement.effective_features === 'object'
-        ? nextEntitlement.effective_features
+        ? /** @type {Record<string, unknown>} */ (nextEntitlement.effective_features)
         : {}
       const nextAccess = buildAccessSnapshot(user, nextFeatures)
 
@@ -55,11 +79,13 @@ export function FeaturesProvider({ children }) {
     }
   }, [user?.lodge_id, user?.role, user?.capability_overrides, user?.effective_features, user?.plan, user?.product_id, user?.commercial_package_key, user?.pwa_plan])
 
+  /** @param {string} feature */
   const isEnabled = (feature) => {
     // Missing entitlement data is not an implicit allow.
     return features[feature] === true
   }
 
+  /** @param {string} capability */
   const can = (capability) => access?.capabilities?.[capability] === true
 
   return (

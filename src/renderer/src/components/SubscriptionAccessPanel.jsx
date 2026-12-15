@@ -43,7 +43,7 @@ import {
   getCommercialPackageDisplayName,
   getAdvertisedEnterpriseAddons
 } from '../../../shared/commercialPackages'
-import { getCommercialAddonOffers } from '../../../shared/commercialEntitlements'
+import { getBarAddonDisplayPrice, getCommercialAddonOffers } from '../../../shared/commercialEntitlements'
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 import { getHospitalityMode } from '../../../shared/propertyTypes'
 import { isCommercialFeatureIncluded } from '../../../shared/commercialAccess.js'
@@ -756,9 +756,10 @@ export default function SubscriptionAccessPanel() {
           <div className="mt-5 grid gap-3 lg:grid-cols-3">
             {posAddons.map((addon) => {
               const highlighted = requestedFeatureFromRoute === addon.addonKey
+              const displayPrice = getBarAddonDisplayPrice(addon)
               return (
                 <article key={addon.addonKey} className={`rounded-2xl border p-4 ${addon.enabled ? 'border-green-200 bg-green-50' : highlighted ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 bg-white'}`}>
-                  <div className="flex items-start justify-between gap-2"><div><p className="font-semibold text-gray-800">{addon.displayName}</p><p className="mt-1 text-xs font-semibold uppercase tracking-wide text-gray-400">{addon.annualPriceBwp ? `${formatCommercialMoney(addon.annualPriceBwp)}/year` : 'Quoted separately'}</p></div><div className="flex flex-col items-end gap-1">{addon.enabled ? <span className="rounded-full bg-green-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-green-700">Active</span> : <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-600">Optional</span>}{highlighted && !addon.enabled && <span className="rounded-full bg-emerald-600 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">Requested from Manage</span>}</div></div>
+                  <div className="flex items-start justify-between gap-2"><div><p className="font-semibold text-gray-800">{addon.displayName}</p><p className="mt-1 text-xs font-semibold uppercase tracking-wide text-gray-400">{displayPrice ? `${formatCommercialMoney(displayPrice.amount)}/year` : 'Price unavailable'}</p></div><div className="flex flex-col items-end gap-1">{addon.enabled ? <span className="rounded-full bg-green-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-green-700">Active</span> : <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-600">Optional</span>}{highlighted && !addon.enabled && <span className="rounded-full bg-emerald-600 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">Requested from Manage</span>}</div></div>
                   <p className="mt-3 text-sm text-gray-500">{addon.description}</p>
                   <p className="mt-3 text-xs text-gray-500">{(addon.includedFeatures || []).slice(0, 3).join(' · ')}</p>
                   {!addon.enabled && (

@@ -113,7 +113,9 @@ function buildWhatsAppMessage(b, settings) {
   const vocab = getUiVocabulary({ settings })
   const lodge = getBusinessDisplayName(settings, vocab)
   const currency = settings?.currency || 'P'
-  const nights = Math.max(0, Math.ceil((new Date(b.check_out) - new Date(b.check_in)) / 86400000))
+  const checkOutDate = new Date(b.check_out)
+  const checkInDate = new Date(b.check_in)
+  const nights = Math.max(0, Math.ceil((+checkOutDate - +checkInDate) / 86400000))
   return [
     `Dear ${b.customer_name},`,
     '',
@@ -130,15 +132,18 @@ function buildWhatsAppMessage(b, settings) {
   ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n')
 }
 
+/** @param {Record<string, unknown> | null | undefined} booking */
 function bookingOutstandingAmount(booking) {
   return getBookingFinancialView(booking).outstanding
 }
 
+/** @param {Record<string, unknown> | null | undefined} booking */
 function bookingRefundPending(booking) {
   const financial = getBookingFinancialView(booking)
   return !financial.pending && booking?.status === 'cancelled' && financial.amountPaid > 0.01 && booking.refund_settled !== true
 }
 
+/** @param {Record<string, unknown> | null | undefined} booking */
 function bookingNeedsAttention(booking) {
   const financial = getBookingFinancialView(booking)
   if (financial.pending) return false
@@ -152,29 +157,37 @@ function bookingNeedsAttention(booking) {
   return false
 }
 
+/** @param {Record<string, unknown> | null | undefined} booking @param {ReadonlySet<unknown>} failedSyncIds */
 function bookingHasSyncFailure(booking, failedSyncIds) {
   const syncState = String(booking?._sync_state || '').trim().toLowerCase()
   return failedSyncIds.has(booking?.id) || syncState === 'failed' || syncState === 'sync_failed'
 }
 
+/** @param {Record<string, unknown> | null | undefined} booking */
 function bookingHasAttentionState(booking) {
   const syncState = String(booking?._sync_state || '').trim().toLowerCase()
   return booking?._needs_attention === true || syncState === 'manual_review_required'
 }
 
+/** @param {unknown} [message] */
 function isSessionExpiredError(message = '') {
   return /not authenticated|authenticated.*required|authentication.*required|session.*expired|session.*required/i.test(String(message || ''))
 }
 
+/** @param {unknown} result */
 function normalizeChargesResponse(result) {
   if (Array.isArray(result)) return { items: result, unavailable: false }
-  if (result?.unavailable) return { items: [], unavailable: true }
+  // Expected IPC response read view only; this assertion does not validate the value.
+  if ((/** @type {{unavailable?: unknown} | null | undefined} */ (result))?.unavailable) {
+    return { items: [], unavailable: true }
+  }
   return { items: [], unavailable: false }
 }
 
 // Sanitize raw sync error text for display to front-desk operators.
 // Strips UUIDs and translates known technical patterns to plain language.
 // Returns null for errors already covered by a specific badge (e.g. room conflict).
+/** @param {unknown} raw */
 function sanitizeSyncError(raw) {
   if (!raw) return null
   const msg = String(raw)
@@ -216,11 +229,13 @@ const emptyBooking = {
   notes: ''
 }
 
+/** @param {string | null | undefined} startA @param {string | null | undefined} endA @param {string | null | undefined} startB @param {string | null | undefined} endB */
 function rangesOverlap(startA, endA, startB, endB) {
   if (!startA || !endA || !startB || !endB) return false
   return startA < endB && endA > startB
 }
 
+/** @param {Array<{roomId?: unknown, sourceNodeId?: unknown, startDate?: string | null, endDate?: string | null}>} [activeLocks=[]] @param {unknown} [roomId] @param {string | null | undefined} [checkIn] @param {string | null | undefined} [checkOut] @param {unknown} [localNodeId] */
 function getMeshLocksForRoom(activeLocks = [], roomId, checkIn, checkOut, localNodeId) {
   if (!roomId || !checkIn || !checkOut) return []
   return activeLocks.filter((lock) => (
@@ -241,6 +256,11 @@ function getMeshLocksForRoom(activeLocks = [], roomId, checkIn, checkOut, localN
  * @typedef {{id: string, name?: string | null, room_number?: string | null, room_type?: string | null, status?: string | null, rate_per_night?: number | string | null, max_occupancy?: number | string | null, max_tents?: number | string | null, max_vehicles?: number | string | null, accommodation_kind?: string | null, rate_mode?: string | null, rate_per_person?: number | string | null, rate_per_tent?: number | string | null, rate_per_vehicle?: number | string | null, capacity_adults?: number | string | null, capacity_children?: number | string | null}} BookingRoomDerivedExpectedView
  * @typedef {{rate: unknown, name?: string | null}} BookingApplicableRateReadExpectedView
  * @typedef {{rate_per_night: number, name: string}} BookingApplicableRateExpectedView
+ * The full status producer includes these fields; its catch fallback omits them.
+ * Optional properties preserve the existing optional reads without validating
+ * an IPC value.
+ * @typedef {import('../../shared/desktopIpcContracts.js').SyncStatusSnapshot & {failedBookingIds?: unknown[], financialPendingBookingIds?: unknown[], financialFailedBookingIds?: unknown[], cacheStale?: import('../../shared/desktopIpcContracts.js').FullSyncStatusSnapshot['cacheStale']}} BookingSyncStatusExpectedView
+ * @typedef {{activeLocks: unknown[], peerCount: number, nodeId?: unknown}} BookingMeshStatusExpectedView
  */
 export default function Bookings() {
   const { user, logout } = useAuth()
@@ -282,7 +302,7 @@ export default function Bookings() {
   const [financialPendingIds, setFinancialPendingIds] = useState(new Set())
   const [financialFailedIds, setFinancialFailedIds] = useState(new Set())
   const [financialCacheStale, setFinancialCacheStale] = useState(false)
-  const [meshStatus, setMeshStatus] = useState({ activeLocks: [], peerCount: 0 })
+  const [meshStatus, setMeshStatus] = useState(/** @type {BookingMeshStatusExpectedView} */ ({ activeLocks: [], peerCount: 0 }))
   const meshLockIdRef = useRef(null)
   const meshLockSignatureRef = useRef('')
   const FINANCIAL_SYNC_BLOCK_MESSAGE = 'Financial actions are temporarily locked until booking and payment sync are fully confirmed. Review System Health, then try again.'
@@ -312,7 +332,7 @@ export default function Bookings() {
   useEffect(() => {
     const loadSyncStatus = async () => {
       try {
-        const s = await window.api.sync.getStatus()
+        const s = /** @type {BookingSyncStatusExpectedView} */ (await window.api.sync.getStatus())
         setFailedSyncIds(new Set(s?.failedBookingIds || []))
         setFinancialPendingIds(new Set(s?.financialPendingBookingIds || []))
         setFinancialFailedIds(new Set(s?.financialFailedBookingIds || []))

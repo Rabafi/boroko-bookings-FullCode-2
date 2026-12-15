@@ -33,12 +33,24 @@ function fmtTime(value) {
   try { return new Date(value).toLocaleString() } catch { return 'No signal yet' }
 }
 
+const DETAIL_COLLAPSED_LIMIT = 5
+
 function DetailList({ title, data, money = false, currency = 'BWP' }) {
-  const entries = Object.entries(data || {}).filter(([, value]) => Number(value || 0) !== 0).slice(0, 5)
-  if (entries.length === 0) return null
+  const [expanded, setExpanded] = useState(false)
+  // Labelled subset instead of silent top-five suppression: collapsed
+  // shows the five largest categories (zeros included when the list is
+  // short); drill-down shows every category, zeros included.
+  const allEntries = Object.entries(data || {})
+    .map(([key, value]) => [key, Number(value || 0)])
+    .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
+  if (allEntries.length === 0) return null
+  const entries = expanded ? allEntries : allEntries.slice(0, DETAIL_COLLAPSED_LIMIT)
+  const hiddenCount = allEntries.length - entries.length
   return (
     <div className="rounded-lg border border-gray-700 bg-gray-900/50 p-3">
-      <p className="mb-2 text-[10px] font-semibold uppercase text-gray-500">{title}</p>
+      <p className="mb-2 text-[10px] font-semibold uppercase text-gray-500">
+        {title}{!expanded && hiddenCount > 0 ? ` — showing ${entries.length} of ${allEntries.length}` : ''}
+      </p>
       <div className="space-y-1.5">
         {entries.map(([key, value]) => (
           <div key={key} className="flex items-center justify-between gap-3 text-xs">
@@ -47,6 +59,43 @@ function DetailList({ title, data, money = false, currency = 'BWP' }) {
           </div>
         ))}
       </div>
+      {hiddenCount > 0 && (
+        <button onClick={() => setExpanded(true)} className="mt-2 text-[10px] text-purple-300 hover:text-purple-200 underline">
+          Show all {allEntries.length} categories
+        </button>
+      )}
+      {expanded && allEntries.length > DETAIL_COLLAPSED_LIMIT && (
+        <button onClick={() => setExpanded(false)} className="mt-2 text-[10px] text-purple-300 hover:text-purple-200 underline">
+          Show fewer
+        </button>
+      )}
+    </div>
+  )
+}
+
+function SignalItem({ label, value }) {
+  return (
+    <div className="rounded-lg bg-gray-900/70 px-3 py-2">
+      <p className="text-[10px] uppercase text-gray-500">{label}</p>
+      <p className="mt-1 text-xs font-semibold text-white">{value}</p>
+    </div>
+  )
+}
+
+function SurfaceSignals({ surface }) {
+  const signals = surface.signals
+  if (!signals) {
+    return <p className="mt-3 text-[10px] text-gray-500">Signal coverage not reported by this source version.</p>
+  }
+  return (
+    <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <SignalItem label="Heartbeat" value={signals.heartbeat_at ? fmtTime(signals.heartbeat_at) : 'No heartbeat signal'} />
+      <SignalItem label="Last confirmed sync" value={signals.last_successful_sync_at ? fmtTime(signals.last_successful_sync_at) : 'No confirmed sync'} />
+      <SignalItem label="App version" value={signals.app_version || 'Not reported by this source'} />
+      <SignalItem
+        label={signals.usage?.label || 'Usage'}
+        value={signals.usage ? `${fmtNumber(signals.usage.value)}${signals.usage.window_days ? ` (${signals.usage.window_days}d)` : ''}` : 'Not reported'}
+      />
     </div>
   )
 }
@@ -66,7 +115,7 @@ function SurfaceRow({ surface }) {
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-white">{surface.label}</h3>
               <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${style}`}>
-                {String(surface.status || 'unknown').replace(/_/g, ' ')}
+                {surface.status === 'quiet' ? 'Quiet in window' : surface.status === 'unknown' ? 'No signal — unknown' : String(surface.status || 'unknown').replace(/_/g, ' ')}
               </span>
             </div>
             <p className="mt-1 text-xs text-gray-400">{surface.description}</p>
@@ -90,6 +139,8 @@ function SurfaceRow({ surface }) {
           </div>
         </div>
       </div>
+
+      <SurfaceSignals surface={surface} />
 
       <div className="mt-4 grid gap-3 md:grid-cols-3">
         <DetailList title="Status" data={details.order_status || details.by_status || details.reconciliation || details.lead_stages} />
@@ -124,6 +175,8 @@ export default function SurfaceIntelligence() {
 
   const totals = data?.totals || {}
   const surfaces = Array.isArray(data?.surfaces) ? data.surfaces : []
+  const coverage = Array.isArray(data?.coverage) ? data.coverage : []
+  const cappedSources = Array.isArray(totals.capped_sources) ? totals.capped_sources : coverage.filter((entry) => entry.capped).map((entry) => entry.source)
 
   return (
     <div className="space-y-4">
@@ -146,6 +199,34 @@ export default function SurfaceIntelligence() {
           <AlertTriangle size={14} className="shrink-0 text-red-400" />
           <p className="flex-1 text-xs text-red-300">{error}</p>
         </ErrorNotice>
+      )}
+
+      {cappedSources.length > 0 && (
+        <div className="flex items-start gap-3 rounded-lg border border-amber-900/40 bg-amber-950/30 p-3">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-400" />
+          <p className="text-xs text-amber-300">
+            Counts from {cappedSources.join(', ')} hit their read cap and are lower bounds, not totals. See coverage below.
+          </p>
+        </div>
+      )}
+
+      {coverage.length > 0 && (
+        <div className="rounded-lg border border-gray-700 bg-gray-800 p-3">
+          <p className="mb-2 text-[10px] font-semibold uppercase text-gray-500">Source coverage</p>
+          <div className="space-y-1">
+            {coverage.map((entry) => (
+              <p key={entry.source} className="text-xs text-gray-400">
+                <span className="font-mono text-gray-300">{entry.source}</span>
+                {' — '}
+                {entry.window_days ? `${entry.window_days}-day window` : 'latest rows, no window'}
+                {`, limit ${fmtNumber(entry.limit)}`}
+                {`, ${fmtNumber(entry.rows_returned)} returned`}
+                {entry.capped ? ' — capped: counts are lower bounds' : ''}
+                {entry.error ? ` — unavailable: ${entry.error}` : ''}
+              </p>
+            ))}
+          </div>
+        </div>
       )}
 
       {data?.errors?.length > 0 && (

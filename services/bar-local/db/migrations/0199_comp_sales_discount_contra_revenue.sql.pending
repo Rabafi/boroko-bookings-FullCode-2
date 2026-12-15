@@ -1,0 +1,360 @@
+-- Complimentary items are posted at menu value as a Sales Discounts
+-- contra-revenue debit, paired with revenue, and separately at frozen stock
+-- cost through COGS and inventory. No account is created or inferred here.
+-- The existing mapping type `discount` uses source key `comp`; a missing or
+-- invalid mapping refuses the exact post.
+
+DO $migration$
+DECLARE
+  v_definition text;
+  v_old text;
+  v_new text;
+  v_occurrences integer;
+BEGIN
+  v_definition:=pg_get_functiondef(
+    'bar_local.cmd_accounting_pos_comp_cost_post(text,uuid,jsonb,text,text)'::regprocedure);
+  v_definition:=replace(v_definition, chr(13)||chr(10), chr(10));
+
+  v_old:=$old$  v_cogs_account text;
+  v_inventory_account text;
+  v_entry uuid;$old$;
+  v_new:=$new$  v_cogs_account text;
+  v_inventory_account text;
+  v_sales_discount_account text;
+  v_sales_discount_type text;
+  v_revenue_account text;
+  v_entry uuid;$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Comp journal variable declaration changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$    v_cogs_account:=bar_local.comp_cost_mapping_account(v_ctx.business_id,v_ctx.outlet_id,'cogs','expense');
+    v_inventory_account:=bar_local.comp_cost_mapping_account(v_ctx.business_id,v_ctx.outlet_id,'inventory','asset');
+    v_period:=to_char(v_sale.business_date,'YYYY-MM');$old$;
+  v_new:=$new$    v_cogs_account:=bar_local.comp_cost_mapping_account(v_ctx.business_id,v_ctx.outlet_id,'cogs','expense');
+    v_inventory_account:=bar_local.comp_cost_mapping_account(v_ctx.business_id,v_ctx.outlet_id,'inventory','asset');
+    SELECT m.account_code,a.type INTO v_sales_discount_account,v_sales_discount_type
+      FROM bar_local.pos_gl_mappings m
+      JOIN bar_local.accounting_accounts a ON a.code=m.account_code
+     WHERE m.business_id=v_ctx.business_id AND m.outlet_id=v_ctx.outlet_id
+       AND m.mapping_type='discount' AND lower(m.source_key)='comp'
+       AND m.active AND a.active
+     FOR SHARE OF m,a;
+    IF NOT FOUND OR v_sales_discount_type IS DISTINCT FROM 'revenue' THEN
+      PERFORM bar_local.raise_business('COMP_DISCOUNT_MAPPING_REQUIRED',
+        'Map POS discount source key comp to an active revenue-type Sales Discounts account in the original General Ledger. No comp journal was posted.');
+    END IF;
+    v_revenue_account:=bar_local.pos_mapping_account(v_ctx.business_id,v_ctx.outlet_id,'category',COALESCE(v_line.sku_snapshot,''),'revenue');
+    IF NOT EXISTS(SELECT 1 FROM bar_local.accounting_accounts WHERE code=v_revenue_account AND active AND type='revenue')
+       OR v_sales_discount_account=v_revenue_account THEN
+      PERFORM bar_local.raise_business('COMP_DISCOUNT_MAPPING_REQUIRED',
+        'Map POS discount source key comp to a distinct active revenue-type Sales Discounts account in the original General Ledger. No comp journal was posted.');
+    END IF;
+    v_period:=to_char(v_sale.business_date,'YYYY-MM');$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Comp account mapping block changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$    VALUES(v_ctx.business_id,v_sale.business_date,v_period,
+      'Comp stock cost '||v_sale.receipt_series||'-'||v_sale.receipt_number,
+      'pos.comp_cost',v_sale.id,(p_envelope->>'operation_id')::uuid)$old$;
+  v_new:=$new$    VALUES(v_ctx.business_id,v_sale.business_date,v_period,
+      'Comp sales discount and stock cost '||v_sale.receipt_series||'-'||v_sale.receipt_number,
+      'pos.comp_cost',v_sale.id,(p_envelope->>'operation_id')::uuid)$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Comp journal memo changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$    INSERT INTO bar_local.journal_lines(entry_id,account_code,debit,credit,description)
+    VALUES(v_entry,v_cogs_account,v_cost,0,'Cost of complimentary item stock consumed'),
+          (v_entry,v_inventory_account,0,v_cost,'Inventory consumed by complimentary item');$old$;
+  v_new:=$new$    INSERT INTO bar_local.journal_lines(entry_id,account_code,debit,credit,description)
+    VALUES(v_entry,v_sales_discount_account,v_comp.menu_value_discount,0,'Sales discount — complimentary menu value'),
+          (v_entry,v_revenue_account,0,v_comp.menu_value_discount,'Menu revenue offset by complimentary discount'),
+          (v_entry,v_cogs_account,v_cost,0,'Cost of complimentary item stock consumed'),
+          (v_entry,v_inventory_account,0,v_cost,'Inventory consumed by complimentary item');$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Comp journal lines changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$    v_posting:=jsonb_build_object('sale_id',v_sale.id,'comp_id',v_comp.id,'journal_entry_id',v_entry,
+      'operation_id',(p_envelope->>'operation_id')::uuid,'source_type','pos.comp_cost',
+      'business_date',v_sale.business_date,'stock_cost',v_cost::text,'stock_cost_basis',v_cost_basis,
+      'debit_account_code',v_cogs_account,'credit_account_code',v_inventory_account,
+      'debits',v_cost::text,'credits',v_cost::text);$old$;
+  v_new:=$new$    v_posting:=jsonb_build_object('sale_id',v_sale.id,'comp_id',v_comp.id,'journal_entry_id',v_entry,
+      'operation_id',(p_envelope->>'operation_id')::uuid,'source_type','pos.comp_cost',
+      'business_date',v_sale.business_date,'stock_cost',v_cost::text,'stock_cost_basis',v_cost_basis,
+      'debit_account_code',v_cogs_account,'credit_account_code',v_inventory_account,
+      'menu_value_discount',v_comp.menu_value_discount::text,'sales_discount_account_code',v_sales_discount_account,
+      'sales_revenue_account_code',v_revenue_account,'discount_treatment','sales_discount_contra_revenue',
+      'debits',(v_cost+v_comp.menu_value_discount)::text,'credits',(v_cost+v_comp.menu_value_discount)::text);$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Comp journal result changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+  EXECUTE v_definition;
+END;
+$migration$;
+
+-- Re-project the exact two typed journal pairs on the existing close report.
+-- The existing approval hash is recomputed over this expanded snapshot, so an
+-- older sign-off cannot be carried forward after accounting evidence changes.
+DO $migration$
+DECLARE
+  v_definition text;
+  v_old text;
+  v_new text;
+  v_occurrences integer;
+BEGIN
+  v_definition:=pg_get_functiondef(
+    'bar_local.close_of_night_report_before_evidence_completion(text,uuid,uuid,bigint,jsonb)'::regprocedure);
+  v_definition:=replace(v_definition, chr(13)||chr(10), chr(10));
+
+  v_old:=$old$  v_line_count integer;
+  v_expense_debits integer;
+  v_inventory_credits integer;
+  v_debits numeric(14,2);$old$;
+  v_new:=$new$  v_line_count integer;
+  v_expense_debits integer;
+  v_inventory_credits integer;
+  v_sales_discount_debits integer;
+  v_sales_revenue_credits integer;
+  v_sales_discount_amount numeric(14,2);
+  v_sales_revenue_amount numeric(14,2);
+  v_menu_value numeric(14,2);
+  v_cogs_account_code text;
+  v_inventory_account_code text;
+  v_discount_account_code text;
+  v_revenue_account_code text;
+  v_cogs_posted boolean:=false;
+  v_discount_posted boolean:=false;
+  v_posted boolean:=false;
+  v_has_post boolean:=false;
+  v_post_identity_valid boolean:=false;
+  v_cogs_unposted_count integer:=0;
+  v_discount_unposted_count integer:=0;
+  v_comp_count integer:=0;
+  v_debits numeric(14,2);$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Close report comp verification variables changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$      v_cost:=NULLIF(v_comp->>'stock_cost','')::numeric;
+      SELECT p.journal_entry_id,p.operation_id,p.payload_hash,je.source_type,je.source_id,$old$;
+  v_new:=$new$      v_comp_count:=v_comp_count+1;
+      v_cost:=NULLIF(v_comp->>'stock_cost','')::numeric;
+      v_menu_value:=NULLIF(v_comp->>'menu_value_discount','')::numeric;
+      v_cogs_posted:=false;
+      v_discount_posted:=false;
+      v_has_post:=false;
+      v_post_identity_valid:=false;
+      SELECT p.journal_entry_id,p.operation_id,p.payload_hash,je.source_type,je.source_id,$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Close report comp amount projection changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$      SELECT p.journal_entry_id,p.operation_id,p.payload_hash,je.source_type,je.source_id,
+             je.operation_id AS entry_operation_id,je.entry_date,je.period
+        INTO v_post
+        FROM bar_local.pos_order_postings p
+        LEFT JOIN bar_local.journal_entries je ON je.id=p.journal_entry_id
+          AND je.business_id=p.business_id
+       WHERE p.sale_id=v_sale_id AND p.business_id=(v_data->>'business_id')::uuid
+         AND p.outlet_id=(v_data->>'outlet_id')::uuid;
+      IF FOUND THEN
+        SELECT count(*)::integer,
+               count(*) FILTER(WHERE a.type='expense' AND l.debit=v_cost AND l.credit=0)::integer,
+               count(*) FILTER(WHERE a.type='asset' AND l.credit=v_cost AND l.debit=0)::integer,
+               COALESCE(sum(l.debit),0),COALESCE(sum(l.credit),0),
+               COALESCE(jsonb_agg(jsonb_build_object('account_code',l.account_code,
+                 'account_type',a.type,'debit',l.debit::text,'credit',l.credit::text,
+                 'description',l.description) ORDER BY l.account_code),'[]'::jsonb)
+          INTO v_line_count,v_expense_debits,v_inventory_credits,v_debits,v_credits,v_lines
+          FROM bar_local.journal_lines l
+          JOIN bar_local.accounting_accounts a ON a.code=l.account_code
+         WHERE l.entry_id=v_post.journal_entry_id;
+        v_posted:=COALESCE(v_post.source_type='pos.comp_cost' AND v_post.source_id=v_sale_id
+          AND v_post.operation_id=v_post.entry_operation_id
+          AND v_post.entry_date=(v_data->>'business_date')::date
+          AND v_post.period=to_char((v_data->>'business_date')::date,'YYYY-MM')
+          AND v_cost IS NOT NULL AND v_cost>0
+          AND v_comp->>'stock_cost_basis'='frozen_stock_movements'
+          AND v_line_count=2 AND v_expense_debits=1 AND v_inventory_credits=1
+          AND v_debits=v_cost AND v_credits=v_cost,false);
+        IF NOT v_posted THEN
+          v_comp:=v_comp||jsonb_build_object('stock_cost_posting',jsonb_build_object(
+            'status','unavailable','reason',CASE
+              WHEN v_comp->>'stock_cost_basis'='frozen_recipe_snapshot'
+                THEN 'A recipe-only cost does not prove inventory carrying value. Reconcile this saved journal against the original stock movements before relying on it.'
+              ELSE 'A saved comp journal does not match the exact movement-backed carrying cost, source, date and typed accounts. Have an accounting manager reconcile it.'
+            END,
+            'journal_entries','[]'::jsonb));
+        END IF;
+      END IF;
+      IF v_posted THEN
+        v_comp:=v_comp||jsonb_build_object('stock_cost_posting',jsonb_build_object(
+          'status','posted','reason','Frozen stock cost is posted to the mapped COGS expense and inventory asset accounts.',
+          'journal_entries',jsonb_build_array(jsonb_build_object(
+            'journal_entry_id',v_post.journal_entry_id,'source_type',v_post.source_type,
+            'entry_date',v_post.entry_date,'operation_id',v_post.operation_id,
+            'amount',v_cost::text,'debit_account_code',
+              (SELECT account_code FROM bar_local.journal_lines WHERE entry_id=v_post.journal_entry_id AND debit=v_cost AND credit=0),
+            'credit_account_code',
+              (SELECT account_code FROM bar_local.journal_lines WHERE entry_id=v_post.journal_entry_id AND credit=v_cost AND debit=0)))));
+        v_journal_entries:=COALESCE(v_sale->'journal_entries','[]'::jsonb);
+        IF jsonb_typeof(v_journal_entries) IS DISTINCT FROM 'array' THEN
+          PERFORM bar_local.raise_business('REPORT_EVIDENCE_INCOMPLETE','The saved sale journal projection is malformed. Refresh before relying on the close report.');
+        END IF;
+        IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal_entries) entry(value)
+          WHERE value->>'journal_entry_id'=v_post.journal_entry_id::text) THEN
+          v_journal_entries:=v_journal_entries||jsonb_build_array(jsonb_build_object(
+            'journal_entry_id',v_post.journal_entry_id,'source_type',v_post.source_type,
+            'entry_date',v_post.entry_date,'operation_id',v_post.operation_id));
+        END IF;
+        v_sale:=jsonb_set(v_sale,'{journal_entries}',v_journal_entries,true);
+      ELSIF NOT FOUND THEN
+        v_comp:=v_comp||jsonb_build_object('stock_cost_posting',jsonb_build_object(
+          'status',CASE WHEN v_comp->>'stock_cost_basis'='frozen_stock_movements' THEN 'not_posted' ELSE 'unavailable' END,
+          'reason',CASE
+            WHEN v_comp->>'stock_cost_basis'='frozen_stock_movements'
+              THEN 'No COGS journal is linked to this comp. Configure both comp-cost mappings in the original General Ledger and post this sale.'
+            WHEN v_comp->>'stock_cost_basis'='frozen_recipe_snapshot'
+              THEN 'A recipe-only snapshot is an estimate, not verified inventory carrying value. A stock movement with frozen carrying-cost evidence is required before COGS can be posted against Inventory.'
+            ELSE 'Complete stock-movement cost evidence is unavailable. Reconcile the original comp movements before posting COGS against Inventory.'
+          END,
+          'journal_entries','[]'::jsonb));
+      END IF;$old$;
+  v_new:=$new$      SELECT p.journal_entry_id,p.operation_id,p.payload_hash,je.source_type,je.source_id,
+             je.operation_id AS entry_operation_id,je.entry_date,je.period
+        INTO v_post
+        FROM bar_local.pos_order_postings p
+        LEFT JOIN bar_local.journal_entries je ON je.id=p.journal_entry_id
+          AND je.business_id=p.business_id
+       WHERE p.sale_id=v_sale_id AND p.business_id=(v_data->>'business_id')::uuid
+         AND p.outlet_id=(v_data->>'outlet_id')::uuid;
+      v_has_post:=FOUND;
+      IF v_has_post THEN
+        SELECT count(*)::integer,
+               count(*) FILTER(WHERE a.type='expense' AND l.debit=v_cost AND l.credit=0)::integer,
+               count(*) FILTER(WHERE a.type='asset' AND l.credit=v_cost AND l.debit=0)::integer,
+               count(*) FILTER(WHERE a.type='revenue' AND l.debit=v_menu_value AND l.credit=0)::integer,
+               count(*) FILTER(WHERE a.type='revenue' AND l.credit=v_menu_value AND l.debit=0)::integer,
+               COALESCE(sum(l.debit) FILTER(WHERE a.type='revenue' AND l.debit=v_menu_value AND l.credit=0),0),
+               COALESCE(sum(l.credit) FILTER(WHERE a.type='revenue' AND l.credit=v_menu_value AND l.debit=0),0),
+               max(l.account_code) FILTER(WHERE a.type='expense' AND l.debit=v_cost AND l.credit=0),
+               max(l.account_code) FILTER(WHERE a.type='asset' AND l.credit=v_cost AND l.debit=0),
+               max(l.account_code) FILTER(WHERE a.type='revenue' AND l.debit=v_menu_value AND l.credit=0),
+               max(l.account_code) FILTER(WHERE a.type='revenue' AND l.credit=v_menu_value AND l.debit=0),
+               COALESCE(sum(l.debit),0),COALESCE(sum(l.credit),0),
+               COALESCE(jsonb_agg(jsonb_build_object('account_code',l.account_code,
+                 'account_type',a.type,'debit',l.debit::text,'credit',l.credit::text,
+                 'description',l.description) ORDER BY l.account_code),'[]'::jsonb)
+          INTO v_line_count,v_expense_debits,v_inventory_credits,v_sales_discount_debits,v_sales_revenue_credits,
+               v_sales_discount_amount,v_sales_revenue_amount,v_cogs_account_code,v_inventory_account_code,
+               v_discount_account_code,v_revenue_account_code,v_debits,v_credits,v_lines
+          FROM bar_local.journal_lines l
+          JOIN bar_local.accounting_accounts a ON a.code=l.account_code
+         WHERE l.entry_id=v_post.journal_entry_id;
+        v_post_identity_valid:=COALESCE(v_post.source_type='pos.comp_cost' AND v_post.source_id=v_sale_id
+          AND v_post.operation_id=v_post.entry_operation_id
+          AND v_post.operation_id=(v_comp->>'operation_id')::uuid
+          AND v_post.entry_date=(v_data->>'business_date')::date
+          AND v_post.period=to_char((v_data->>'business_date')::date,'YYYY-MM'),false);
+        v_cogs_posted:=COALESCE(v_post_identity_valid AND v_cost IS NOT NULL AND v_cost>0
+          AND v_expense_debits=1 AND v_inventory_credits=1
+          AND v_cogs_account_code IS NOT NULL AND v_inventory_account_code IS NOT NULL
+          AND v_cogs_account_code<>v_inventory_account_code AND v_debits=v_credits
+          AND v_line_count IN (2,4),false);
+        v_discount_posted:=COALESCE(v_post_identity_valid AND v_menu_value IS NOT NULL AND v_menu_value>0
+          AND v_sales_discount_debits=1 AND v_sales_revenue_credits=1
+          AND v_sales_discount_amount=v_menu_value AND v_sales_revenue_amount=v_menu_value
+          AND v_discount_account_code IS NOT NULL AND v_revenue_account_code IS NOT NULL
+          AND v_discount_account_code<>v_revenue_account_code AND v_cogs_posted
+          AND v_line_count=4 AND v_debits=v_cost+v_menu_value AND v_credits=v_cost+v_menu_value,false);
+        v_posted:=COALESCE(v_cogs_posted AND v_discount_posted AND v_line_count=4
+          AND v_debits=v_cost+v_menu_value AND v_credits=v_cost+v_menu_value,false);
+      END IF;
+
+      IF v_cogs_posted THEN
+        v_comp:=v_comp||jsonb_build_object('stock_cost_posting',jsonb_build_object(
+          'status','posted','reason','The exact frozen stock cost is posted to COGS and inventory.',
+          'amount',v_cost::text,'debit_account_code',v_cogs_account_code,'credit_account_code',v_inventory_account_code,
+          'journal_entry_id',v_post.journal_entry_id,'source_type',v_post.source_type,'journal_lines',v_lines));
+      ELSE
+        v_comp:=v_comp||jsonb_build_object('stock_cost_posting',jsonb_build_object(
+          'status',CASE WHEN v_has_post THEN 'unavailable' ELSE 'not_posted' END,
+          'reason',CASE WHEN v_has_post THEN 'The linked journal does not prove the exact frozen COGS and inventory pair. Do not repost; an accounting manager must reconcile the existing journal.'
+            ELSE 'Frozen stock cost is not automatically posted. Configure the existing COGS and inventory mappings, then post this exact sale in the original General Ledger.' END,
+          'journal_entry_id',CASE WHEN v_has_post THEN v_post.journal_entry_id ELSE NULL END,
+          'journal_lines',CASE WHEN v_has_post THEN v_lines ELSE '[]'::jsonb END));
+      END IF;
+      IF v_discount_posted THEN
+        v_comp:=v_comp||jsonb_build_object('sales_discount_posting',jsonb_build_object(
+          'status','posted','treatment','sales_discount_contra_revenue',
+          'reason','The exact menu value is posted to Sales Discounts contra-revenue and the mapped sales revenue account.',
+          'amount',v_menu_value::text,'discount_account_code',v_discount_account_code,
+          'revenue_account_code',v_revenue_account_code,'journal_entry_id',v_post.journal_entry_id,
+          'source_type',v_post.source_type,'journal_lines',v_lines));
+      ELSE
+        v_comp:=v_comp||jsonb_build_object('sales_discount_posting',jsonb_build_object(
+          'status',CASE WHEN v_has_post THEN 'unavailable' ELSE 'not_posted' END,
+          'treatment','sales_discount_contra_revenue','menu_value_discount',v_menu_value::text,
+          'reason',CASE WHEN v_has_post THEN 'The linked journal does not prove the exact Sales Discounts and revenue pair. Do not repost; an accounting manager must reconcile the existing journal.'
+            ELSE 'The comp menu value is not automatically posted. Configure a distinct revenue-type POS discount mapping with source key comp in the original General Ledger, then post this exact sale.' END,
+          'journal_entry_id',CASE WHEN v_has_post THEN v_post.journal_entry_id ELSE NULL END,
+          'journal_lines',CASE WHEN v_has_post THEN v_lines ELSE '[]'::jsonb END));
+      END IF;
+
+      IF v_post_identity_valid THEN
+        v_journal_entries:=COALESCE(v_sale->'journal_entries','[]'::jsonb);
+        IF jsonb_typeof(v_journal_entries) IS DISTINCT FROM 'array' THEN
+          PERFORM bar_local.raise_business('REPORT_EVIDENCE_INCOMPLETE','The saved sale journal projection is malformed. Refresh before relying on the close report.');
+        END IF;
+        IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal_entries) entry(value)
+          WHERE value->>'journal_entry_id'=v_post.journal_entry_id::text) THEN
+          v_journal_entries:=v_journal_entries||jsonb_build_array(jsonb_build_object(
+            'journal_entry_id',v_post.journal_entry_id,'source_type',v_post.source_type,
+            'entry_date',v_post.entry_date,'operation_id',v_post.operation_id));
+        END IF;
+        v_sale:=jsonb_set(v_sale,'{journal_entries}',v_journal_entries,true);
+      END IF;
+
+      IF NOT v_cogs_posted THEN v_cogs_unposted_count:=v_cogs_unposted_count+1; END IF;
+      IF NOT v_discount_posted THEN v_discount_unposted_count:=v_discount_unposted_count+1; END IF;
+      IF NOT v_posted THEN
+        v_unposted_count:=v_unposted_count+1;
+        v_has_unposted:=true;
+      END IF;
+      v_sale:=v_sale||jsonb_build_object('comp',v_comp);
+      IF NOT v_has_post THEN v_comp_without_journal:=v_comp_without_journal+1; END IF;$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Close report comp journal verification changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$  v_counts:=v_counts||jsonb_build_object('comps_without_journal',v_comp_without_journal,
+    'comps_without_cogs_journal',v_unposted_count);$old$;
+  v_new:=$new$  v_counts:=v_counts||jsonb_build_object('comps',v_comp_count,
+    'comps_without_journal',v_comp_without_journal,
+    'comps_without_cogs_journal',v_cogs_unposted_count,
+    'comps_without_sales_discount_journal',v_discount_unposted_count,
+    'comps_without_complete_journal',v_unposted_count);$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Close report comp count projection changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  v_old:=$old$  SELECT COALESCE(jsonb_agg(value),'[]'::jsonb) INTO v_gaps
+    FROM jsonb_array_elements_text(v_data->'manager_review_gaps') AS gap(value)
+   WHERE value<>'comp_stock_cost_journal_not_posted';
+  IF v_has_unposted THEN v_gaps:=v_gaps||jsonb_build_array('comp_stock_cost_journal_not_posted'); END IF;$old$;
+  v_new:=$new$  SELECT COALESCE(jsonb_agg(value),'[]'::jsonb) INTO v_gaps
+    FROM jsonb_array_elements_text(v_data->'manager_review_gaps') AS gap(value)
+   WHERE value NOT IN ('comp_stock_cost_journal_not_posted','comp_sales_discount_journal_not_posted');
+  IF v_cogs_unposted_count>0 THEN v_gaps:=v_gaps||jsonb_build_array('comp_stock_cost_journal_not_posted'); END IF;
+  IF v_discount_unposted_count>0 THEN v_gaps:=v_gaps||jsonb_build_array('comp_sales_discount_journal_not_posted'); END IF;$new$;
+  v_occurrences:=(length(v_definition)-length(replace(v_definition,v_old,''))) / length(v_old);
+  IF v_occurrences<>1 THEN RAISE EXCEPTION 'Close report comp review gaps changed; refusing contra-revenue patch'; END IF;
+  v_definition:=replace(v_definition,v_old,v_new);
+
+  EXECUTE v_definition;
+END;
+$migration$;

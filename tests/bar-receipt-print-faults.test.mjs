@@ -18,7 +18,7 @@ test('receipt drawer kick is spent on the first print attempt only', () => {
   assert.match(receipt, /drawerKick = safeOrder\?\._open_drawer_on_print === true && !drawerKickSpentRef\.current/)
   assert.match(receipt, /drawerKickSpentRef\.current = true/)
   // The IPC payload must use the one-shot value, never the raw flag.
-  assert.match(receipt, /openDrawer: drawerKick\n/)
+  assert.match(receipt, /openDrawer: drawerKick\b/)
   assert.doesNotMatch(receipt, /openDrawer: safeOrder\?\._open_drawer_on_print === true/)
 })
 

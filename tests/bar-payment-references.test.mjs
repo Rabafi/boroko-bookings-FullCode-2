@@ -36,7 +36,7 @@ test('bar POS provider references are optional with length guards', () => {
   const terminal = read('src/renderer/src/components/hospitality-pos/HposTerminal.jsx')
   const domain = read('src/main/domains/pos.js')
   const migration = read('supabase/migrations/20260905000001_pos_provider_references_optional.sql')
-  assert.match(terminal, /Card approval\/reference \(optional\)/)
+  assert.match(terminal, /Card approval\/reference \(optional; typed entries are operator-confirmed\)/)
   assert.match(terminal, /Mobile money reference \(optional\)/)
   assert.doesNotMatch(terminal, /required=\{(splitRemainderMethod|paymentMethod) ===/)
   assert.match(terminal, /missingReferences/)

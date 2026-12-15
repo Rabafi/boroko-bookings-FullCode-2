@@ -1,13 +1,30 @@
 // @ts-check
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Plus, X, FlaskConical, CheckCircle2, Clock } from 'lucide-react'
-import { useSettings } from '../../app-context'
+import { useAuth, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { ErrorNotice } from '../shared/ErrorNotice'
+import { createBarLocalStockProApi } from './barLocalStockProApi'
 
 export default function RestaurantPrepBatches() {
   const { settings } = useSettings()
+  const { user } = useAuth()
   const barOnly = isBarOnlyMode(settings)
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  const localScope = useMemo(() => ({
+    businessId: String(settings?.id || settings?.lodge_id || user?.lodge_id || ''),
+    outletId: String(settings?.outlet_id || ''),
+    staffId: String(user?.id || user?.user_id || '')
+  }), [settings?.id, settings?.lodge_id, settings?.outlet_id, user?.lodge_id, user?.id, user?.user_id])
+  const localApi = useMemo(() => {
+    if (!localAuthority) return null
+    try { return createBarLocalStockProApi(window.api?.barLocal, localScope) }
+    catch (error) { return { error } }
+  }, [localAuthority, localScope])
+  const requireLocalApi = () => {
+    if (!localApi || localApi.error) throw localApi?.error || new Error('The signed-in local Stock Pro scope is unavailable. No hosted prep request was made.')
+    return localApi
+  }
   const [prepItems, setPrepItems] = useState([])
   const [batches, setBatches] = useState([])
   const [loading, setLoading] = useState(true)
@@ -22,12 +39,19 @@ export default function RestaurantPrepBatches() {
   const [saving, setSaving] = useState(false)
   const [postingId, setPostingId] = useState(null)
 
-  useEffect(() => { loadData() }, [])
+  useEffect(() => { loadData() }, [localAuthority, localApi])
 
   async function loadData() {
     try {
       setLoading(true)
       setError('')
+      if (localAuthority) {
+        const loaded = await requireLocalApi().loadPrep()
+        setPrepItems(Array.isArray(loaded.prepItems) ? loaded.prepItems : [])
+        setBatches(Array.isArray(loaded.batches) ? loaded.batches : [])
+        setInventoryItems(Array.isArray(loaded.inventoryItems) ? loaded.inventoryItems : [])
+        return
+      }
       const [pi, b, inv] = await Promise.allSettled([
         window.api.pos.getRestaurantPrepItems(),
         window.api.pos.getRestaurantPrepBatches(),
@@ -56,6 +80,26 @@ export default function RestaurantPrepBatches() {
       setSaving(true)
       setError('')
       setNotice('')
+      if (localAuthority) {
+        const result = await requireLocalApi().savePrepItem(window.localStorage, {
+          name: itemForm.name.trim(),
+          produced_product_id: itemForm.producedInventoryItemId,
+          default_yield_quantity: String(itemForm.defaultYieldQuantity || '1').trim(),
+          yield_unit: itemForm.yieldUnit || 'portion',
+          ingredients: validIngredients.map(i => ({
+            product_id: i.inventoryItemId,
+            quantity: String(i.quantity ?? '').trim(),
+            unit: i.unit || null,
+            waste_percent: String(i.wastePercent ?? '0').trim()
+          }))
+        })
+        if (result?.success === false) throw new Error(result.error || 'Could not save prep item.')
+        setShowItemForm(false)
+        setItemForm({ name: '', producedInventoryItemId: '', defaultYieldQuantity: '1', yieldUnit: 'portion', ingredients: [] })
+        setNotice('Prep item and ingredient specification saved.')
+        await loadData()
+        return
+      }
       const result = await window.api.pos.saveRestaurantPrepItem({
         name: itemForm.name.trim(),
         produced_inventory_item_id: itemForm.producedInventoryItemId,
@@ -93,6 +137,22 @@ export default function RestaurantPrepBatches() {
       setSaving(true)
       setError('')
       setNotice('')
+      if (localAuthority) {
+        const result = await requireLocalApi().createPrepBatch(window.localStorage, {
+          prep_item_id: batchForm.prepItemId,
+          batch_code: batchForm.batchCode.trim(),
+          planned_yield_quantity: String(batchForm.plannedYieldQuantity).trim(),
+          actual_yield_quantity: String(batchForm.actualYieldQuantity).trim(),
+          unit: batchForm.unit || 'portion',
+          notes: batchForm.notes.trim() || null
+        })
+        if (result?.success === false) throw new Error(result.error || 'Could not create batch.')
+        setShowBatchForm(false)
+        setBatchForm({ prepItemId: '', batchCode: '', plannedYieldQuantity: '1', actualYieldQuantity: '1', unit: 'portion', notes: '', idempotencyKey: crypto.randomUUID() })
+        setNotice('Draft batch created. Review the actual yield before posting stock movements.')
+        await loadData()
+        return
+      }
       const result = await window.api.pos.createRestaurantPrepBatch({
         prep_item_id: batchForm.prepItemId,
         batch_code: batchForm.batchCode.trim(),
@@ -116,12 +176,23 @@ export default function RestaurantPrepBatches() {
     }
   }
 
-  async function postBatch(batchId) {
+  async function postBatch(batch) {
+    const batchId = typeof batch === 'string' ? batch : batch?.id
     if (!confirm('Post this batch? This will consume ingredients and increase produced stock.')) return
     try {
       setPostingId(batchId)
       setError('')
       setNotice('')
+      if (localAuthority) {
+        const result = await requireLocalApi().postPrepBatch(window.localStorage, {
+          batch_id: batchId,
+          expected_version: Number(typeof batch === 'object' ? batch?.version : NaN)
+        })
+        if (result?.success === false) throw new Error(result.error || 'Could not post batch.')
+        setNotice('Batch posted. Ingredient consumption and produced stock were recorded atomically.')
+        await loadData()
+        return
+      }
       const result = await window.api.pos.postRestaurantPrepBatch(batchId)
       if (result?.success === false) throw new Error(result.error || 'Could not post batch.')
       setNotice('Batch posted. Ingredient consumption and produced stock were recorded atomically.')
@@ -237,7 +308,7 @@ export default function RestaurantPrepBatches() {
                   </div>
                   <div>
                     {batch.status === 'draft' && (
-                      <button onClick={() => postBatch(batch.id)} disabled={postingId === batch.id} className="bb-btn-primary px-4 text-xs">
+                      <button onClick={() => postBatch(batch)} disabled={postingId === batch.id} className="bb-btn-primary px-4 text-xs">
                         {postingId === batch.id ? 'Posting…' : 'Post Batch'}
                       </button>
                     )}

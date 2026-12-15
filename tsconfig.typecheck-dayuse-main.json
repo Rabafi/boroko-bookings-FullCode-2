@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.typecheck-pilot.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "esModuleInterop": true,
+    "checkJs": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "files": [
+    "src/main/domains/dayUseChargeMarkers.js"
+  ],
+  "include": []
+}

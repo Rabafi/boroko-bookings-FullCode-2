@@ -1,7 +1,9 @@
 // @ts-check
-import { useState, useEffect, useCallback } from 'react'
-import { CalendarCheck, AlertTriangle, RefreshCw, ChevronRight, Receipt, Server, LifeBuoy, Users, Clock } from 'lucide-react'
-import { ErrorNotice } from './shared/ErrorNotice'
+import { useMemo, useState } from 'react'
+import { CalendarCheck, AlertTriangle, RefreshCw, Receipt, Server, LifeBuoy, Users, Clock } from 'lucide-react'
+import { useAuth } from '../app-context'
+import { useScopedRead } from '../utils/useScopedRead'
+import { buildWorkList, WORK_BUCKET_LABELS } from './command-central/workList.js'
 
 const TASK_ICONS = {
   overdue_bookings: Receipt,
@@ -21,163 +23,206 @@ const TASK_COLORS = {
   recent_payments: 'text-green-400'
 }
 
-const TASK_BG = {
-  overdue_bookings: 'bg-red-950/30 border-red-900/40',
-  trials_ending: 'bg-amber-950/30 border-amber-900/40',
-  failed_devices: 'bg-red-950/30 border-red-900/40',
-  urgent_tickets: 'bg-orange-950/30 border-orange-900/40',
-  lead_followups: 'bg-blue-950/30 border-blue-900/40',
-  recent_payments: 'bg-green-950/30 border-green-900/40'
-}
+/**
+ * Today work list (CC06, bounded): one ranked list over the existing
+ * app_get_admin_today task types — immediate integrity/trading first,
+ * then waiting/overdue, then upcoming — with a reason and one next step
+ * per row. Duplicate reports for one issue are grouped into one row.
+ * A source that failed to load is shown as unavailable, never as zero.
+ * Recent payments stay informational below the ranked work.
+ *
+ * @param {{onNavigate?: (section: string) => void}} props
+ */
+export default function AdminToday({ onNavigate }) {
+  const { user } = useAuth()
+  const [stateSavingId, setStateSavingId] = useState(/** @type {string|null} */ (null))
+  const [stateError, setStateError] = useState('')
+  const { data, error, loading, reload } = useScopedRead(
+    'admin-today',
+    async () => {
+      try {
+        const api = /** @type {{admin?: {getAdminToday?: () => Promise<unknown>, getWorkItemStates?: (companyId?: string|null) => Promise<unknown>}}} */ (window.api)
+        if (!api?.admin?.getAdminToday) return { ok: false, error: { message: 'Today’s work list is unavailable in this session.' } }
+        const result = await api.admin.getAdminToday()
+        if (!result || typeof result !== 'object') return { ok: false, error: { message: 'Today’s work list returned no data.' } }
+        const view = /** @type {{ok?: unknown, error?: unknown}} */ (result)
+        if (view.ok === false) return { ok: false, error: { message: typeof view.error === 'string' ? view.error : 'Today’s work list could not be verified.' } }
+        // CC06: persisted assignment/snooze states ride along; their
+        // failure is explicit and never fails the work list itself.
+        let workItemStates = null
+        let workItemStatesError = null
+        try {
+          if (typeof api.admin.getWorkItemStates === 'function') {
+            const statesResult = await api.admin.getWorkItemStates(null)
+            const statesView = /** @type {{ok?: unknown, states?: unknown, error?: unknown}|null} */ (statesResult)
+            if (statesView && statesView.ok !== false && Array.isArray(statesView.states)) {
+              workItemStates = statesView.states
+            } else {
+              workItemStatesError = typeof statesView?.error === 'string' ? statesView.error : 'Assignment/snooze storage is unavailable.'
+            }
+          } else {
+            workItemStatesError = 'Assignment/snooze storage is unavailable in this session.'
+          }
+        } catch (statesError) {
+          workItemStatesError = /** @type {{message?: unknown}|null|undefined} */ (statesError)?.message ? String(/** @type {{message?: unknown}} */ (statesError).message) : 'Assignment/snooze storage is unavailable.'
+        }
+        return { ok: true, value: { ...result, work_item_states: workItemStates, work_item_states_error: workItemStatesError } }
+      } catch (e) {
+        const errorView = /** @type {{message?: unknown} | null | undefined} */ (e)
+        return { ok: false, error: { message: typeof errorView?.message === 'string' ? errorView.message : 'Today’s work list could not be loaded.' } }
+      }
+    },
+    { enabled: true }
+  )
 
-/** @typedef {'overdue_bookings' | 'trials_ending' | 'failed_devices' | 'urgent_tickets' | 'lead_followups' | 'recent_payments'} AdminTodayTaskKey */
-/** @typedef {{key: AdminTodayTaskKey, title: string, data: unknown, count: unknown, extra?: string | null}} AdminTodaySection */
+  const work = useMemo(() => buildWorkList({ data, loadFailed: !!error, states: data?.work_item_states ?? undefined }), [data, error])
 
-export default function AdminToday() {
-  const [data, setData] = useState(/** @type {unknown} */ (null))
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(/** @type {unknown} */ (null))
-  /** @type {Record<string, boolean>} */
-  const [expanded, setExpanded] = useState({})
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+  /** @param {{id:string, companyId?:string|null, severity?:string, state?: {assignee?:string|null, snoozeUntil?:string|null, resolution?:string|null, status?:string|null, severityAtSnooze?:string|null, version?:number|null}|null}} item @param {{assignee_email?: string|null, snooze_until?: string|null, clear?: boolean}} change */
+  const saveItemState = async (item, change) => {
+    if (stateSavingId) return
+    setStateSavingId(item.id)
+    setStateError('')
     try {
-      const result = await window.api.admin.getAdminToday()
-      setData(result)
-    } catch (e) { setError(e?.message || 'Failed to load') }
-    setLoading(false)
-  }, [])
+      const api = /** @type {{admin?: {setWorkItemState?: (payload: unknown) => Promise<unknown>}}} */ (window.api)
+      if (typeof api?.admin?.setWorkItemState !== 'function') throw new Error('Assignment/snooze saving is unavailable in this session. Nothing was changed.')
+      const result = /** @type {{ok?: unknown, error?: unknown}|null} */ (await api.admin.setWorkItemState({
+        issue_id: item.id,
+        company_id: item.companyId || null,
+        assignee_email: change.clear ? null : (change.assignee_email ?? item.state?.assignee ?? null),
+        snooze_until: change.clear ? null : (change.snooze_until ?? item.state?.snoozeUntil ?? null),
+        resolution: change.clear ? null : (item.state?.resolution ?? null),
+        status: change.clear ? null : (item.state?.status ?? null),
+        severity_at_snooze: change.clear ? null : (change.snooze_until ? item.severity || null : (item.state?.severityAtSnooze ?? null)),
+        expected_version: item.state?.version ?? 0
+      }))
+      if (!result || result.ok === false) {
+        throw new Error(typeof result?.error === 'string' ? result.error : 'Could not save this work item state.')
+      }
+      await reload()
+    } catch (saveError) {
+      setStateError(/** @type {{message?: unknown}|null|undefined} */ (saveError)?.message ? String(/** @type {{message?: unknown}} */ (saveError).message) : 'Could not save this work item state.')
+    } finally {
+      setStateSavingId(null)
+    }
+  }
+  const recentPayments = Array.isArray(data?.recent_payments) ? data.recent_payments : null
 
-  useEffect(() => { load() }, [load])
-
-  /** @param {AdminTodayTaskKey} key */
-  const toggle = (key) => setExpanded(prev => ({ ...prev, [key]: !prev[key] }))
-
-  /** @param {unknown} n */
-  const fmt = (n) => `$${Number(n || 0).toLocaleString()}`
-
-  /** @type {AdminTodaySection[]} */
-  const sections = [
-    { key: 'overdue_bookings', title: 'Overdue Bookings', data: data?.overdue_bookings, count: data?.summary?.overdue_bookings_count, extra: data?.summary?.overdue_bookings_total ? fmt(data.summary.overdue_bookings_total) + ' total' : null },
-    { key: 'trials_ending', title: 'Trials Ending (3 days)', data: data?.trials_ending, count: data?.summary?.trials_ending_count },
-    { key: 'failed_devices', title: 'Failed Devices (24h)', data: data?.failed_devices, count: data?.summary?.failed_devices_count },
-    { key: 'urgent_tickets', title: 'Urgent Tickets', data: data?.urgent_tickets, count: data?.summary?.urgent_tickets_count },
-    { key: 'lead_followups', title: 'Lead Follow-ups Due', data: data?.lead_followups, count: data?.summary?.lead_followups_count },
-    { key: 'recent_payments', title: 'Recent Payments (24h)', data: data?.recent_payments, count: data?.summary?.recent_payments_count, extra: data?.summary?.recent_payments_total ? fmt(data.summary.recent_payments_total) + ' collected' : null }
-  ]
-
-  const totalAttention = (data?.summary?.overdue_bookings_count || 0) +
-    (data?.summary?.failed_devices_count || 0) +
-    (data?.summary?.urgent_tickets_count || 0) +
-    (data?.summary?.lead_followups_count || 0)
+  /** @param {string} section */
+  const go = (section) => {
+    if (onNavigate) onNavigate(section)
+    else if (typeof window !== 'undefined') /** @type {{__adminNavigate?: (section: string) => void}} */ (window).__adminNavigate?.(section)
+  }
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <CalendarCheck className="text-purple-400" size={20} />
-          <h2 className="text-white font-semibold text-lg">Today's Admin Dashboard</h2>
+          <CalendarCheck className="text-purple-400" size={20} aria-hidden="true" />
+          <h2 className="text-white font-semibold text-lg">Today — work needing attention</h2>
         </div>
-        <button onClick={load} className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors flex items-center gap-1">
-          <RefreshCw size={12} /> Refresh
+        <button onClick={() => reload()} className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors flex items-center gap-1">
+          <RefreshCw size={12} aria-hidden="true" /> Refresh
         </button>
       </div>
 
-      {error && (
-        <ErrorNotice className="bg-red-950/30 border border-red-900/40 rounded-xl p-3 flex items-center gap-3">
-          <AlertTriangle size={14} className="text-red-400 shrink-0" />
-          <p className="text-red-300 text-xs flex-1">{error}</p>
-          <button onClick={load} className="text-xs text-red-400 hover:text-white underline">Retry</button>
-        </ErrorNotice>
-      )}
-
-      {loading && !data && (
-        <div className="bg-gray-800 rounded-xl p-8 text-center text-gray-500 animate-pulse">Loading today's data...</div>
-      )}
-
-      {/* Attention banner */}
-      {data && totalAttention > 0 && (
-        <div className="bg-amber-950/30 border border-amber-900/40 rounded-xl p-4 flex items-center gap-3">
-          <AlertTriangle size={18} className="text-amber-400 shrink-0" />
-          <div>
-            <p className="text-sm font-semibold text-amber-300">{totalAttention} items need your attention</p>
-            <p className="text-[11px] text-amber-400/70">
-              {data.summary.overdue_bookings_count || 0} overdue bookings,
-              {data.summary.failed_devices_count || 0} failed devices,
-              {data.summary.urgent_tickets_count || 0} urgent tickets,
-              {data.summary.lead_followups_count || 0} lead follow-ups
-            </p>
-          </div>
+      {work.unavailableSources.length > 0 && !loading && (
+        <div className="bg-amber-950/30 border border-amber-900/40 rounded-xl p-4 space-y-2" role="status">
+          <p className="flex items-center gap-2 text-sm font-semibold text-amber-300">
+            <AlertTriangle size={16} className="text-amber-400 shrink-0" aria-hidden="true" />
+            {error ? 'Today’s sources could not be verified' : 'Some sources are unavailable'}
+          </p>
+          {error && <p className="text-xs text-amber-200/80">{error} Counts below are unknown for these sources — never read as zero.</p>}
+          <ul className="space-y-1">
+            {work.unavailableSources.map((source) => (
+              <li key={source.key} className="flex items-center gap-2 text-xs text-amber-200">
+                <span className="flex-1">{source.label}: unavailable — not counted as zero</span>
+                <button onClick={() => reload()} className="underline hover:text-white">Retry</button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
-      {/* Task sections */}
-      <div className="space-y-3">
-        {sections.map(({ key, title, data: items, count, extra }) => {
-          const Icon = TASK_ICONS[key]
-          const isEmpty = !items || items.length === 0
-          return (
-            <div key={key} className={`rounded-xl border overflow-hidden ${isEmpty ? 'bg-gray-800 border-gray-700' : TASK_BG[key]}`}>
-              <button onClick={() => toggle(key)}
-                className="w-full px-4 py-3 flex items-center gap-3 hover:bg-white/5 transition-colors">
-                <Icon size={16} className={TASK_COLORS[key]} />
-                <span className="text-sm font-medium text-white flex-1 text-left">{title}</span>
-                {extra && <span className="text-[10px] text-gray-400 mr-2">{extra}</span>}
-                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${count > 0 ? 'bg-white/10 text-white' : 'text-gray-500'}`}>{count || 0}</span>
-                <ChevronRight size={14} className={`text-gray-500 transition-transform ${expanded[key] ? 'rotate-90' : ''}`} />
-              </button>
-              {expanded[key] && items && items.length > 0 && (
-                <div className="border-t border-white/5 bg-black/20 max-h-64 overflow-y-auto">
-                  {items.map((item, i) => (
-                    <div key={i} className="px-4 py-2.5 flex items-center gap-3 border-b border-white/5 last:border-0 hover:bg-white/5">
-                      <div className="flex-1 min-w-0">
-                        {key === 'overdue_bookings' && (
-                          <>
-                            <p className="text-xs text-white font-medium">#{item.booking_number} — {item.lodge_name}</p>
-                            <p className="text-[10px] text-gray-500">{fmt(item.balance)} overdue {item.days_overdue}d | {item.payment_status}</p>
-                          </>
-                        )}
-                        {key === 'trials_ending' && (
-                          <>
-                            <p className="text-xs text-white font-medium">{item.lodge_name}</p>
-                            <p className="text-[10px] text-gray-500">Expires in {item.days_left} days</p>
-                          </>
-                        )}
-                        {key === 'failed_devices' && (
-                          <>
-                            <p className="text-xs text-white font-medium">{item.lodge_name} — {item.device_id} ({item.client_type})</p>
-                            <p className="text-[10px] text-gray-500">{item.issue_type}: {item.failed_queue_count} failed, reconciliation={item.reconciliation_state}</p>
-                          </>
-                        )}
-                        {key === 'urgent_tickets' && (
-                          <>
-                            <p className="text-xs text-white font-medium">{item.title}</p>
-                            <p className="text-[10px] text-gray-500">{item.company_name} | {item.priority} | {item.status}</p>
-                          </>
-                        )}
-                        {key === 'lead_followups' && (
-                          <>
-                            <p className="text-xs text-white font-medium">{item.contact_name} — {item.lodge_name}</p>
-                            <p className="text-[10px] text-gray-500">Follow-up was {Math.abs(item.days_overdue)}d ago</p>
-                          </>
-                        )}
-                        {key === 'recent_payments' && (
-                          <>
-                            <p className="text-xs text-white font-medium">{fmt(item.amount)} — {item.method}</p>
-                            <p className="text-[10px] text-gray-500">Booking #{item.booking_number || 'N/A'} | {item.lodge_name || 'Unknown'}</p>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+      {loading && !data && (
+        <div className="bg-gray-800 rounded-xl p-8 text-center text-gray-500 animate-pulse" role="status">Loading today’s work…</div>
+      )}
+
+      {!loading && work.items.length === 0 && work.unavailableSources.length === 0 && (
+        <div className="bg-gray-800 rounded-xl p-6 text-center text-gray-400 text-sm" role="status">
+          No open work in the checked sources.
+        </div>
+      )}
+
+      {work.items.length > 0 && (
+        <ol className="space-y-2" aria-label="Ranked work list">
+          {work.items.map((item) => {
+            const Icon = TASK_ICONS[item.sourceKey] || Clock
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => go(item.section)}
+                  aria-label={`${WORK_BUCKET_LABELS[item.bucket]}: ${item.title}. ${item.reason}. Next step: ${item.nextStep}`}
+                  className="w-full text-left rounded-xl border border-gray-700 bg-gray-800 px-4 py-3 hover:bg-gray-750 transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon size={16} className={TASK_COLORS[item.sourceKey]} aria-hidden="true" />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-medium text-white truncate">{item.title}</span>
+                      <span className="block text-xs text-gray-400">{item.reason}</span>
+                      <span className="block text-xs text-gray-300">Next: {item.nextStep}{item.state?.assignee ? ` · Assigned to ${item.state.assignee}` : ''}</span>
+                    </span>
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
+                      {WORK_BUCKET_LABELS[item.bucket]}
+                      {item.observations > 1 ? ` · ${item.observations} grouped` : ''}
+                    </span>
+                  </span>
+                </button>
+                <div className="flex flex-wrap items-center gap-2 px-1 pt-1.5">
+                  <button type="button" disabled={!!stateSavingId || !user?.email} onClick={() => void saveItemState(item, { assignee_email: String(user?.email || '') })} className="text-[11px] px-2 py-1 rounded bg-gray-700 text-gray-200 hover:bg-gray-650 disabled:opacity-50">
+                    {stateSavingId === item.id ? 'Saving…' : 'Assign to me'}
+                  </button>
+                  <button type="button" disabled={!!stateSavingId} onClick={() => void saveItemState(item, { snooze_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() })} className="text-[11px] px-2 py-1 rounded bg-gray-700 text-gray-200 hover:bg-gray-650 disabled:opacity-50">
+                    Snooze 1 day
+                  </button>
+                  {item.state && (
+                    <button type="button" disabled={!!stateSavingId} onClick={() => void saveItemState(item, { clear: true })} className="text-[11px] px-2 py-1 rounded bg-gray-800 text-gray-400 hover:text-white disabled:opacity-50">
+                      Clear assignment/snooze
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+
+      {stateError && (
+        <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-900/40 rounded-xl px-3 py-2" role="alert">{stateError}</p>
+      )}
+      {data?.work_item_states_error && !loading && (
+        <p className="text-xs text-gray-400" role="status">Assignment/snooze storage is unavailable — showing work without persisted assignments. {String(data.work_item_states_error)}</p>
+      )}
+
+      {work.snoozedItems.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Snoozed or resolved — resurfaces automatically</h3>
+          <ul className="space-y-1.5">
+            {work.snoozedItems.map((item) => (
+              <li key={item.id} className="flex items-center gap-2 rounded-xl border border-gray-800 bg-gray-900/60 px-3 py-2 text-xs text-gray-400">
+                <span className="flex-1 min-w-0 truncate">{item.title}{item.state?.assignee ? ` · ${item.state.assignee}` : ''}{item.resolvedByState ? ' · resolved' : item.state?.snoozeUntil ? ` · snoozed until ${String(item.state.snoozeUntil).slice(0, 10)}` : ''}</span>
+                <button type="button" disabled={!!stateSavingId} onClick={() => void saveItemState(item, { clear: true })} className="shrink-0 px-2 py-1 rounded bg-gray-800 text-gray-300 hover:text-white disabled:opacity-50">Restore to active</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {recentPayments && recentPayments.length > 0 && (
+        <p className="text-xs text-gray-500">
+          Recent payments (24h): {recentPayments.length} — informational only, see Access &amp; billing.
+        </p>
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-import { app, BrowserWindow, ipcMain, session, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, safeStorage } from 'electron';
 import autoUpdaterPkg from 'electron-updater';
 import fetch, { Headers, Request, Response } from 'cross-fetch';
 import WebSocket from 'ws';
@@ -37,6 +37,8 @@ import { LOW_RESOURCE, getLowResourceConfig } from '../shared/lowResource.js';
 import { buildPosTotals, normalizeMoney } from '../shared/totals.js';
 import { isCommercialFeatureIncluded } from '../../../src/shared/commercialAccess.js';
 import { isBarOnlyMode } from '../../../src/shared/propertyTypes.js';
+import { isLocalBarSetupRequest } from '../../../src/shared/barLocalCompanySetup.js';
+import { isProductCompatiblePropertyType } from '../../../src/shared/productIdentity.js';
 import {
   appendFinancialJournalEvent,
   rebuildFinancialQueueFromJournal
@@ -46,20 +48,46 @@ import {
   resolveLegacyQueuePayload
 } from './storage/secureQueueSecrets.js';
 import { createLegacyMeshController } from './mesh/legacyMesh.js';
+import { LegacyBarLocalRuntime } from './bar-local/runtime.js';
+import { printVerifiedLocalBarReceipt } from './bar-local/receiptPrinter.js';
 
 const { autoUpdater } = autoUpdaterPkg;
 const LEGACY_POS_PRODUCT_ID = 'hospitality-pos';
 
+/** @typedef {Record<string, unknown> & {url?: unknown, key?: unknown, supabaseUrl?: unknown, supabaseAnonKey?: unknown, source?: unknown}} LegacySupabaseConfigExpectedView */
+/** @typedef {{url: string, key: string, source: string}} LegacyResolvedSupabaseConfigExpectedView */
+/** @typedef {Record<string, unknown> & {token: string, expires_at: unknown, session_type: unknown}} LegacyBorokoSessionExpectedView */
+/** @typedef {{access_token: string, refresh_token: string, expires_at?: unknown}} LegacyAuthSessionExpectedView */
+/** @typedef {Record<string, unknown> & {id: unknown, auth_user_id: string | null, email: string, role: string, status: string, lodge_id: string | null, lodge_name: unknown, allowed_outlet_ids: unknown[], capability_overrides?: unknown, business_classification?: Record<string, unknown> | null}} LegacyUserProfileExpectedView */
+/** @typedef {Record<string, unknown> & {userId?: unknown, email?: string, name?: unknown, role?: string, lodge_id?: string | null, lodge_name?: unknown, allowed_outlet_ids?: unknown, capability_overrides?: unknown, business_classification?: Record<string, unknown> | null, session_access_token?: unknown, session_refresh_token?: unknown, session_token?: unknown, session_expires_at?: unknown, boroko_session_token?: unknown, boroko_session_expires_at?: unknown, offline_password_hash?: string, createdAt?: unknown}} LegacyTrustedSessionExpectedView */
+/** @typedef {{user: LegacyUserProfileExpectedView | null, code: string, authSession?: LegacyAuthSessionExpectedView | null, borokoSession?: LegacyBorokoSessionExpectedView | null}} LegacyTrustedSessionRestoreResult */
+/** @typedef {Record<string, unknown> & {id?: unknown, name?: unknown, inventory_item_id?: unknown, depletion_qty?: unknown, synced_current_stock?: unknown, current_stock?: unknown}} LegacyInventoryRowExpectedView */
+/** @typedef {Record<string, unknown> & {id?: unknown, inventory_item_id?: unknown, depletion_qty?: unknown}} LegacyMenuRowExpectedView */
+/** @typedef {Record<string, unknown> & {inventory_item_id?: unknown, menu_item_id?: unknown, depletion_qty?: unknown, item_name?: unknown, quantity?: unknown}} LegacyOrderItemExpectedView */
+/** @typedef {Record<string, unknown> & {id?: unknown, status?: unknown, functionName?: unknown, payload?: unknown, entityId?: unknown, createdAt?: unknown, dependsOn?: unknown, entityType?: unknown}} LegacyQueueItemExpectedView */
+/** Expected view for existing POS row field reads; RPC/cache JSON is not runtime-validated. @typedef {Record<string, unknown> & {id?: unknown}} LegacyCachedRecordExpectedView */
+/** @typedef {Record<string, unknown> & {quantity: number, unit_price: number}} LegacyProvisionalReturnItemExpectedView */
+/** @typedef {Record<string, unknown> & {method?: unknown, type?: unknown, amount?: unknown}} LegacyTenderExpectedView */
+/** @typedef {Record<string, unknown> & {payment_breakdown?: unknown, total?: unknown, status?: unknown, _pending_sync?: unknown, _sync_state?: unknown, payment_method?: unknown}} LegacyCashupOrderExpectedView */
+/** @typedef {{running: boolean, peerCount: number, lastMergeAt: string | null, lastError: string}} LegacyMeshStatusExpectedView */
+/** @typedef {{phase: string, currentVersion: string, version: string | null, releaseName: string, releaseDate: string, releaseNotes: string, progress: unknown, error: string}} LegacyUpdateStateExpectedView */
+/** @typedef {{supabase: ReturnType<typeof createClient> | null, supabaseConfig: LegacyResolvedSupabaseConfigExpectedView | null, authSession: LegacyAuthSessionExpectedView | import('@supabase/supabase-js').Session | null, borokoSession: LegacyBorokoSessionExpectedView | null, pendingBorokoSession: LegacyBorokoSessionExpectedView | null, isOnline: boolean, currentUser: LegacyUserProfileExpectedView | null, lodgeId: string | null, cacheDir: string | null, syncInProgress: boolean, localConfig: LegacySupabaseConfigExpectedView | null, runtimeConfig: LegacySupabaseConfigExpectedView | null, lowResource: ReturnType<typeof getLowResourceConfig>, financialJournalHealthy: boolean, financialJournalError: string, meshStatus: ReturnType<ReturnType<typeof createLegacyMeshController>['getStatus']>}} LegacyMainState */
+
 // ── Offline Inventory Reservation Helpers ────────────────────────────────────
-function readInventoryCache() { return readArrayCacheForCurrentLodge('inventory-items'); }
-function readMenuCache() { return readArrayCacheForCurrentLodge('pos-menu-items'); }
+/** @returns {LegacyInventoryRowExpectedView[]} The cache producer writes these rows; this view is not cache validation. */
+function readInventoryCache() { return /** @type {LegacyInventoryRowExpectedView[]} */ (readArrayCacheForCurrentLodge('inventory-items')); }
+/** @returns {LegacyMenuRowExpectedView[]} The cache producer writes these rows; this view is not cache validation. */
+function readMenuCache() { return /** @type {LegacyMenuRowExpectedView[]} */ (readArrayCacheForCurrentLodge('pos-menu-items')); }
+/** @param {LegacyInventoryRowExpectedView[]} rows */
 function writeInventoryCache(rows) { writeCache('inventory-items', rows); }
 
+/** @param {unknown} value */
 function normalizeInventoryStockValue(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
 }
 
+/** @param {LegacyOrderItemExpectedView} item @returns {(LegacyInventoryRowExpectedView & {depletion_qty: number}) | null} */
 function resolveInventoryItemForOrderItem(item) {
   if (item.inventory_item_id) {
     const inv = readInventoryCache().find((i) => i.id === item.inventory_item_id);
@@ -76,6 +104,7 @@ function resolveInventoryItemForOrderItem(item) {
   return inv ? { ...inv, depletion_qty: Number(item.depletion_qty) || 1 } : null;
 }
 
+/** @param {LegacyOrderItemExpectedView[]} [items] @returns {Map<unknown, number>} */
 function buildOfflineInventoryUsage(items = []) {
   const usage = new Map();
   for (const item of items) {
@@ -89,6 +118,7 @@ function buildOfflineInventoryUsage(items = []) {
   return usage;
 }
 
+/** @param {LegacyOrderItemExpectedView[]} [items] */
 function applyOfflinePosInventoryReservation(items = []) {
   const usage = buildOfflineInventoryUsage(items);
   if (usage.size === 0) return [];
@@ -96,17 +126,21 @@ function applyOfflinePosInventoryReservation(items = []) {
   return [...usage.entries()].map(([inventory_item_id, quantity]) => ({ inventory_item_id, quantity }));
 }
 
+/** @param {LegacyOrderItemExpectedView[]} [items] */
 function restoreOfflinePosInventoryReservation(items = []) {
   // Pending returns and voids are requests, not accepted stock movements.
   return [...buildOfflineInventoryUsage(items).entries()];
 }
 
+/** @param {LegacyInventoryRowExpectedView[]} [rows] */
 function applyQueuedLegacyInventoryReservations(rows = []) {
   const usage = new Map();
   for (const item of readSyncQueue()) {
     if (item?.functionName !== 'create_pos_order_v3' || item?.status === 'synced') continue;
-    const payload = item?.payload?.payload || {};
-    const orderUsage = buildOfflineInventoryUsage(payload.items || []);
+    const queuePayload = /** @type {Record<string, unknown> | null | undefined} */ (item?.payload);
+    const payload = /** @type {Record<string, unknown> | null | undefined} */ (queuePayload?.payload) || {};
+    const orderItems = /** @type {LegacyOrderItemExpectedView[]} */ (payload.items || []);
+    const orderUsage = buildOfflineInventoryUsage(orderItems);
     for (const [inventoryItemId, quantity] of orderUsage.entries()) {
       usage.set(inventoryItemId, (usage.get(inventoryItemId) || 0) + quantity);
     }
@@ -131,10 +165,11 @@ function refreshLegacyInventoryProjection() {
 }
 
 // ── Cash-Up Summarizer (main-process authoritative) ────────────────────────
+/** @param {LegacyCashupOrderExpectedView} [order] @returns {LegacyTenderExpectedView[]} */
 function getOrderPaymentRows(order = {}) {
   const breakdown = Array.isArray(order.payment_breakdown) ? order.payment_breakdown
     : typeof order.payment_breakdown === 'string'
-      ? (() => { try { return JSON.parse(order.payment_breakdown); } catch { return []; } })()
+      ? (() => { try { return /** @type {LegacyTenderExpectedView[]} */ (JSON.parse(order.payment_breakdown)); } catch { return []; } })()
       : [];
   // A legacy payment_method label is not a recorded tender allocation. Keep
   // the row visible for reconciliation, but never turn the order total into
@@ -148,6 +183,7 @@ function getOrderPaymentRows(order = {}) {
     .filter((row) => row.method && Number.isFinite(row.amount) && row.amount !== 0);
 }
 
+/** @param {LegacyCashupOrderExpectedView} [order] */
 function hasRecordedPosTenderEnvelope(order = {}) {
   const rows = getOrderPaymentRows(order);
   const total = Number(order?.total);
@@ -156,9 +192,11 @@ function hasRecordedPosTenderEnvelope(order = {}) {
     && Math.abs(rows.reduce((sum, row) => sum + Number(row.amount), 0) - Math.abs(total)) <= 0.005;
 }
 
+/** @param {LegacyCashupOrderExpectedView[]} [orders] @param {{openingFloat?: number}} [options] */
 function summarizeCashupOrders(orders = [], { openingFloat = 0 } = {}) {
   const completed = orders.filter((o) => o?.status === 'completed');
   const voided = orders.filter((o) => o?.status === 'voided');
+  /** @type {Record<string, number>} */
   const byMethod = {};
   let grossSales = 0;
   let returnTotal = 0;
@@ -201,10 +239,12 @@ function summarizeCashupOrders(orders = [], { openingFloat = 0 } = {}) {
   };
 }
 
+/** @param {Record<string, unknown>} [expectedByMethod] @param {Record<string, unknown>} [countedByMethod] @param {number} [expectedCashDrawer] */
 function computeCashupVariances(expectedByMethod = {}, countedByMethod = {}, expectedCashDrawer = 0) {
   const normalizedExpected = expectedByMethod && typeof expectedByMethod === 'object' ? expectedByMethod : {};
   const normalizedCounted = countedByMethod && typeof countedByMethod === 'object' ? countedByMethod : {};
   const methods = new Set([...Object.keys(normalizedExpected), ...Object.keys(normalizedCounted), 'cash']);
+  /** @type {Record<string, number>} */
   const varianceByMethod = {};
 
   for (const method of methods) {
@@ -222,18 +262,22 @@ function computeCashupVariances(expectedByMethod = {}, countedByMethod = {}, exp
 }
 
 // ── Offline Session Helpers ─────────────────────────────────────────────────
+/** @returns {string} */
 function getTrustedSessionsPath() {
   return path.join(app.getPath('userData'), 'trusted-sessions.json');
 }
 
+/** @returns {LegacyTrustedSessionExpectedView[]} Persisted JSON remains unvalidated. */
 function readTrustedSessions() {
   try { return JSON.parse(fs.readFileSync(getTrustedSessionsPath(), 'utf-8')); } catch { return []; }
 }
 
+/** @param {LegacyTrustedSessionExpectedView[]} sessions */
 function writeTrustedSessions(sessions) {
   try { fs.writeFileSync(getTrustedSessionsPath(), JSON.stringify(sessions, null, 2), 'utf-8'); } catch {}
 }
 
+/** @param {unknown} value */
 function protectSessionSecret(value) {
   if (!value) return null;
   try {
@@ -247,17 +291,20 @@ function protectSessionSecret(value) {
   }
 }
 
+/** @param {unknown} value */
 function resolveSessionSecret(value) {
   if (!value) return null;
   if (typeof value === 'string') return value; // Backward compatibility; rewritten after next online login.
   try {
-    if (value.encrypted !== true || !safeStorage.isEncryptionAvailable()) return null;
-    return safeStorage.decryptString(Buffer.from(value.value, 'base64'));
+    const view = /** @type {Record<string, unknown>} */ (value);
+    if (view.encrypted !== true || !safeStorage.isEncryptionAvailable()) return null;
+    return safeStorage.decryptString(Buffer.from(/** @type {string} */ (view.value), 'base64'));
   } catch {
     return null;
   }
 }
 
+/** @param {LegacyUserProfileExpectedView} user @param {LegacyAuthSessionExpectedView | import('@supabase/supabase-js').Session | null} session @param {string} passwordHash @param {LegacyBorokoSessionExpectedView | null} [borokoSession] @returns {LegacyTrustedSessionExpectedView} */
 function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = null) {
   const appSession = normalizeBorokoSession(borokoSession);
   return {
@@ -267,6 +314,7 @@ function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = 
     role: user.role,
     lodge_id: user.lodge_id,
     lodge_name: user.lodge_name || null,
+    business_classification: user.business_classification || null,
     allowed_outlet_ids: user.allowed_outlet_ids || [],
     capability_overrides: user.capability_overrides || null,
     session_token: null,
@@ -280,12 +328,13 @@ function buildTrustedSessionRecord(user, session, passwordHash, borokoSession = 
   };
 }
 
+/** @param {string} email @param {string} password @returns {LegacyTrustedSessionRestoreResult} */
 function restoreTrustedSession(email, password) {
   const sessions = readTrustedSessions();
   const now = Date.now();
   const maxAge = 14 * 24 * 60 * 60 * 1000;
   const candidates = sessions.filter((s) => {
-    if (now - new Date(s.createdAt).getTime() > maxAge) return false;
+    if (now - new Date(/** @type {string} */ (s.createdAt)).getTime() > maxAge) return false;
     return String(s.email || '').toLowerCase() === String(email || '').toLowerCase();
   });
   if (candidates.length === 0) return { user: null, code: 'no_session' };
@@ -293,11 +342,21 @@ function restoreTrustedSession(email, password) {
   if (!password) return { user: null, code: 'password_required' };
   try {
     const bcrypt = require('bcryptjs');
-    if (!bcrypt.compareSync(password, session.offline_password_hash)) {
+    if (!bcrypt.compareSync(password, /** @type {string} */ (session.offline_password_hash))) {
       return { user: null, code: 'wrong_password' };
     }
   } catch { return { user: null, code: 'verify_failed' }; }
-  const restoredUser = {
+  let businessClassification;
+  try {
+    businessClassification = assertLegacyCachedCloudBusinessAdmission(
+      { lodge_id: session.lodge_id },
+      session.business_classification || null
+    );
+  } catch (error) {
+    return { user: null, code: error?.code || 'business_classification_unavailable', error: error?.message || 'The saved business could not be verified.' };
+  }
+  // This is the existing trusted-cache data view; JSON fields are not validated here.
+  const restoredUser = /** @type {LegacyUserProfileExpectedView} */ ({
     id: session.userId,
     email: session.email,
     name: session.name,
@@ -305,9 +364,10 @@ function restoreTrustedSession(email, password) {
     status: 'active',
     lodge_id: session.lodge_id,
     lodge_name: session.lodge_name || null,
-    allowed_outlet_ids: session.allowed_outlet_ids || [],
+    business_classification: businessClassification,
+    allowed_outlet_ids: /** @type {unknown[]} */ (session.allowed_outlet_ids || []),
     capability_overrides: session.capability_overrides || null
-  };
+  });
   const accessToken = resolveSessionSecret(session.session_access_token || session.session_token);
   const refreshToken = resolveSessionSecret(session.session_refresh_token);
   const authSession = accessToken || refreshToken
@@ -324,6 +384,7 @@ function restoreTrustedSession(email, password) {
   return { user: restoredUser, code: 'ok', authSession, borokoSession };
 }
 
+/** @param {LegacyUserProfileExpectedView} user @param {LegacyAuthSessionExpectedView | import('@supabase/supabase-js').Session} session @param {string} password @param {LegacyBorokoSessionExpectedView | null} [borokoSession] */
 function saveTrustedSession(user, session, password, borokoSession = null) {
   try {
     const bcrypt = require('bcryptjs');
@@ -383,10 +444,14 @@ function installFetchCompat() {
 
 installFetchCompat();
 
+/** @type {import('electron').BrowserWindow | null} */
 let mainWindow = null;
+/** @type {import('electron').BrowserWindow | null} */
 let customerDisplayWindow = null;
+/** @type {import('electron').BrowserWindow | null} */
 let kitchenDisplayWindow = null;
 
+/** @type {LegacyMainState} */
 const state = {
   supabase: null,
   supabaseConfig: null,
@@ -405,6 +470,7 @@ const state = {
   financialJournalError: '',
   meshStatus: { running: false, peerCount: 0, lastMergeAt: null, lastError: '' }
 };
+/** @type {ReturnType<typeof createLegacyMeshController> | null} */
 let legacyMeshController = null;
 
 async function enforceLegacyBarBaseTenderBoundary(payload = {}) {
@@ -435,16 +501,19 @@ async function enforceLegacyBarBaseTenderBoundary(payload = {}) {
   }
 }
 
+/** @returns {string} */
 function getConfigPath() {
   return path.join(app.getPath('userData'), 'pos-config.json');
 }
 
+/** @returns {LegacySupabaseConfigExpectedView | null} The JSON file is read as an expected view; this is not schema validation. */
 function readLocalConfig() {
   try {
     return JSON.parse(fs.readFileSync(getConfigPath(), 'utf-8'));
   } catch { return null; }
 }
 
+/** @param {LegacySupabaseConfigExpectedView} config */
 function writeLocalConfig(config) {
   try {
     fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), 'utf-8');
@@ -452,6 +521,7 @@ function writeLocalConfig(config) {
   } catch {}
 }
 
+/** @returns {LegacySupabaseConfigExpectedView | null} */
 function readRuntimeConfig() {
   const candidates = app.isPackaged
     ? [
@@ -463,53 +533,67 @@ function readRuntimeConfig() {
       ];
 
   for (const filePath of candidates) {
-    const config = readJsonFile(filePath);
+    // Generated runtime configuration is an expected view; presence is still
+    // checked below and the JSON parser itself does not validate its shape.
+    const config = /** @type {LegacySupabaseConfigExpectedView | null} */ (readJsonFile(filePath));
     if (config?.supabaseUrl && config?.supabaseAnonKey) {
-      return { url: config.supabaseUrl, key: config.supabaseAnonKey, source: 'runtime' };
+      return /** @type {LegacySupabaseConfigExpectedView} */ ({ url: config.supabaseUrl, key: config.supabaseAnonKey, source: 'runtime' });
     }
   }
   return null;
 }
 
+/** @returns {LegacyResolvedSupabaseConfigExpectedView | null} */
 function readEnvConfig() {
   const url = process.env.VITE_SUPABASE_URL || '';
   const key = process.env.VITE_SUPABASE_KEY || '';
   return url && key ? { url, key, source: 'env' } : null;
 }
 
+/** @param {unknown} config @param {string} [source] @returns {LegacyResolvedSupabaseConfigExpectedView | null} */
 function normalizeSupabaseConfig(config, source = 'unknown') {
-  const url = config?.url || config?.supabaseUrl || '';
-  const key = config?.key || config?.supabaseAnonKey || '';
-  return url && key ? { url, key, source: config?.source || source } : null;
+  // This expected view preserves the existing truthiness-based config path;
+  // it does not claim the contents of local JSON have been validated.
+  const view = /** @type {LegacySupabaseConfigExpectedView | null | undefined} */ (config);
+  const url = view?.url || view?.supabaseUrl || '';
+  const key = view?.key || view?.supabaseAnonKey || '';
+  return url && key ? /** @type {LegacyResolvedSupabaseConfigExpectedView} */ ({ url, key, source: view?.source || source }) : null;
 }
 
+/** @param {unknown} email */
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
+/** @param {unknown} value */
 function normalizeUuid(value) {
   const id = String(value || '').trim().toLowerCase();
   return UUID_PATTERN.test(id) ? id : null;
 }
 
+/** @param {unknown} session @returns {LegacyBorokoSessionExpectedView | null} */
 function normalizeBorokoSession(session = null) {
-  const token = String(session?.token || session?.session_token || '').trim();
+  // Legacy session fields are carried through as expected data, not validated.
+  const view = /** @type {Record<string, unknown> | null | undefined} */ (session);
+  const token = String(view?.token || view?.session_token || '').trim();
   if (!token) return null;
   return {
     token,
-    expires_at: session?.expires_at || session?.session_expires_at || null,
-    session_type: session?.session_type || 'desktop'
+    expires_at: view?.expires_at || view?.session_expires_at || null,
+    session_type: view?.session_type || 'desktop'
   };
 }
 
+/** @param {LegacyBorokoSessionExpectedView | null} [session] */
 function borokoSessionIsUsable(session = null) {
   const normalized = normalizeBorokoSession(session);
   if (!normalized?.token) return false;
   if (!normalized.expires_at) return true;
-  const expiresAt = Date.parse(normalized.expires_at);
+  const expiresAt = Date.parse(/** @type {string} */ (normalized.expires_at));
   return Number.isFinite(expiresAt) && expiresAt > Date.now() + 60_000;
 }
 
+/** @param {Record<string, unknown> | null} user @param {Pick<import('@supabase/supabase-js').User, 'id' | 'email'> | null} [authUser] @returns {LegacyUserProfileExpectedView | null} */
 function normalizeUserProfile(user, authUser = null) {
   if (!user || typeof user !== 'object') return null;
   const {
@@ -532,7 +616,7 @@ function normalizeUserProfile(user, authUser = null) {
     status: String(user.status || 'active').trim().toLowerCase(),
     lodge_id: normalizeUuid(user.lodge_id),
     lodge_name: user.lodge_name || user.company_name || null,
-    allowed_outlet_ids: Array.isArray(user.allowed_outlet_ids) ? user.allowed_outlet_ids : []
+    allowed_outlet_ids: Array.isArray(user.allowed_outlet_ids) ? /** @type {unknown[]} */ (user.allowed_outlet_ids) : []
   };
 }
 
@@ -540,29 +624,37 @@ function hasLodgeContext() {
   return Boolean(normalizeUuid(state.lodgeId));
 }
 
+/** @returns {string} */
 function requireLodgeContext() {
   if (!hasLodgeContext()) {
     throw new Error('This POS login is not linked to a lodge. Sign out, sign in again, or ask an administrator to link this staff profile.');
   }
   state.lodgeId = normalizeUuid(state.lodgeId);
-  return state.lodgeId;
+  return /** @type {string} */ (state.lodgeId);
 }
 
-async function lookupUserProfileBy(column, value, authUser) {
+/** @param {'email' | 'auth_user_id' | 'id'} column @param {string | null} value @param {Pick<import('@supabase/supabase-js').User, 'id' | 'email'>} authUser */
+async function lookupUserProfileBy(column, value, authUser, lodgeId = null) {
   if (!value) return null;
-  let query = state.supabase.from('users').select(USER_SELECT).limit(1);
+  const supabase = /** @type {ReturnType<typeof createClient>} */ (state.supabase);
+  let query = supabase.from('users').select(USER_SELECT).limit(1);
   query = column === 'email' ? query.ilike('email', value) : query.eq(column, value);
+  const expectedLodgeId = normalizeUuid(lodgeId);
+  if (expectedLodgeId) query = query.eq('lodge_id', expectedLodgeId);
   const { data, error } = await query.maybeSingle();
   if (error) return null;
   return normalizeUserProfile(data, authUser);
 }
 
+/** @param {unknown} error */
 function isMissingRpcError(error) {
-  return /could not find the function|schema cache|function .* does not exist|pgrst202/i.test(String(error?.message || ''));
+  return /could not find the function|schema cache|function .* does not exist|pgrst202/i.test(String(/** @type {{message?: unknown} | null | undefined} */ (error)?.message || ''));
 }
 
+/** @param {Pick<import('@supabase/supabase-js').User, 'id' | 'email'>} authUser @param {string | null} [lodgeId] */
 async function resolveCurrentUserProfileViaRpc(authUser, lodgeId = null) {
-  const { data, error } = await state.supabase.rpc('resolve_legacy_pos_staff_profile', {
+  const supabase = /** @type {ReturnType<typeof createClient>} */ (state.supabase);
+  const { data, error } = await supabase.rpc('resolve_legacy_pos_staff_profile', {
     p_lodge_id: normalizeUuid(lodgeId)
   });
   if (error) {
@@ -577,16 +669,17 @@ async function resolveCurrentUserProfileViaRpc(authUser, lodgeId = null) {
   return profile;
 }
 
-async function resolveCurrentUserProfile(authUser) {
+/** @param {Pick<import('@supabase/supabase-js').User, 'id' | 'email'>} authUser @returns {Promise<LegacyUserProfileExpectedView>} */
+async function resolveCurrentUserProfile(authUser, lodgeId = state.lodgeId) {
   if (!state.supabase || !authUser?.id) return null;
   state.pendingBorokoSession = null;
   const authId = normalizeUuid(authUser.id);
   const email = normalizeEmail(authUser.email);
   const profile =
-    await resolveCurrentUserProfileViaRpc(authUser, state.lodgeId) ||
-    await lookupUserProfileBy('auth_user_id', authId, authUser) ||
-    await lookupUserProfileBy('id', authId, authUser) ||
-    await lookupUserProfileBy('email', email, authUser);
+    await resolveCurrentUserProfileViaRpc(authUser, lodgeId) ||
+    await lookupUserProfileBy('auth_user_id', authId, authUser, lodgeId) ||
+    await lookupUserProfileBy('id', authId, authUser, lodgeId) ||
+    await lookupUserProfileBy('email', email, authUser, lodgeId);
   if (!profile) {
     throw new Error('Login succeeded, but this Supabase account is not linked to a Tsa Bonno staff profile.');
   }
@@ -596,16 +689,134 @@ async function resolveCurrentUserProfile(authUser) {
   if (!profile.lodge_id) {
     throw new Error('Login succeeded, but this staff profile is not linked to a lodge.');
   }
+  if (lodgeId && normalizeUuid(profile.lodge_id) !== normalizeUuid(lodgeId)) {
+    throw makeLegacyAdmissionError('invalid_company_selection', 'The staff profile returned for this account does not match the selected business.');
+  }
   return profile;
 }
 
+function makeLegacyAdmissionError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function legacyBarOnlyRecord(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+  if (isLocalBarSetupRequest(record)) return true;
+  let profile = record.operating_profile;
+  if (typeof profile === 'string') {
+    try { profile = JSON.parse(profile); } catch { profile = null; }
+  }
+  const nested = profile && typeof profile === 'object' && !Array.isArray(profile) ? profile : {};
+  return [
+    record.product_id, record.product_family, record.product_family_id, record.product_key,
+    nested.product_id, nested.product_family, nested.product_family_id, nested.product_key
+  ].some((value) => ['bar', 'bar_only', 'bar_pos'].includes(String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_')));
+}
+
+function legacySettingsForLodge(lodgeId) {
+  const target = normalizeUuid(lodgeId);
+  const settings = readCache('settings');
+  if (!target || !Array.isArray(settings)) return null;
+  return settings.find((row) => normalizeUuid(row?.lodge_id) === target) || null;
+}
+
+function assertLegacyCachedCloudBusinessAdmission(profile, savedClassification = null) {
+  const lodgeId = normalizeUuid(profile?.lodge_id);
+  if (!lodgeId) return null;
+  const settings = legacySettingsForLodge(lodgeId);
+  if (legacyBarOnlyRecord(savedClassification) || legacyBarOnlyRecord(settings)) {
+    throw makeLegacyAdmissionError('BAR_LOCAL_AUTHORITY_REQUIRED', 'This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+  }
+  const propertyType = String(settings?.property_type || settings?.business_type || savedClassification?.property_type || '').trim().toLowerCase();
+  if (!propertyType || !isProductCompatiblePropertyType(LEGACY_POS_PRODUCT_ID, propertyType)) {
+    return savedClassification && normalizeUuid(savedClassification.lodge_id) === lodgeId
+      && savedClassification.product_id === LEGACY_POS_PRODUCT_ID ? savedClassification : null;
+  }
+  const snapshot = savedClassification && normalizeUuid(savedClassification.lodge_id) === lodgeId
+    && savedClassification.product_id === LEGACY_POS_PRODUCT_ID && savedClassification.verified === true
+    ? savedClassification
+    : { verified: false, source: 'same_lodge_cached_settings', product_id: LEGACY_POS_PRODUCT_ID, lodge_id: lodgeId, property_type: propertyType };
+  return snapshot;
+}
+
+/** Fresh admission before Legacy cloud login or queue replay. */
+async function verifyLegacyCloudBusinessAdmission(profile) {
+  const lodgeId = normalizeUuid(profile?.lodge_id);
+  if (!lodgeId || !state.supabase) {
+    throw makeLegacyAdmissionError('BUSINESS_CLASSIFICATION_UNAVAILABLE', 'The business scope could not be verified for cloud POS access.');
+  }
+  if (legacyBarOnlyRecord(profile?.business_classification)) {
+    throw makeLegacyAdmissionError('BAR_LOCAL_AUTHORITY_REQUIRED', 'This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+  }
+  if (state.lodgeId && normalizeUuid(state.lodgeId) !== lodgeId) {
+    throw makeLegacyAdmissionError('invalid_company_selection', 'The selected company does not match this staff profile. Choose the correct company and sign in again.');
+  }
+  if (!state.isOnline) return null;
+
+  let memberships = [];
+  try {
+    const { data: membershipRows, error: membershipError } = await state.supabase.rpc('list_desktop_product_memberships', {
+      p_product_id: LEGACY_POS_PRODUCT_ID
+    });
+    if (!membershipError) memberships = Array.isArray(membershipRows) ? membershipRows : [];
+  } catch { /* Existing accounts remain available if the optional projection is unavailable. */ }
+  const membership = memberships.find((row) => normalizeUuid(row?.lodge_id) === lodgeId);
+  if (legacyBarOnlyRecord(membership)) {
+    throw makeLegacyAdmissionError('BAR_LOCAL_AUTHORITY_REQUIRED', 'This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+  }
+  try {
+    const { data, error } = await state.supabase.rpc('get_lodge_entitlement', {
+      p_lodge_id: lodgeId,
+      p_product_id: LEGACY_POS_PRODUCT_ID
+    });
+    const entitlement = Array.isArray(data) ? data[0] : data;
+    const entitlementLodgeId = normalizeUuid(entitlement?.lodge_id);
+    if (!error && entitlement && (!entitlementLodgeId || entitlementLodgeId === lodgeId)
+      && (!entitlement.product_id || entitlement.product_id === LEGACY_POS_PRODUCT_ID)
+      && legacyBarOnlyRecord(entitlement)) {
+      throw makeLegacyAdmissionError('BAR_LOCAL_AUTHORITY_REQUIRED', 'This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+    }
+  } catch (error) {
+    if (error?.code === 'BAR_LOCAL_AUTHORITY_REQUIRED') throw error;
+  }
+  let settings = null;
+  try {
+    const result = await state.supabase.from('settings').select('*').eq('lodge_id', lodgeId).maybeSingle();
+    if (!result?.error && normalizeUuid(result?.data?.lodge_id) === lodgeId) settings = result.data;
+  } catch { /* A missing classification is not evidence that a Restaurant is a Bar. */ }
+  if (!settings) return null;
+  if (legacyBarOnlyRecord(settings)) {
+    throw makeLegacyAdmissionError('BAR_LOCAL_AUTHORITY_REQUIRED', 'This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+  }
+  const propertyType = String(settings.property_type || settings.business_type || membership?.property_type || membership?.business_type || '').trim().toLowerCase();
+  if (!propertyType || !isProductCompatiblePropertyType(LEGACY_POS_PRODUCT_ID, propertyType)) {
+    return null;
+  }
+  return {
+    verified: true,
+    source: 'tenant_scoped_membership_and_settings',
+    product_id: LEGACY_POS_PRODUCT_ID,
+    lodge_id: lodgeId,
+    property_type: propertyType,
+    business_type: settings.business_type || null,
+    hospitality_mode: settings.hospitality_mode || settings.operating_mode || null,
+    operating_profile: settings.operating_profile || null,
+    commercial_package_key: settings.commercial_package_key || settings.package_key || membership.commercial_package_key || membership.package_key || null,
+    verified_at: new Date().toISOString()
+  };
+}
+
+/** @param {LegacyUserProfileExpectedView | null} profile @returns {Promise<LegacyBorokoSessionExpectedView | null>} */
 async function issueLegacyBorokoSession(profile) {
   const pending = normalizeBorokoSession(state.pendingBorokoSession);
   state.pendingBorokoSession = null;
   if (borokoSessionIsUsable(pending)) return pending;
   if (!state.supabase || !profile?.lodge_id) return null;
   try {
-    const { data, error } = await state.supabase.rpc('authenticate_user_from_supabase', {
+    const supabase = /** @type {ReturnType<typeof createClient>} */ (state.supabase);
+    const { data, error } = await supabase.rpc('authenticate_user_from_supabase', {
       p_lodge_id: profile.lodge_id,
       p_session_type: 'desktop'
     });
@@ -618,10 +829,11 @@ async function issueLegacyBorokoSession(profile) {
     return normalizeBorokoSession(row);
   } catch (error) {
     if (isMissingRpcError(error)) return null;
-    throw new Error(error?.message || 'Could not issue Tsa Bonno app session.');
+    throw new Error(/** @type {{message?: unknown} | null | undefined} */ (error)?.message || 'Could not issue Tsa Bonno app session.');
   }
 }
 
+/** @param {unknown} session @returns {LegacyBorokoSessionExpectedView} */
 function requireBorokoSession(session) {
   const normalized = normalizeBorokoSession(session);
   if (!normalized?.token) {
@@ -639,6 +851,7 @@ function resolveSupabaseConfig() {
 }
 
 function buildSupabaseGlobalOptions() {
+  /** @type {Record<string, string>} */
   const headers = {};
   if (state.borokoSession?.token) {
     headers['x-boroko-session'] = state.borokoSession.token;
@@ -649,7 +862,26 @@ function buildSupabaseGlobalOptions() {
     : { fetch: globalThis.fetch };
 }
 
+/**
+ * Local Bar mode signal for this packaged Legacy till: a commissioned or
+ * provisioning bar-local authority profile under userData. While present,
+ * this process must not initiate internet traffic (offline contract) — the
+ * Main Server is the only authority and only its Cloud Sync may egress.
+ * @returns {boolean}
+ */
+function hasLegacyLocalBarProfile() {
+  try {
+    const root = path.join(app.getPath('userData'), 'bar-local');
+    return ['authority.bin', 'authority.json', 'device-credential.bin', 'provisioning.bin']
+      .some((name) => fs.existsSync(path.join(root, name)));
+  } catch {
+    return false;
+  }
+}
+
+/** @param {string} url @param {string} key */
 function initSupabase(url, key) {
+  if (hasLegacyLocalBarProfile()) return false;
   if (!url || !key) return false;
   installFetchCompat();
   state.supabaseConfig = { url, key };
@@ -662,14 +894,17 @@ function initSupabase(url, key) {
   return true;
 }
 
+/** @param {{authSession?: LegacyAuthSessionExpectedView | import('@supabase/supabase-js').Session | null, borokoSession?: LegacyBorokoSessionExpectedView | null}} [context] */
 async function applySupabaseContext({ authSession = state.authSession, borokoSession = state.borokoSession } = {}) {
   const config = state.supabaseConfig || resolveSupabaseConfig();
   if (!config?.url || !config?.key) return false;
   state.authSession = authSession || null;
   state.borokoSession = normalizeBorokoSession(borokoSession);
   initSupabase(config.url, config.key);
+  if (!state.supabase) return false;
   if (state.authSession?.access_token && state.authSession?.refresh_token) {
-    const { error } = await state.supabase.auth.setSession(state.authSession);
+    const supabase = /** @type {ReturnType<typeof createClient>} */ (state.supabase);
+    const { error } = await supabase.auth.setSession(state.authSession);
     if (error) throw new Error(error.message);
   }
   return true;
@@ -682,8 +917,9 @@ function getCacheDir() {
   return dir;
 }
 
+/** @param {string} name @returns {unknown} JSON is parsed without cache schema validation. */
 function readCache(name) {
-  const filePath = path.join(state.cacheDir, `${name}.json`);
+  const filePath = path.join(/** @type {string} */ (state.cacheDir), `${name}.json`);
   const tmpPath = filePath + '.tmp';
   if (fs.existsSync(tmpPath)) {
     try {
@@ -697,39 +933,46 @@ function readCache(name) {
   } catch { return []; }
 }
 
+/** @param {unknown} row @param {string | null} lodgeId @param {boolean} [strict] */
 function cacheRowBelongsToLodge(row, lodgeId, strict = false) {
   if (!lodgeId) return true;
-  const rowLodgeId = normalizeUuid(row?.lodge_id);
+  const view = /** @type {Record<string, unknown> | null | undefined} */ (row);
+  const rowLodgeId = normalizeUuid(view?.lodge_id);
   if (!rowLodgeId) return !strict;
   return rowLodgeId === lodgeId;
 }
 
+/** @param {string} name @param {{strict?: boolean}} [options] @returns {unknown[]} */
 function readArrayCacheForCurrentLodge(name, { strict = true } = {}) {
   const rows = readCache(name);
   if (!Array.isArray(rows)) return [];
+  const cacheRows = /** @type {unknown[]} */ (rows);
   const lodgeId = normalizeUuid(state.lodgeId);
-  if (!lodgeId) return rows;
-  return rows.filter((row) => cacheRowBelongsToLodge(row, lodgeId, strict));
+  if (!lodgeId) return cacheRows;
+  return cacheRows.filter((row) => cacheRowBelongsToLodge(row, lodgeId, strict));
 }
 
+/** @param {string} name @param {{strict?: boolean}} [options] @returns {(Record<string, unknown> & {lodge_id?: unknown}) | null} */
 function readObjectCacheForCurrentLodge(name, { strict = true } = {}) {
   const cached = readCache(name);
   if (!cached || Array.isArray(cached) || typeof cached !== 'object') return null;
   const lodgeId = normalizeUuid(state.lodgeId);
-  return cacheRowBelongsToLodge(cached, lodgeId, strict) ? cached : null;
+  return cacheRowBelongsToLodge(cached, lodgeId, strict) ? /** @type {Record<string, unknown> & {lodge_id?: unknown}} */ (cached) : null;
 }
 
 function getLegacyTabScope() {
   const settings = readObjectCacheForCurrentLodge('settings');
   if (!settings) return { known: false, isBar: false };
+  const operatingProfile = /** @type {Record<string, unknown> | null | undefined} */ (settings.operating_profile);
   return {
     known: true,
-    isBar: isBarOnlyMode(settings) || settings?.operating_profile?.commercial_package_key === 'bar_pos'
+    isBar: isBarOnlyMode(settings) || operatingProfile?.commercial_package_key === 'bar_pos'
   };
 }
 
+/** @param {string} name @param {unknown} data */
 function writeCache(name, data) {
-  const filePath = path.join(state.cacheDir, `${name}.json`);
+  const filePath = path.join(/** @type {string} */ (state.cacheDir), `${name}.json`);
   const tmpPath = filePath + '.tmp';
   const financialCache = new Set([
     'sync-queue', 'pos-orders', 'pos-cashups', 'pos-shifts', 'inventory-items'
@@ -745,20 +988,24 @@ function writeCache(name, data) {
     fs.renameSync(tmpPath, filePath);
   } catch (e) {
     try { fs.unlinkSync(tmpPath); } catch {}
-    if (financialCache) throw new Error(`Could not durably save ${name}: ${e.message}`);
-    console.warn(`[POS Cache] Could not save ${name}:`, e?.message || e);
+    if (financialCache) throw new Error(`Could not durably save ${name}: ${/** @type {{message?: unknown}} */ (e).message}`);
+    console.warn(`[POS Cache] Could not save ${name}:`, /** @type {{message?: unknown} | null | undefined} */ (e)?.message || e);
   }
 }
 
-function readSyncQueue() { return readCache('sync-queue'); }
+/** @returns {LegacyQueueItemExpectedView[]} Persisted queue JSON is an expected view from createQueueItem, not validation. */
+function readSyncQueue() { return /** @type {LegacyQueueItemExpectedView[]} */ (readCache('sync-queue')); }
+/** @param {LegacyQueueItemExpectedView[]} queue */
 function writeSyncQueue(queue) { writeCache('sync-queue', queue); }
 
 const FINANCIAL_QUEUE_TYPES = new Set([
   'pos_order', 'pos_return', 'pos_void', 'pos_cashup', 'pos_shift_open', 'pos_shift_close'
 ]);
 
+/** @param {LegacyQueueItemExpectedView} item */
 function isFinancialQueueItem(item) {
-  return FINANCIAL_QUEUE_TYPES.has(item?.entityType);
+  const entityType = item?.entityType;
+  return typeof entityType === 'string' && FINANCIAL_QUEUE_TYPES.has(entityType);
 }
 
 function ensureFinancialJournalReady() {
@@ -767,6 +1014,7 @@ function ensureFinancialJournalReady() {
   }
 }
 
+/** @param {LegacyQueueItemExpectedView} queueItem */
 function enqueueLegacyQueueItem(queueItem) {
   const financial = isFinancialQueueItem(queueItem);
   if (financial) ensureFinancialJournalReady();
@@ -918,6 +1166,16 @@ function startLegacyMesh() {
     getMeshSecret: getLegacyMeshSecret,
     readQueue: readSyncQueue,
     importCanonicalItems: importLegacyMeshItems,
+    isCloudAdmissionAllowed: () => {
+      const user = state.currentUser;
+      const lodgeId = normalizeUuid(state.lodgeId);
+      const admission = user?.business_classification;
+      return Boolean(user
+        && lodgeId
+        && normalizeUuid(user.lodge_id) === lodgeId
+        && !legacyBarOnlyRecord(admission)
+        && !legacyBarOnlyRecord(legacySettingsForLodge(lodgeId)));
+    },
     onStatus: (status) => {
       state.meshStatus = status;
     }
@@ -936,6 +1194,7 @@ let autoUpdaterStarted = false;
 let updateCheckInterval = null;
 let healthReportInterval = null;
 
+/** @type {LegacyUpdateStateExpectedView} */
 const updateState = {
   phase: 'idle',
   currentVersion: app.getVersion(),
@@ -985,9 +1244,25 @@ function setUpdateState(patch = {}) {
   return { ...updateState };
 }
 
+/**
+ * Send only declared Legacy POS events, retaining their unvalidated payload view.
+ * @template {import('../shared/legacyIpcContract').LegacyPosEvent} Event
+ * @param {import('electron').BrowserWindow} window
+ * @param {Event} channel
+ * @param {import('../shared/legacyIpcContract').LegacyPosEventPayload<Event>} payload
+ */
+function sendLegacyPosEvent(window, channel, payload) {
+  window.webContents.send(channel, payload);
+}
+
+/**
+ * @template {import('../shared/legacyIpcContract').LegacyPosEvent} Event
+ * @param {Event} channel
+ * @param {import('../shared/legacyIpcContract').LegacyPosEventPayload<Event>} payload
+ */
 function broadcastUpdate(channel, payload) {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(channel, payload);
+    if (!win.isDestroyed()) sendLegacyPosEvent(win, channel, payload);
   }
 }
 
@@ -1163,6 +1438,10 @@ async function gatePosUpdateCheck() {
 }
 
 async function checkForPosUpdates() {
+  if (hasLegacyLocalBarProfile()) {
+    const localState = setUpdateState({ phase: 'idle', error: '', progress: null });
+    return { success: true, updateAvailable: false, local: true, deferred: true, reason: 'local Bar mode: app updates are staged locally', state: localState };
+  }
   if (!app.isPackaged) {
     const devState = setUpdateState({ phase: 'dev', error: '', progress: null });
     return { success: true, updateAvailable: false, dev: true, state: devState };
@@ -1273,16 +1552,16 @@ function setupAutoUpdater() {
   if (!app.isPackaged) return;
 
   setTimeout(() => {
-    if (state.isOnline) {
+    if (state.isOnline && !hasLegacyLocalBarProfile()) {
       publishLegacyPosDeviceHealth().catch(() => {});
       checkForPosUpdates().catch(() => {});
     }
   }, UPDATE_STARTUP_DELAY_MS);
   updateCheckInterval = setInterval(() => {
-    if (state.isOnline) checkForPosUpdates().catch(() => {});
+    if (state.isOnline && !hasLegacyLocalBarProfile()) checkForPosUpdates().catch(() => {});
   }, UPDATE_CHECK_INTERVAL_MS);
   healthReportInterval = setInterval(() => {
-    if (state.isOnline) publishLegacyPosDeviceHealth().catch(() => {});
+    if (state.isOnline && !hasLegacyLocalBarProfile()) publishLegacyPosDeviceHealth().catch(() => {});
   }, HEALTH_REPORT_INTERVAL_MS);
 }
 
@@ -1332,8 +1611,9 @@ function createDisplayWindow(route, title) {
   return win;
 }
 
+/** @param {unknown} orderId @param {Record<string, unknown>} patch */
 function patchLocalOrderState(orderId, patch) {
-  const cached = readCache('pos-orders');
+  const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'));
   const idx = cached.findIndex((o) => o.id === orderId);
   if (idx < 0) return false;
   cached[idx] = { ...cached[idx], ...patch };
@@ -1341,8 +1621,9 @@ function patchLocalOrderState(orderId, patch) {
   return true;
 }
 
+/** @param {unknown} cashupId @param {Record<string, unknown>} patch */
 function patchLocalCashupState(cashupId, patch) {
-  const cached = readCache('pos-cashups');
+  const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-cashups'));
   const idx = cached.findIndex((c) => c.id === cashupId);
   if (idx < 0) return false;
   cached[idx] = { ...cached[idx], ...patch };
@@ -1350,8 +1631,9 @@ function patchLocalCashupState(cashupId, patch) {
   return true;
 }
 
+/** @param {unknown} ticketId @param {Record<string, unknown>} patch */
 function patchLocalTicketState(ticketId, patch) {
-  const cached = readCache('pos-tickets');
+  const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-tickets'));
   const idx = cached.findIndex((t) => t.id === ticketId);
   if (idx < 0) return false;
   cached[idx] = { ...cached[idx], ...patch };
@@ -1359,6 +1641,7 @@ function patchLocalTicketState(ticketId, patch) {
   return true;
 }
 
+/** @param {LegacyCachedRecordExpectedView[]} [remoteRows] @param {LegacyCachedRecordExpectedView[]} [localRows] */
 function mergeOrders(remoteRows = [], localRows = []) {
   const remoteIds = new Set((remoteRows || []).map((r) => r?.id).filter(Boolean));
   const pendingLocal = (localRows || []).filter(
@@ -1367,6 +1650,7 @@ function mergeOrders(remoteRows = [], localRows = []) {
   return [...pendingLocal, ...(remoteRows || [])];
 }
 
+/** @param {LegacyCachedRecordExpectedView[]} rows @param {unknown[] | null} outletFilter */
 function applyOutletFilter(rows, outletFilter) {
   if (outletFilter === null) return rows;
   if (!Array.isArray(outletFilter) || outletFilter.length === 0) return [];
@@ -1390,14 +1674,18 @@ async function refreshRemoteOrders() {
       .eq('lodge_id', requireLodgeContext())
       .order('created_at', { ascending: false })
       .limit(state.lowResource.ordersLimit);
-    if (data) writeCache('pos-orders', mergeOrders(data, readCache('pos-orders')));
+    if (data) writeCache('pos-orders', mergeOrders(
+      /** @type {LegacyCachedRecordExpectedView[]} */ (data),
+      /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'))
+    ));
   } catch {}
 }
 
+/** @param {LegacyCachedRecordExpectedView} order @param {LegacyOrderItemExpectedView[]} [items] */
 function appendPrepTickets(order, items = []) {
   const positiveItems = (items || []).filter((item) => (Number(item.quantity) || 0) > 0);
   if (positiveItems.length === 0) return;
-  const tickets = readCache('pos-tickets');
+  const tickets = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-tickets'));
   tickets.unshift({
     id: `ticket-${order.id || randomUUID()}`,
     order_id: order.id,
@@ -1433,13 +1721,32 @@ function formatAuthLoginError(error) {
   return message;
 }
 
+/**
+ * Bind the declared request tuple and result view to this main-process IPC
+ * producer while preserving Electron's handler registration and promise flow.
+ * @template {import('../shared/legacyIpcContract').LegacyPosIpcChannel} Channel
+ * @param {Channel} channel
+ * @param {(event: import('electron').IpcMainInvokeEvent, ...args: import('../shared/legacyIpcContract').LegacyPosIpcArgs<Channel>) => import('../shared/legacyIpcContract').LegacyPosIpcResult<Channel> | Promise<import('../shared/legacyIpcContract').LegacyPosIpcResult<Channel>>} listener
+ */
+function handleLegacyPosIpc(channel, listener) {
+  ipcMain.handle(channel, listener);
+}
+
 function registerIpcHandlers() {
   // ── Auth ───────────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:auth-login', async (_event, { email, password }) => {
+  handleLegacyPosIpc('pos:auth-login', async (_event, { email, password }) => {
     if (!state.supabase) throw new Error('Supabase not configured');
     const { data, error } = await state.supabase.auth.signInWithPassword({ email: normalizeEmail(email), password });
     if (error) throw new Error(formatAuthLoginError(error));
-    const userData = await resolveCurrentUserProfile(data.user);
+    let userData;
+    try {
+      userData = await resolveCurrentUserProfile(data.user);
+      userData.business_classification = await verifyLegacyCloudBusinessAdmission(userData);
+    } catch (admissionError) {
+      await state.supabase.auth.signOut().catch(() => {});
+      state.pendingBorokoSession = null;
+      throw admissionError;
+    }
     const borokoSession = requireBorokoSession(await issueLegacyBorokoSession(userData));
     await applySupabaseContext({ authSession: data.session, borokoSession });
     state.currentUser = userData;
@@ -1450,15 +1757,24 @@ function registerIpcHandlers() {
     return { user: state.currentUser, lodgeId: state.lodgeId };
   });
 
-  ipcMain.handle('pos:auth-restore', async (_event, credentials) => {
+  handleLegacyPosIpc('pos:auth-restore', async (_event, credentials) => {
     const saved = readCache('current-session');
     if (saved?.session?.access_token && state.supabase) {
       try {
         await applySupabaseContext({ authSession: saved.session, borokoSession: saved.borokoSession });
         {
+          const savedLodgeId = normalizeUuid(saved.lodgeId || saved.user?.lodge_id);
+          if (!savedLodgeId || (state.lodgeId && normalizeUuid(state.lodgeId) !== savedLodgeId)) {
+            throw makeLegacyAdmissionError('invalid_company_selection', 'The saved sign-in business does not match the active business profile. Choose the intended business and sign in again.');
+          }
+          if (legacyBarOnlyRecord(saved.user?.business_classification)
+            || legacyBarOnlyRecord(legacySettingsForLodge(savedLodgeId))) {
+            throw makeLegacyAdmissionError('BAR_LOCAL_AUTHORITY_REQUIRED', 'This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+          }
           const { data: authData } = await state.supabase.auth.getUser().catch(() => ({ data: null }));
           const authUser = authData?.user || saved.session?.user || saved.user;
-          const userData = await resolveCurrentUserProfile(authUser);
+          const userData = await resolveCurrentUserProfile(authUser, savedLodgeId);
+          userData.business_classification = await verifyLegacyCloudBusinessAdmission(userData);
           const borokoSession = requireBorokoSession(await issueLegacyBorokoSession(userData) || state.borokoSession);
           await applySupabaseContext({ authSession: saved.session, borokoSession });
           state.currentUser = userData;
@@ -1467,7 +1783,17 @@ function registerIpcHandlers() {
           publishLegacyPosDeviceHealth().catch(() => {});
           return { user: state.currentUser, lodgeId: state.lodgeId };
         }
-      } catch {}
+      } catch (restoreError) {
+        const code = String(restoreError?.code || '');
+        if (['BAR_LOCAL_AUTHORITY_REQUIRED', 'BUSINESS_CLASSIFICATION_UNAVAILABLE', 'invalid_company_selection', 'company_selection_required'].includes(code)) {
+          await state.supabase.auth.signOut().catch(() => {});
+          state.currentUser = null;
+          state.authSession = null;
+          state.borokoSession = null;
+          state.pendingBorokoSession = null;
+          throw restoreError;
+        }
+      }
     }
     if (credentials?.email && credentials?.password) {
       const result = restoreTrustedSession(credentials.email, credentials.password);
@@ -1483,6 +1809,9 @@ function registerIpcHandlers() {
       }
       if (result.code === 'wrong_password') throw new Error('Wrong password.');
       if (result.code === 'no_session') throw new Error('No saved session found. Please connect to the internet to sign in.');
+      if (result.code === 'BAR_LOCAL_AUTHORITY_REQUIRED' || result.code === 'BUSINESS_CLASSIFICATION_UNAVAILABLE') {
+        throw makeLegacyAdmissionError(result.code, result.error || 'The saved POS business could not be safely verified.');
+      }
     }
     state.currentUser = null;
     state.lodgeId = null;
@@ -1493,7 +1822,7 @@ function registerIpcHandlers() {
     return null;
   });
 
-  ipcMain.handle('pos:auth-has-trusted-session', async (_event, email) => {
+  handleLegacyPosIpc('pos:auth-has-trusted-session', async (_event, email) => {
     if (!email) return false;
     const sessions = readTrustedSessions();
     const now = Date.now();
@@ -1504,7 +1833,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:auth-logout', async () => {
+  handleLegacyPosIpc('pos:auth-logout', async () => {
     if (state.supabase) await state.supabase.auth.signOut().catch(() => {});
     state.currentUser = null;
     state.lodgeId = null;
@@ -1516,7 +1845,7 @@ function registerIpcHandlers() {
     return true;
   });
 
-  ipcMain.handle('pos:config', async () => {
+  handleLegacyPosIpc('pos:config', async () => {
     state.localConfig = readLocalConfig();
     state.runtimeConfig = readRuntimeConfig();
     const resolved = resolveSupabaseConfig();
@@ -1532,19 +1861,19 @@ function registerIpcHandlers() {
     };
   });
 
-  ipcMain.handle('pos:save-config', async (_event, { url, key }) => {
+  handleLegacyPosIpc('pos:save-config', async (_event, { url, key }) => {
     if (!url || !key) throw new Error('Supabase URL and anon key are required.');
     writeLocalConfig({ url, key });
     initSupabase(url, key);
     return { success: true };
   });
 
-  ipcMain.handle('pos:go-online', async () => { state.isOnline = true; return true; });
-  ipcMain.handle('pos:go-offline', async () => { state.isOnline = false; return true; });
-  ipcMain.handle('pos:get-is-online', () => state.isOnline);
+  handleLegacyPosIpc('pos:go-online', async () => { state.isOnline = true; return true; });
+  handleLegacyPosIpc('pos:go-offline', async () => { state.isOnline = false; return true; });
+  handleLegacyPosIpc('pos:get-is-online', () => state.isOnline);
 
   // ── Menu Items ─────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-menu-items', async () => {
+  handleLegacyPosIpc('pos:get-menu-items', async () => {
     const outletFilter = getUserOutletFilter();
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
@@ -1564,7 +1893,7 @@ function registerIpcHandlers() {
     return applyOutletFilter(readMenuCache(), outletFilter);
   });
 
-  ipcMain.handle('pos:get-menu-item-by-id', async (_event, id) => {
+  handleLegacyPosIpc('pos:get-menu-item-by-id', async (_event, id) => {
     if (!id) return null;
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_menu_items').select('*')
@@ -1575,7 +1904,7 @@ function registerIpcHandlers() {
     return readMenuCache().find((item) => item.id === id) || null;
   });
 
-  ipcMain.handle('pos:create-menu-item', async (_event, data) => {
+  handleLegacyPosIpc('pos:create-menu-item', async (_event, data) => {
     const lodgeId = requireLodgeContext();
     const itemId = data.id || randomUUID();
     const payload = { id: itemId, lodge_id: lodgeId, name: data.name, category: data.category || 'Other', price: Number(data.price) || 0, is_available: data.is_available !== false, barcode: data.barcode || null, inventory_item_id: data.inventory_item_id || null, depletion_qty: data.inventory_item_id ? Number(data.depletion_qty) || 1 : null, outlet_id: data.outlet_id || null };
@@ -1603,7 +1932,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:update-menu-item', async (_event, id, data) => {
+  handleLegacyPosIpc('pos:update-menu-item', async (_event, id, data) => {
     const lodgeId = requireLodgeContext();
     const update = { name: data.name, category: data.category, price: Number(data.price), is_available: data.is_available, barcode: data.barcode || null, inventory_item_id: data.inventory_item_id || null, depletion_qty: data.inventory_item_id ? Number(data.depletion_qty) || 1 : null, ...(data.outlet_id !== undefined ? { outlet_id: data.outlet_id || null } : {}) };
     const rpcArgs = { p_id: id, p_lodge_id: lodgeId, payload: update };
@@ -1631,7 +1960,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:delete-menu-item', async (_event, id) => {
+  handleLegacyPosIpc('pos:delete-menu-item', async (_event, id) => {
     const lodgeId = requireLodgeContext();
     const rpcArgs = { p_id: id, p_lodge_id: lodgeId };
     if (state.isOnline && state.supabase) {
@@ -1657,7 +1986,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:set-bar-pack-template', async (_event, data) => {
+  handleLegacyPosIpc('pos:set-bar-pack-template', async (_event, data) => {
     const lodgeId = requireLodgeContext();
     const payload = { lodge_id: lodgeId, inventory_item_id: data.inventory_item_id, pack_size: Number(data.pack_size), enabled: data.enabled === true };
 
@@ -1678,11 +2007,20 @@ function registerIpcHandlers() {
     return queueOfflineRpcMutation('set_bar_pos_pack_template', { payload }, 'pos_menu_item', 'bar-pack');
   });
 
+  /**
+   * Queue RPC fields already assembled by the existing handlers. The cache
+   * array below is only an expected view over unvalidated JSON.
+   * @param {string} functionName
+   * @param {unknown} rpcArgs
+   * @param {string} entityType
+   * @param {string | number | null | undefined} entityId
+   * @param {{dependsOn?: string | null, localPatch?: LegacyCachedRecordExpectedView | null, cacheName?: string | null}} [options]
+   */
   function queueOfflineRpcMutation(functionName, rpcArgs, entityType, entityId, { dependsOn = null, localPatch = null, cacheName = null } = {}) {
     const queueItem = createQueueItem({ functionName, payload: rpcArgs, entityType, entityId, dependsOn });
     enqueueLegacyQueueItem(queueItem);
     if (cacheName && localPatch) {
-      const cached = readCache(cacheName);
+      const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache(cacheName));
       if (localPatch._insert) {
         cached.unshift(localPatch);
       } else if (localPatch._updateKey) {
@@ -1695,10 +2033,10 @@ function registerIpcHandlers() {
   }
 
   // ── Orders (with automatic offline queue on network error) ─────────────────
-  ipcMain.handle('pos:create-order', async (_event, data) => {
+  handleLegacyPosIpc('pos:create-order', async (_event, data) => {
     const lodgeId = requireLodgeContext();
     if (!data.shift_id) throw new Error('Open a shift before creating an order.');
-    if (!(data.items || []).every((item) => normalizeUuid(item?.menu_item_id))) {
+    if (!(data.items || []).every(/** @param {LegacyOrderItemExpectedView} item */ (item) => normalizeUuid(item?.menu_item_id))) {
       throw new Error('Every sold item must be linked to a published POS menu item. Refresh or link inventory before selling it.');
     }
     const catalog = state.isOnline
@@ -1726,7 +2064,7 @@ function registerIpcHandlers() {
     }
 
     const queueProvisionalOrder = () => {
-      const pendingShift = readCache('pos-shifts').find((shift) =>
+      const pendingShift = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-shifts')).find((shift) =>
         shift.id === payload.shift_id && shift._pending_sync
       );
       const queueItem = createQueueItem({
@@ -1752,7 +2090,7 @@ function registerIpcHandlers() {
         _sync_state: 'pending',
         _idempotency_key: payload.create_idempotency_key,
         _sync_created_offline: true,
-        pos_order_items: (data.items || []).map((item) => ({
+        pos_order_items: (data.items || []).map(/** @param {LegacyOrderItemExpectedView} item */ (item) => ({
           id: randomUUID(), order_id: payload.id, lodge_id: lodgeId, ...item,
           // Quantity × unit price is only a local pricing estimate. Keep the
           // provisional row visibly unposted until the authoritative RPC
@@ -1760,7 +2098,7 @@ function registerIpcHandlers() {
           subtotal: item.subtotal ?? item.net_subtotal ?? item.gross_subtotal ?? null
         }))
       };
-      const cachedOrders = readCache('pos-orders');
+      const cachedOrders = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'));
       cachedOrders.unshift(orderRow);
       writeCache('pos-orders', cachedOrders);
       applyOfflinePosInventoryReservation(data.items || []);
@@ -1790,7 +2128,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('pos:get-orders', async (_event, { startDate, endDate } = {}) => {
+  handleLegacyPosIpc('pos:get-orders', async (_event, { startDate, endDate } = {}) => {
     const outletFilter = getUserOutletFilter();
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
@@ -1801,7 +2139,10 @@ function registerIpcHandlers() {
       if (endDate) query = query.lte('created_at', endDate + 'T23:59:59.999Z');
       const { data, error } = await query.order('created_at', { ascending: false }).limit(state.lowResource.ordersLimit);
       if (error) throw new Error(error.message);
-      const merged = mergeOrders(data || [], readCache('pos-orders'));
+      const merged = mergeOrders(
+        /** @type {LegacyCachedRecordExpectedView[]} */ (data || []),
+        /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'))
+      );
       writeCache('pos-orders', merged);
       return applyOutletFilter(merged, outletFilter).map((order) => ({
         ...order,
@@ -1810,10 +2151,13 @@ function registerIpcHandlers() {
           && hasRecordedPosTenderEnvelope(order)
       }));
     }
-    return applyOutletFilter(readCache('pos-orders'), outletFilter).map((order) => ({ ...order, _financial_complete: false }));
+    return applyOutletFilter(
+      /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders')),
+      outletFilter
+    ).map((order) => ({ ...order, _financial_complete: false }));
   });
 
-  ipcMain.handle('pos:void-order', async (_event, payload) => {
+  handleLegacyPosIpc('pos:void-order', async (_event, payload) => {
     const lodgeId = requireLodgeContext();
     const voidPayload = buildVoidPayload({
       ...payload,
@@ -1840,8 +2184,9 @@ function registerIpcHandlers() {
     return queueOfflineVoid(voidPayload, lodgeId);
   });
 
+  /** @param {ReturnType<typeof buildVoidPayload>} voidPayload @param {string} lodgeId */
   function queueOfflineVoid(voidPayload, lodgeId) {
-    const cachedOrders = readCache('pos-orders');
+    const cachedOrders = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'));
     const cachedOrder = cachedOrders.find((o) => o.id === voidPayload.order_id);
     if (!cachedOrder) throw new Error('Order not found in local cache. Go online to void remote orders.');
 
@@ -1865,14 +2210,14 @@ function registerIpcHandlers() {
     return { success: true, offline: true, provisional: true, override_log_id: voidPayload.override_log_id };
   }
 
-  ipcMain.handle('pos:partial-return', async (_event, payload) => {
+  handleLegacyPosIpc('pos:partial-return', async (_event, payload) => {
     const lodgeId = requireLodgeContext();
     const { order_id, pin, reason, lines, outlet_id, shift_id } = payload || {};
     if (!order_id || !pin || !shift_id || !String(reason || '').trim() || !Array.isArray(lines) || lines.length === 0) {
       throw new Error('Order, open shift, PIN, reason, and at least one line are required for partial return.');
     }
 
-    const cachedOrders = readCache('pos-orders');
+    const cachedOrders = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'));
     const parentOrder = cachedOrders.find((o) => o.id === order_id);
     if (!parentOrder) throw new Error('Parent order not found in local cache.');
 
@@ -1881,14 +2226,15 @@ function registerIpcHandlers() {
     const returnIdempotencyKey = `pos-return:${returnId}`;
 
     for (const line of lines) {
-      const parentItem = (parentOrder.pos_order_items || []).find((item) => item.id === (line.line_id || line.id));
+      const parentItem = (/** @type {LegacyOrderItemExpectedView[] | null | undefined} */ (parentOrder.pos_order_items) || [])
+        .find(/** @param {LegacyOrderItemExpectedView} item */ (item) => item.id === (line.line_id || line.id));
       const quantity = Number(line.quantity || 0);
       if (!parentItem || !Number.isInteger(quantity) || quantity <= 0 || quantity > Number(parentItem.quantity || 0)) {
         throw new Error('Return quantities must be positive whole numbers and cannot exceed the sold quantity.');
       }
     }
 
-    const rpcPayload = buildReturnPayloadV3({
+    const returnInput = {
       order_id,
       lodge_id: lodgeId,
       return_order_id: returnId,
@@ -1900,7 +2246,9 @@ function registerIpcHandlers() {
       outlet_id: outlet_id || parentOrder.outlet_id || null,
       override_log_id: randomUUID(),
       lines
-    });
+    };
+    // randomUUID supplies this identifier, and the payload builder returns it unchanged.
+    const rpcPayload = /** @type {ReturnType<typeof buildReturnPayloadV3> & {return_order_id: string}} */ (buildReturnPayloadV3(returnInput));
 
     if (state.isOnline && state.supabase) {
       try {
@@ -1919,6 +2267,16 @@ function registerIpcHandlers() {
     return queueOfflineReturn(rpcPayload, lines, lodgeId, order_id, isParentPending, parentOrder);
   });
 
+  /**
+   * The queued payload and cached parent order are expected read-site views;
+   * neither their RPC/cache origin nor the returned line values are validated here.
+   * @param {ReturnType<typeof buildReturnPayloadV3> & {return_order_id: string}} rpcPayload
+   * @param {Record<string, unknown>[]} lines
+   * @param {string} lodgeId
+   * @param {unknown} parentOrderId
+   * @param {unknown} isParentPending
+   * @param {LegacyCachedRecordExpectedView} parentOrder
+   */
   function queueOfflineReturn(rpcPayload, lines, lodgeId, parentOrderId, isParentPending, parentOrder) {
     const returnId = rpcPayload.return_order_id;
     const queueItem = createQueueItem({
@@ -1930,8 +2288,9 @@ function registerIpcHandlers() {
     });
     enqueueLegacyQueueItem(queueItem);
 
-    const returnItems = lines.map((line) => {
-      const parentItem = (parentOrder.pos_order_items || []).find((pi) => pi.id === line.line_id || pi.menu_item_id === line.menu_item_id);
+    const returnItems = /** @type {LegacyProvisionalReturnItemExpectedView[]} */ (lines.map((line) => {
+      const parentItem = (/** @type {LegacyOrderItemExpectedView[] | null | undefined} */ (parentOrder.pos_order_items) || [])
+        .find(/** @param {LegacyOrderItemExpectedView} pi */ (pi) => pi.id === line.line_id || pi.menu_item_id === line.menu_item_id);
       if (!parentItem) return null;
       const qty = Math.abs(Number(line.quantity) || 0);
       if (qty <= 0) return null;
@@ -1946,7 +2305,7 @@ function registerIpcHandlers() {
         modifiers: parentItem.modifiers || [],
         item_notes: `Return for ${parentItem.item_name} (order ${parentOrderId})`
       };
-    }).filter(Boolean);
+    }).filter(Boolean));
 
     const returnTotal = normalizeMoney(returnItems.reduce((sum, i) => sum + i.quantity * i.unit_price, 0));
     const returnItemsCached = returnItems.map((item) => ({
@@ -1980,7 +2339,7 @@ function registerIpcHandlers() {
       _sync_created_offline: true,
       pos_order_items: returnItemsCached
     };
-    const cachedOrders = readCache('pos-orders');
+    const cachedOrders = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-orders'));
     cachedOrders.unshift(returnRow);
     writeCache('pos-orders', cachedOrders);
 
@@ -1988,7 +2347,7 @@ function registerIpcHandlers() {
   }
 
   // ── Cash-Up ────────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-cashup-summary', async (_event, { date, outletId, openingFloat, shiftId } = {}) => {
+  handleLegacyPosIpc('pos:get-cashup-summary', async (_event, { date, outletId, openingFloat, shiftId } = {}) => {
     const lodgeId = requireLodgeContext();
     if (state.isOnline && state.supabase && shiftId) {
       const { data, error } = await state.supabase.rpc('get_pos_shift_cashup_preview_v2', {
@@ -2033,7 +2392,7 @@ function registerIpcHandlers() {
     return summarizeCashupOrders(orders, { openingFloat: Number(openingFloat) || 0 });
   });
 
-  ipcMain.handle('pos:create-cashup', async (_event, payload) => {
+  handleLegacyPosIpc('pos:create-cashup', async (_event, payload) => {
     const lodgeId = requireLodgeContext();
     if (!payload.shift_id) throw new Error('An open shift is required for cash-up.');
     const role = String(state.currentUser?.role || '').toLowerCase();
@@ -2135,7 +2494,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('pos:get-cashups', async (_event, { limit = 30 } = {}) => {
+  handleLegacyPosIpc('pos:get-cashups', async (_event, { limit = 30 } = {}) => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       try {
         const { data, error } = await state.supabase.from('pos_cashup_sessions')
@@ -2151,7 +2510,7 @@ function registerIpcHandlers() {
   });
 
   // ── Outlets ────────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-outlets', async () => {
+  handleLegacyPosIpc('pos:get-outlets', async () => {
     const activeLodgeId = hasLodgeContext() ? requireLodgeContext() : null;
     const normalizeOutletRows = (rows = []) => (rows || [])
       .filter(Boolean)
@@ -2200,7 +2559,7 @@ function registerIpcHandlers() {
   });
 
   // ── Staff ──────────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-staff', async () => {
+  handleLegacyPosIpc('pos:get-staff', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
       const { data, error } = await state.supabase.rpc('pos_get_safe_staff', {
@@ -2215,8 +2574,10 @@ function registerIpcHandlers() {
     return Array.isArray(cached) ? cached : [];
   });
 
-  ipcMain.handle('pos:get-approver-candidates', async () => {
-    const cachedCandidates = () => (Array.isArray(readCache('pos-staff')) ? readCache('pos-staff') : [])
+  handleLegacyPosIpc('pos:get-approver-candidates', async () => {
+    // Keep the original repeated read and cache fallback; this expected row
+    // view does not validate the locally persisted JSON.
+    const cachedCandidates = () => (Array.isArray(readCache('pos-staff')) ? /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-staff')) : [])
       .filter((u) => u?.has_pin)
       .filter((u) => ['supervisor', 'manager', 'admin', 'super_admin'].includes(String(u.role || '').toLowerCase()));
     if (!state.isOnline || !hasLodgeContext()) return cachedCandidates();
@@ -2224,7 +2585,7 @@ function registerIpcHandlers() {
       p_lodge_id: requireLodgeContext()
     });
     if (error) return cachedCandidates();
-    const rows = Array.isArray(data) ? data : [];
+    const rows = Array.isArray(data) ? /** @type {LegacyCachedRecordExpectedView[]} */ (data) : [];
     writeCache('pos-staff', rows);
     return rows
       .filter((u) => u?.has_pin)
@@ -2235,7 +2596,7 @@ function registerIpcHandlers() {
   const INVENTORY_ITEM_SELECT = 'id, name, category, unit, current_stock, reorder_level, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at, updated_at, sku, barcode, is_active';
   const INVENTORY_ITEM_LEGACY_SELECT = 'id, name, category, unit, current_stock, selling_price, outlet_id, latest_unit_cost, lodge_id, created_at';
 
-  ipcMain.handle('pos:get-inventory', async () => {
+  handleLegacyPosIpc('pos:get-inventory', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
       let { data, error } = await state.supabase.from('inventory_items')
@@ -2265,7 +2626,7 @@ function registerIpcHandlers() {
   });
 
   // ── Rooms & Bookings ──────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-rooms', async () => {
+  handleLegacyPosIpc('pos:get-rooms', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
       const { data, error } = await state.supabase.from('rooms')
@@ -2282,7 +2643,7 @@ function registerIpcHandlers() {
     return readCache('rooms');
   });
 
-  ipcMain.handle('pos:get-bookings', async () => {
+  handleLegacyPosIpc('pos:get-bookings', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
       const today = new Date().toISOString().slice(0, 10);
@@ -2303,7 +2664,7 @@ function registerIpcHandlers() {
     return readCache('bookings');
   });
 
-  ipcMain.handle('pos:get-events', async () => {
+  handleLegacyPosIpc('pos:get-events', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const lodgeId = requireLodgeContext();
       const today = new Date().toISOString().slice(0, 10);
@@ -2324,7 +2685,7 @@ function registerIpcHandlers() {
   });
 
   // ── Tables & Tabs ──────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-tables', async () => {
+  handleLegacyPosIpc('pos:get-tables', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_tables').select('*').eq('lodge_id', requireLodgeContext());
       if (!error && data) writeCache('pos-tables', data);
@@ -2333,7 +2694,7 @@ function registerIpcHandlers() {
     return readCache('pos-tables');
   });
 
-  ipcMain.handle('pos:save-table', async (_event, table) => {
+  handleLegacyPosIpc('pos:save-table', async (_event, table) => {
     const lodgeId = requireLodgeContext();
     const payload = { ...table, lodge_id: lodgeId };
     if (state.isOnline && state.supabase) {
@@ -2364,7 +2725,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:get-tabs', async () => {
+  handleLegacyPosIpc('pos:get-tabs', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_tabs').select('*').eq('lodge_id', requireLodgeContext());
       if (!error && data) writeCache('pos-tabs', data);
@@ -2373,7 +2734,7 @@ function registerIpcHandlers() {
     return readCache('pos-tabs');
   });
 
-  ipcMain.handle('pos:save-tab', async (_event, tab) => {
+  handleLegacyPosIpc('pos:save-tab', async (_event, tab) => {
     const lodgeId = requireLodgeContext();
     const payload = { ...tab, lodge_id: lodgeId };
     const tabScope = getLegacyTabScope();
@@ -2407,7 +2768,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:update-tab-status', async (_event, { tabId, status }) => {
+  handleLegacyPosIpc('pos:update-tab-status', async (_event, { tabId, status }) => {
     const rpcArgs = { p_tab_id: tabId, p_status: status };
     const tabScope = getLegacyTabScope();
     const offlineTabError = tabScope.isBar || !tabScope.known
@@ -2436,7 +2797,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('pos:transfer-tab-waiter', async (_event, data = {}) => {
+  handleLegacyPosIpc('pos:transfer-tab-waiter', async (_event, data = {}) => {
     const required = ['p_tab_id', 'p_target_waiter_id', 'p_target_shift_id', 'p_operation_id', 'p_expected_tab_version'];
     if (required.some((field) => data?.[field] == null || String(data[field]).trim() === '')) {
       return { success: false, error: 'Tab, target waiter, target shift, version, and a stable transfer key are required.' };
@@ -2462,7 +2823,7 @@ function registerIpcHandlers() {
   });
 
   // ── Prep Tickets (RPC-based status update) ────────────────────────────────
-  ipcMain.handle('pos:get-tickets', async (_event, { station } = {}) => {
+  handleLegacyPosIpc('pos:get-tickets', async (_event, { station } = {}) => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_prep_tickets')
         .select('*, outlets(name, type)').eq('lodge_id', requireLodgeContext()).order('created_at', { ascending: false }).limit(state.lowResource.ticketsLimit);
@@ -2489,7 +2850,7 @@ function registerIpcHandlers() {
     return readCache('pos-tickets');
   });
 
-  ipcMain.handle('pos:update-ticket-status', async (_event, { ticketId, status }) => {
+  handleLegacyPosIpc('pos:update-ticket-status', async (_event, { ticketId, status }) => {
     const lodgeId = requireLodgeContext();
     const operationId = `legacy-ticket:${ticketId}:${String(status || '').toLowerCase()}`;
     // RPC path (online): single source of truth for status transition
@@ -2522,18 +2883,18 @@ function registerIpcHandlers() {
   });
 
   // ── Hardware ───────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-hardware-settings', () => {
+  handleLegacyPosIpc('pos:get-hardware-settings', () => {
     const rows = readCache('pos-hardware-settings');
     return Array.isArray(rows) && rows[0] ? rows[0] : normalizePosHardwareSettings({});
   });
 
-  ipcMain.handle('pos:save-hardware-settings', (_event, settings) => {
+  handleLegacyPosIpc('pos:save-hardware-settings', (_event, settings) => {
     const normalized = normalizePosHardwareSettings(settings);
     writeCache('pos-hardware-settings', [normalized]);
     return normalized;
   });
 
-  ipcMain.handle('pos:print-receipt', async (_event, { order, business, settings, openDrawer }) => {
+  handleLegacyPosIpc('pos:print-receipt', async (_event, { order, business, settings, openDrawer }) => {
     const normalized = normalizePosHardwareSettings(settings || readCache('pos-hardware-settings')?.[0] || {});
     if (order && !order.receipt_number && order._pending_sync !== true) {
       return { success: false, error: 'Printing is blocked until the server-issued receipt number is available.' };
@@ -2544,38 +2905,47 @@ function registerIpcHandlers() {
     return { success: true, message: 'Windows printer mode - use browser print.' };
   });
 
-  ipcMain.handle('pos:open-cash-drawer', async (_event, settings) => {
+  handleLegacyPosIpc('pos:open-cash-drawer', async (_event, settings) => {
     const normalized = normalizePosHardwareSettings(settings || readCache('pos-hardware-settings')?.[0] || {});
     return openCashDrawerHardware(normalized);
   });
 
-  ipcMain.handle('pos:test-hardware', async (_event, { kind, settings, business }) => {
+  handleLegacyPosIpc('pos:test-hardware', async (_event, { kind, settings, business }) => {
     return testPosHardwareDevice(kind, settings || {}, business || {});
   });
 
-  ipcMain.handle('pos:send-payment-terminal-total', async (_event, data = {}) => {
+  handleLegacyPosIpc('pos:send-payment-terminal-total', async (_event, data = {}) => {
+    if (hasLegacyLocalBarProfile()) {
+      return {
+        success: false,
+        approved: false,
+        unresolved: false,
+        not_charged_service_unavailable: true,
+        error: 'Automatic card payment is unavailable for Local Bar on this Legacy till. No charge was sent. Manual card entry remains available. If an earlier attempt is unresolved, reconcile it before charging again.'
+      };
+    }
     const normalized = normalizePosHardwareSettings(data.settings || readCache('pos-hardware-settings')?.[0] || {});
     return sendPaymentTerminalTotal(normalized, data);
   });
 
-  ipcMain.handle('pos:get-receipt-printers', () => ['Default', 'POS58', 'POS80', 'TM-T20II', 'TM-T88VI']);
-  ipcMain.handle('pos:get-displays', () => []);
+  handleLegacyPosIpc('pos:get-receipt-printers', () => ['Default', 'POS58', 'POS80', 'TM-T20II', 'TM-T88VI']);
+  handleLegacyPosIpc('pos:get-displays', () => []);
 
   // ── Displays ───────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:open-customer-display', () => { createDisplayWindow('customer', 'Customer Display'); return true; });
-  ipcMain.handle('pos:close-customer-display', () => { if (customerDisplayWindow) { customerDisplayWindow.close(); customerDisplayWindow = null; } return true; });
-  ipcMain.handle('pos:update-customer-display', (_event, snapshot) => {
+  handleLegacyPosIpc('pos:open-customer-display', () => { createDisplayWindow('customer', 'Customer Display'); return true; });
+  handleLegacyPosIpc('pos:close-customer-display', () => { if (customerDisplayWindow) { customerDisplayWindow.close(); customerDisplayWindow = null; } return true; });
+  handleLegacyPosIpc('pos:update-customer-display', (_event, snapshot) => {
     writeCache('pos-customer-display', { ...snapshot, updated_at: new Date().toISOString() });
-    if (customerDisplayWindow && !customerDisplayWindow.isDestroyed()) customerDisplayWindow.webContents.send('display:update', snapshot);
+    if (customerDisplayWindow && !customerDisplayWindow.isDestroyed()) sendLegacyPosEvent(customerDisplayWindow, 'display:update', snapshot);
     return true;
   });
-  ipcMain.handle('pos:get-customer-display', () => { const r = readCache('pos-customer-display'); return r && typeof r === 'object' ? r : null; });
-  ipcMain.handle('pos:open-kitchen-display', () => { createDisplayWindow('kitchen', 'Kitchen Display'); return true; });
-  ipcMain.handle('pos:close-kitchen-display', () => { if (kitchenDisplayWindow) { kitchenDisplayWindow.close(); kitchenDisplayWindow = null; } return true; });
-  ipcMain.handle('pos:open-external-display', (_event, { type }) => { createDisplayWindow(type, type === 'customer' ? 'Customer Display' : 'Kitchen Display'); return true; });
+  handleLegacyPosIpc('pos:get-customer-display', () => { const r = readCache('pos-customer-display'); return r && typeof r === 'object' ? r : null; });
+  handleLegacyPosIpc('pos:open-kitchen-display', () => { createDisplayWindow('kitchen', 'Kitchen Display'); return true; });
+  handleLegacyPosIpc('pos:close-kitchen-display', () => { if (kitchenDisplayWindow) { kitchenDisplayWindow.close(); kitchenDisplayWindow = null; } return true; });
+  handleLegacyPosIpc('pos:open-external-display', (_event, { type }) => { createDisplayWindow(type, type === 'customer' ? 'Customer Display' : 'Kitchen Display'); return true; });
 
   // ── Shifts (RPC-backed, database is source of truth) ───────────────────────
-  ipcMain.handle('pos:get-shifts', async () => {
+  handleLegacyPosIpc('pos:get-shifts', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.rpc('get_pos_shifts', { p_lodge_id: requireLodgeContext() });
       if (error) throw new Error(error.message);
@@ -2586,7 +2956,7 @@ function registerIpcHandlers() {
     return readCache('pos-shifts');
   });
 
-  ipcMain.handle('pos:open-shift', async (_event, data) => {
+  handleLegacyPosIpc('pos:open-shift', async (_event, data) => {
     const lodgeId = requireLodgeContext();
     const outletId = normalizeUuid(data?.outlet_id);
     if (!outletId) throw new Error('Select an outlet before opening a shift.');
@@ -2622,13 +2992,14 @@ function registerIpcHandlers() {
     return queueOfflineShiftMutation('open_pos_shift_with_id', rpcPayload, shiftId, 'open', data);
   });
 
-  ipcMain.handle('pos:close-shift', async (_event, { shiftId, closing_cash, notes }) => {
+  handleLegacyPosIpc('pos:close-shift', async (_event, { shiftId, closing_cash, notes }) => {
     void shiftId;
     void closing_cash;
     void notes;
     throw new Error('Shifts can only be closed by completing the server-authoritative Cash-Up.');
   });
 
+  /** @param {string} functionName @param {Record<string, unknown>} payload @param {string} shiftId @param {'open' | 'closed'} status @param {unknown} data */
   function queueOfflineShiftMutation(functionName, payload, shiftId, status, data) {
     const queueItem = createQueueItem({
       functionName,
@@ -2638,7 +3009,7 @@ function registerIpcHandlers() {
       dependsOn: status === 'closed' ? `pos_shift_open-${shiftId}` : null
     });
     enqueueLegacyQueueItem(queueItem);
-    const shifts = readCache('pos-shifts');
+    const shifts = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-shifts'));
     if (status === 'closed') {
       const idx = shifts.findIndex((s) => s.id === shiftId);
       if (idx >= 0) {
@@ -2674,7 +3045,7 @@ function registerIpcHandlers() {
 
   // ── Modifier Groups / Promotions / Floor Layout ──────────────────────────
   // Online data is the shared source of truth. Offline mode uses the last cache.
-  ipcMain.handle('pos:get-modifier-groups', async () => {
+  handleLegacyPosIpc('pos:get-modifier-groups', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_modifier_groups')
         .select('id, lodge_id, name, applies_to_categories, options, active, updated_at')
@@ -2686,7 +3057,7 @@ function registerIpcHandlers() {
     }
     return readCache('pos-modifier-groups');
   });
-  ipcMain.handle('pos:save-modifier-groups', async (_event, groups) => {
+  handleLegacyPosIpc('pos:save-modifier-groups', async (_event, groups) => {
     const safeGroups = (groups || []).slice(0, 100);
     const lodgeId = requireLodgeContext();
     if (state.isOnline && state.supabase) {
@@ -2716,7 +3087,7 @@ function registerIpcHandlers() {
     return true;
   });
 
-  ipcMain.handle('pos:get-promotions', async () => {
+  handleLegacyPosIpc('pos:get-promotions', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_promotions')
         .select('id, lodge_id, name, discount_type, discount_value, applies_to_category, active, updated_at')
@@ -2728,7 +3099,7 @@ function registerIpcHandlers() {
     }
     return readCache('pos-promotions');
   });
-  ipcMain.handle('pos:save-promotions', async (_event, promos) => {
+  handleLegacyPosIpc('pos:save-promotions', async (_event, promos) => {
     const safePromos = (promos || []).slice(0, 100);
     const lodgeId = requireLodgeContext();
     if (state.isOnline && state.supabase) {
@@ -2758,7 +3129,7 @@ function registerIpcHandlers() {
     return true;
   });
 
-  ipcMain.handle('pos:get-floor-layout', async () => {
+  handleLegacyPosIpc('pos:get-floor-layout', async () => {
     if (state.isOnline && state.supabase && hasLodgeContext()) {
       const { data, error } = await state.supabase.from('pos_floor_layouts')
         .select('layout, updated_at').eq('lodge_id', requireLodgeContext()).order('updated_at', { ascending: false }).limit(1);
@@ -2770,7 +3141,7 @@ function registerIpcHandlers() {
     const v = readCache('pos-floor-layout');
     return v && typeof v === 'object' && !Array.isArray(v) ? v : { areas: [] };
   });
-  ipcMain.handle('pos:save-floor-layout', async (_event, layout) => {
+  handleLegacyPosIpc('pos:save-floor-layout', async (_event, layout) => {
     const safeLayout = { areas: Array.isArray(layout?.areas) ? layout.areas.slice(0, 50) : [], updated_at: new Date().toISOString() };
     const lodgeId = requireLodgeContext();
     if (state.isOnline && state.supabase) {
@@ -2799,7 +3170,7 @@ function registerIpcHandlers() {
   });
 
   // ── POS History Export ─────────────────────────────────────────────────────
-  ipcMain.handle('pos:export-history', async (_event, { startDate, endDate } = {}) => {
+  handleLegacyPosIpc('pos:export-history', async (_event, { startDate, endDate } = {}) => {
     if (!state.isOnline || !state.supabase || !hasLodgeContext()) {
       throw new Error('History export requires an online, server-confirmed POS dataset. Cached or offline rows cannot be exported as financial truth.');
     }
@@ -2840,7 +3211,7 @@ function registerIpcHandlers() {
   });
 
   // ── Sync ───────────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-sync-status', () => {
+  handleLegacyPosIpc('pos:get-sync-status', () => {
     const queue = readSyncQueue();
     return {
       isOnline: state.isOnline,
@@ -2852,7 +3223,7 @@ function registerIpcHandlers() {
     };
   });
 
-  ipcMain.handle('pos:get-sync-queue-detail', () => {
+  handleLegacyPosIpc('pos:get-sync-queue-detail', () => {
     const queue = readSyncQueue();
     const ENTITY_META = {
       pos_order: { isFinancial: true, displayName: 'Order', manualReviewAction: 'Retry or void locally' },
@@ -2890,6 +3261,7 @@ function registerIpcHandlers() {
     });
   });
 
+  /** @param {unknown} entityType @param {unknown} entityId @param {Record<string, unknown>} patch */
   function patchLocalCacheState(entityType, entityId, patch) {
     if (entityType === 'pos_order' || entityType === 'pos_return') {
       patchLocalOrderState(entityId, patch);
@@ -2898,36 +3270,56 @@ function registerIpcHandlers() {
     } else if (entityType === 'pos_ticket') {
       patchLocalTicketState(entityId, patch);
     } else if (entityType === 'pos_menu_item') {
-      const cached = readCache('pos-menu-items');
+      const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-menu-items'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-menu-items', cached); }
     } else if (entityType === 'pos_table') {
-      const cached = readCache('pos-tables');
+      const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-tables'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-tables', cached); }
     } else if (entityType === 'pos_tab') {
-      const cached = readCache('pos-tabs');
+      const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-tabs'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-tabs', cached); }
     } else if (entityType === 'pos_shift_open' || entityType === 'pos_shift_close') {
-      const cached = readCache('pos-shifts');
+      const cached = /** @type {LegacyCachedRecordExpectedView[]} */ (readCache('pos-shifts'));
       const idx = cached.findIndex((c) => c.id === entityId);
       if (idx >= 0) { cached[idx] = { ...cached[idx], ...patch }; writeCache('pos-shifts', cached); }
     }
   }
 
-  ipcMain.handle('pos:sync-retry', async () => {
+  handleLegacyPosIpc('pos:sync-retry', async () => {
     if (state.syncInProgress) return { skipped: true };
     if (!state.isOnline || !state.supabase) return { skipped: true, reason: 'offline' };
+    if (!state.currentUser) return { skipped: true, reason: 'authenticated_profile_required' };
+    try {
+      const admission = await verifyLegacyCloudBusinessAdmission(state.currentUser);
+      if (admission) state.currentUser.business_classification = admission;
+    } catch (admissionError) {
+      return {
+        skipped: true,
+        reason: admissionError?.code || 'BUSINESS_CLASSIFICATION_UNAVAILABLE',
+        error: admissionError?.message || 'Cloud POS queue replay is blocked until this business is verified.'
+      };
+    }
     state.syncInProgress = true;
     try {
       const queue = readSyncQueue();
       let synced = 0, failed = 0;
+      let admissionBlock = null;
 
       for (let i = 0; i < queue.length; i++) {
         const item = queue[i];
         if (item.status !== 'pending' && item.status !== 'failed') continue;
         if (!isQueueItemReady(item, queue)) continue;
+
+        try {
+          const admission = await verifyLegacyCloudBusinessAdmission(state.currentUser);
+          if (admission) state.currentUser.business_classification = admission;
+        } catch (error) {
+          admissionBlock = error;
+          break;
+        }
 
         queue[i] = markItemSyncing(item);
         journalQueueState(item, { status: 'syncing', updatedAt: queue[i].updatedAt });
@@ -2977,6 +3369,16 @@ function registerIpcHandlers() {
         writeSyncQueue(queue);
       }
 
+      if (admissionBlock) {
+        return {
+          synced,
+          failed,
+          skipped: true,
+          reason: admissionBlock?.code || 'BUSINESS_CLASSIFICATION_UNAVAILABLE',
+          error: admissionBlock?.message || 'Cloud POS queue replay stopped because the active business could not be verified.'
+        };
+      }
+
       if (synced > 0) await refreshRemoteOrders();
       refreshLegacyInventoryProjection();
       await publishLegacyPosDeviceHealth().catch(() => {});
@@ -2987,7 +3389,7 @@ function registerIpcHandlers() {
   });
 
   // ── Settings ───────────────────────────────────────────────────────────────
-  ipcMain.handle('pos:get-settings', async () => {
+  handleLegacyPosIpc('pos:get-settings', async () => {
     const withCommercialContext = async (settings) => {
       if (!settings || typeof settings !== 'object') return settings;
       let entitlement = readObjectCacheForCurrentLodge('trial_status');
@@ -3016,32 +3418,35 @@ function registerIpcHandlers() {
     return null;
   });
 
-  ipcMain.handle('pos:get-user-pos-access', () => ({ outletFilter: getUserOutletFilter() }));
-  ipcMain.handle('pos:get-app-version', () => app.getVersion());
-  ipcMain.handle('pos:get-low-resource-config', () => state.lowResource);
-  ipcMain.handle('pos:get-mesh-status', () => ({ ...state.meshStatus }));
-  ipcMain.handle('pos:mesh-sync-now', async () => {
+  handleLegacyPosIpc('pos:get-user-pos-access', () => ({ outletFilter: getUserOutletFilter() }));
+  handleLegacyPosIpc('pos:get-app-version', () => app.getVersion());
+  handleLegacyPosIpc('pos:get-low-resource-config', () => state.lowResource);
+  handleLegacyPosIpc('pos:get-mesh-status', () => ({ ...state.meshStatus }));
+  handleLegacyPosIpc('pos:mesh-sync-now', async () => {
     await legacyMeshController?.syncNow?.();
     return { ...state.meshStatus };
   });
-  ipcMain.handle('pos:mesh-refresh-discovery', async () => {
+  handleLegacyPosIpc('pos:mesh-refresh-discovery', async () => {
     const next = await legacyMeshController?.refreshDiscovery?.();
     return next || { ...state.meshStatus };
   });
-  ipcMain.handle('pos:mesh-connect-manual', async (_event, address) => {
+  handleLegacyPosIpc('pos:mesh-connect-manual', async (_event, address) => {
     return legacyMeshController?.connectManual?.(address);
   });
 
-  ipcMain.handle('pos:update-get-state', () => ({
+  handleLegacyPosIpc('pos:update-get-state', () => ({
     ...updateState,
     safety: getUpdateInstallSafety()
   }));
 
-  ipcMain.handle('pos:update-get-install-safety', () => getUpdateInstallSafety());
+  handleLegacyPosIpc('pos:update-get-install-safety', () => getUpdateInstallSafety());
 
-  ipcMain.handle('pos:update-check', async () => checkForPosUpdates());
+  handleLegacyPosIpc('pos:update-check', async () => checkForPosUpdates());
 
-  ipcMain.handle('pos:update-download', async () => {
+  handleLegacyPosIpc('pos:update-download', async () => {
+    if (hasLegacyLocalBarProfile()) {
+      return { success: false, local: true, error: 'App updates are staged locally on this Bar till.', state: { ...updateState } };
+    }
     if (!app.isPackaged) {
       const devState = setUpdateState({ phase: 'dev', error: '', progress: null });
       return { success: true, dev: true, state: devState };
@@ -3068,18 +3473,21 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('pos:update-install', (_event, options = {}) => {
+  handleLegacyPosIpc('pos:update-install', (_event, options = {}) => {
     const safety = getUpdateInstallSafety();
     if (safety.blocked && options.force !== true) {
       return { success: false, blocked: true, safety, error: 'Finish sync and close shifts before installing the update.' };
     }
     if (!app.isPackaged) return { success: true, dev: true, safety };
+    if (hasLegacyLocalBarProfile()) {
+      return { success: false, local: true, safety, error: 'App updates are staged locally on this Bar till.' };
+    }
     setUpdateState({ phase: 'installing', error: '' });
     autoUpdater.quitAndInstall(false, true);
     return { success: true, safety };
   });
 
-  ipcMain.handle('pos:get-inventory-diagnostics', async () => {
+  handleLegacyPosIpc('pos:get-inventory-diagnostics', async () => {
     const lodgeId = hasLodgeContext() ? requireLodgeContext() : null;
     if (!lodgeId) return { error: 'No lodge context' };
     const cachedInventory = readInventoryCache();
@@ -3140,13 +3548,13 @@ function registerIpcHandlers() {
     return result;
   });
 
-  ipcMain.handle('pos:get-window-state', (event) => {
+  handleLegacyPosIpc('pos:get-window-state', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return { isFullscreen: false };
     return { isFullscreen: win.isFullScreen() };
   });
 
-  ipcMain.handle('pos:toggle-fullscreen', (event) => {
+  handleLegacyPosIpc('pos:toggle-fullscreen', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return { isFullscreen: false };
     const next = !win.isFullScreen();
@@ -3154,7 +3562,7 @@ function registerIpcHandlers() {
     return { isFullscreen: next };
   });
 
-  ipcMain.handle('pos:bootstrap-reference-data', async () => {
+  handleLegacyPosIpc('pos:bootstrap-reference-data', async () => {
     const results = { menu: false, inventory: false, settings: false, error: null };
     try {
       const lodgeId = hasLodgeContext() ? requireLodgeContext() : null;
@@ -3267,6 +3675,74 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
   callback(false);
 });
 
+// ── Local Bar bridge (pos:bar-local:*) ─────────────────────────────────────
+// The LegacyBarLocalRuntime implements the local authority client; these
+// handlers are the only path from the renderer to it. Construction is lazy
+// (first local call, after app ready) so cloud-mode startups that never touch
+// a local Bar pay no profile/journal load. The IPC fence
+// (installLegacyBarLocalIpcFence) is intentionally not installed here yet: it
+// wraps every handler and needs its own rendered startup proof.
+let barLocalRuntime = null;
+function getBarLocalRuntime() {
+  if (!barLocalRuntime) {
+    barLocalRuntime = new LegacyBarLocalRuntime({ userDataPath: app.getPath('userData'), safeStorage });
+  }
+  return barLocalRuntime;
+}
+
+function registerLegacyBarLocalIpc() {
+  const runtime = () => getBarLocalRuntime();
+  ipcMain.handle('pos:bar-local:get-status', () => runtime().status());
+  ipcMain.handle('pos:bar-local:select-cloud-workspace', () => runtime().selectCloudWorkspace());
+  ipcMain.handle('pos:bar-local:pair-device', (_event, options) => runtime().pairDevice(options));
+  ipcMain.handle('pos:bar-local:reconnect-server', (_event, request) => runtime().reconnectServer(request));
+  ipcMain.handle('pos:bar-local:resume-provisioning', () => runtime().resumeProvisioning());
+  ipcMain.handle('pos:bar-local:login', (_event, staffId, pin) => runtime().login(staffId, pin));
+  ipcMain.handle('pos:bar-local:logout', () => runtime().logout());
+  ipcMain.handle('pos:bar-local:start-pairing', (_event, options) => runtime().startPairing(options));
+  ipcMain.handle('pos:bar-local:admin-status', () => runtime().adminStatus());
+  ipcMain.handle('pos:bar-local:admin-export-device-journal', async (_event, request) => {
+    const { canceled, filePath } = await dialog.showSaveDialog({ defaultPath: 'signed-device-journal.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (canceled || !filePath) return { canceled: true };
+    return runtime().saveSignedDeviceJournalBundle(request?.reason, filePath);
+  });
+  ipcMain.handle('pos:bar-local:admin-export-recovery-operations', async (_event, request) => {
+    const { canceled, filePath } = await dialog.showSaveDialog({ defaultPath: 'encrypted-recovery-operations.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (canceled || !filePath) return { canceled: true };
+    return runtime().saveEncryptedRecoveryOperationsBundle(request?.reason, filePath, {
+      candidate_id: request?.candidate_id,
+      recovery_key_bundle: request?.recovery_key_bundle,
+      recovery_key_passphrase: request?.recovery_key_passphrase
+    });
+  });
+  ipcMain.handle('pos:bar-local:admin-backups', () => runtime().adminBackups());
+  ipcMain.handle('pos:bar-local:admin-run-backup', (_event, request) => runtime().adminRunBackup(request));
+  ipcMain.handle('pos:bar-local:admin-verify-backup', (_event, request) => runtime().adminVerifyBackup(request));
+  ipcMain.handle('pos:bar-local:admin-restore-drill', (_event, request) => runtime().adminRestoreDrill(request));
+  ipcMain.handle('pos:bar-local:admin-replication-status', () => runtime().adminReplicationStatus());
+  ipcMain.handle('pos:bar-local:admin-set-durability', (_event, request) => runtime().adminSetDurability(request));
+  ipcMain.handle('pos:bar-local:admin-switchover', (_event, request) => runtime().adminSwitchover(request));
+  ipcMain.handle('pos:bar-local:admin-update-status', () => runtime().adminUpdateStatus());
+  ipcMain.handle('pos:bar-local:admin-cloud-sync-status', () => runtime().adminCloudSyncStatus());
+  ipcMain.handle('pos:bar-local:admin-cloud-sync-config', (_event, request) => runtime().adminCloudSyncConfig(request));
+  ipcMain.handle('pos:bar-local:admin-cloud-sync-run', (_event, request) => runtime().adminCloudSyncRun(request));
+  ipcMain.handle('pos:bar-local:query', (_event, name, filters) => runtime().query(name, filters));
+  ipcMain.handle('pos:bar-local:write-customer-display', (_event, snapshot) => runtime().writeCustomerDisplay(snapshot));
+  ipcMain.handle('pos:bar-local:events', (_event, after, limit) => runtime().events(after, limit));
+  ipcMain.handle('pos:bar-local:request-approval', (_event, command, payload, pin, options) => runtime().requestApproval(command, payload, pin, options));
+  ipcMain.handle('pos:bar-local:command', (_event, command, payload, options) => runtime().command(command, payload, options));
+  ipcMain.handle('pos:bar-local:retry', (_event, operationId) => runtime().retry(operationId));
+  ipcMain.handle('pos:bar-local:get-open-intents', () => runtime().getOpenIntents());
+  ipcMain.handle('pos:bar-local:get-operation', (_event, operationId) => runtime().getOperation(operationId));
+  ipcMain.handle('pos:bar-local:resolve-operation', (_event, operationId) => runtime().resolve(operationId));
+  ipcMain.handle('pos:bar-local:refresh-readiness', () => runtime().refreshReadiness());
+  ipcMain.handle('pos:bar-local:print-receipt', (_event, saleId) => printVerifiedLocalBarReceipt({
+    runtime: runtime(),
+    saleId,
+    printer: (request) => printEscPosReceipt(request)
+  }));
+}
+
 // ── App Lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
@@ -3284,6 +3760,7 @@ app.whenReady().then(() => {
     initSupabase(supabaseConfig.url, supabaseConfig.key);
   }
   registerIpcHandlers();
+  registerLegacyBarLocalIpc();
   createWindow();
   setupAutoUpdater();
   app.on('activate', () => {
@@ -3294,5 +3771,5 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => legacyMeshController?.stop?.());
+app.on('before-quit', () => { legacyMeshController?.stop?.(); try { barLocalRuntime?.close?.(); } catch {} });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -1,7 +1,16 @@
 // @ts-check
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ClipboardList, Save, ShieldCheck } from 'lucide-react'
 import { getEnterpriseWorkflow } from '../../../shared/enterpriseWorkflows'
+import {
+  emptyManagedDraft,
+  migrateAmbiguousManagedDraft,
+  readManagedDraft,
+  reviewManagedDraftKey,
+  sanitizeManagedDraft,
+  scopedManagedDraftKey,
+  writeManagedDraft
+} from '../utils/managedSetup'
 
 function storageKey(workflowKey, lodgeId = 'active-lodge') {
   return `bb:enterprise-workflow:${lodgeId}:${workflowKey}`
@@ -25,39 +34,61 @@ function writeDraft(workflowKey, lodgeId, value) {
   }
 }
 
-export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = null }) {
+/**
+ * CC22: in Command Central the parent keys this form by
+ * operator+tenant+product+workflow (`formKey`) and remounts it on target
+ * change, which cancels in-flight reads. Scoped mounts migrate ambiguous
+ * legacy drafts to review state (never displayed under a new target) and
+ * keep only nonsecret local drafts. Ordinary callers without a formKey
+ * keep the legacy local-draft behaviour.
+ * @param {{workflowKey: string, lodgeId?: string|null, formKey?: string|null, prerequisites?: string[]|null}} props
+ */
+export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = null, formKey = null, prerequisites = null }) {
   const workflow = getEnterpriseWorkflow(workflowKey)
-  const initial = useMemo(() => ({
-    owner: '',
-    targetDate: '',
-    notes: '',
-    completed: [],
-    updatedAt: null
-  }), [])
+  const scoped = Boolean(formKey)
+  const initial = useMemo(() => emptyManagedDraft(), [])
   const [draft, setDraft] = useState(initial)
   const [saved, setSaved] = useState(false)
   const [source, setSource] = useState('local')
   const [error, setError] = useState('')
+  const [reviewNotice, setReviewNotice] = useState('')
+  const [draftWarning, setDraftWarning] = useState('')
+  const saveAttemptRef = useRef(/** @type {{operationId: string, payloadKey: string}|null} */ (null))
 
   useEffect(() => {
     let cancelled = false
+    const capturedFormKey = formKey
 
     async function load() {
       setSaved(false)
       setError('')
-      const localDraft = readDraft(workflowKey, lodgeId, initial)
+      setReviewNotice('')
+      setDraftWarning('')
+      let localDraft = initial
+      if (scoped && window.localStorage) {
+        const migration = migrateAmbiguousManagedDraft(window.localStorage, { workflowKey, lodgeId })
+        if (migration.migrated) {
+          setReviewNotice('An earlier unscoped draft for this company was moved to review and was not applied to this form. Review or discard it from the notice below.')
+        } else if (migration.error) {
+          setDraftWarning(`An earlier local draft could not be moved to review (${migration.error}). It was not applied to this form.`)
+        }
+        localDraft = readManagedDraft(window.localStorage, scopedManagedDraftKey(capturedFormKey)) || initial
+      } else {
+        localDraft = sanitizeManagedDraft(readDraft(workflowKey, lodgeId, initial))
+      }
+      if (cancelled) return
       setDraft(localDraft)
       setSource('local')
 
       try {
         if (!window.api?.enterpriseOperations?.getRecords) return
         const records = await window.api.enterpriseOperations.getRecords(workflowKey, lodgeId)
-        if (cancelled) return
+        if (cancelled || capturedFormKey !== formKey) return
         const setupRecord = Array.isArray(records)
           ? records.find((record) => record.record_key === 'setup-readiness')
           : null
         if (setupRecord?.payload) {
-          setDraft({ ...initial, ...setupRecord.payload })
+          setDraft({ ...initial, ...sanitizeManagedDraft(setupRecord.payload) })
           setSource('server')
         }
       } catch (loadError) {
@@ -69,7 +100,7 @@ export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = nul
     return () => {
       cancelled = true
     }
-  }, [workflowKey, lodgeId, initial])
+  }, [workflowKey, lodgeId, formKey, scoped, initial])
 
   if (!workflow) {
     return (
@@ -98,35 +129,67 @@ export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = nul
     })
   }
 
-  const save = async () => {
-    const next = { ...draft, updatedAt: new Date().toISOString() }
-    setError('')
-    writeDraft(workflow.key, lodgeId, next)
+  const discardReviewDraft = () => {
+    try { window.localStorage?.removeItem(reviewManagedDraftKey(workflow.key, lodgeId)) } catch { /* notice only */ }
+    setReviewNotice('')
+  }
 
+  const save = async () => {
+    const cleaned = sanitizeManagedDraft(draft)
+    const payloadKey = JSON.stringify({ owner: cleaned.owner, targetDate: cleaned.targetDate, notes: cleaned.notes, completed: cleaned.completed })
+    const previous = saveAttemptRef.current
+    const operationId = previous && previous.payloadKey === payloadKey
+      ? previous.operationId
+      : (globalThis.crypto?.randomUUID?.() || `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
+    const next = { ...cleaned, operationId, updatedAt: new Date().toISOString() }
+    saveAttemptRef.current = { operationId, payloadKey }
+    setError('')
+    setDraftWarning('')
+
+    // Nonsecret local draft first; a storage failure is explicit, never silent.
+    if (scoped && window.localStorage) {
+      const written = writeManagedDraft(window.localStorage, scopedManagedDraftKey(formKey), next)
+      if (!written.ok) setDraftWarning(`Local draft could not be saved (${written.error}). The server save below is not a local backup.`)
+    } else if (!writeDraft(workflow.key, lodgeId, next)) {
+      setDraftWarning('Local draft could not be saved (storage unavailable or full). The server save below is not a local backup.')
+    }
+
+    // Upsert + audit event reconcile by one stable operation ID: if the
+    // event append fails after the upsert, retrying Save with an unchanged
+    // draft reuses the same operation instead of minting a new one, and the
+    // workspace never claims a verified launch from the partial save.
+    let stage = 'upsert'
     try {
       if (window.api?.enterpriseOperations?.upsertRecord) {
         await window.api.enterpriseOperations.upsertRecord(workflow.key, {
           record_key: 'setup-readiness',
           status: completion >= 100 ? 'ready_for_activation' : 'in_progress',
-          ...next
+          ...next,
+          operation_id: operationId
         }, lodgeId)
+        stage = 'append_event'
         await window.api.enterpriseOperations.appendEvent(workflow.key, {
           event_type: 'setup_readiness_saved',
           completion,
           owner: next.owner,
-          targetDate: next.targetDate
+          targetDate: next.targetDate,
+          operation_id: operationId
         }, lodgeId)
         setSource('server')
       } else {
         setSource('local')
       }
-      setDraft(next)
+      saveAttemptRef.current = null
+      const confirmed = { ...next, operationId: null }
+      setDraft(confirmed)
       setSaved(true)
       setTimeout(() => setSaved(false), 1800)
     } catch (saveError) {
       setSource('local')
       setDraft(next)
-      setError(`${saveError?.message || 'Could not save to Enterprise operations.'} Local draft was kept.`)
+      setError(stage === 'append_event'
+        ? `${saveError?.message || 'Audit event could not be appended.'} The record was saved but its audit event is pending under operation ${operationId}. Retry Save without changing the draft to reconcile — this is not a verified launch. Local draft was kept.`
+        : `${saveError?.message || 'Could not save to Enterprise operations.'} Local draft was kept.`)
     }
   }
 
@@ -157,13 +220,20 @@ export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = nul
           Save source: {source === 'server' ? 'Enterprise operations' : 'local draft'}
         </p>
         {error && <p className="mt-2 text-sm text-amber-700">{error}</p>}
+        {draftWarning && <p className="mt-2 text-sm text-amber-700">{draftWarning}</p>}
+        {reviewNotice && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+            <p>{reviewNotice}</p>
+            <button type="button" onClick={discardReviewDraft} className="mt-2 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100">Discard review copy</button>
+          </div>
+        )}
       </section>
 
       {launchGates.length > 0 && (
         <section className="bb-card p-5">
           <div className="flex items-center gap-2">
             <AlertTriangle size={17} className="text-amber-600" />
-            <h2 className="text-sm font-bold text-slate-900">Launch Gates</h2>
+            <h2 className="text-sm font-bold text-slate-900">Blockers / Launch Gates</h2>
           </div>
           <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
             {launchGates.map((gate) => (
@@ -208,18 +278,24 @@ export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = nul
           <section className="bb-card p-5">
             <h2 className="text-sm font-bold text-slate-900">Setup Notes</h2>
             <div className="mt-3 space-y-3">
-              <input
-                className="input"
-                value={draft.owner}
-                onChange={(event) => setDraft((current) => ({ ...current, owner: event.target.value }))}
-                placeholder="Owner / responsible person"
-              />
-              <input
-                className="input"
-                type="date"
-                value={draft.targetDate}
-                onChange={(event) => setDraft((current) => ({ ...current, targetDate: event.target.value }))}
-              />
+              <label className="block">
+                <span className="text-xs font-semibold uppercase text-slate-500">Owner</span>
+                <input
+                  className="input mt-1"
+                  value={draft.owner}
+                  onChange={(event) => setDraft((current) => ({ ...current, owner: event.target.value }))}
+                  placeholder="Owner / responsible person"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold uppercase text-slate-500">Due date</span>
+                <input
+                  className="input mt-1"
+                  type="date"
+                  value={draft.targetDate}
+                  onChange={(event) => setDraft((current) => ({ ...current, targetDate: event.target.value }))}
+                />
+              </label>
               <textarea
                 className="input"
                 rows={6}
@@ -235,7 +311,12 @@ export default function EnterpriseWorkflowWorkspace({ workflowKey, lodgeId = nul
           </section>
 
           <section className="bb-card p-5">
-            <h2 className="text-sm font-bold text-slate-900">Scope</h2>
+            <h2 className="text-sm font-bold text-slate-900">Prerequisites &amp; scope</h2>
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
+              {(prerequisites && prerequisites.length > 0 ? prerequisites : workflow.sections).map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
             <div className="mt-3 flex flex-wrap gap-2">
               {workflow.sections.map((section) => (
                 <span key={section} className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">

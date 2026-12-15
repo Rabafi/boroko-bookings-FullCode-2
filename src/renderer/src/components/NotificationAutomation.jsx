@@ -1,6 +1,6 @@
 // @ts-check
-import { useState, useEffect, useCallback } from 'react'
-import { Bell, Play, Pause, RefreshCw, AlertTriangle, CheckCircle, Clock, ChevronRight, Settings, Zap } from 'lucide-react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
+import { Bell, Play, Pause, RefreshCw, AlertTriangle, CheckCircle, Clock, ChevronRight, Settings, Zap, Eye } from 'lucide-react'
 import { ErrorNotice } from './shared/ErrorNotice'
 
 const SEVERITY_COLORS = {
@@ -26,6 +26,7 @@ export default function NotificationAutomation() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [evaluating, setEvaluating] = useState(false)
+  const [previews, setPreviews] = useState({})
   const [tab, setTab] = useState('rules')
   const [filterRule, setFilterRule] = useState('')
 
@@ -61,6 +62,27 @@ export default function NotificationAutomation() {
       const result = await window.api.admin.evaluateAllRules()
       await Promise.all([load(), loadEvents()])
     } finally { setEvaluating(false) }
+  }
+
+  // CC16: read-only preview — shows exactly what a dispatch would create
+  // without writing events or notifications.
+  const previewRule = async (ruleKey) => {
+    setPreviews((current) => ({ ...current, [ruleKey]: { loading: true, error: '', result: null } }))
+    try {
+      const api = /** @type {{admin?: {previewEvaluateRule?: (key: string) => Promise<unknown>}}} */ (window.api)
+      if (typeof api?.admin?.previewEvaluateRule !== 'function') {
+        setPreviews((current) => ({ ...current, [ruleKey]: { loading: false, error: 'Preview is unavailable in this session. Nothing was sent.', result: null } }))
+        return
+      }
+      const result = /** @type {{ok?: unknown, error?: unknown}|null} */ (await api.admin.previewEvaluateRule(ruleKey))
+      if (!result || result.ok === false) {
+        setPreviews((current) => ({ ...current, [ruleKey]: { loading: false, error: typeof result?.error === 'string' ? result.error : 'Preview could not be loaded.', result: null } }))
+        return
+      }
+      setPreviews((current) => ({ ...current, [ruleKey]: { loading: false, error: '', result } }))
+    } catch (e) {
+      setPreviews((current) => ({ ...current, [ruleKey]: { loading: false, error: e?.message || 'Preview could not be loaded.', result: null } }))
+    }
   }
 
   const evaluateOne = async (ruleKey) => {
@@ -149,7 +171,8 @@ export default function NotificationAutomation() {
             rules.map(rule => {
               const meta = RULE_LABELS[rule.rule_key] || { label: rule.rule_key, desc: '' }
               return (
-                <div key={rule.rule_key} className={`bg-gray-800 rounded-xl p-4 flex items-center gap-4 border transition-colors ${rule.enabled ? 'border-gray-700' : 'border-gray-800 opacity-60'}`}>
+                <Fragment key={rule.rule_key}>
+                <div className={`bg-gray-800 rounded-xl p-4 flex items-center gap-4 border transition-colors ${rule.enabled ? 'border-gray-700' : 'border-gray-800 opacity-60'}`}>
                   <button onClick={() => toggleRule(rule)}
                     className={`w-10 h-6 rounded-full flex items-center transition-colors ${rule.enabled ? 'bg-purple-600 justify-end' : 'bg-gray-700 justify-start'}`}>
                     <div className="w-4 h-4 bg-white rounded-full mx-1" />
@@ -162,11 +185,34 @@ export default function NotificationAutomation() {
                     <p className="text-[11px] text-gray-500 mt-0.5">{meta.desc}</p>
                     <p className="text-[10px] text-gray-600 mt-1">Cooldown: {rule.cooldown_minutes}min | Channel: {rule.channel}</p>
                   </div>
+                  <button onClick={() => void previewRule(rule.rule_key)} disabled={evaluating || previews[rule.rule_key]?.loading}
+                    className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50 flex items-center gap-1">
+                    <Eye size={10} /> Preview
+                  </button>
                   <button onClick={() => evaluateOne(rule.rule_key)} disabled={evaluating || !rule.enabled}
                     className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50 flex items-center gap-1">
                     <Play size={10} /> Run
                   </button>
                 </div>
+                {previews[rule.rule_key] && (
+                  <div className="bg-gray-900 border border-gray-800 rounded-xl px-4 py-3 -mt-1" role="status">
+                    {previews[rule.rule_key].loading ? <p className="text-xs text-gray-400">Previewing what this rule would create — nothing is sent…</p>
+                      : previews[rule.rule_key].error ? <p className="text-xs text-amber-300">{previews[rule.rule_key].error}</p>
+                      : previews[rule.rule_key].result?.cooldown_active ? <p className="text-xs text-gray-300">In cooldown — running now would create nothing.</p>
+                      : Array.isArray(previews[rule.rule_key].result?.would_create) && previews[rule.rule_key].result.would_create.length > 0 ? (
+                        <div>
+                          <p className="text-xs text-gray-300 mb-1">Would create {previews[rule.rule_key].result.would_create_count} notification(s) — preview only, nothing sent:</p>
+                          <ul className="space-y-0.5">
+                            {previews[rule.rule_key].result.would_create.slice(0, 10).map((row, index) => (
+                              <li key={`${row.entity_id}-${index}`} className="text-[11px] text-gray-400">{row.entity_type}: {row.entity_label}</li>
+                            ))}
+                          </ul>
+                          {previews[rule.rule_key].result.would_create.length > 10 && <p className="text-[11px] text-gray-500">…and {previews[rule.rule_key].result.would_create.length - 10} more</p>}
+                        </div>
+                      ) : <p className="text-xs text-gray-400">Would create nothing right now.</p>}
+                  </div>
+                )}
+              </>
               )
             })
           )}

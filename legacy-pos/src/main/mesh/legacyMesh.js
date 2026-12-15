@@ -12,6 +12,29 @@ const REQUEST_TOLERANCE_MS = 30_000;
 const PEER_STALE_MS = 75_000;
 const MESH_HTTP_PORT_START = 53536;
 const MESH_HTTP_PORT_END = 53545;
+/** @typedef {{nodeId: string, address: string, httpPort: number, lastSeenAt: number, manual?: boolean, discoverySource?: string, sameSubnet?: boolean}} LegacyMeshPeer */
+/** @typedef {{name: string, address: string, netmask: string, network: string, broadcast: string}} LegacyMeshInterface */
+/** @typedef {{status?: unknown, functionName?: string, payload?: unknown, id?: unknown, entityId?: unknown, createdAt?: unknown, dependsOn?: unknown, entityType?: unknown}} LegacyQueueItemExpectedView */
+/** @typedef {{_queue_id?: unknown, type?: unknown, table?: unknown, data?: unknown, id?: unknown, timestamp?: unknown, _depends_on?: unknown, _legacy_entity_type?: unknown, _legacy_entity_id?: unknown}} LegacyCanonicalQueueItemExpectedView */
+/** @typedef {{p_idempotency_key?: unknown, p_lodge_id?: unknown, payload?: unknown}} LegacyMeshRpcDataExpectedView */
+/** @typedef {{nodeId: string, lodgeId: string, httpPort: number, type: string}} LegacyMeshHelloExpectedView */
+/** @typedef {{_queue_id?: unknown, intentId?: unknown}} LegacyMeshSummaryExpectedView */
+/** @typedef {{running: boolean, nodeId: string, peerCount: number, peers: LegacyMeshPeer[], lastMergeAt: string | null, lastError: string, httpPort: number | null, localInterfaces: LegacyMeshInterface[], discoveryTargets: string[], rememberedPeerCount: number, lastBeaconAt: string | null, warnings: string[]}} LegacyMeshStatus */
+/** @typedef {{running: boolean, lodgeId: string | null, secret: string | null, nodeId: string, httpPort: number | null, server: import('http').Server | null, socket: import('dgram').Socket | null, peers: Map<string, LegacyMeshPeer>, nonces: Map<string, number>, lastMergeAt: string | null, lastError: string, localInterfaces: LegacyMeshInterface[], discoveryTargets: string[], lastBeaconAt: string | null}} LegacyMeshState */
+/**
+ * The mesh queue is read from the existing Legacy POS queue producer and is
+ * persisted as JSON without runtime schema validation. This expected view
+ * describes the producer's record shape; checks below remain the runtime
+ * shareability and payload-acceptance criteria.
+ * @typedef {object} LegacyMeshControllerOptions
+ * @property {string} cacheDir
+ * @property {() => string | null} getLodgeId
+ * @property {() => string | null} getMeshSecret
+ * @property {() => LegacyQueueItemExpectedView[]} readQueue
+ * @property {(items: LegacyCanonicalQueueItemExpectedView[]) => number} importCanonicalItems
+ * @property {() => boolean} [isCloudAdmissionAllowed]
+ * @property {(status: LegacyMeshStatus) => void} [onStatus]
+ */
 const SHAREABLE_POS_OPERATIONS = new Set([
   'create_pos_order_v3',
   'finalize_pos_shift_cashup_v2',
@@ -30,15 +53,19 @@ const SHAREABLE_POS_OPERATIONS = new Set([
   'upsert_pos_floor_layout'
 ]);
 
+/** @param {string | Record<string, unknown>} [body] */
 function computeBodyHash(body = '') {
-  return crypto.createHash('sha256').update(typeof body === 'string' ? body : JSON.stringify(body)).digest('hex');
+  const value = typeof body === 'string' ? body : /** @type {string} */ (JSON.stringify(body));
+  return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+/** @param {string} method @param {string} requestPath @param {string} timestamp @param {string} nonce @param {string | Record<string, unknown>} body @param {string} secret */
 function signRequest(method, requestPath, timestamp, nonce, body, secret) {
   const input = `${String(method).toUpperCase()}\n${requestPath}\n${timestamp}\n${nonce}\n${computeBodyHash(body)}`;
   return crypto.createHmac('sha256', secret).update(input).digest('hex');
 }
 
+/** @param {unknown} value */
 function hasMachineBoundSecret(value) {
   if (Array.isArray(value)) return value.some(hasMachineBoundSecret);
   if (!value || typeof value !== 'object') return false;
@@ -46,12 +73,14 @@ function hasMachineBoundSecret(value) {
   return Object.values(value).some(hasMachineBoundSecret);
 }
 
+/** @param {LegacyQueueItemExpectedView} [item] */
 function isShareableLegacyItem(item = {}) {
   return ['pending', 'failed', 'syncing'].includes(String(item.status || 'pending')) &&
-    SHAREABLE_POS_OPERATIONS.has(item.functionName) &&
+    typeof item.functionName === 'string' && SHAREABLE_POS_OPERATIONS.has(item.functionName) &&
     !hasMachineBoundSecret(item.payload);
 }
 
+/** @param {LegacyQueueItemExpectedView} [item] @returns {LegacyCanonicalQueueItemExpectedView} */
 function canonicalizeLegacyItem(item = {}) {
   return {
     _queue_id: item.id,
@@ -66,26 +95,41 @@ function canonicalizeLegacyItem(item = {}) {
   };
 }
 
+/** @param {LegacyCanonicalQueueItemExpectedView} [item] */
 function canonicalIntent(item = {}) {
+  // The queue payload remains an unvalidated persisted-JSON boundary; this
+  // view only reflects the existing RPC key lookup and does not validate it.
+  const data = /** @type {LegacyMeshRpcDataExpectedView | null | undefined} */ (item.data);
+  const payload = data?.payload && typeof data.payload === 'object' && !Array.isArray(data.payload)
+    ? /** @type {Record<string, unknown>} */ (data.payload)
+    : null;
   return String(
-    item.data?.p_idempotency_key ||
-    item.data?.payload?.create_idempotency_key ||
-    item.data?.payload?.return_idempotency_key ||
-    item.data?.payload?.cashup_id ||
-    item.data?.payload?.idempotency_key ||
+    data?.p_idempotency_key ||
+    payload?.create_idempotency_key ||
+    payload?.return_idempotency_key ||
+    payload?.cashup_id ||
+    payload?.idempotency_key ||
     ''
   ).trim();
 }
 
+/** @param {unknown} item @param {string | null} lodgeId @returns {item is LegacyCanonicalQueueItemExpectedView} */
 function validateCanonicalPosItem(item, lodgeId) {
-  if (!item || item.type !== 'rpc' || !item._queue_id || !SHAREABLE_POS_OPERATIONS.has(item.table)) return false;
-  if (!item.data || typeof item.data !== 'object' || Array.isArray(item.data)) return false;
-  if (hasMachineBoundSecret(item.data)) return false;
-  const payloadLodgeId = item.data?.payload?.lodge_id || item.data?.p_lodge_id || null;
+  const candidate = /** @type {LegacyCanonicalQueueItemExpectedView | null | undefined} */ (item);
+  if (!candidate || candidate.type !== 'rpc' || !candidate._queue_id || typeof candidate.table !== 'string' || !SHAREABLE_POS_OPERATIONS.has(candidate.table)) return false;
+  if (!candidate.data || typeof candidate.data !== 'object' || Array.isArray(candidate.data)) return false;
+  if (hasMachineBoundSecret(candidate.data)) return false;
+  const data = /** @type {Record<string, unknown>} */ (candidate.data);
+  const payload = data.payload;
+  const payloadRecord = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? /** @type {{lodge_id?: unknown}} */ (payload)
+    : null;
+  const payloadLodgeId = payloadRecord?.lodge_id || data.p_lodge_id || null;
   if (payloadLodgeId && payloadLodgeId !== lodgeId) return false;
-  return JSON.stringify(item).length <= 102400;
+  return /** @type {string} */ (JSON.stringify(candidate)).length <= 102400;
 }
 
+/** @param {string} cacheDir */
 function readOrCreateNodeId(cacheDir) {
   const filePath = path.join(cacheDir, 'legacy-mesh-identity.json');
   try {
@@ -97,14 +141,17 @@ function readOrCreateNodeId(cacheDir) {
   return nodeId;
 }
 
+/** @param {string} address */
 function ipv4ToInt(address) {
   return address.split('.').reduce((value, part) => ((value << 8) | Number(part)) >>> 0, 0);
 }
 
+/** @param {number} value */
 function intToIpv4(value) {
   return [24, 16, 8, 0].map((shift) => (value >>> shift) & 255).join('.');
 }
 
+/** @param {string} address */
 function isPrivateIpv4(address) {
   const parts = String(address || '').split('.').map(Number);
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
@@ -115,6 +162,7 @@ function isPrivateIpv4(address) {
 }
 
 function getLocalInterfaces() {
+  /** @type {LegacyMeshInterface[]} */
   const rows = [];
   for (const [name, addresses] of Object.entries(os.networkInterfaces())) {
     for (const entry of addresses || []) {
@@ -134,15 +182,19 @@ function getLocalInterfaces() {
   return rows;
 }
 
+/** @param {string} cacheDir @returns {LegacyMeshPeer[]} */
 function readRememberedPeers(cacheDir) {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(cacheDir, 'legacy-mesh-peers.json'), 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
+    // This cache is written by rememberPeer below; the view does not assert
+    // that stale or malformed JSON has been validated.
+    return Array.isArray(parsed) ? /** @type {LegacyMeshPeer[]} */ (parsed) : [];
   } catch {
     return [];
   }
 }
 
+/** @param {string} cacheDir @param {LegacyMeshPeer} peer */
 function rememberPeer(cacheDir, peer) {
   const existing = readRememberedPeers(cacheDir);
   const next = [
@@ -163,14 +215,17 @@ function rememberPeer(cacheDir, peer) {
   } catch {}
 }
 
+/** @param {LegacyMeshControllerOptions} options */
 export function createLegacyMeshController({
   cacheDir,
   getLodgeId,
   getMeshSecret,
   readQueue,
   importCanonicalItems,
+  isCloudAdmissionAllowed,
   onStatus
 }) {
+  /** @type {LegacyMeshState} */
   const mesh = {
     running: false,
     lodgeId: null,
@@ -187,10 +242,18 @@ export function createLegacyMeshController({
     discoveryTargets: [],
     lastBeaconAt: null
   };
+  /** @type {ReturnType<typeof setInterval> | null} */
   let beaconTimer = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
   let syncTimer = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
   let ensureTimer = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
   let rememberedTimer = null;
+
+  const cloudAdmissionAllowed = () => {
+    try { return isCloudAdmissionAllowed?.() !== false; } catch { return false; }
+  };
 
   const status = () => {
     const now = Date.now();
@@ -222,7 +285,9 @@ export function createLegacyMeshController({
   };
   const publishStatus = () => onStatus?.(status());
 
+  /** @param {import('http').IncomingMessage} req @param {string} body */
   function validateRequest(req, body) {
+    if (!cloudAdmissionAllowed()) return false;
     const timestamp = String(req.headers['x-boroko-mesh-timestamp'] || '');
     const nonce = String(req.headers['x-boroko-mesh-nonce'] || '');
     const signature = String(req.headers['x-boroko-mesh-signature'] || '');
@@ -231,7 +296,16 @@ export function createLegacyMeshController({
     const requestTime = Date.parse(timestamp);
     if (!Number.isFinite(requestTime) || Math.abs(Date.now() - requestTime) > REQUEST_TOLERANCE_MS) return false;
     if (mesh.nonces.has(nonce)) return false;
-    const expected = signRequest(req.method, req.url, timestamp, nonce, body, mesh.secret);
+    // HTTP requests reaching the server have a method and target; assertions
+    // retain the existing failure behavior if a malformed request omits one.
+    const expected = signRequest(
+      /** @type {string} */ (req.method),
+      /** @type {string} */ (req.url),
+      timestamp,
+      nonce,
+      body,
+      /** @type {string} */ (mesh.secret)
+    );
     const actualBuffer = Buffer.from(signature, 'hex');
     const expectedBuffer = Buffer.from(expected, 'hex');
     if (actualBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(actualBuffer, expectedBuffer)) return false;
@@ -239,18 +313,23 @@ export function createLegacyMeshController({
     return true;
   }
 
+  /** @returns {LegacyCanonicalQueueItemExpectedView[]} */
   function canonicalQueue() {
+    if (!cloudAdmissionAllowed()) return [];
     return readQueue().filter(isShareableLegacyItem).map(canonicalizeLegacyItem);
   }
 
   function startServer() {
     mesh.server = http.createServer((req, res) => {
+      /** @type {Buffer[]} */
       const chunks = [];
       let length = 0;
-      req.on('data', (chunk) => {
+      req.on('data',
+        /** @param {Buffer} chunk */
+        (chunk) => {
         length += chunk.length;
         if (length <= 102400) chunks.push(chunk);
-      });
+        });
       req.on('end', () => {
         if (length > 102400) {
           res.writeHead(413).end();
@@ -262,7 +341,7 @@ export function createLegacyMeshController({
           res.end(JSON.stringify({ error: 'Unauthorized mesh request' }));
           return;
         }
-        const parsed = new URL(req.url, 'http://127.0.0.1');
+        const parsed = new URL(/** @type {string} */ (req.url), 'http://127.0.0.1');
         if (req.method === 'GET' && parsed.pathname === '/mesh/hello') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ version: 1, nodeId: mesh.nodeId, lodgeId: mesh.lodgeId, serverTime: new Date().toISOString() }));
@@ -278,7 +357,7 @@ export function createLegacyMeshController({
           return;
         }
         if (req.method === 'GET' && parsed.pathname === '/mesh/queue/items') {
-          const ids = new Set(String(parsed.searchParams.get('ids') || '').split(',').filter(Boolean));
+          const ids = new Set(/** @type {unknown[]} */ (String(parsed.searchParams.get('ids') || '').split(',').filter(Boolean)));
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(canonicalQueue().filter((item) => ids.has(item._queue_id))));
           return;
@@ -287,13 +366,18 @@ export function createLegacyMeshController({
         res.end(JSON.stringify({ error: 'Route not found' }));
       });
     });
+    /** @param {Error} error */
     const runtimeError = (error) => {
       mesh.lastError = error.message;
       publishStatus();
     };
+    /** @param {number} port */
     const tryPort = (port) => {
+      /** @param {NodeJS.ErrnoException} error */
       const onError = (error) => {
-        mesh.server.removeListener('listening', onListening);
+        // Delayed listeners still dereference the shared server field, matching
+        // the existing stop/start race behavior if stopRuntime has cleared it.
+        /** @type {import('http').Server} */ (mesh.server).removeListener('listening', onListening);
         if (error?.code === 'EADDRINUSE' && port < MESH_HTTP_PORT_END) {
           tryPort(port + 1);
           return;
@@ -301,32 +385,34 @@ export function createLegacyMeshController({
         runtimeError(error);
       };
       const onListening = () => {
-        mesh.server.removeListener('error', onError);
+        /** @type {import('http').Server} */ (mesh.server).removeListener('error', onError);
         mesh.httpPort = port;
         mesh.running = true;
         mesh.lastError = '';
-        mesh.server.on('error', runtimeError);
+        /** @type {import('http').Server} */ (mesh.server).on('error', runtimeError);
         publishStatus();
         broadcastBeacon();
       };
-      mesh.server.once('error', onError);
-      mesh.server.once('listening', onListening);
-      mesh.server.listen(port, '0.0.0.0');
+      /** @type {import('http').Server} */ (mesh.server).once('error', onError);
+      /** @type {import('http').Server} */ (mesh.server).once('listening', onListening);
+      /** @type {import('http').Server} */ (mesh.server).listen(port, '0.0.0.0');
     };
     tryPort(MESH_HTTP_PORT_START);
   }
 
+  /** @param {LegacyMeshPeer} peer @param {string} requestPath @returns {Promise<unknown>} */
   async function signedRequest(peer, requestPath) {
     const timestamp = new Date().toISOString();
     const nonce = crypto.randomUUID();
-    const signature = signRequest('GET', requestPath, timestamp, nonce, '', mesh.secret);
+    const signature = signRequest('GET', requestPath, timestamp, nonce, '', /** @type {string} */ (mesh.secret));
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);
     try {
       const response = await fetch(`http://${peer.address}:${peer.httpPort}${requestPath}`, {
         headers: {
           'x-boroko-mesh-node-id': mesh.nodeId,
-          'x-boroko-mesh-lodge-id': mesh.lodgeId,
+          // The HTTP listener is started only after both are set in ensureStarted.
+          'x-boroko-mesh-lodge-id': /** @type {string} */ (mesh.lodgeId),
           'x-boroko-mesh-timestamp': timestamp,
           'x-boroko-mesh-nonce': nonce,
           'x-boroko-mesh-signature': signature
@@ -340,6 +426,7 @@ export function createLegacyMeshController({
     }
   }
 
+  /** @param {string} address */
   function sameSubnet(address) {
     const target = ipv4ToInt(address);
     return mesh.localInterfaces.some((entry) =>
@@ -347,9 +434,14 @@ export function createLegacyMeshController({
     );
   }
 
+  /** @param {string | null} nodeId @param {string} address @param {number} httpPort @param {{manual?: boolean, discoverySource?: string}} [metadata] */
   async function handshake(nodeId, address, httpPort, metadata = {}) {
+    if (!cloudAdmissionAllowed()) throw new Error('POS mesh is disabled until this business has a verified Restaurant cloud profile.');
     const peer = { nodeId, address, httpPort, lastSeenAt: Date.now() };
-    const hello = await signedRequest(peer, '/mesh/hello');
+    // The authenticated desktop and Legacy hello route producers emit this
+    // protocol shape; the transport response is still not schema-validated.
+    const hello = /** @type {LegacyMeshHelloExpectedView} */ (await signedRequest(peer, '/mesh/hello'));
+    if (!cloudAdmissionAllowed()) throw new Error('POS mesh admission changed while connecting.');
     if (hello?.nodeId === mesh.nodeId || (nodeId && hello?.nodeId !== nodeId) || hello?.lodgeId !== mesh.lodgeId) {
       throw new Error('Mesh handshake identity mismatch');
     }
@@ -374,16 +466,20 @@ export function createLegacyMeshController({
       clientType: 'legacy-pos'
     }));
     for (const target of mesh.discoveryTargets) {
-      mesh.socket.send(payload, DISCOVERY_PORT, target, () => {});
+      /** @type {import('dgram').Socket} */ (mesh.socket).send(payload, DISCOVERY_PORT, target, () => {});
     }
     mesh.lastBeaconAt = new Date().toISOString();
   }
 
   function startDiscovery() {
     mesh.socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-    mesh.socket.on('message', (message, remote) => {
+    /** @type {import('dgram').Socket} */ (mesh.socket).on('message',
+      /** @param {Buffer} message @param {import('dgram').RemoteInfo} remote */
+      (message, remote) => {
       try {
-        const hello = JSON.parse(message.toString('utf8'));
+        // Desktop and Legacy discovery producers emit this expected beacon
+        // view; the receiver's existing checks remain the runtime criteria.
+        const hello = /** @type {LegacyMeshHelloExpectedView} */ (JSON.parse(message.toString('utf8')));
         if (hello.type !== 'boroko_mesh_hello' || hello.nodeId === mesh.nodeId || hello.lodgeId !== mesh.lodgeId || !hello.httpPort) return;
         const existing = mesh.peers.get(hello.nodeId);
         if (existing && existing.address === remote.address && existing.httpPort === hello.httpPort) {
@@ -391,30 +487,33 @@ export function createLegacyMeshController({
           return;
         }
         handshake(hello.nodeId, remote.address, Number(hello.httpPort), { discoverySource: 'broadcast' }).catch((error) => {
-          mesh.lastError = error.message;
+          mesh.lastError = /** @type {Error} */ (error).message;
           publishStatus();
         });
       } catch {}
-    });
-    mesh.socket.on('error', (error) => {
+      });
+    /** @type {import('dgram').Socket} */ (mesh.socket).on('error',
+      /** @param {Error} error */
+      (error) => {
       mesh.lastError = error.message;
       publishStatus();
-    });
-    mesh.socket.bind(DISCOVERY_PORT, '0.0.0.0', () => {
-      mesh.socket.setBroadcast(true);
-      mesh.socket.setMulticastLoopback(true);
-      mesh.socket.setMulticastTTL(4);
+      });
+    /** @type {import('dgram').Socket} */ (mesh.socket).bind(DISCOVERY_PORT, '0.0.0.0', () => {
+      /** @type {import('dgram').Socket} */ (mesh.socket).setBroadcast(true);
+      /** @type {import('dgram').Socket} */ (mesh.socket).setMulticastLoopback(true);
+      /** @type {import('dgram').Socket} */ (mesh.socket).setMulticastTTL(4);
       for (const entry of mesh.localInterfaces) {
-        try { mesh.socket.addMembership(MULTICAST_ADDRESS, entry.address); } catch {}
+        try { /** @type {import('dgram').Socket} */ (mesh.socket).addMembership(MULTICAST_ADDRESS, entry.address); } catch {}
       }
       if (mesh.localInterfaces.length === 0) {
-        try { mesh.socket.addMembership(MULTICAST_ADDRESS); } catch {}
+        try { /** @type {import('dgram').Socket} */ (mesh.socket).addMembership(MULTICAST_ADDRESS); } catch {}
       }
       broadcastBeacon();
     });
     beaconTimer = setInterval(broadcastBeacon, 30_000);
   }
 
+  /** @param {string} address @param {{manual?: boolean, discoverySource?: string}} [metadata] */
   async function scanAddress(address, metadata = {}) {
     if (!isPrivateIpv4(address)) throw new Error('Enter a private lodge-network IP such as 192.168.1.25.');
     const attempts = [];
@@ -424,8 +523,9 @@ export function createLegacyMeshController({
     try {
       return await Promise.any(attempts);
     } catch (error) {
-      const messages = Array.isArray(error?.errors)
-        ? error.errors.map((entry) => String(entry?.message || entry || ''))
+      const aggregateError = /** @type {{errors?: unknown} | null | undefined} */ (error);
+      const messages = Array.isArray(aggregateError?.errors)
+        ? /** @type {unknown[]} */ (aggregateError.errors).map((entry) => String(/** @type {{message?: unknown} | null | undefined} */ (entry)?.message || entry || ''))
         : [];
       if (messages.some((message) => /timestamp drift|clock/i.test(message))) {
         throw new Error(`The clock on ${address} differs too much. Correct the date and time on both computers, then try again.`);
@@ -454,6 +554,11 @@ export function createLegacyMeshController({
   }
 
   async function syncQueues() {
+    if (!cloudAdmissionAllowed()) {
+      mesh.lastError = 'POS mesh is disabled until this business has a verified Restaurant cloud profile.';
+      publishStatus();
+      return;
+    }
     if (!mesh.running || mesh.peers.size === 0) return;
     const local = canonicalQueue();
     const localIds = new Set(local.map((item) => item._queue_id));
@@ -461,13 +566,16 @@ export function createLegacyMeshController({
     for (const peer of mesh.peers.values()) {
       try {
         const summary = await signedRequest(peer, '/mesh/queue/summary');
-        const missing = (Array.isArray(summary) ? summary : []).filter((row) =>
+        const summaryRows = Array.isArray(summary) ? /** @type {LegacyMeshSummaryExpectedView[]} */ (summary) : [];
+        const missing = summaryRows.filter((row) =>
           row?._queue_id && !localIds.has(row._queue_id) && (!row.intentId || !localIntents.has(row.intentId))
         );
         for (let index = 0; index < missing.length; index += 30) {
           const ids = missing.slice(index, index + 30).map((row) => row._queue_id);
           const remoteItems = await signedRequest(peer, `/mesh/queue/items?ids=${encodeURIComponent(ids.join(','))}`);
-          const valid = (Array.isArray(remoteItems) ? remoteItems : []).filter((item) => validateCanonicalPosItem(item, mesh.lodgeId));
+          if (!cloudAdmissionAllowed()) return;
+          const remoteRows = Array.isArray(remoteItems) ? remoteItems : [];
+          const valid = remoteRows.filter((item) => validateCanonicalPosItem(item, mesh.lodgeId));
           if (valid.length > 0) {
             const imported = importCanonicalItems(valid.map((item) => ({
               ...item,
@@ -487,7 +595,7 @@ export function createLegacyMeshController({
         }
         peer.lastSeenAt = Date.now();
       } catch (error) {
-        mesh.lastError = error.message;
+        mesh.lastError = /** @type {Error} */ (error).message;
       }
     }
     publishStatus();
@@ -512,9 +620,11 @@ export function createLegacyMeshController({
   function ensureStarted() {
     const lodgeId = String(getLodgeId() || '').trim();
     const secret = String(getMeshSecret() || '').trim();
-    if (!lodgeId || !secret) {
+    if (!cloudAdmissionAllowed() || !lodgeId || !secret) {
       if (mesh.running) stopRuntime();
-      mesh.lastError = !lodgeId ? 'Waiting for lodge login' : 'Mesh disabled: missing lodge_mesh_secret';
+      mesh.lastError = !cloudAdmissionAllowed()
+        ? 'POS mesh is disabled until this business has a verified Restaurant cloud profile.'
+        : !lodgeId ? 'Waiting for lodge login' : 'Mesh disabled: missing lodge_mesh_secret';
       publishStatus();
       return;
     }

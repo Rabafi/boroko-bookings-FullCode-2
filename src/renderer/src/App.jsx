@@ -35,6 +35,7 @@ import {
   useProfiles
 } from './app-context'
 import { UpgradeShowcase } from './components/shared/EntitlementPresentation'
+import BarReplacementRestoreWizard from './components/hospitality-pos/BarReplacementRestoreWizard'
 
 // ── Lazy — split into separate chunks, loaded on first visit ──────────────────
 const Welcome     = lazy(() => import('./components/Welcome'))
@@ -48,6 +49,9 @@ const Bookings    = lazy(() => import('./components/Bookings'))
 const Setup       = lazy(() => import('./components/Setup'))
 const MasterSetup = lazy(() => import('./components/MasterSetup'))
 const LodgeChooser = lazy(() => import('./components/LodgeChooser'))
+const LocalBarHposShell = lazy(() => import('./components/hospitality-pos/LocalBarHposShell'))
+const TrainingFrame = lazy(() => import('./components/hospitality-pos/BarTraining').then((m) => ({ default: m.TrainingFrame })))
+const TrainingSetup = lazy(() => import('./components/hospitality-pos/BarTraining').then((m) => ({ default: m.TrainingSetup })))
 const Calendar    = lazy(() => import('./components/Calendar'))
 const Reports     = lazy(() => import('./components/Reports'))
 const BasicReports = lazy(() => import('./components/BasicReports'))
@@ -1306,7 +1310,7 @@ function ProtectedRoute({ children, fallbackPath = '/login', isTransitioning = f
   return children
 }
 
-export default function App() {
+function CloudWorkspaceApp() {
   const isBrowserPreview = !window.api?.settings
   const [user, setUser] = useState(() => {
     try {
@@ -2190,4 +2194,155 @@ export default function App() {
       </ProfilesContext.Provider>
     </AuthContext.Provider>
   )
+}
+
+/**
+ * The Bar desktop window is a main-process-owned workspace host. Resolve that
+ * authority before mounting the Restaurant app tree: otherwise the profile,
+ * cloud session and cloud queue hooks can run while the host is still in its
+ * neutral chooser or committed to the local Bar database.
+ */
+export default function App() {
+  const [workspaceState, setWorkspaceState] = useState(/** @type {{kind:'loading'}|{kind:'failed',message:string}|{kind:'chooser',status:Record<string,unknown>}|{kind:'local_bar',status:Record<string,unknown>}|{kind:'cloud'}} */ ({ kind: IS_HPOS_PRODUCT ? 'loading' : 'cloud' }))
+
+  useEffect(() => {
+    if (!IS_HPOS_PRODUCT) return undefined
+    const readWorkspaceStatus = window.api?.barLocal?.getStatus
+    // Browser preview has no Electron preload. Let its existing desktop-only
+    // preview screen render without pretending a desktop workspace was chosen.
+    if (typeof readWorkspaceStatus !== 'function') {
+      setWorkspaceState({ kind: 'cloud' })
+      return undefined
+    }
+    let active = true
+    readWorkspaceStatus().then((status) => {
+      if (!active) return
+      if (!status || typeof status !== 'object' || Array.isArray(status)) {
+        setWorkspaceState({ kind: 'failed', message: 'The Bar workspace authority could not be verified. Close and reopen the app after checking the local service; no cloud workspace was opened.' })
+        return
+      }
+      if (status.workspace_switching === true || status.active_workspace === 'switching') {
+        setWorkspaceState({ kind: 'loading' })
+      } else if (status.active_workspace === 'local_bar' || status.workspace_isolation === 'dedicated_bar'
+        || status.authority_mode === 'bar_local') {
+        setWorkspaceState({ kind: 'local_bar', status })
+      } else if (status.active_workspace === 'cloud') {
+        setWorkspaceState({ kind: 'cloud' })
+      } else if (status.active_workspace === 'chooser' || status.workspace_choice_required === true) {
+        setWorkspaceState({ kind: 'chooser', status })
+      } else {
+        setWorkspaceState({ kind: 'failed', message: 'The app returned an unknown Bar workspace state. No operating workspace was opened.' })
+      }
+    }).catch((error) => {
+      if (active) setWorkspaceState({ kind: 'failed', message: error?.message || 'The Bar workspace authority could not be checked. No cloud fallback was started.' })
+    })
+    return () => { active = false }
+  }, [])
+
+  if (!IS_HPOS_PRODUCT || workspaceState.kind === 'cloud') return <CloudWorkspaceApp />
+  // Practice mode (Phase 1 training audit): the --bar-training window must
+  // never reach the chooser or a live workspace. Unconfigured practice
+  // windows get the setup form; configured ones trade inside TrainingFrame.
+  const trainingStatus = workspaceState.status?.training === true ? workspaceState.status : null
+  if (trainingStatus && !trainingStatus.configured) {
+    return <Suspense fallback={<div className="min-h-screen grid place-items-center bg-[#f6efe7] text-[#36463a]">Opening practice…</div>}>
+      <TrainingSetup />
+    </Suspense>
+  }
+  if (workspaceState.kind === 'local_bar') {
+    const shell = <Suspense fallback={<div className="min-h-screen grid place-items-center bg-[#f6efe7] text-[#36463a]">Opening the local Bar…</div>}>
+      <LocalBarHposShell status={workspaceState.status} onLogout={() => {}} />
+    </Suspense>
+    return trainingStatus
+      ? <Suspense fallback={null}><TrainingFrame>{shell}</TrainingFrame></Suspense>
+      : shell
+  }
+  if (trainingStatus) {
+    // Configured practice window whose authority resolved to chooser: never
+    // offer live/cloud workspaces from inside practice mode.
+    return <Suspense fallback={null}><TrainingFrame>
+      <Suspense fallback={<div className="min-h-screen grid place-items-center bg-[#f6efe7] text-[#36463a]">Opening practice…</div>}>
+        <LocalBarHposShell status={trainingStatus} onLogout={() => {}} />
+      </Suspense>
+    </TrainingFrame></Suspense>
+  }
+  if (workspaceState.kind === 'chooser') return <HospitalityWorkspaceChooser />
+  if (workspaceState.kind === 'failed') return <div className="min-h-screen grid place-items-center bg-[#f6efe7] p-6 text-[#36463a]">
+    <section className="w-full max-w-lg rounded-2xl border border-[#decbb8] bg-white p-7 shadow-lg" role="alert">
+      <h1 className="text-xl font-bold">Bar workspace unavailable</h1>
+      <p className="mt-3 text-sm leading-6">{workspaceState.message}</p>
+      <button type="button" className="mt-5 rounded-lg bg-[#a83c26] px-4 py-2 font-semibold text-white" onClick={() => window.location.reload()}>Check again</button>
+    </section>
+  </div>
+  return <div className="min-h-screen grid place-items-center bg-[#f6efe7] text-[#36463a]" role="status">Checking the Bar workspace…</div>
+}
+
+function HospitalityWorkspaceChooser() {
+  const [entry, setEntry] = useState(/** @type {{status?:string,label?:string}|null} */ (null))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [showRestoreInfo, setShowRestoreInfo] = useState(false)
+  useEffect(() => {
+    let active = true
+    window.api?.barLocal?.getChooserEntry?.().then((result) => { if (active) setEntry(result || null) })
+      .catch((cause) => { if (active) setError(cause?.message || 'Saved Bar availability could not be verified.') })
+    return () => { active = false }
+  }, [])
+  const select = async (workspace) => {
+    if (busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (workspace === 'cloud') {
+        const result = await window.api.barLocal.selectCloudWorkspace()
+        if (result?.workspace !== 'cloud' || (result?.switched !== true && result?.restart_required !== true)) throw new Error('The Restaurant workspace switch was not confirmed.')
+      } else {
+        const result = await window.api.barLocal.selectLocalBarWorkspace()
+        if (result?.workspace !== 'local_bar' || (result?.switched !== true && result?.restart_required !== true)) throw new Error('The saved local Bar switch was not confirmed.')
+      }
+      setNotice('Workspace switch confirmed. Reopening the selected workspace…')
+    } catch (cause) {
+      setError(cause?.message || 'The workspace could not be opened. Your saved data was not changed.')
+      setBusy(false)
+    }
+  }
+  const openLocalSetup = async (entryMode) => {
+    if (busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await window.api?.barLocal?.openLocalBarWorkspace?.({ entry_mode: entryMode, currency: 'BWP' })
+      if (result?.opened !== true || (result?.restart_required !== true && result?.switched !== true)) {
+        throw new Error('Local Bar setup did not confirm the workspace switch. No existing business was changed.')
+      }
+      setNotice(entryMode === 'join'
+        ? 'Opening the till connection flow. This joins a live Bar server; use Restore for a replacement main computer.'
+        : 'Opening setup for a new main Bar computer. No Bar records have been created yet.')
+    } catch (cause) {
+      setError(cause?.message || 'Local Bar setup could not be opened. Existing business data is preserved.')
+      setBusy(false)
+    }
+  }
+  const hasSavedBar = Boolean(entry) && ['ready', 'draft', 'recovery'].includes(String(entry?.status))
+  return <div className="min-h-screen flex items-center justify-center px-6 bg-[radial-gradient(circle_at_top_left,rgba(242,181,170,.34),transparent_28%),radial-gradient(circle_at_top_right,rgba(205,218,183,.34),transparent_24%),linear-gradient(135deg,#f1dfc6_0%,#d08a64_52%,#6f8061_100%)]">
+    <section className={`w-full ${showRestoreInfo ? 'max-w-3xl' : 'max-w-md'} rounded-[28px] border border-white/60 bg-white p-8 text-center shadow-[0_30px_90px_rgba(15,23,42,.2)]`} aria-labelledby="workspace-choice-title">
+      <div className="mx-auto mb-4 flex h-20 items-center justify-center"><img src={productLogoColor} alt="Tsa Bonno" className="max-h-full max-w-full object-contain" draggable="false" /></div>
+      <h1 id="workspace-choice-title" className="text-2xl font-bold text-slate-900">Choose your workspace</h1>
+      <p className="mt-2 text-sm text-slate-600">The Bar uses its local database. Restaurant opens only when you select it.</p>
+      {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-left text-sm text-red-800">{error}</p>}
+      {notice && <p role="status" className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-left text-sm text-emerald-800">{notice}</p>}
+      <div className="mt-6 flex flex-col gap-3">
+        <button type="button" onClick={() => void select('cloud')} disabled={busy} className="w-full rounded-lg border border-gray-300 py-3 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60">Open Restaurant</button>
+        {hasSavedBar
+          ? <button type="button" onClick={() => void select('local_bar')} disabled={busy} className="w-full rounded-lg bg-[linear-gradient(135deg,#c95635,#a83c26)] py-3 font-semibold text-white disabled:opacity-60">Open saved local Bar — {entry?.label || 'Bar'}</button>
+          : <>
+            <p className="rounded-lg border border-orange-200 bg-orange-50 p-3 text-left text-sm text-[#7a2e1c]">No saved local Bar was found in this Windows profile. Set up a new Bar or connect this till to an existing Bar server; this chooser will not create a cloud business or substitute one for it.</p>
+            <button type="button" onClick={() => void openLocalSetup('commission')} disabled={busy} className="w-full rounded-lg border border-[#c95635]/40 bg-white py-2.5 font-semibold text-[#8c3827] hover:bg-orange-50 disabled:opacity-60">Set up a new Bar on this computer</button>
+            <button type="button" onClick={() => void openLocalSetup('join')} disabled={busy} className="w-full rounded-lg border border-gray-300 bg-white py-2.5 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60">Connect this till to an existing Bar server</button>
+          </>}
+        <button type="button" onClick={() => setShowRestoreInfo((value) => !value)} disabled={busy} className="w-full rounded-lg border border-[#c95635]/40 bg-white py-2.5 font-semibold text-[#8c3827] hover:bg-orange-50 disabled:opacity-60">Restore an existing Bar</button>
+      </div>
+      {showRestoreInfo && <BarReplacementRestoreWizard onClose={() => setShowRestoreInfo(false)} />}
+      <p className="mt-5 text-xs text-slate-500">Bar sign-in, trading, and saved operations remain on the local Bar authority.</p>
+    </section>
+  </div>
 }

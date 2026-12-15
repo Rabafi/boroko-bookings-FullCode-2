@@ -4,6 +4,13 @@ import { Users, Moon, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useSwipe, useFocusTrap } from '../lib/hooks.js'
 import { describeRateMode, normalizeRateMode } from '../../../src/shared/accommodation.js'
 
+/**
+ * Expected row view from get_available_rooms (public accommodation model
+ * migration). JSON responses and route/session state are not validated here.
+ * @typedef {{id: string, room_number: string, room_type: string, rate_per_night: number, max_occupancy: number, description: string|null, photos: string[], amenities: string[], total_price: number, accommodation_kind: string, capacity_adults: number, capacity_children: number, max_tents: number|null, max_vehicles: number|null, is_powered: boolean, site_surface: string|null, shared_facilities: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, photo?: string|null}} PublicAccommodationUnitView
+ */
+
+/** @param {PublicAccommodationUnitView} room @returns {string[]} */
 function buildRoomHighlights(room) {
   const amenityTags = Array.isArray(room?.amenities)
     ? room.amenities.map((item) => String(item || '').trim()).filter(Boolean)
@@ -31,6 +38,7 @@ function buildRoomHighlights(room) {
  * If the image is served from Supabase Storage, append resize/format parameters.
  * Otherwise return the original URL unchanged.
  */
+/** @param {string|null|undefined} url @param {number} width @returns {string|null|undefined} */
 export function optimizeImageUrl(url, width) {
   if (!url || typeof url !== 'string') return url
   try {
@@ -47,14 +55,18 @@ export function optimizeImageUrl(url, width) {
   return url
 }
 
+/** @param {{photos: string[], startIdx: number, roomName: string|null, onClose: () => void}} props */
 export function Lightbox({ photos, startIdx, roomName, onClose }) {
   const [idx, setIdx] = useState(startIdx)
-  const lightboxRef = useFocusTrap(true)
+  // The trap hook returns a generic HTMLElement ref; this instance is attached
+  // only to the concrete div below.
+  const lightboxRef = /** @type {import('react').RefObject<HTMLDivElement|null>} */ (useFocusTrap(true))
 
   const prev = useCallback(() => setIdx((i) => (i - 1 + photos.length) % photos.length), [photos.length])
   const next = useCallback(() => setIdx((i) => (i + 1) % photos.length), [photos.length])
 
   useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const onKey = (event) => {
       if (event.key === 'Escape') onClose()
       if (event.key === 'ArrowLeft') prev()
@@ -75,7 +87,7 @@ export function Lightbox({ photos, startIdx, roomName, onClose }) {
       <div
         ref={lightboxRef}
         className="relative flex h-full w-full items-center justify-center px-6 py-12 sm:px-12 select-none"
-        onClick={(event) => event.stopPropagation()}
+        onClick={/** @param {import('react').MouseEvent<HTMLDivElement>} event */ (event) => event.stopPropagation()}
         {...lightboxSwipe}
       >
         <img
@@ -130,6 +142,7 @@ export function Lightbox({ photos, startIdx, roomName, onClose }) {
   )
 }
 
+/** @param {{photos: string[], roomName: string|null}} props */
 function PhotoCarousel({ photos, roomName }) {
   const [idx, setIdx] = useState(0)
   const [lightboxOpen, setLightboxOpen] = useState(false)
@@ -176,7 +189,7 @@ function PhotoCarousel({ photos, roomName }) {
           <>
             {/* Mobile: always visible arrows. Desktop: hidden until hover. */}
             <button
-              onClick={(event) => {
+              onClick={/** @param {import('react').MouseEvent<HTMLButtonElement>} event */ (event) => {
                 event.stopPropagation()
                 goPrev()
               }}
@@ -187,7 +200,7 @@ function PhotoCarousel({ photos, roomName }) {
               <ChevronLeft size={18} />
             </button>
             <button
-              onClick={(event) => {
+              onClick={/** @param {import('react').MouseEvent<HTMLButtonElement>} event */ (event) => {
                 event.stopPropagation()
                 goNext()
               }}
@@ -203,7 +216,7 @@ function PhotoCarousel({ photos, roomName }) {
               {photos.map((_, photoIndex) => (
                 <button
                   key={photoIndex}
-                  onClick={(event) => {
+                  onClick={/** @param {import('react').MouseEvent<HTMLButtonElement>} event */ (event) => {
                     event.stopPropagation()
                     setIdx(photoIndex)
                   }}
@@ -231,6 +244,7 @@ function PhotoCarousel({ photos, roomName }) {
   )
 }
 
+/** @param {{room: PublicAccommodationUnitView, currency: string, nights: number, onBook: (room: PublicAccommodationUnitView) => void, variant?: string}} props */
 export default function RoomCard({ room, currency, nights, onBook, variant }) {
   const photos = Array.isArray(room.photos) && room.photos.length > 0
     ? room.photos

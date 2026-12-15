@@ -18,6 +18,14 @@ const STATUS_CONFIG = {
   maintenance: { label: 'Maintenance', bg: 'bg-orange-900/45', border: 'border-orange-600', dot: 'bg-orange-400' }
 }
 
+/** @typedef {'all'|'occupied'|'dirty'|'in_progress'|'out_of_service'|'maintenance'} RoomFilter */
+/** @typedef {{id: string, lodge_id: string, room_number?: string|null, room_type?: string|null, name?: string|null, status?: string|null, housekeeping_status?: string|null}} RoomExpectedView */
+/** @typedef {{id: string, room_id?: string|null, guest_name?: string|null, check_out?: string|null, payment_status?: string|null, status: string}} RoomBookingExpectedView */
+/** @typedef {{id: string, room_id?: string|null, title?: string|null, priority?: string|null, status?: string|null, issue?: string|null, description?: string|null}} RoomMaintenanceExpectedView */
+/** @typedef {{room: RoomExpectedView, booking: RoomBookingExpectedView|null, maintenanceItems: RoomMaintenanceExpectedView[], status: string}} RoomItemExpectedView */
+/** @typedef {{room: RoomExpectedView, booking: RoomBookingExpectedView|null, maintenanceItems?: RoomMaintenanceExpectedView[], onClose: () => void, onUpdate?: () => void}} RoomSheetProps */
+
+/** @type {[RoomFilter, string][]} */
 const FILTERS = [
   ['all', 'All'],
   ['occupied', 'Occupied'],
@@ -27,6 +35,7 @@ const FILTERS = [
   ['maintenance', 'Maintenance']
 ]
 
+/** @param {RoomItemExpectedView} item @param {RoomFilter} filter @returns {boolean} */
 function matchesRoomFilter(item, filter) {
   if (filter === 'all') return true
   if (filter === 'occupied') return Boolean(item.booking)
@@ -34,6 +43,7 @@ function matchesRoomFilter(item, filter) {
   return item.status === filter
 }
 
+/** @param {RoomSheetProps} props */
 function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) {
   const { showToast } = useToast()
   const [maint, setMaint] = useState('')
@@ -44,7 +54,7 @@ function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) 
     if (!maint.trim()) return
     setSaving(true)
     try {
-      const result = await createMaintenanceTicket({
+      const result = /** @type {{queued?: boolean|null}|null|undefined} */ (await createMaintenanceTicket({
         room_id: room.id,
         lodge_id: room.lodge_id,
         title: maint,
@@ -52,7 +62,7 @@ function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) 
         description: '',
         status: 'open',
         priority: 'medium'
-      })
+      }))
       setDone('maint')
       setMaint('')
       onUpdate?.()
@@ -67,7 +77,7 @@ function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) 
     } catch (error) {
       showToast({
         title: 'Ticket was not raised',
-        message: error?.message || 'Please try again.',
+        message: (/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Please try again.',
         tone: 'error'
       })
     } finally {
@@ -145,42 +155,45 @@ function RoomSheet({ room, booking, maintenanceItems = [], onClose, onUpdate }) 
 
 export default function Rooms() {
   const { user } = useAuth()
-  const [rooms, setRooms] = useState([])
-  const [bookings, setBookings] = useState([])
-  const [maintenance, setMaintenance] = useState([])
-  const [selected, setSelected] = useState(null)
-  const [filter, setFilter] = useState('all')
+  const [rooms, setRooms] = useState(/** @type {RoomExpectedView[]} */ ([]))
+  const [bookings, setBookings] = useState(/** @type {RoomBookingExpectedView[]} */ ([]))
+  const [maintenance, setMaintenance] = useState(/** @type {RoomMaintenanceExpectedView[]} */ ([]))
+  const [selected, setSelected] = useState(/** @type {RoomItemExpectedView|null} */ (null))
+  const [filter, setFilter] = useState(/** @type {RoomFilter} */ ('all'))
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError('')
     try {
       const [roomRows, bookingRows, maintenanceRows] = await Promise.all([
-        listRooms(user.lodge_id).catch(() => []),
-        listBookings(user.lodge_id).catch(() => []),
-        listMaintenanceTickets(user.lodge_id).catch(() => [])
+        listRooms((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => []),
+        listBookings((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => []),
+        listMaintenanceTickets((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => [])
       ])
-      setRooms(roomRows || [])
-      setBookings((bookingRows || []).filter((booking) => booking.status === 'checked_in'))
-      setMaintenance((maintenanceRows || []).filter((ticket) => ticket.status !== 'resolved').map(normalizeMaintenanceTicket))
+      // These APIs may serve persisted cache JSON. Expected views preserve the
+      // existing array operations without validating stored rows.
+      setRooms(/** @type {RoomExpectedView[]} */ (roomRows || []))
+      setBookings((/** @type {RoomBookingExpectedView[]} */ (bookingRows || [])).filter((booking) => booking.status === 'checked_in'))
+      setMaintenance(/** @type {RoomMaintenanceExpectedView[]} */ ((/** @type {RoomMaintenanceExpectedView[]} */ (maintenanceRows || [])).filter((ticket) => ticket.status !== 'resolved').map(normalizeMaintenanceTicket)))
       const cacheTimes = [
-        readCacheEntry(user.lodge_id, 'rooms', null)?.updatedAt,
-        readCacheEntry(user.lodge_id, 'bookings', null)?.updatedAt,
-        readCacheEntry(user.lodge_id, 'maintenance', null)?.updatedAt
+        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'rooms', null)))?.updatedAt,
+        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'bookings', null)))?.updatedAt,
+        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'maintenance', null)))?.updatedAt
       ].filter(Boolean).sort()
       setLastUpdated(cacheTimes.at(-1) || null)
     } catch (error) {
-      setLoadError(error?.message || 'Rooms could not load.')
+      setLoadError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Rooms could not load.')
     } finally {
       setLoading(false)
     }
-  }, [user.lodge_id])
+  }, [(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id])
 
   useEffect(() => { load() }, [load])
 
+  /** @type {RoomItemExpectedView[]} */
   const roomItems = useMemo(() => rooms.map((room) => {
     const booking = bookings.find((row) => row.room_id === room.id) || null
     const maintenanceItems = maintenance.filter((ticket) => ticket.room_id === room.id || String(ticket.room_id || '') === String(room.id))
@@ -199,9 +212,9 @@ export default function Rooms() {
     maintenance: roomItems.filter((item) => item.status === 'maintenance').length
   }), [roomItems])
 
-  const filterCounts = useMemo(() => Object.fromEntries(
+  const filterCounts = /** @type {Record<string, number>} */ (useMemo(() => Object.fromEntries(
     FILTERS.map(([id]) => [id, roomItems.filter((item) => matchesRoomFilter(item, id)).length])
-  ), [roomItems])
+  ), [roomItems]))
 
   const filteredRooms = filter === 'all'
     ? roomItems
@@ -270,7 +283,7 @@ export default function Rooms() {
         ) : (
           <div className="grid grid-cols-3 gap-3">
             {filteredRooms.map((item) => {
-              const cfg = STATUS_CONFIG[item.status] || STATUS_CONFIG.clean
+              const cfg = STATUS_CONFIG[/** @type {keyof typeof STATUS_CONFIG} */ (item.status)] || STATUS_CONFIG.clean
               return (
                 <button
                   key={item.room.id}

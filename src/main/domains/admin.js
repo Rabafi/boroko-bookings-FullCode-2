@@ -27,12 +27,24 @@ import {
   MONTHLY_USAGE_RESET_COPY
 } from '../../shared/subscriptionPlans.js'
 import { normalizeSupportTickets } from '../../shared/supportThreads.js'
-import { createLoginFailureLimiter } from '../commandCentralAuthorization.js'
+import {
+  createResetPreviewBinding,
+  GOVERNED_TEST_RESET_CONTRACT_ABSENT_MESSAGE,
+  isGovernedTestResetContractAbsentError
+} from '../../shared/testResetGuard.js'
+import { createTestResetRunner } from './testResetExecution.js'
+import { createLoginFailureLimiter, createSerialisedTaskRunner, masterAdminBootstrapStatusFromCount } from '../commandCentralAuthorization.js'
 import { inferLicenseProductId } from './licenseAssignmentCompatibility.js'
+import { buildCompanyEvidencePack, loadCompaniesPage, loadCompanyEvidencePack } from './companyDirectory.js'
 
 // ─── ADMIN: MASTER ADMIN ──────────────────────────────────────────────────────
 
 const masterAdminLoginLimiter = createLoginFailureLimiter()
+
+/** @typedef {Record<string, unknown>} AdminExpectedRecordView */
+/** @typedef {{code?: string, message?: string, details?: unknown}|null|undefined} AdminDatabaseErrorExpectedView */
+/** @typedef {{data?: AdminExpectedRecordView[]|null, count?: number|null, error?: {message: string}|null}} AdminCompanyStatsQueryExpectedView */
+/** Expected caught-error projection only; arbitrary thrown values are not validated. @typedef {Error & {code?: string}} AdminThrownErrorExpectedView */
 
 /** @param {string} email @param {string} password */
 export async function checkMasterAdmin(email, password) {
@@ -57,7 +69,7 @@ export async function checkMasterAdmin(email, password) {
     data = result.data;
     error = result.error;
   } catch (e) {
-    console.warn('[MASTER] Admin lookup timed out:', e.message);
+    console.warn('[MASTER] Admin lookup timed out:', (/** @type {AdminThrownErrorExpectedView} */ (e)).message);
     return null;
   }
   if (error) console.error('[MASTER] DB error during admin lookup:', error.message);
@@ -66,7 +78,7 @@ export async function checkMasterAdmin(email, password) {
     const limit = masterAdminLoginLimiter.get(admin.email)
     if (limit.blocked) {
       const locked = new Error(`Master administrator sign-in is temporarily locked. Try again in ${Math.max(1, Math.ceil(limit.retryAfterMs / 60000))} minute(s).`)
-      locked.code = 'MASTER_ADMIN_LOCKED'
+      (/** @type {AdminThrownErrorExpectedView} */ (locked)).code = 'MASTER_ADMIN_LOCKED'
       throw locked
     }
   }
@@ -87,24 +99,85 @@ export async function checkMasterAdmin(email, password) {
   };
 }
 
-export async function masterAdminExists() {
-  if (!state.isOnline) return false;
-  const { count } = await requireAdmin().from('master_admins').select('id', { count: 'exact', head: true });
-  return (count || 0) > 0;
+const masterBootstrapRunner = createSerialisedTaskRunner()
+
+/**
+ * Versioned bootstrap existence. Offline, a failed count query, or a
+ * malformed count is `unknown` — never an invitation to initialise.
+ * @returns {Promise<{version: number, status: 'present' | 'available' | 'unknown'}>}
+ */
+export async function getMasterAdminBootstrapStatus() {
+  if (!state.isOnline) return masterAdminBootstrapStatusFromCount(null, { isOnline: false });
+  try {
+    const result = await requireAdmin().from('master_admins').select('id', { count: 'exact', head: true });
+    return masterAdminBootstrapStatusFromCount(result, { isOnline: true });
+  } catch {
+    return masterAdminBootstrapStatusFromCount(null, { isOnline: true });
+  }
 }
 
+/**
+ * Compatibility boolean for legacy callers: true only on a verified
+ * `present`. New code must use getMasterAdminBootstrapStatus() so that
+ * `available` and `unknown` are never conflated as `false`.
+ */
+export async function masterAdminExists() {
+  return (await getMasterAdminBootstrapStatus()).status === 'present';
+}
+
+/** @param {string} name @param {string} email @param {string} password */
 export async function createMasterAdmin(name, email, password) {
-  if (!state.isOnline) throw new Error('Requires internet connection');
-  const { count } = await requireAdmin().from('master_admins').select('id', { count: 'exact', head: true });
-  if ((count || 0) > 0) throw new Error('Master admin already exists');
-  const password_hash = bcrypt.hashSync(password, 12);
-  const { data, error } = await requireAdmin().from('master_admins').insert({
-    email: email.toLowerCase().trim(),
-    password_hash,
-    name
-  }).select().single();
-  if (error) throw new Error(error.message);
-  return { success: true, id: data.id };
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').toLowerCase().trim();
+  if (!cleanName) throw new Error('Master admin name is required');
+  if (!cleanEmail) throw new Error('Master admin email is required');
+  if (!String(password || '')) throw new Error('Master admin password is required');
+  if (String(password).length < 8) throw new Error('Master admin password must be at least 8 characters');
+  // Existence, authorisation-to-initialise, insert, and audit run together
+  // under one main-process lock (the app holds a single-instance lock), so
+  // two setup attempts in this process cannot both pass the count check.
+  // The cross-process singleton guarantee lives at the authority in the
+  // bootstrap_master_admin RPC (advisory lock + empty-table check); when
+  // that RPC is not deployed yet, setup fails closed below instead of
+  // falling back to a racy direct insert.
+  return masterBootstrapRunner.run(async () => {
+    const status = await getMasterAdminBootstrapStatus();
+    if (status.status === 'present') throw new Error('Master admin already exists');
+    if (status.status !== 'available') {
+      throw new Error('Master admin setup cannot be verified right now. Check the connection and try again; setup stays closed until the status is known.');
+    }
+    const password_hash = bcrypt.hashSync(password, 12);
+    // CC02: serialised at the authority — the RPC advisory-locks and inserts
+    // only when no master admin exists, so two processes racing setup
+    // cannot both succeed (with the same or different emails).
+    const { data, error } = await requireAdmin().rpc('bootstrap_master_admin', {
+      p_email: cleanEmail,
+      p_password_hash: password_hash,
+      p_name: cleanName
+    });
+    if (error) {
+      const message = String(error.message || '');
+      if (error.code === '23505' || /master admin already exists|duplicate key|already exists/i.test(message)) {
+        throw new Error('Master admin already exists');
+      }
+      if (error.code === 'PGRST202' || /bootstrap_master_admin|Could not find the function/i.test(message)) {
+        throw new Error('Master admin setup is unavailable until the database bootstrap update is applied. Setup stays closed.');
+      }
+      throw new Error(message || 'Could not create the master admin');
+    }
+    if (!data) throw new Error('Master admin setup did not return an identity. Setup stays closed until the status is checked again.');
+    let audit = { recorded: false, reason: 'audit_service_unavailable' };
+    try {
+      audit = await logAdminActivity(null, null, 'master_admin_bootstrapped', {
+        entity_type: 'master_admin',
+        entity_id: data,
+        email: cleanEmail
+      });
+    } catch (auditError) {
+      audit = { recorded: false, reason: 'audit_write_failed', error: (/** @type {AdminThrownErrorExpectedView} */ (auditError))?.message || 'audit write failed' };
+    }
+    return { success: true, id: data, audit };
+  });
 }
 
 // ─── ADMIN: All Companies ──────────────────────────────────────────────────────
@@ -113,6 +186,7 @@ const COMPANY_SETTINGS_SELECT = 'lodge_id, lodge_name, company_name, business_ty
 const COMPANY_SETTINGS_LEGACY_SELECT = 'lodge_id, lodge_name, company_name, business_type, updated_at, trial_started_at';
 const COMPANY_SETTINGS_MINIMAL_SELECT = 'lodge_id, lodge_name, company_name';
 
+/** @param {AdminDatabaseErrorExpectedView} error */
 function isSettingsColumnError(error) {
   const message = String(error?.message || error?.details || '').toLowerCase();
   return (message.includes('column') || message.includes('schema cache')) && message.includes('settings') && (
@@ -132,6 +206,14 @@ function isSettingsColumnError(error) {
   );
 }
 
+/**
+ * Expected projection from the company settings SELECT variants below. The
+ * minimal and legacy SELECTs omit some fields, so properties stay optional;
+ * database results are not runtime-validated here.
+ * @typedef {{lodge_id?: unknown, lodge_name?: unknown, company_name?: unknown, business_type?: unknown, property_type?: unknown, city?: unknown, country?: unknown, email?: unknown, phone?: unknown, operating_profile?: unknown, updated_at?: string|null, trial_started_at?: string|null, setup_complete?: unknown, deleted?: unknown}} AdminCompanySettingsReadView
+ */
+
+/** @param {AdminCompanySettingsReadView} [row] */
 function normalizeCompanySettingsRow(row = {}) {
   return {
     lodge_id: normalizeLodgeId(row.lodge_id),
@@ -153,6 +235,7 @@ function normalizeCompanySettingsRow(row = {}) {
   };
 }
 
+/** @param {ReturnType<typeof normalizeCompanySettingsRow>[]} [companies] */
 function sortCompaniesByUpdatedAt(companies = []) {
   return [...companies].sort((a, b) => {
     const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
@@ -161,6 +244,7 @@ function sortCompaniesByUpdatedAt(companies = []) {
   });
 }
 
+/** @param {ReturnType<typeof requireAdmin>} db @param {string} selectClause @param {boolean} [orderByUpdatedAt] */
 async function queryCompanySettings(db, selectClause, orderByUpdatedAt = true) {
   let query = db.from('settings').select(selectClause).limit(1000);
   if (orderByUpdatedAt) {
@@ -169,6 +253,7 @@ async function queryCompanySettings(db, selectClause, orderByUpdatedAt = true) {
   return query;
 }
 
+/** @param {ReturnType<typeof requireAdmin>} db @returns {Promise<AdminCompanySettingsReadView[]>} */
 async function loadCompanySettingsRows(db) {
   const attempts = [
     () => queryCompanySettings(db, COMPANY_SETTINGS_SELECT),
@@ -195,12 +280,52 @@ export async function getAllCompanies() {
     .filter((company) => company.lodge_id));
 }
 
+// CC07/CC08 wrappers: paging + evidence core lives in companyDirectory.js
+// (electron-free, unit-testable); this domain injects the concrete
+// settings selects/normalizer and the existing scoped stats/activity/audit
+// readers.
+/** @returns {import('./companyDirectory.js').CompanyDirectoryDeps} */
+function companyDirectoryDeps() {
+  return {
+    fullSelect: COMPANY_SETTINGS_SELECT,
+    legacySelect: COMPANY_SETTINGS_LEGACY_SELECT,
+    minimalSelect: COMPANY_SETTINGS_MINIMAL_SELECT,
+    normalizeRow: normalizeCompanySettingsRow,
+    isSettingsColumnError
+  };
+}
+
+/**
+ * @param {{page?: unknown, pageSize?: unknown, page_size?: unknown, search?: unknown, deleted?: unknown, sort?: unknown, direction?: unknown}} [params]
+ */
+export async function getCompaniesPage(params = {}) {
+  if (!state.isOnline) throw new Error('Command Central companies require an online connection');
+  return loadCompaniesPage(requireAdmin(), params, companyDirectoryDeps());
+}
+
+export { buildCompanyEvidencePack };
+
+/** @param {string} targetLodgeId */
+export async function getCompanyEvidencePack(targetLodgeId) {
+  if (!state.isOnline) throw new Error('Command Central evidence packs require an online connection');
+  if (!targetLodgeId) throw new Error('Company lodge_id is required');
+  return loadCompanyEvidencePack(requireAdmin(), targetLodgeId, {
+    ...companyDirectoryDeps(),
+    loadStats: (lodgeId) => getCompanyStats(lodgeId),
+    loadActivity: (filters) => getActivityLogs(filters),
+    recordAudit: (lodgeId, lodgeName, action, details) => logAdminActivity(lodgeId, lodgeName, action, details),
+    generatedBy: state.currentUser?.email || null
+  });
+}
+
+/** @param {string} lodgeId @param {AdminExpectedRecordView} updates */
 async function updateCompanyRow(lodgeId, updates) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { error } = await requireAdmin().from('settings').update(updates).eq('lodge_id', lodgeId);
   if (error) throw error;
 }
 
+/** @param {string} lodgeId @param {AdminExpectedRecordView} [updates] */
 export async function updateCompany(lodgeId, updates = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   if (String(updates?.reason || '').trim().length < 8) {
@@ -219,6 +344,7 @@ export async function updateCompany(lodgeId, updates = {}) {
   return data;
 }
 
+/** @param {string} targetLodgeId */
 export async function archiveCompany(targetLodgeId) {
   if (!targetLodgeId) throw new Error('Company lodge_id is required');
   await updateCompanyRow(targetLodgeId, { deleted: true, updated_at: new Date().toISOString() });
@@ -229,6 +355,7 @@ export async function archiveCompany(targetLodgeId) {
   return { success: true };
 }
 
+/** @param {string} targetLodgeId */
 export async function restoreCompany(targetLodgeId) {
   if (!targetLodgeId) throw new Error('Company lodge_id is required');
   await updateCompanyRow(targetLodgeId, { deleted: false, updated_at: new Date().toISOString() });
@@ -239,6 +366,7 @@ export async function restoreCompany(targetLodgeId) {
   return { success: true, audit };
 }
 
+/** @param {AdminExpectedRecordView} [payload] */
 export async function recordCommandCentralHealthRun(payload = {}) {
   const { data, error } = await requireAdmin().rpc('admin_record_command_central_health_run', {
     p_actor_id: payload.actor_id,
@@ -253,12 +381,14 @@ export async function recordCommandCentralHealthRun(payload = {}) {
   return data
 }
 
+/** @param {number} [limit] */
 export async function listCommandCentralHealthRuns(limit = 20) {
   const { data, error } = await requireAdmin().rpc('admin_list_command_central_health_runs', { p_limit: limit })
   if (error) throw new Error(error.message)
   return Array.isArray(data) ? data : []
 }
 
+/** @param {AdminExpectedRecordView} [payload] */
 export async function applyCompanyLifecycle(payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   if (!payload || typeof payload !== 'object' || !String(payload.operation_id || '').trim()) {
@@ -314,6 +444,7 @@ const COMPANY_PURGE_TABLES = [
 'broadcasts',
 'activity_logs'];
 
+/** @param {AdminDatabaseErrorExpectedView} error */
 function shouldIgnorePurgeDeleteError(error) {
   const code = String(error?.code || '');
   const message = String(error?.message || '');
@@ -323,6 +454,7 @@ function shouldIgnorePurgeDeleteError(error) {
   /column .* does not exist/i.test(message);
 }
 
+/** @param {ReturnType<typeof requireAdmin>} adminClient @param {string} tableName @param {string} targetLodgeId */
 async function deleteLodgeScopedRows(adminClient, tableName, targetLodgeId) {
   const { count, error } = await adminClient.
   from(tableName).
@@ -336,6 +468,7 @@ async function deleteLodgeScopedRows(adminClient, tableName, targetLodgeId) {
   return { table: tableName, deleted: count || 0, skipped: false };
 }
 
+/** @param {string} targetLodgeId */
 export async function permanentlyDeleteCompany(targetLodgeId) {
   const normalizedId = normalizeLodgeId(targetLodgeId);
   if (!normalizedId) throw new Error('Company lodge_id is required');
@@ -373,6 +506,7 @@ export async function permanentlyDeleteCompany(targetLodgeId) {
   };
 }
 
+/** @param {string|null} [targetLodgeId] */
 export async function repairDuplicateEventBookings(targetLodgeId = null) {
   await checkOnline();
   if (!state.isOnline) throw new Error('Requires internet connection');
@@ -387,6 +521,7 @@ export async function repairDuplicateEventBookings(targetLodgeId = null) {
   };
 }
 
+/** @param {string} lodgeId */
 export async function getCompanyUsers(lodgeId) {
   if (!state.isOnline) return [];
   const { data } = await requireAdmin().
@@ -397,9 +532,16 @@ export async function getCompanyUsers(lodgeId) {
   return data || [];
 }
 
+/** @param {string} targetLodgeId @param {string} userId @param {string} password */
 export async function resetCompanyUserPassword(targetLodgeId, userId, password) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   if (!password || password.length < 6) throw new Error('Password must be at least 6 characters.');
+
+  // CC09: re-resolve the immutable target inside the target lodge at
+  // execution time; a stale or foreign-lodge user fails closed before any
+  // hash or RPC dispatch (mirrors resetCompanyUserPin).
+  const user = (await getCompanyUsers(targetLodgeId)).find((entry) => entry.id === userId);
+  if (!user) throw new Error('Staff account not found.');
 
   const password_hash = bcrypt.hashSync(password, 10);
   const { data: result, error } = await requireAdmin().rpc('set_user_password', {
@@ -410,13 +552,10 @@ export async function resetCompanyUserPassword(targetLodgeId, userId, password) 
   if (error) throw new Error(error.message);
   if (!result?.success) throw new Error(result?.error || 'Could not reset password');
 
-  const user = (await getCompanyUsers(targetLodgeId)).find((entry) => entry.id === userId);
-  if (user) {
-    await ensureSupabaseAuthStaffUserReady(user, password, {
-      adminClient: requireAdmin(),
-      lodgeId: targetLodgeId
-    });
-  }
+  await ensureSupabaseAuthStaffUserReady(user, password, {
+    adminClient: requireAdmin(),
+    lodgeId: targetLodgeId
+  });
   const audit = await logAdminActivity(targetLodgeId, null, 'company_user_password_reset', {
     entity_type: 'user',
     entity_id: userId,
@@ -426,6 +565,7 @@ export async function resetCompanyUserPassword(targetLodgeId, userId, password) 
   return { success: true, audit };
 }
 
+/** @param {string} targetLodgeId @param {string} userId @param {string} pin */
 export async function resetCompanyUserPin(targetLodgeId, userId, pin) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const digits = String(pin || '').trim();
@@ -459,6 +599,7 @@ export async function resetCompanyUserPin(targetLodgeId, userId, pin) {
   return { success: true, audit };
 }
 
+/** @param {string} targetLodgeId @param {string} userId @param {AdminExpectedRecordView} [payload] */
 export async function updateCompanyUserPwaAccess(targetLodgeId, userId, payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
 
@@ -495,6 +636,7 @@ export async function updateCompanyUserPwaAccess(targetLodgeId, userId, payload 
 
 // ─── ADMIN: ACTIVITY LOGS ──────────────────────────────────────────────────────
 
+/** @param {string|null} targetLodgeId @param {string|null} targetLodgeName @param {string} action @param {AdminExpectedRecordView} [details] */
 export async function logAdminActivity(targetLodgeId, targetLodgeName, action, details = {}) {
   if (!state.isOnline || !state.adminDb) return { recorded: false, reason: 'audit_service_unavailable' };
   const actor = state.currentUser || {};
@@ -513,6 +655,7 @@ export async function logAdminActivity(targetLodgeId, targetLodgeName, action, d
   return { recorded: true };
 }
 
+/** @param {AdminExpectedRecordView} [filters] */
 export async function getActivityLogs(filters = {}) {
   if (!state.isOnline) throw new Error('Command Central audit history requires an online connection');
   const db = requireAdmin();
@@ -529,6 +672,7 @@ export async function getActivityLogs(filters = {}) {
   return data || [];
 }
 
+/** @param {AdminExpectedRecordView} [filters] */
 export async function getAuditSummary(filters = {}) {
   if (!state.isOnline) throw new Error('Command Central audit summary requires an online connection');
   const db = requireAdmin();
@@ -542,6 +686,7 @@ export async function getAuditSummary(filters = {}) {
 
 // ─── ADMIN: COMPANY STATS ──────────────────────────────────────────────────────
 
+/** @param {string} targetLodgeId */
 export async function getCompanyStats(targetLodgeId) {
   if (!state.isOnline) throw new Error('Company statistics require an online connection');
   const db = requireAdmin();
@@ -552,7 +697,12 @@ export async function getCompanyStats(targetLodgeId) {
   );
   const plan = normalizeSubscriptionPlan(entitlement?.plan || 'Starter');
   const limits = getPlanUsageLimits(plan);
-  const [rooms, users, bookings, monthlyConfirmedBookings, monthlyCreatedBookings, latestCreatedBooking, latestCheckInBooking, expenses, maintenance] = await Promise.all([
+  // CC06 open predicate shared by both ticket kinds: open/acknowledged/
+  // in_progress are live work; resolved/closed are not. Maintenance was
+  // previously counted with eq('status','open') only, which missed
+  // acknowledged/in-progress maintenance work.
+  const OPEN_TICKET_STATUSES = ['open', 'acknowledged', 'in_progress'];
+  const [rooms, users, bookings, monthlyConfirmedBookings, monthlyCreatedBookings, latestCreatedBooking, latestCheckInBooking, expenses, maintenance, supportTickets] = await Promise.all([
   db.from('rooms').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId),
   db.from('users').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId),
   db.from('bookings').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId).gte('created_at', thirtyDaysAgo),
@@ -568,8 +718,8 @@ export async function getCompanyStats(targetLodgeId) {
   eq('lodge_id', targetLodgeId).
   in('status', ['confirmed', 'checked_in', 'checked_out']).
   neq('is_exclusive_event', true).
-  gte('created_at', currentMonthWindow.start.toISOString()).
-  lt('created_at', currentMonthWindow.end.toISOString()),
+  gte('created_at', currentMonthWindow.start).
+  lt('created_at', currentMonthWindow.end),
   db.from('bookings').
   select('created_at, check_in').
   eq('lodge_id', targetLodgeId).
@@ -581,16 +731,20 @@ export async function getCompanyStats(targetLodgeId) {
   order('check_in', { ascending: false }).
   limit(1),
   db.from('expenses').select('amount').eq('lodge_id', targetLodgeId).gte('date', thirtyDaysAgo),
-  db.from('maintenance_tickets').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId).eq('status', 'open')]
+  db.from('maintenance_tickets').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId).in('status', OPEN_TICKET_STATUSES),
+  db.from('support_tickets').select('id', { count: 'exact', head: true }).eq('lodge_id', targetLodgeId).in('status', OPEN_TICKET_STATUSES)]
   );
-  const queryFailures = [
+  // Supabase returns PostgREST response objects for all nine independent
+  // queries; this view types the fields consumed below without validating data.
+  const statsQueries = /** @type {Array<[string, AdminCompanyStatsQueryExpectedView]>} */ ([
     ['rooms', rooms], ['users', users], ['bookings', bookings],
     ['monthly confirmed bookings', monthlyConfirmedBookings],
     ['monthly created bookings', monthlyCreatedBookings],
     ['latest booking activity', latestCreatedBooking],
     ['latest stay activity', latestCheckInBooking],
-    ['expenses', expenses], ['maintenance', maintenance]
-  ].filter(([, result]) => result?.error);
+    ['expenses', expenses], ['maintenance', maintenance], ['support tickets', supportTickets]
+  ])
+  const queryFailures = statsQueries.filter(([, result]) => result?.error)
   if (queryFailures.length > 0) {
     throw new Error(`Company statistics are unavailable: ${queryFailures.map(([label, result]) => `${label}: ${result.error.message}`).join('; ')}`);
   }
@@ -628,6 +782,7 @@ export async function getCompanyStats(targetLodgeId) {
     monthly_reset_copy: MONTHLY_USAGE_RESET_COPY,
     expenses_30d: expenseTotal,
     open_maintenance: maintenance.count || 0,
+    open_support: supportTickets.count || 0,
     last_booking_date: lastBookingDate
   };
 }
@@ -641,8 +796,8 @@ export async function getCompanyStats(targetLodgeId) {
  * @typedef {{id: unknown, lodge_id: unknown, lodge_name: unknown, business_type: unknown, subscription_plan: unknown, payment_status: unknown, monthly_fee: unknown, currency: unknown, issued_at: unknown, expires_at: unknown, next_due_date: unknown, last_payment_date: unknown, notes: unknown, is_active: unknown, subscription_state?: unknown, license_key?: unknown, created_at?: unknown, updated_at?: unknown, product_id?: unknown, commercial_package_key?: unknown, commercial_catalog_version?: unknown, commercial_pricing_snapshot?: unknown, grace_period_days?: unknown, offline_lease_days?: unknown, _product_inferred?: unknown, _source?: unknown}} AdminLicenseExpectedData
  * @typedef {{status: unknown, payment_status: unknown, subscription_state?: unknown, access_allowed?: unknown, allowed?: unknown, lodge_id?: unknown, source_license_id?: unknown, license_id?: unknown, id?: unknown, lodge_name?: unknown, plan?: unknown, subscription_plan?: unknown, license_key?: unknown, source_license_key?: unknown, monthly_fee?: unknown, currency?: unknown, issued_at?: unknown, expires_at?: unknown, next_due_date?: unknown, last_payment_date?: unknown, notes?: unknown, created_at?: unknown, updated_at?: unknown, product_id?: unknown, commercial_package_key?: unknown, commercial_catalog_version?: unknown, commercial_pricing_snapshot?: unknown}} AdminEntitlementExpectedData
  * @typedef {{entitlement?: unknown}} AdminEntitlementEnvelopeExpectedData
- * @typedef {{lodge_id: string|null, lodge_name: string, company_name: string, business_type: string, property_type: string}} AdminCompanyLicenseExpectedData
- * @typedef {{lodge_id?: unknown, lodge_name?: unknown, business_type?: unknown, expires_at?: unknown, notes?: unknown, subscription_plan?: unknown, payment_status?: unknown, monthly_fee?: unknown, currency?: unknown, next_due_date?: unknown, last_payment_date?: unknown, product_id?: unknown, commercial_package_key?: unknown, commercial_catalog_version?: unknown, commercial_pricing_snapshot?: unknown}} AdminCreateLicenseExpectedData
+ * @typedef {{lodge_id?: unknown, lodge_name?: unknown, company_name?: unknown, business_type?: unknown, property_type?: unknown}} AdminCompanyLicenseExpectedData
+ * @typedef {{lodge_id?: unknown, lodge_name?: unknown, business_type?: unknown, expires_at?: unknown, notes?: unknown, subscription_plan?: unknown, payment_status?: unknown, monthly_fee?: unknown, currency?: unknown, next_due_date?: unknown, last_payment_date?: unknown, product_id?: unknown, commercial_package_key?: unknown, commercial_catalog_version?: unknown, commercial_pricing_snapshot?: unknown, grace_period_days?: unknown, offline_lease_days?: unknown}} AdminCreateLicenseExpectedData
  * @typedef {{operation_id: unknown, lodge_id: unknown, product_id: unknown, activation_reason: unknown, actor_id: unknown, actor_email: unknown, activated_by: unknown, license_id?: unknown, lodge_name?: unknown, business_type?: unknown, commercial_package_key?: unknown, subscription_plan?: unknown, payment_status?: unknown, monthly_fee?: unknown, currency?: unknown, selected_addon_keys?: unknown, expires_at?: unknown, next_due_date?: unknown, notes?: unknown}} AdminCommercialSubscriptionAssignmentExpectedData
  * @typedef {{license?: AdminCreateLicenseExpectedData, invoice?: unknown}} AdminSubscriptionContractExpectedData
  */
@@ -753,14 +908,14 @@ function licenseFromEntitlement(entitlement, company) {
 
 /** @param {ReturnType<typeof requireAdmin>} db @param {AdminLicenseExpectedData[]} licenses @returns {Promise<AdminLicenseExpectedData[]>} */
 async function fillMissingLicensesFromEntitlements(db, licenses) {
-  const companies = /** @type {AdminCompanyLicenseExpectedData[]} */ (await getAllCompanies().catch(async () => {
+  const companies = await getAllCompanies().catch(async () => {
     const { data, error } = await db.
       from('settings').
       select(COMPANY_SETTINGS_MINIMAL_SELECT).
       limit(500);
     if (error) throw new Error(error.message);
     return (data || []).map(normalizeCompanySettingsRow).filter((company) => company.lodge_id);
-  }));
+  });
 
   const companyByLodge = new Map((companies || []).map((company) => [normalizeLicenseLodgeId(company.lodge_id), company]));
   const merged = (licenses || []).map((license) => {
@@ -873,7 +1028,7 @@ export async function createLicense({ lodge_id, lodge_name, business_type, expir
     }).select().single();
     if (!error) return data;
     if (String(error.message || '').toLowerCase().includes('license_key')) continue;
-    throw new Error(error.message);
+    throw new Error((/** @type {AdminThrownErrorExpectedView} */ (error)).message);
   }
 
   throw new Error('Could not generate a unique license key. Please try again.');
@@ -889,7 +1044,7 @@ async function persistCommercialIdentity(db, licenseId, source = {}) {
   if (error) throw new Error(error.message);
 }
 
-/** @param {AdminCommercialSubscriptionAssignmentExpectedData} [payload] */
+/** @param {AdminExpectedRecordView} [payload] */
 export async function assignCommercialSubscription(payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection')
   if (!String(payload.operation_id || '').trim()) throw new Error('A stable operation ID is required for subscription assignment')
@@ -941,8 +1096,8 @@ export async function issueSubscriptionContract({ license = {}, invoice = null }
     await persistCommercialIdentity(requireAdmin(), data?.license_id || data?.license?.id, license);
     return data;
   } catch (error) {
-    if (!isMissingEntitlementRpcError(error)) throw new Error(error.message);
-    console.warn('[License] issue_subscription_contract RPC not available, falling back to direct insert:', error.message);
+    if (!isMissingEntitlementRpcError(error)) throw new Error((/** @type {AdminThrownErrorExpectedView} */ (error)).message);
+    console.warn('[License] issue_subscription_contract RPC not available, falling back to direct insert:', (/** @type {AdminThrownErrorExpectedView} */ (error)).message);
   }
 
   const createdLicense = await createLicense({
@@ -964,6 +1119,7 @@ export async function issueSubscriptionContract({ license = {}, invoice = null }
   };
 }
 
+/** @param {string} id @param {AdminExpectedRecordView} updates */
 export async function updateLicense(id, updates) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const db = requireAdmin();
@@ -998,8 +1154,8 @@ export async function updateLicense(id, updates) {
       await persistCommercialIdentity(db, id, update);
       return { success: true };
     } catch (error) {
-      if (!isMissingEntitlementRpcError(error)) throw new Error(error.message);
-      console.warn('[License] update_subscription_contract RPC not available, falling back to direct update:', error.message);
+      if (!isMissingEntitlementRpcError(error)) throw new Error((/** @type {AdminThrownErrorExpectedView} */ (error)).message);
+      console.warn('[License] update_subscription_contract RPC not available, falling back to direct update:', (/** @type {AdminThrownErrorExpectedView} */ (error)).message);
     }
   }
   const { error } = await db.from('licenses').update(update).eq('id', id);
@@ -1007,6 +1163,7 @@ export async function updateLicense(id, updates) {
   return { success: true };
 }
 
+/** @param {string} id */
 export async function deleteLicense(id) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { error } = await requireAdmin().from('licenses').delete().eq('id', id);
@@ -1016,6 +1173,7 @@ export async function deleteLicense(id) {
 
 // ─── ADMIN: BILLING ────────────────────────────────────────────────────────────
 
+/** @param {string} id @param {AdminExpectedRecordView} data */
 export async function updateLicenseBilling(id, data) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const update = { ...data };
@@ -1031,8 +1189,8 @@ export async function updateLicenseBilling(id, data) {
     if (result?.success === false) throw new Error(result.error || 'Could not update subscription');
     return { success: true };
   } catch (error) {
-    if (!isMissingEntitlementRpcError(error)) throw new Error(error.message);
-    console.warn('[License] update_subscription_contract RPC not available, falling back to direct update:', error.message);
+    if (!isMissingEntitlementRpcError(error)) throw new Error((/** @type {AdminThrownErrorExpectedView} */ (error)).message);
+    console.warn('[License] update_subscription_contract RPC not available, falling back to direct update:', (/** @type {AdminThrownErrorExpectedView} */ (error)).message);
   }
   const { error } = await requireAdmin().from('licenses').update(update).eq('id', id);
   if (error) throw new Error(error.message);
@@ -1055,8 +1213,10 @@ export async function getOverdueLicenses() {
 
 // ─── ADMIN: SUPPORT TICKETS ────────────────────────────────────────────────────
 
+/** @param {string} [surface] */
 function getSupportAuthor(surface = 'desktop') {
-  const user = state.currentUser || {};
+  // The account snapshot is read as an expected display view, not validated.
+  const user = /** @type {AdminExpectedRecordView} */ (state.currentUser || {});
   const isCommandCentral = user?.isMasterAdmin || String(user?.role || '').toLowerCase() === 'super_admin';
   return {
     sender_type: isCommandCentral ? 'command_central' : surface,
@@ -1067,6 +1227,7 @@ function getSupportAuthor(surface = 'desktop') {
   };
 }
 
+/** @param {AdminExpectedRecordView[]} [tickets] */
 async function attachSupportMessages(tickets = []) {
   if (!tickets.length) return [];
   try {
@@ -1078,6 +1239,7 @@ async function attachSupportMessages(tickets = []) {
     in('ticket_id', ids).
     order('created_at', { ascending: true });
     if (error) throw error;
+    /** @type {Map<unknown, AdminExpectedRecordView[]>} */
     const byTicket = new Map();
     (data || []).forEach((message) => {
       const list = byTicket.get(message.ticket_id) || [];
@@ -1089,10 +1251,11 @@ async function attachSupportMessages(tickets = []) {
       messages: byTicket.get(ticket.id) || ticket.messages || []
     })));
   } catch (error) {
-    throw new Error(error?.message || 'Support ticket messages are unavailable');
+    throw new Error((/** @type {AdminThrownErrorExpectedView} */ (error))?.message || 'Support ticket messages are unavailable');
   }
 }
 
+/** @param {AdminExpectedRecordView} [filters] */
 export async function getSupportTickets(filters = {}) {
   if (!state.isOnline) throw new Error('Support tickets require an online connection');
   let q = requireAdmin().from('support_tickets').select('id, lodge_id, lodge_name, title, description, status, priority, category, created_at, updated_at');
@@ -1104,6 +1267,7 @@ export async function getSupportTickets(filters = {}) {
   return attachSupportMessages(data || []);
 }
 
+/** @param {AdminExpectedRecordView} input */
 export async function createSupportTicket({ lodge_id, lodge_name, title, description, category, priority }) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const targetLodgeId = lodge_id || state.lodgeId;
@@ -1162,6 +1326,7 @@ export async function createSupportTicket({ lodge_id, lodge_name, title, descrip
   return { success: true, id: data?.id || null };
 }
 
+/** @param {number} [limit] */
 export async function getLodgeSupportTickets(limit = 20) {
   if (!state.isOnline) return [];
   const { data, error } = await state.supabase.rpc('get_lodge_support_tickets', {
@@ -1172,12 +1337,14 @@ export async function getLodgeSupportTickets(limit = 20) {
   return normalizeSupportTickets(data);
 }
 
+/** @param {string} id */
 export async function getLodgeSupportTicketById(id) {
   if (!id || !state.isOnline) return null;
   const tickets = await getLodgeSupportTickets(100);
   return tickets.find((ticket) => ticket.id === id) || null;
 }
 
+/** @param {string} id @param {string} [audience] @param {string|null} [messageId] */
 export async function markLodgeSupportTicketRead(id, audience = 'front_desk', messageId = null) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data, error } = await state.supabase.rpc('mark_lodge_support_ticket_read', {
@@ -1191,6 +1358,7 @@ export async function markLodgeSupportTicketRead(id, audience = 'front_desk', me
   return data || { success: true };
 }
 
+/** @param {string} id @param {AdminExpectedRecordView} [updates] */
 export async function updateLodgeSupportTicket(id, updates = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data, error } = await state.supabase.rpc('update_lodge_support_ticket', {
@@ -1219,6 +1387,7 @@ export async function updateLodgeSupportTicket(id, updates = {}) {
   return { success: true };
 }
 
+/** @param {string} id @param {AdminExpectedRecordView} [payload] */
 export async function addLodgeSupportTicketMessage(id, payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const author = getSupportAuthor('desktop');
@@ -1256,6 +1425,7 @@ export async function addLodgeSupportTicketMessage(id, payload = {}) {
   return { success: true };
 }
 
+/** @param {string} id @param {AdminExpectedRecordView} updates */
 export async function updateSupportTicket(id, updates) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const payload = { ...updates, updated_at: new Date().toISOString() };
@@ -1283,6 +1453,10 @@ export async function updateSupportTicket(id, updates) {
           lodge_id: ticket.lodge_id,
           body: note,
           ...author,
+          // CC10: admin notes are internal-only and must never surface in
+          // lodge/customer views (column exists after 20261215123000; the
+          // fire-and-forget catch above keeps pre-deploy behaviour).
+          visibility: 'internal',
           metadata: { source: 'command_central_update' }
         });
       } catch {}
@@ -1291,6 +1465,7 @@ export async function updateSupportTicket(id, updates) {
   return { success: true };
 }
 
+/** @param {string} id @param {AdminExpectedRecordView} [payload] */
 export async function addSupportTicketMessage(id, payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const ticketLodgeId = payload.lodge_id || (await requireAdmin().
@@ -1300,7 +1475,41 @@ export async function addSupportTicketMessage(id, payload = {}) {
   maybeSingle()).data?.lodge_id;
   if (!ticketLodgeId) throw new Error('Request not found');
   const author = getSupportAuthor('command_central');
-  const { data, error } = await requireAdmin().rpc('add_lodge_support_ticket_message', {
+  // CC10: internal notes use the isolated note RPC only. There is no
+  // fallback to the customer reply path — if the note contract is not
+  // deployed yet the call refuses and the draft stays retained, so a
+  // private note can never leak into the customer-visible thread.
+  if (payload.visibility === 'internal') {
+    const noteOperationId = String(payload.operation_id || '').trim() || null;
+    const { data: noteData, error: noteError } = await requireAdmin().rpc('add_support_ticket_internal_note', {
+      p_ticket_id: id,
+      p_lodge_id: ticketLodgeId,
+      p_body: payload.body || payload.message || '',
+      p_sender_name: author.sender_name,
+      p_sender_role: author.sender_role,
+      p_sender_user_id: author.sender_user_id,
+      p_sender_surface: author.sender_surface,
+      ...(noteOperationId ? { p_operation_id: noteOperationId } : {})
+    });
+    if (noteError) {
+      if (/add_support_ticket_internal_note|PGRST202|Could not find the function/i.test(String(noteError.message || '')) || noteError.code === 'PGRST202') {
+        throw new Error('Internal notes are unavailable until the database support update is applied. Your draft is kept — nothing was sent to the customer.');
+      }
+      throw new Error(noteError.message);
+    }
+    if (noteData?.success === false) throw new Error(noteData.error || 'Could not save internal note');
+    return { success: true, internal: true, ...(noteData?.replayed ? { replayed: true } : {}), ...(noteData?.message_id ? { message_id: noteData.message_id } : {}) };
+  }
+  // CC10: forward the renderer's stable operation ID to the deployed
+  // 11-argument contract (20260805100000_support_inbox_operation_id_
+  // idempotency.sql). A replay with the same ID and payload resolves to the
+  // original message instead of duplicating it. If the linked database has
+  // not been upgraded to that contract the call cannot have taken effect, so
+  // retrying once without the ID is safe; any other error is surfaced and
+  // the draft stays retained in the renderer. A requested 'closed' status is
+  // never silently downgraded to 'resolved' on this surface.
+  const operationId = String(payload.operation_id || '').trim() || null;
+  const messageParams = {
     p_ticket_id: id,
     p_lodge_id: ticketLodgeId,
     p_body: payload.body || payload.message || '',
@@ -1311,29 +1520,68 @@ export async function addSupportTicketMessage(id, payload = {}) {
     p_sender_surface: payload.sender_surface || author.sender_surface,
     p_metadata: payload.metadata || {},
     p_status: payload.status || null
-  });
-  if ((error?.message || data?.error || '').toLowerCase().includes('invalid request status') && String(payload.status || '').toLowerCase() === 'closed') {
-    const retry = await requireAdmin().rpc('add_lodge_support_ticket_message', {
-      p_ticket_id: id,
-      p_lodge_id: ticketLodgeId,
-      p_body: payload.body || payload.message || '',
-      p_sender_type: payload.sender_type || author.sender_type,
-      p_sender_name: payload.sender_name || author.sender_name,
-      p_sender_role: payload.sender_role || author.sender_role,
-      p_sender_user_id: payload.sender_user_id || author.sender_user_id,
-      p_sender_surface: payload.sender_surface || author.sender_surface,
-      p_metadata: payload.metadata || {},
-      p_status: 'resolved'
-    });
-    if (retry.error) throw new Error(retry.error.message);
-    if (retry.data?.success === false) throw new Error(retry.data.error || 'Could not send reply');
-    return { success: true, status: 'resolved' };
+  };
+  let { data, error } = await requireAdmin().rpc('add_lodge_support_ticket_message', operationId
+    ? { ...messageParams, p_operation_id: operationId }
+    : messageParams);
+  if (operationId && error && /p_operation_id|PGRST202|does not exist/i.test(String(error.message || ''))) {
+    ({ data, error } = await requireAdmin().rpc('add_lodge_support_ticket_message', messageParams));
   }
   if (error) throw new Error(error.message);
   if (data?.success === false) throw new Error(data.error || 'Could not send reply');
-  return { success: true };
+  return { success: true, ...(data?.replayed ? { replayed: true } : {}), ...(data?.message_id ? { message_id: data.message_id } : {}) };
 }
 
+/**
+ * CC10: archive/restore are audited status transitions, never deletes.
+ * Archive: any non-archived case -> 'archived' (leaves live queues).
+ * Restore: 'archived' -> 'open' only. Both require an explicit reason
+ * (>= 8 chars, audit-logged without message bodies/secrets).
+ * @param {string} id @param {string} reason @param {'archive'|'restore'} mode
+ */
+async function transitionSupportTicketArchive(id, reason, mode) {
+  if (!state.isOnline) throw new Error('Requires internet connection');
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 8) throw new Error(`Give an ${mode === 'archive' ? 'archive' : 'restore'} reason of at least 8 characters.`);
+  if (!LEAD_OWNER_UUID_PATTERN.test(String(id || '').trim())) throw new Error('A valid support case is required.');
+  const db = requireAdmin();
+  const { data: ticket, error: readError } = await db.from('support_tickets').select('id, lodge_id, lodge_name, title, status').eq('id', id).maybeSingle();
+  if (readError) throw new Error(readError.message);
+  if (!ticket) throw new Error('Request not found');
+  const current = String(ticket.status || '').toLowerCase();
+  if (mode === 'archive' && current === 'archived') throw new Error('This case is already archived.');
+  if (mode === 'restore' && current !== 'archived') throw new Error('Only an archived case can be restored.');
+  const nextStatus = mode === 'archive' ? 'archived' : 'open';
+  const { data: updated, error } = await db.from('support_tickets')
+    .update({ status: nextStatus, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('status', ticket.status)
+    .select('id,status')
+    .single();
+  if (error || !updated) {
+    throw new Error(error ? error.message : 'This case changed since it was loaded. Refresh Support and try again.');
+  }
+  const audit = await logAdminActivity(ticket.lodge_id, ticket.lodge_name, mode === 'archive' ? 'support_ticket_archived' : 'support_ticket_restored', {
+    entity_type: 'support_ticket',
+    entity_id: id,
+    from_status: ticket.status,
+    to_status: nextStatus,
+    reason: cleanReason
+  });
+  return { success: true, id, status: nextStatus, audit };
+}
+
+/** @param {string} id @param {string} reason */
+export async function archiveSupportTicket(id, reason) {
+  return transitionSupportTicketArchive(id, reason, 'archive');
+}
+
+/** @param {string} id @param {string} reason */
+export async function restoreSupportTicket(id, reason) {
+  return transitionSupportTicketArchive(id, reason, 'restore');
+}
+
+/** @param {string} id */
 export async function deleteSupportTicket(id) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { error } = await requireAdmin().from('support_tickets').delete().eq('id', id);
@@ -1363,6 +1611,7 @@ export async function getActiveBroadcasts() {
   return data || [];
 }
 
+/** @param {AdminExpectedRecordView} input */
 export async function createBroadcast({ title, message, expires_at }) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data: result, error } = await requireAdmin().rpc('create_broadcast', {
@@ -1378,6 +1627,7 @@ export async function createBroadcast({ title, message, expires_at }) {
   return result;
 }
 
+/** @param {string} id @param {AdminExpectedRecordView} updates */
 export async function updateBroadcast(id, updates) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data: result, error } = await requireAdmin().rpc('update_broadcast', {
@@ -1389,6 +1639,7 @@ export async function updateBroadcast(id, updates) {
   return { success: true };
 }
 
+/** @param {string} id */
 export async function deleteBroadcast(id) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data: result, error } = await requireAdmin().rpc('delete_broadcast', {
@@ -1401,12 +1652,14 @@ export async function deleteBroadcast(id) {
 
 // ─── ADMIN: FEATURE FLAGS ──────────────────────────────────────────────────────
 
+/** @param {unknown} reason @param {string} [action] */
 function requireCommercialOverrideReason(reason, action = 'override') {
   const normalized = String(reason || '').trim()
   if (normalized.length < 8) throw new Error(`A ${action} reason of at least 8 characters is required`)
   return normalized
 }
 
+/** @param {string} targetLodgeId @param {string|null} [productId] */
 export async function getCommercialEntitlementOverrides(targetLodgeId, productId) {
   if (!state.isOnline) throw new Error('Commercial entitlement overrides require an online connection')
   const { data, error } = await requireAdmin().rpc('get_commercial_entitlement_overrides', {
@@ -1417,6 +1670,7 @@ export async function getCommercialEntitlementOverrides(targetLodgeId, productId
   return Array.isArray(data) ? data : []
 }
 
+/** @param {string} targetLodgeId @param {string} productId @param {string} targetPackageKey @param {string|null} [referenceDate] */
 export async function getCommercialTransitionPreview(targetLodgeId, productId, targetPackageKey, referenceDate = null) {
   if (!state.isOnline) throw new Error('Commercial transition preview requires an online connection')
   const { data, error } = await requireAdmin().rpc('get_commercial_transition_preview', {
@@ -1430,6 +1684,7 @@ export async function getCommercialTransitionPreview(targetLodgeId, productId, t
   return data
 }
 
+/** @param {AdminExpectedRecordView} [payload] */
 export async function setCommercialEntitlementOverride(payload = {}) {
   if (!state.isOnline) throw new Error('Commercial entitlement overrides require an online connection')
   const reason = requireCommercialOverrideReason(payload.reason)
@@ -1445,6 +1700,7 @@ export async function setCommercialEntitlementOverride(payload = {}) {
   return data
 }
 
+/** @param {AdminExpectedRecordView} [payload] */
 export async function revokeCommercialEntitlementOverride(payload = {}) {
   if (!state.isOnline) throw new Error('Commercial entitlement overrides require an online connection')
   const reason = requireCommercialOverrideReason(payload.reason, 'revoke')
@@ -1460,6 +1716,7 @@ export async function revokeCommercialEntitlementOverride(payload = {}) {
   return data
 }
 
+/** @param {AdminExpectedRecordView} [payload] */
 export async function applyCommercialUserRemediation(payload = {}) {
   if (!state.isOnline) throw new Error('Commercial user remediation requires an online connection')
   const reason = requireCommercialOverrideReason(payload.reason, 'remediation')
@@ -1476,6 +1733,7 @@ export async function applyCommercialUserRemediation(payload = {}) {
   return data
 }
 
+/** @param {string} targetLodgeId */
 export async function getLodgeFeatures(targetLodgeId) {
   if (!state.isOnline) throw new Error('Lodge feature overrides require an online connection');
   const { data, error } = await requireAdmin().
@@ -1502,6 +1760,7 @@ export async function expireOverdueFeatures() {
   return data || 0
 }
 
+/** @param {string} targetLodgeId @param {string} featureName @param {boolean} enabled @param {AdminExpectedRecordView} [metadata] */
 export async function setLodgeFeature(targetLodgeId, featureName, enabled, metadata = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   try {
@@ -1520,7 +1779,7 @@ export async function setLodgeFeature(targetLodgeId, featureName, enabled, metad
     if (isMissingEntitlementRpcError(error)) {
       throw new Error('The authoritative feature-override contract is unavailable. No feature change was made. Deploy the required migration before retrying.');
     }
-    throw new Error(error.message);
+    throw new Error((/** @type {AdminThrownErrorExpectedView} */ (error)).message);
   }
   const audit = await logAdminActivity(targetLodgeId, null, 'feature_override_set', {
     entity_type: 'feature',
@@ -1534,6 +1793,7 @@ export async function setLodgeFeature(targetLodgeId, featureName, enabled, metad
   return { success: true, audit };
 }
 
+/** @param {string} targetLodgeId @param {string} featureName */
 export async function clearLodgeFeature(targetLodgeId, featureName) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   try {
@@ -1568,9 +1828,38 @@ export async function getAllLodgeFeatures() {
 }
 
 // ─── ADMIN: TEST RESET ────────────────────────────────────────────────────────
+// CC24: previews are bound in this trusted service to actor, disposable
+// target, mode, days, affected counts, revision, audit identity and expiry.
+// Governed previews additionally carry a server preview id/digest for the
+// exact target set; pre-deployment diagnostics bindings carry neither and
+// can never execute. Execution consumes the binding synchronously in
+// testResetExecution.js before any await, re-derives counts/audit identity
+// and refuses (zero mutations) when anything changed. Bindings are
+// single-use and live only in main-process memory; the renderer can never
+// mint or resurrect one.
 
-export async function getTestDataResetPreview(targetLodgeId, payload = {}) {
-  if (!state.isOnline) throw new Error('Requires internet connection');
+const resetPreviewBindings = new Map();
+const RESET_PREVIEW_BINDING_LIMIT = 50;
+
+/** @param {number} nowMs */
+function pruneResetPreviewBindings(nowMs) {
+  for (const [id, binding] of resetPreviewBindings) {
+    if (Date.parse(binding.expiresAt) <= nowMs) resetPreviewBindings.delete(id);
+  }
+  while (resetPreviewBindings.size > RESET_PREVIEW_BINDING_LIMIT) {
+    const oldest = resetPreviewBindings.keys().next().value;
+    if (oldest === undefined) break;
+    resetPreviewBindings.delete(oldest);
+  }
+}
+
+/** @param {AdminExpectedRecordView} data @returns {string} */
+function resetPreviewRevision(data) {
+  return `${data?.mode || ''}|${data?.cutoff || ''}`;
+}
+
+/** @param {string} targetLodgeId @param {AdminExpectedRecordView} [payload] */
+async function callTestDataResetPreviewRpc(targetLodgeId, payload = {}) {
   const { data, error } = await requireAdmin().rpc('get_test_data_reset_preview', {
     p_lodge_id: targetLodgeId,
     p_mode: payload?.mode || 'full_demo_reset',
@@ -1581,49 +1870,215 @@ export async function getTestDataResetPreview(targetLodgeId, payload = {}) {
   return data;
 }
 
-export async function runTestDataReset(targetLodgeId, payload = {}) {
+/** Latest audit identity for a target; a failed read fails the preview closed. @param {string} targetLodgeId */
+async function latestTestResetAuditIdentity(targetLodgeId) {
+  const rows = await getTestDataResetAudit(targetLodgeId, 1);
+  const latest = Array.isArray(rows) ? rows[0] : null;
+  return latest ? `${latest.id || ''}|${latest.created_at || ''}` : 'audit:none';
+}
+
+/**
+ * Governed preview creation (server-side preview record binding the exact
+ * target set). Only a contract-absence error is recoverable by the caller
+ * as diagnostics mode; every other refusal is precise and final.
+ * @param {string} targetLodgeId @param {AdminExpectedRecordView} payload @param {string|null} actorId @param {string} actorEmail
+ */
+async function callGovernedTestResetPreviewRpc(targetLodgeId, payload, actorId, actorEmail) {
+  const { data, error } = await requireAdmin().rpc('cc_create_test_reset_preview', {
+    p_payload: {
+      lodge_id: targetLodgeId,
+      actor_id: actorId,
+      actor_email: actorEmail,
+      mode: payload?.mode || 'full_demo_reset',
+      days: Number(payload?.days || 30),
+      reason: String(payload?.reason || '').trim()
+    }
+  });
+  if (error) {
+    const wrapped = /** @type {Error & {code?: string}} */ (new Error(error.message));
+    wrapped.code = error.code;
+    throw wrapped;
+  }
+  if (data?.success === false) throw new Error(data.error || 'Could not preview test reset');
+  return data;
+}
+
+/** @param {string} targetLodgeId @param {AdminExpectedRecordView} [payload] */
+export async function getTestDataResetPreview(targetLodgeId, payload = {}) {
   if (!state.isOnline) throw new Error('Requires internet connection');
-  const { data, error } = await requireAdmin().rpc('reset_test_data', {
-    p_lodge_id: targetLodgeId,
-    p_mode: payload?.mode || 'full_demo_reset',
-    p_days: Number(payload?.days || 30),
-    p_confirmation: payload?.confirmation || '',
-    p_reason: payload?.reason || '',
-    p_triggered_by: state.currentUser?.id || null
+  const actorId = state.currentUser?.id || null;
+  const actorEmail = state.currentUser?.email || payload?.actor_email || '';
+  const mode = payload?.mode || 'full_demo_reset';
+  const days = Number(payload?.days || 30);
+
+  /** @type {AdminExpectedRecordView|null} */
+  let governed = null;
+  try {
+    governed = await callGovernedTestResetPreviewRpc(targetLodgeId, payload, actorId, actorEmail);
+  } catch (error) {
+    // Contract absent (migration not deployed yet): retain masked legacy
+    // diagnostics only. The issued binding carries no server preview
+    // identity, so execution stays unavailable (see runner guard).
+    if (!isGovernedTestResetContractAbsentError(/** @type {{code?: unknown, message?: unknown}} */ (error))) throw error;
+  }
+
+  if (governed) {
+    // A failed audit read blocks issuance: no binding, no execution path.
+    const auditIdentity = await latestTestResetAuditIdentity(targetLodgeId);
+    const binding = createResetPreviewBinding({
+      id: crypto.randomUUID(),
+      actorId,
+      targetId: targetLodgeId,
+      mode: governed?.mode || mode,
+      days,
+      counts: governed?.counts || {},
+      revision: `${governed?.mode || mode}|${governed?.cutoff || ''}`,
+      auditIdentity,
+      previewId: governed?.preview_id || null,
+      previewDigest: governed?.preview_digest || null,
+      governedContractAvailable: true
+    });
+    pruneResetPreviewBindings(Date.now());
+    resetPreviewBindings.set(binding.id, binding);
+    return { ...governed, reset_preview_binding: binding, governed_contract_available: true };
+  }
+
+  const data = await callTestDataResetPreviewRpc(targetLodgeId, payload);
+  const auditIdentity = await latestTestResetAuditIdentity(targetLodgeId);
+  const binding = createResetPreviewBinding({
+    id: crypto.randomUUID(),
+    actorId,
+    targetId: targetLodgeId,
+    mode: data?.mode || mode,
+    days,
+    counts: data?.counts || data?.deleted_counts || {},
+    revision: resetPreviewRevision(data),
+    auditIdentity,
+    previewId: null,
+    previewDigest: null,
+    governedContractAvailable: false
   });
-  if (error) throw new Error(error.message);
-  if (data?.success === false) throw new Error(data.error || 'Could not reset test data');
-  const audit = await logAdminActivity(targetLodgeId, payload?.lodge_name || null, 'test_data_reset', {
-    entity_type: 'lodge',
-    entity_id: targetLodgeId,
-    mode: payload?.mode || 'full_demo_reset',
-    days: Number(payload?.days || 30),
-    reason: payload?.reason || '',
-    deleted_counts: data?.deleted_counts || {}
-  });
-  if (targetLodgeId && targetLodgeId === state.lodgeId) {
+  pruneResetPreviewBindings(Date.now());
+  resetPreviewBindings.set(binding.id, binding);
+  return {
+    ...data,
+    reset_preview_binding: binding,
+    governed_contract_available: false,
+    governed_contract_absent: true,
+    governed_contract_error: GOVERNED_TEST_RESET_CONTRACT_ABSENT_MESSAGE
+  };
+}
+
+/**
+ * Wrap a Supabase RPC error preserving its code for contract-absence checks.
+ * @param {{message: string, code?: string}} error
+ * @returns {Error & {code?: string}}
+ */
+function wrapRpcError(error) {
+  const wrapped = /** @type {Error & {code?: string}} */ (new Error(error.message));
+  wrapped.code = error.code;
+  return wrapped;
+}
+
+// Single governed execution path (see domains/testResetExecution.js).
+// The binding is consumed synchronously inside the runner before any
+// await; the legacy reset_test_data RPC is never dispatched from here,
+// and audit/receipt writes happen inside the governed server transaction
+// (no separate non-atomic activity log after dispatch).
+const runGovernedTestReset = createTestResetRunner({
+  bindings: resetPreviewBindings,
+  isOnline: () => Boolean(state.isOnline),
+  getActorId: () => state.currentUser?.id || null,
+  recheckPreview: async (targetLodgeId, payload) => {
+    // Main-layer drift recheck (counts/revision/audit identity). The
+    // governed server transaction additionally locks and rechecks the
+    // exact previewed target set authoritatively.
+    const freshPreview = await callTestDataResetPreviewRpc(targetLodgeId, payload);
+    const auditIdentity = await latestTestResetAuditIdentity(targetLodgeId);
+    return {
+      counts: freshPreview?.counts || freshPreview?.deleted_counts || {},
+      revision: resetPreviewRevision(freshPreview),
+      auditIdentity
+    };
+  },
+  verifyElevation: ({ binding, payload, actorId }) => {
+    // The IPC handler verifies the elevation gate and injects actor
+    // identity + fresh_auth_at; direct domain callers without that
+    // trusted injection fail closed here.
+    const bindingView = /** @type {AdminExpectedRecordView} */ (binding);
+    const injectedActor = String(payload?.actor_id || '');
+    const freshMs = Date.parse(String(payload?.fresh_auth_at || ''));
+    const now = Date.now();
+    if (!injectedActor || injectedActor !== String(actorId || '') || injectedActor !== String(bindingView.actorId || '')
+      || !Number.isFinite(freshMs) || freshMs < now - 15 * 60 * 1000 || freshMs > now + 60 * 1000) {
+      throw new Error('Fresh Command Central elevation is required for a test reset. Re-authenticate and preview again. No reset was performed.');
+    }
+  },
+  dispatchGovernedReset: async ({ targetLodgeId, payload, binding, operationId }) => {
+    const bindingView = /** @type {AdminExpectedRecordView} */ (binding);
+    const { data, error } = await requireAdmin().rpc('cc_run_governed_test_reset', {
+      p_payload: {
+        operation_id: operationId,
+        preview_id: bindingView.previewId || null,
+        preview_digest: bindingView.previewDigest || null,
+        lodge_id: targetLodgeId,
+        mode: payload?.mode || bindingView.mode || 'full_demo_reset',
+        days: Number(payload?.days || bindingView.days || 30),
+        reason: String(payload?.reason || '').trim(),
+        confirmation: payload?.confirmation || '',
+        actor_id: payload?.actor_id || state.currentUser?.id || null,
+        actor_email: payload?.actor_email || state.currentUser?.email || '',
+        fresh_auth_at: payload?.fresh_auth_at || null
+      }
+    });
+    if (error) throw wrapRpcError(error);
+    return data || {};
+  },
+  lookupReceipt: async ({ operationId, previewId, targetLodgeId, payload }) => {
+    const { data, error } = await requireAdmin().rpc('cc_get_test_reset_receipt', {
+      p_payload: {
+        operation_id: operationId,
+        preview_id: previewId,
+        lodge_id: targetLodgeId,
+        actor_id: payload?.actor_id || state.currentUser?.id || null,
+        actor_email: payload?.actor_email || state.currentUser?.email || '',
+        fresh_auth_at: payload?.fresh_auth_at || null
+      }
+    });
+    if (error) throw wrapRpcError(error);
+    if (!data || data?.success === false || data?.found !== true) return null;
+    return data;
+  },
+  refreshAfterCommit: async (targetLodgeId) => {
+    // Post-commit cache refresh is reported, never swallowed: the reset is
+    // already committed remotely, so a refresh failure means "committed plus
+    // refresh pending", not a retryable reset.
+    if (!targetLodgeId || targetLodgeId !== state.lodgeId) return 'skipped';
     clearCache('bookings');
     clearCache('customers');
     clearCache('quotations');
     clearCache('expenses');
     clearCache('posOrders');
     clearCache('maintenance');
-    try {
-      await Promise.allSettled([
+    const settled = await Promise.allSettled([
       refreshCache('bookings'),
       refreshCache('customers'),
       refreshCache('quotations'),
       refreshCache('expenses'),
       refreshCache('posOrders'),
       refreshCache('maintenance')]
-      );
-    } catch (_) {
+    );
+    return settled.every((entry) => entry.status === 'fulfilled') ? 'ok' : 'pending';
+  },
+  operationIdFactory: () => crypto.randomUUID()
+});
 
-      // Non-fatal: the reset already completed remotely, and stale cache will self-heal on next refresh.
-    }}
-  return { ...data, audit };
+/** @param {string} targetLodgeId @param {AdminExpectedRecordView} [payload] */
+export async function runTestDataReset(targetLodgeId, payload = {}) {
+  return runGovernedTestReset(targetLodgeId, payload);
 }
 
+/** @param {string} targetLodgeId @param {number} [limit] */
 export async function getTestDataResetAudit(targetLodgeId, limit = 20) {
   if (!state.isOnline) return [];
   const { data, error } = await requireAdmin().rpc('get_test_data_reset_audit', {
@@ -1636,6 +2091,7 @@ export async function getTestDataResetAudit(targetLodgeId, limit = 20) {
 
 // ─── ADMIN: MARKETING LEADS ──────────────────────────────────────────────────
 
+/** @param {{status?: unknown, stage?: unknown, interest?: unknown, follow_up_before?: unknown, limit?: unknown}} [filters] */
 export async function getMarketingLeads(filters = {}) {
   if (!state.isOnline) return [];
   const db = requireAdmin();
@@ -1660,6 +2116,7 @@ export async function getMarketingLeads(filters = {}) {
   return Array.isArray(data) ? data : [];
 }
 
+/** @param {string} id @param {string} status */
 export async function updateMarketingLeadStatus(id, status) {
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data, error } = await requireAdmin()
@@ -1672,8 +2129,83 @@ export async function updateMarketingLeadStatus(id, status) {
   return data;
 }
 
+const LEAD_OWNER_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+/**
+ * CC11: lead CRM update. Owner/currency/expected_version edits route
+ * through the versioned update_lead_crm overload (optimistic lock at the
+ * authority) and fail closed while that RPC is undeployed; plain
+ * stage/notes/value edits keep the legacy direct-update path so existing
+ * deployments keep working until the CC11 migration is applied.
+ * @param {string} id @param {AdminExpectedRecordView} fields
+ */
 export async function updateLeadCrm(id, fields) {
   if (!state.isOnline) throw new Error('Requires internet connection');
+  const has = (/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(fields || {}, key)
+  if (has('owner_id') || has('currency') || has('expected_version')) {
+    let currency = null
+    if (has('currency') && fields.currency !== undefined) {
+      const rawCurrency = fields.currency === null ? '' : String(fields.currency).trim().toUpperCase()
+      if (rawCurrency && !/^[A-Z]{3}$/.test(rawCurrency)) throw new Error('Currency must be a 3-letter code (for example BWP).')
+      currency = rawCurrency || null
+    }
+    let ownerId = null
+    let clearOwner = false
+    if (has('owner_id')) {
+      if (fields.owner_id === null || fields.owner_id === '') clearOwner = true
+      else {
+        const candidate = String(fields.owner_id).trim()
+        if (!LEAD_OWNER_UUID_PATTERN.test(candidate)) throw new Error('Choose a valid lead owner from the list.')
+        ownerId = candidate
+      }
+    }
+    let expectedVersion = null
+    if (has('expected_version') && fields.expected_version !== undefined && fields.expected_version !== null) {
+      const parsed = Number(fields.expected_version)
+      if (!Number.isSafeInteger(parsed) || parsed < 1) throw new Error('Refresh the lead before saving your edits.')
+      expectedVersion = parsed
+    }
+    const db = requireAdmin()
+    if (expectedVersion === null) {
+      const { data: current, error: currentError } = await db.from('marketing_leads').select('crm_version').eq('id', id).single()
+      if (currentError) {
+        if (/crm_version|column/i.test(String(currentError.message || ''))) {
+          throw new Error('Lead owner/currency storage is unavailable until the database lead update is applied. Your draft is kept; stage and notes can still be saved by reopening without owner/currency changes.')
+        }
+        throw new Error('That lead no longer exists. Refresh Leads before saving.')
+      }
+      if (!current) throw new Error('That lead no longer exists. Refresh Leads before saving.')
+      expectedVersion = Number.isSafeInteger(current.crm_version) ? current.crm_version : null
+    }
+    const { data: newVersion, error } = await db.rpc('update_lead_crm', {
+      p_lead_id: id,
+      p_stage: fields.stage ?? null,
+      p_follow_up_at: fields.follow_up_at ?? null,
+      p_sales_notes: fields.sales_notes ?? null,
+      p_estimated_value: fields.estimated_value ?? null,
+      p_probability: fields.probability ?? null,
+      p_lost_reason: fields.lost_reason ?? null,
+      p_converted_lodge_id: fields.converted_lodge_id ?? null,
+      p_owner_id: ownerId,
+      p_clear_owner: clearOwner,
+      p_currency: currency,
+      p_expected_version: expectedVersion
+    })
+    if (error) {
+      const message = String(error.message || '')
+      if (/LEAD_VERSION_CONFLICT/i.test(message) || error.code === '40001') {
+        throw new Error('This lead changed since you opened it. Refresh the lead and re-apply your edits — nothing was overwritten.')
+      }
+      if (error.code === 'PGRST202' || /Could not find the function|p_expected_version|p_owner_id|p_currency|PGRST204/i.test(message)) {
+        throw new Error('Lead owner/currency storage is unavailable until the database lead update is applied. Your draft is kept; stage and notes can still be saved by reopening without owner/currency changes.')
+      }
+      throw new Error(message || 'Could not save the lead')
+    }
+    void newVersion
+    const { data: row, error: rowError } = await db.from('marketing_leads').select('*').eq('id', id).single()
+    if (rowError) throw new Error(rowError.message)
+    return row
+  }
   const update = {}
   if (fields.stage !== undefined) { update.stage = fields.stage; update.status = fields.stage }
   if (fields.follow_up_at !== undefined) update.follow_up_at = fields.follow_up_at

@@ -267,6 +267,13 @@ for (const [label, parsed, fixture] of [['positive', positiveConfig, positiveFix
       'const incompleteOfflineModeResult: OfflineModeResult = { enabled: true }',
       "const malformedShellResult: ShellOpenExternalResult = { success: true, error: 'unexpected' }",
       'const unvalidatedScannerError: string = barcodeScannerResult.error',
+      "const invalidUsageSource: UsageSnapshotSuccess = { ...usageSuccess, source: 'manual' }",
+      'const unvalidatedMeshLock: string = syncStatusResult.mesh.activeLocks[0]',
+      'const invalidVoidDisposition: PosDiscardResult',
+      'const unvalidatedRefundApprover: string = bookingRefundResult.approved_by',
+      'const unvalidatedRefundBookingId: string = bookingRefundResult.booking_id',
+      "const invalidRefundAmount: BookingRefundResult = { success: true, offline: true, pending_approval: true",
+      'const invalidGroupedRefundFailure: BookingRefundGroupResult',
       'const invalidProgressCounter: string = progress.bytesPerSecond',
       'process.version',
       'Buffer.from',
@@ -285,11 +292,35 @@ for (const [label, parsed, fixture] of [['positive', positiveConfig, positiveFix
       fail(`${unsuppressed.length} unexpected negative-fixture diagnostic(s)`);
     }
     const badVersionLine = content.split(/\r?\n/).findIndex((line) => line.includes('const badVersion: number = api.app.getVersion()')) + 1;
-    if (fixtureDiagnostics.length !== 1 || fixtureDiagnostics[0]?.code !== 2322 || fixtureDiagnostics[0]?.file?.getLineAndCharacterOfPosition(fixtureDiagnostics[0].start ?? 0).line + 1 !== badVersionLine) {
+    const invalidUsageSourceLine = content.split(/\r?\n/).findIndex((line) => line.includes("const invalidUsageSource: UsageSnapshotSuccess = { ...usageSuccess, source: 'manual' }")) + 1;
+    const invalidMeshLockLine = content.split(/\r?\n/).findIndex((line) => line.includes('const unvalidatedMeshLock: string = syncStatusResult.mesh.activeLocks[0]')) + 1;
+    const invalidVoidDispositionLine = content.split(/\r?\n/).findIndex((line) => line.includes('const invalidVoidDisposition: PosDiscardResult')) + 1;
+    const unvalidatedRefundApproverLine = content.split(/\r?\n/).findIndex((line) => line.includes('const unvalidatedRefundApprover: string = bookingRefundResult.approved_by')) + 1;
+    const unvalidatedRefundBookingIdLine = content.split(/\r?\n/).findIndex((line) => line.includes('const unvalidatedRefundBookingId: string = bookingRefundResult.booking_id')) + 1;
+    const invalidRefundAmountLine = content.split(/\r?\n/).findIndex((line) => line.includes('const invalidRefundAmount: BookingRefundResult')) + 1;
+    const invalidGroupedRefundFailureLine = content.split(/\r?\n/).findIndex((line) => line.includes('const invalidGroupedRefundFailure: BookingRefundGroupResult')) + 1;
+    const intendedDiagnostics = new Map([
+      [badVersionLine, { code: 2322 }],
+      [invalidUsageSourceLine, { code: 2322 }],
+      [invalidMeshLockLine, { code: 2322 }],
+      [invalidVoidDispositionLine, { code: 2322 }],
+      [unvalidatedRefundApproverLine, { code: 2322, messageIncludes: "not assignable to type 'string'" }],
+      [unvalidatedRefundBookingIdLine, { code: 2322, messageIncludes: "not assignable to type 'string'" }],
+      [invalidRefundAmountLine, { code: 2322, messageIncludes: "not assignable to type 'number'" }],
+      [invalidGroupedRefundFailureLine, { code: 2322, messageIncludes: "not assignable to type 'true'" }],
+    ]);
+    const diagnosticsByLine = new Map(fixtureDiagnostics.map((diagnostic) => [
+      diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1,
+      { code: diagnostic.code, message: ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ') },
+    ]));
+    if (fixtureDiagnostics.length !== intendedDiagnostics.size || [...intendedDiagnostics].some(([line, expected]) => {
+      const actual = diagnosticsByLine.get(line);
+      return actual?.code !== expected.code || (expected.messageIncludes && !actual.message.includes(expected.messageIncludes));
+    })) {
       for (const diagnostic of fixtureDiagnostics) console.error(`[typecheck-renderer-ipc] fixture diagnostic: ${formatDiagnostic(diagnostic)}`);
-      fail('negative program did not retain exactly the intended TS2322 badVersion rejection and compile-only @ts-expect-error checks');
+      fail('negative program did not retain the intended app-version, usage-source, raw-mesh-lock, void-disposition, refund-leaf/ID, refund-amount, and nested refund-failure diagnostics plus compile-only @ts-expect-error checks');
     }
-    console.log(`[typecheck-renderer-ipc] negative: TS2322 badVersion line ${badVersionLine}; updater/API, Node and Electron misuse expectations remain active`);
+    console.log(`[typecheck-renderer-ipc] negative: 8 intended TS2322 diagnostics (app version ${badVersionLine}, usage source ${invalidUsageSourceLine}, raw mesh lock ${invalidMeshLockLine}, void disposition ${invalidVoidDispositionLine}, refund approver ${unvalidatedRefundApproverLine}, refund booking id ${unvalidatedRefundBookingIdLine}, refund amount ${invalidRefundAmountLine}, nested refund failure ${invalidGroupedRefundFailureLine}); other misuse expectations remain active`);
   }
 }
 

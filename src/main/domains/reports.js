@@ -25,10 +25,66 @@ import { getPoolDayUse } from './pool.js'
  * cache consumers. Cache JSON is not validated here; this read-site view only
  * records the fields the current report reads and preserves native behavior
  * for malformed cache values.
- * @typedef {{room_id?: string|null, check_in?: string, check_out?: string, total_amount?: number|string|null, charges_total?: number|string|null, is_exclusive_event?: boolean|null, status?: string|null}} OccupancyBookingExpectedData
+ * @typedef {{room_id?: string|null|undefined, check_in: string, check_out: string, total_amount?: number|string|null|undefined, charges_total?: number|string|null|undefined, is_exclusive_event?: boolean|null|undefined, status?: string|null|undefined}} OccupancyBookingExpectedData
  */
 
-/** @typedef {Record<string, unknown> & {id?: unknown}} OccupancyRoomExpectedData */
+/** @typedef {Record<string, unknown> & {id: string}} OccupancyRoomExpectedData */
+/** @typedef {OccupancyRoomExpectedData & {occupied_nights: number, occupancy_rate: number, actual_revenue: number|string, has_event: boolean}} OccupancyReportRowExpectedData */
+
+/**
+ * Expected row views for these reports' explicit SQL selects and existing cache
+ * consumers. They describe data shape only; the RPC and cache values are not
+ * runtime-validated here.
+ * @typedef {{id?: string|null|undefined, check_in: string, check_out: string, total_amount?: number|string|null|undefined, charges_total?: number|string|null|undefined, amount_paid?: number|string|null|undefined, status?: string|null|undefined, payment_status?: string|null|undefined, is_exclusive_event?: boolean|null|undefined, notes?: string|null|undefined, event_daily_rate?: number|string|null|undefined, vat_enabled?: boolean|null|undefined, vat_rate?: number|string|null|undefined}} RevenueBookingExpectedData
+ * @typedef {{booking_id?: string|null|undefined, amount?: number|string|null|undefined, method?: string|null|undefined, type?: string|null|undefined, paid_at?: string|null|undefined}} BookingPaymentExpectedData
+ * @typedef {{booking_id?: string|null|undefined, retained_amount?: number|string|null|undefined, created_at?: string|null|undefined}} RefundApprovalExpectedData
+ * @typedef {BookingPaymentExpectedData & RefundApprovalExpectedData} RetentionReportExpectedData
+ * @typedef {{amount?: number|string|null|undefined, method?: string|null|undefined, entry_type?: string|null|undefined}} CustomerCreditCashFlowExpectedData
+ * @typedef {{group_id: string, check_in: string, check_out: string, nights: number, daily_rate: number|string, total: number, charges_total: number|string, room_count: number, status: string|null|undefined, payment_status: string|null|undefined, amount_paid: number|string, vat_enabled: boolean, vat_rate: number}} RevenueEventAccumulator
+ * @typedef {Record<string, unknown> & {complete?: unknown, _complete?: unknown}} RevenueReportRpcExpectedData
+ * @typedef {{message?: unknown}} ReportErrorMessageReadView
+ * These report-local row views describe fields read from existing queries and
+ * caches only. Cache and RPC contents remain unvalidated; annotations below
+ * preserve the current read-site assumptions and do not establish validity.
+ * @typedef {{amount?: number|string|null|undefined, paid_at?: string|null|undefined, type?: string|null|undefined, booking_id?: string|null|undefined, method?: string|null|undefined}} ReportPaymentCacheExpectedData
+ * @typedef {{status?: string|null|undefined, check_in?: string|null|undefined, check_out?: string|null|undefined, payment_status?: string|null|undefined, total_amount?: number|string|null|undefined, charges_total?: number|string|null|undefined, amount_paid?: number|string|null|undefined, room_id?: string|null|undefined}} ReportBookingCacheExpectedData
+ * @typedef {{date?: string|null|undefined, amount?: number|string|null|undefined, category?: string|null|undefined, outlet_id?: string|null|undefined}} ReportExpenseExpectedData
+ * @typedef {{id: string, name?: string|null|undefined, type?: string|null|undefined}} ReportOutletExpectedData
+ * @typedef {{created_at?: string|null|undefined, status?: string|null|undefined, payment_method?: string|null|undefined, total?: number|string|null|undefined, outlet_id?: string|null|undefined}} ReportPosOrderExpectedData
+ * @typedef {{date?: string|null|undefined, item_id?: string|null|undefined, total_cost?: number|string|null|undefined, inventory_items?: {outlet_id?: string|null|undefined}|null}} ReportInventoryPurchaseExpectedData
+ * @typedef {{date?: string|null|undefined, total_cost?: number|string|null|undefined, room_id?: string|null|undefined, room_number?: string|null|undefined}} ReportMaintenanceExpectedData
+ * @typedef {{booking_date?: string|null|undefined, payment_status?: string|null|undefined, total_amount?: number|string|null|undefined}} ReportConferenceBookingExpectedData
+ * @typedef {{date?: string|null|undefined, total?: number|string|null|undefined}} ReportPoolDayUseExpectedData
+ * @typedef {{id: string, customer_id?: string|null|undefined, room_id?: string|null|undefined, check_in: string, check_out?: string|null|undefined, status?: string|null|undefined, customer_name?: string|null|undefined, customer_phone?: string|null|undefined, customer_email?: string|null|undefined, room_number?: string|null|undefined, room_type?: string|null|undefined, customers?: {name?: string|null|undefined, phone?: string|null|undefined, email?: string|null|undefined}|null, rooms?: {room_number?: string|null|undefined, room_type?: string|null|undefined}|null}} ReportUpcomingRoomBookingExpectedData
+ * @typedef {{id: string, name?: string|null|undefined, phone?: string|null|undefined, email?: string|null|undefined}} ReportUpcomingCustomerExpectedData
+ * @typedef {{id: string, room_number?: string|null|undefined, room_type?: string|null|undefined}} ReportUpcomingRoomExpectedData
+ * @typedef {{id: string, booking_date: string, client_name?: string|null|undefined, company?: string|null|undefined, attendees?: number|string|null|undefined, room_name?: string|null|undefined, total_amount?: number|string|null|undefined, deposit_paid?: number|string|null|undefined, payment_status?: string|null|undefined, start_time?: string|null|undefined, end_time?: string|null|undefined}} ReportUpcomingConferenceExpectedData
+ * @typedef {{id: string, date: string, guest_name?: string|null|undefined, adults?: number|string|null|undefined, children?: number|string|null|undefined, total?: number|string|null|undefined, deposit_amount?: number|string|null|undefined, balance_due?: number|string|null|undefined, template_name?: string|null|undefined, resource_name?: string|null|undefined, payment_method?: string|null|undefined}} ReportUpcomingPoolExpectedData
+ * @typedef {{room_id?: string|null|undefined, total_cost?: number|string|null|undefined, units_used?: number|string|null|undefined}} ReportRoomSupplyExpectedData
+ * @typedef {Record<string, unknown> & {complete?: unknown, _complete?: unknown}} RoomProfitabilityRpcExpectedData
+ * @typedef {{check_in?: unknown, check_out?: unknown}} DashboardArrivalExpectedData
+ * @typedef {Record<string, unknown> & {customer_name?: string|null|undefined, room_number?: string|null|undefined, room_type?: string|null|undefined, customers?: {name?: string|null|undefined}|null, rooms?: {room_number?: string|null|undefined, room_type?: string|null|undefined}|null}} NightAuditBookingExpectedData
+ * @typedef {'kitchen'|'bar'|'front_desk'|'unassigned'} ProfitLossBucketKey
+ * @typedef {{key: ProfitLossBucketKey, name: string, posRevenue: number, bookingRevenue: number, revenue: number, inventoryCost: number, supplyCost: number, maintenanceCost: number, expenses: number, profit: number}} ProfitLossBucket
+ */
+
+/**
+ * Preserve native addition for the number/string amount values stored by the
+ * booking cache. In particular, string amounts continue to concatenate; this
+ * helper makes that existing result union explicit without coercing money.
+ * @param {number|string} left
+ * @param {number|string} right
+ * @returns {number|string}
+ */
+function addExpectedAmount(left, right) {
+  if (typeof left === 'string' || typeof right === 'string') {
+    return String(left) + String(right);
+  }
+  return left + right;
+}
+
+/** @type {number|string} */
+const INITIAL_EXPECTED_AMOUNT = 0;
 
 async function getAllExpenses() {
   return getExpenses('2000-01-01', '2099-12-31')
@@ -64,12 +120,11 @@ function withReportMetadata(rows, source, complete) {
 export async function getOccupancyReport(startDate, endDate) {
   // getAllRooms normalizes to an array and attaches read metadata. This local
   // expected view describes its existing result shape without validating cache.
-  /** @type {OccupancyRoomExpectedData[] & ReadMetadataRows} */
-  const rooms = await getAllRooms().catch((error) => {
-    const cached = readCache('rooms');
+  const rooms = /** @type {OccupancyRoomExpectedData[] & ReadMetadataRows} */ (await getAllRooms().catch((error) => {
+    const cached = /** @type {OccupancyRoomExpectedData[]} */ (readCache('rooms'));
     if (cached.length > 0) return withReportMetadata(cached, 'cache', false);
     throw error;
-  });
+  }));
   // Expected cache row shape at the existing direct filter; this assertion is
   // not validation, and a malformed non-array cache still fails at `.filter`.
   const cachedBookingsInRange = /** @type {OccupancyBookingExpectedData[]} */ (readCache('bookings')).filter(
@@ -87,7 +142,9 @@ export async function getOccupancyReport(startDate, endDate) {
     lte('check_in', endDate).
     gt('check_out', startDate);
     if (error) throw error;
-    bookings = (data || []).length === 0 && cachedBookingsInRange.length > 0 ? cachedBookingsInRange : data || [];
+    bookings = (data || []).length === 0 && cachedBookingsInRange.length > 0
+      ? cachedBookingsInRange
+      : /** @type {OccupancyBookingExpectedData[]} */ (data || []);
     if ((data || []).length === 0 && cachedBookingsInRange.length > 0) bookingsSource = 'cache';
   } catch {
     bookings = cachedBookingsInRange;
@@ -96,18 +153,19 @@ export async function getOccupancyReport(startDate, endDate) {
 
   // +1 for inclusive end-date: Jan 1–Jan 7 = 7 days, not 6
   const totalDays = Math.max(1, Math.round(
-    (new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)
+    (Number(new Date(endDate)) - Number(new Date(startDate))) / (1000 * 60 * 60 * 24)
   ) + 1);
 
+  /** @type {OccupancyReportRowExpectedData[]} */
   const rows = rooms.map((room) => {
     const roomBookings = bookings.filter((b) => b.room_id === room.id);
     let nights = 0;
     for (const b of roomBookings) {
-      const start = new Date(Math.max(new Date(b.check_in), new Date(startDate)));
-      const end = new Date(Math.min(new Date(b.check_out), new Date(endDate)));
-      nights += Math.max(0, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
+      const start = new Date(Math.max(Number(new Date(b.check_in)), Number(new Date(startDate))));
+      const end = new Date(Math.min(Number(new Date(b.check_out)), Number(new Date(endDate))));
+      nights += Math.max(0, Math.ceil((Number(end) - Number(start)) / (1000 * 60 * 60 * 24)));
     }
-    const actualRevenue = roomBookings.reduce((sum, b) => sum + (b.total_amount || 0) + (b.charges_total || 0), 0);
+    const actualRevenue = roomBookings.reduce((sum, b) => addExpectedAmount(addExpectedAmount(sum, b.total_amount || 0), b.charges_total || 0), INITIAL_EXPECTED_AMOUNT);
     const hasEvent = roomBookings.some((b) => b.is_exclusive_event);
     return {
       ...room,
@@ -121,8 +179,11 @@ export async function getOccupancyReport(startDate, endDate) {
   return withReportMetadata(rows, bookingsSource === 'server' && rooms?._source !== 'cache' ? 'server' : 'cache', bookingsSource === 'server' && rooms?._complete !== false && bookingsComplete);
 }
 
+/** @param {string} startDate @param {string} endDate */
 async function getRevenueReportLocal(startDate, endDate) {
+  /** @param {unknown} value @returns {number} */
   const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  /** @param {unknown} gross @param {unknown} vatEnabled @param {unknown} vatRate @returns {number} */
   const computeInclusiveVat = (gross, vatEnabled, vatRate) => {
     const rate = vatEnabled ? Number(vatRate || 0) : 0;
     if (rate <= 0) return 0;
@@ -131,11 +192,14 @@ async function getRevenueReportLocal(startDate, endDate) {
   const paymentWindowStart = `${startDate}T00:00:00`;
   const paymentWindowEnd = `${endDate}T23:59:59`;
 
-  const cachedBookingsInRange = readCache('bookings').filter(
+  const cachedBookingsInRange = /** @type {RevenueBookingExpectedData[]} */ (readCache('bookings')).filter(
     (b) => b.check_in >= startDate && b.check_in <= endDate
   );
+  /** @type {RevenueBookingExpectedData[]} */
   let bookings = [];
+  /** @type {BookingPaymentExpectedData[]} */
   let paymentEvents = [];
+  /** @type {RefundApprovalExpectedData[]} */
   let refundApprovals = [];
   try {
     const [
@@ -164,11 +228,11 @@ async function getRevenueReportLocal(startDate, endDate) {
     );
     if (bookingError) throw bookingError;
     if (paymentError) throw paymentError;
-    bookings = (bookingRows || []).length === 0 && cachedBookingsInRange.length > 0 ?
-    cachedBookingsInRange :
-    bookingRows || [];
-    paymentEvents = paymentRows || [];
-    refundApprovals = refundError ? [] : refundRows || [];
+    bookings = (bookingRows || []).length === 0 && cachedBookingsInRange.length > 0
+      ? cachedBookingsInRange
+      : /** @type {RevenueBookingExpectedData[]} */ (bookingRows || []);
+    paymentEvents = /** @type {BookingPaymentExpectedData[]} */ (paymentRows || []);
+    refundApprovals = refundError ? [] : /** @type {RefundApprovalExpectedData[]} */ (refundRows || []);
   } catch {
     bookings = cachedBookingsInRange;
     paymentEvents = [];
@@ -184,7 +248,9 @@ async function getRevenueReportLocal(startDate, endDate) {
   const explicitRetentionFees = paymentEvents.filter(
     (payment) => String(payment?.type || '').toLowerCase() === 'retention_fee' && Number(payment?.amount || 0) > 0
   );
-  const retainedRows = refundApprovals.length > 0 ? refundApprovals : explicitRetentionFees;
+  // Both sources are selected from the current query contracts; the merged
+  // view keeps their distinct amount fields optional and does not validate RPC rows.
+  const retainedRows = /** @type {RetentionReportExpectedData[]} */ (refundApprovals.length > 0 ? refundApprovals : explicitRetentionFees);
   const retainedRevenue = roundMoney(retainedRows.reduce(
     (sum, row) => sum + Math.max(0, Number(row?.retained_amount ?? row?.amount ?? 0)),
     0
@@ -200,7 +266,7 @@ async function getRevenueReportLocal(startDate, endDate) {
   // Collapse event room-rows into unique event groups (1 group = 1 event).
   // E5 FIX: accumulate charges_total from every room-row so folio charges on
   // event bookings are not silently dropped from event revenue.
-  const eventGroupMap = {};
+  const eventGroupMap = /** @type {Record<string, RevenueEventAccumulator>} */ ({});
   eventRows.forEach((b) => {
     const match = b.notes?.match(/\[GROUP:([^\]]+)\]/);
     const groupId = match?.[1] || b.check_in;
@@ -223,18 +289,20 @@ async function getRevenueReportLocal(startDate, endDate) {
       };
     }
     eventGroupMap[groupId].room_count++;
-    eventGroupMap[groupId].amount_paid += b.amount_paid || 0;
+    eventGroupMap[groupId].amount_paid = addExpectedAmount(eventGroupMap[groupId].amount_paid, b.amount_paid || 0);
     // E5 FIX: sum charges_total across all rooms in this event group
-    eventGroupMap[groupId].charges_total += b.charges_total || 0;
+    eventGroupMap[groupId].charges_total = addExpectedAmount(eventGroupMap[groupId].charges_total, b.charges_total || 0);
   });
   const uniqueEvents = Object.values(eventGroupMap);
   // E5 FIX: event group revenue = base (daily_rate*nights) + accumulated folio charges
-  const eventRevenue = uniqueEvents.reduce((sum, e) => sum + e.total + e.charges_total, 0);
+  const eventRevenue = uniqueEvents.reduce((sum, e) => addExpectedAmount(addExpectedAmount(sum, e.total), e.charges_total), INITIAL_EXPECTED_AMOUNT);
   // Include charges_total in revenue; || 0 guards against null/undefined on older rows
-  const regularRevenue = regularBookings.reduce((sum, b) => sum + (b.total_amount || 0) + (b.charges_total || 0), 0);
-  const totalRevenue = regularRevenue + eventRevenue;
-  const totalPaid = regularBookings.reduce((sum, b) => sum + (b.amount_paid || 0), 0) +
-  uniqueEvents.reduce((sum, e) => sum + e.amount_paid, 0);
+  const regularRevenue = regularBookings.reduce((sum, b) => addExpectedAmount(addExpectedAmount(sum, b.total_amount || 0), b.charges_total || 0), INITIAL_EXPECTED_AMOUNT);
+  const totalRevenue = addExpectedAmount(regularRevenue, eventRevenue);
+  const totalPaid = addExpectedAmount(
+    regularBookings.reduce((sum, b) => addExpectedAmount(sum, b.amount_paid || 0), INITIAL_EXPECTED_AMOUNT),
+    uniqueEvents.reduce((sum, e) => addExpectedAmount(sum, e.amount_paid), INITIAL_EXPECTED_AMOUNT)
+  );
 
   // Treat each unique event as 1 booking unit for counts / averages
   const allUnits = [...regularBookings, ...uniqueEvents];
@@ -265,7 +333,7 @@ async function getRevenueReportLocal(startDate, endDate) {
     filter((rate) => rate !== null)
   );
   const vatRate = vatRatesInUse.size === 1 ? Array.from(vatRatesInUse)[0] : null;
-  const bookingPaymentByMethod = {};
+  const bookingPaymentByMethod = /** @type {Record<string, number>} */ ({});
   let grossCollected = 0;
   let refundsIssued = 0;
   let netCashCollected = 0;
@@ -315,6 +383,7 @@ async function getRevenueReportLocal(startDate, endDate) {
   };
 }
 
+/** @param {string|null|undefined} startDate @param {string|null|undefined} endDate */
 export async function getRevenueReport(startDate, endDate) {
   if (!startDate || !endDate) throw new Error('Revenue report requires a start date and end date.');
   if (state.isOnline) {
@@ -325,13 +394,18 @@ export async function getRevenueReport(startDate, endDate) {
         p_end_date: endDate
       });
       if (error) throw error;
-      if (data && typeof data === 'object') return {
-        ...data,
-        source: 'server',
-        _source: 'server',
-        _complete: data.complete === true || data._complete === true,
-        as_of_range: { start: startDate, end: endDate }
-      };
+      if (data && typeof data === 'object') {
+        // The existing object guard supports this property-read view; individual
+        // report fields from the RPC are not validated by this assertion.
+        const report = /** @type {RevenueReportRpcExpectedData} */ (data);
+        return {
+          ...report,
+          source: 'server',
+          _source: 'server',
+          _complete: report.complete === true || report._complete === true,
+          as_of_range: { start: startDate, end: endDate }
+        };
+      }
       throw new Error('Revenue report summary was empty.');
     } catch (error) {
       recordCriticalError('reports.revenue', error, {
@@ -352,10 +426,12 @@ export async function getRevenueReport(startDate, endDate) {
     };
   } catch (error) {
     recordCriticalError('reports.revenue.local', error, { startDate, endDate }, { level: 'error', limit: 120 });
-    throw new Error(`Revenue report could not be generated for ${startDate} to ${endDate}: ${error?.message || 'Unknown error'}`);
+    const message = /** @type {ReportErrorMessageReadView|null|undefined} */ (error)?.message;
+    throw new Error(`Revenue report could not be generated for ${startDate} to ${endDate}: ${message || 'Unknown error'}`);
   }
 }
 
+/** @param {string|number|Date|null} [dateValue] */
 export async function getTodayBookingPaymentMix(dateValue = null) {
   if (!state.lodgeId) return { total_collected: 0, by_method: {}, payment_count: 0, date: null };
 
@@ -391,13 +467,13 @@ export async function getTodayBookingPaymentMix(dateValue = null) {
   if (error) throw new Error(error.message);
   if (creditError) throw new Error(creditError.message);
 
-  const byMethod = {};
+  const byMethod = /** @type {Record<string, number>} */ ({});
   let totalCollected = 0;
   let grossCollected = 0;
   let refundsIssued = 0;
   let paymentCount = 0;
 
-  for (const payment of data || []) {
+  for (const payment of /** @type {BookingPaymentExpectedData[]} */ (data || [])) {
     const type = String(payment?.type || 'payment');
     const method = String(payment?.method || 'unknown');
     const amount = Number(payment?.amount || 0);
@@ -417,7 +493,7 @@ export async function getTodayBookingPaymentMix(dateValue = null) {
     grossCollected += amount;
   }
 
-  for (const entry of creditRows || []) {
+  for (const entry of /** @type {CustomerCreditCashFlowExpectedData[]} */ (creditRows || [])) {
     const amount = Number(entry?.amount || 0);
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const method = String(entry?.method || 'unknown');
@@ -442,11 +518,12 @@ export async function getTodayBookingPaymentMix(dateValue = null) {
   };
 }
 
+/** @param {string} start @param {string} end */
 async function getProfitLossLocal(start, end) {
   const [rev, pos, exps, inv, sup, conf, pool, maintenanceRows] = await Promise.all([
   getRevenueReport(start, end),
   getPosRevenueSummary(start, end),
-  getExpenses(start, end),
+  /** @type {Promise<ReportExpenseExpectedData[]>} */ (getExpenses(start, end)),
   getInventorySpend(start, end),
   getSupplySpend(start, end),
   getConferenceRevenueSummary(start, end),
@@ -459,16 +536,16 @@ async function getProfitLossLocal(start, end) {
   const poolRevenue = pool.total || 0;
   const retainedRevenue = Number(rev.retained_revenue || 0);
   const totalRevenue = bookingRevenue + posRevenue + conferenceRevenue + poolRevenue + retainedRevenue;
-  const totalExpenses = exps.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const totalExpenses = (/** @type {ReportExpenseExpectedData[]} */ (exps)).reduce((s, e) => s + Number(e.amount || 0), 0);
   const invCosts = inv.total || 0;
   const supCosts = sup.total || 0;
   const maintenanceCosts = (maintenanceRows || []).reduce((s, row) => s + Number(row.total_cost || 0), 0);
   const totalCosts = invCosts + supCosts + maintenanceCosts;
   const grossProfit = totalRevenue - totalExpenses - totalCosts;
-  const expByCategory = exps.reduce((acc, e) => {
+  const expByCategory = (/** @type {ReportExpenseExpectedData[]} */ (exps)).reduce((acc, e) => {
     acc[e.category] = (acc[e.category] || 0) + Number(e.amount || 0);
     return acc;
-  }, {});
+  }, /** @type {Record<string, number>} */ ({}));
   const vatAmount = rev.vat_amount || 0;
   const regularRevenue = rev.regular_revenue || 0;
   const eventRevenue = rev.event_revenue || 0;
@@ -493,6 +570,7 @@ async function getProfitLossLocal(start, end) {
   };
 }
 
+/** @param {Record<string, unknown>} [summary] @param {number} [retainedRevenueFallback] */
 function finalizeProfitLossSummary(summary = {}, retainedRevenueFallback = 0) {
   const bookingRevenue = Number(summary.bookingRevenue || 0);
   const posRevenue = Number(summary.posRevenue || 0);
@@ -536,6 +614,7 @@ function finalizeProfitLossSummary(summary = {}, retainedRevenueFallback = 0) {
   };
 }
 
+/** @param {string} start @param {string} end */
 export async function getProfitLoss(start, end) {
   if (!start || !end) throw new Error('Profit and loss report requires a start date and end date.');
   if (state.isOnline) {
@@ -599,6 +678,7 @@ export async function getProfitLoss(start, end) {
   }
 }
 
+/** @param {string} [today] */
 export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOCAL_TIME_ZONE)) {
   if (!state.lodgeId) throw new Error('No active lodge selected for reports snapshot.');
   const syncMeta = readSyncMeta();
@@ -636,28 +716,33 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
   const lastMonthEnd = getLocalDateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), 0), LOCAL_TIME_ZONE);
 
   const [rooms, bookings, payments, expenses, posOrders, conferenceBookings, poolDayUse, maintenanceRows] = await Promise.all([
-  getAllRooms().catch(() => []),
-  getAllBookings().catch(() => []),
-  Promise.resolve(readCache('payments') || []),
-  getAllExpenses().catch(() => []),
-  getAllPOSOrders().catch(() => []),
-  getAllConferenceBookings().catch(() => []),
-  getAllPoolDayUse().catch(() => []),
-  getMaintenanceRowsForPeriod(monthStart, monthEnd).catch(() => [])]
+  /** @type {Promise<OccupancyRoomExpectedData[]>} */ (getAllRooms().catch(() => [])),
+  /** @type {Promise<ReportBookingCacheExpectedData[]>} */ (getAllBookings().catch(() => [])),
+  Promise.resolve(/** @type {ReportPaymentCacheExpectedData[]} */ (readCache('payments') || [])),
+  /** @type {Promise<ReportExpenseExpectedData[]>} */ (getAllExpenses().catch(() => [])),
+  /** @type {Promise<ReportPosOrderExpectedData[]>} */ (getAllPOSOrders().catch(() => [])),
+  /** @type {Promise<ReportConferenceBookingExpectedData[]>} */ (getAllConferenceBookings().catch(() => [])),
+  /** @type {Promise<ReportPoolDayUseExpectedData[]>} */ (getAllPoolDayUse().catch(() => [])),
+  /** @type {Promise<ReportMaintenanceExpectedData[]>} */ (getMaintenanceRowsForPeriod(monthStart, monthEnd).catch(() => []))]
   );
 
   const totalRooms = Array.isArray(rooms) ? rooms.length : 0;
+  /** @param {unknown} value */
   const dateOnly = (value) => String(value || '').slice(0, 10);
+  /** @param {unknown} value @param {string} start @param {string} end */
   const inRange = (value, start, end) => {
     const day = dateOnly(value);
     return Boolean(day) && day >= start && day <= end;
   };
+  /** @param {string} start @param {string} end */
   const revenueInRange = (start, end) => payments.
   filter((payment) => inRange(payment.paid_at, start, end)).
   reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+  /** @param {string} start @param {string} end */
   const refundsInRange = (start, end) => payments.
   filter((payment) => inRange(payment.paid_at, start, end) && (Number(payment.amount || 0) < 0 || String(payment.type || '').toLowerCase() === 'refund')).
   reduce((sum, payment) => sum + Math.abs(Number(payment.amount || 0)), 0);
+  /** @param {string} start @param {string} end */
   const retainedForRange = (start, end) => {
     let retained = 0;
     let count = 0;
@@ -726,6 +811,7 @@ export async function getReportsSnapshot(today = getLocalDateKey(new Date(), LOC
   };
 }
 
+/** @param {{type?: string|null|undefined}} outletRow @returns {ProfitLossBucketKey} */
 function getOutletProfitLossBucket(outletRow) {
   const type = String(outletRow?.type || '').trim().toLowerCase();
   if (type === 'food') return 'kitchen';
@@ -734,6 +820,7 @@ function getOutletProfitLossBucket(outletRow) {
   return 'unassigned';
 }
 
+/** @param {string} [startDate] @param {string} [endDate] */
 export async function getOutletProfitLoss(startDate, endDate) {
   if (state.isOnline) {
     try {
@@ -760,8 +847,8 @@ export async function getOutletProfitLoss(startDate, endDate) {
     }
   }
 
-  const cachedOutlets = readCache('outlets');
-  const cachedPosRows = readCache('pos-orders').filter((order) => {
+  const cachedOutlets = /** @type {ReportOutletExpectedData[]} */ (readCache('outlets'));
+  const cachedPosRows = /** @type {ReportPosOrderExpectedData[]} */ (readCache('pos-orders')).filter((order) => {
     const orderDate = String(order.created_at || '').split('T')[0];
     return (
       (order.status || '') === 'completed' && (
@@ -769,8 +856,8 @@ export async function getOutletProfitLoss(startDate, endDate) {
       !endDate || orderDate <= endDate));
 
   });
-  const inventoryMap = new Map(readCache('inventory-items').map((item) => [item.id, item]));
-  const cachedPurchaseRows = readCache('inventory-purchases').
+  const inventoryMap = new Map(/** @type {Array<{id: string, outlet_id?: string|null|undefined}>} */ (readCache('inventory-items')).map((item) => [item.id, item]));
+  const cachedPurchaseRows = /** @type {ReportInventoryPurchaseExpectedData[]} */ (readCache('inventory-purchases')).
   filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate)).
   map((row) => ({
     ...row,
@@ -781,12 +868,16 @@ export async function getOutletProfitLoss(startDate, endDate) {
   const cachedSupplyTotal = readCache('supply-purchases').
   filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate)).
   reduce((sum, row) => sum + Number(row.total_cost || 0), 0);
-  const cachedExpenseRows = readCache('expenses').
+  const cachedExpenseRows = /** @type {ReportExpenseExpectedData[]} */ (readCache('expenses')).
   filter((row) => (!startDate || row.date >= startDate) && (!endDate || row.date <= endDate));
-  const maintenanceRows = await getMaintenanceRowsForPeriod(startDate, endDate).catch(() => []);
+  const maintenanceRows = /** @type {ReportMaintenanceExpectedData[]} */ (await getMaintenanceRowsForPeriod(startDate, endDate).catch(() => []));
+  /** @type {ReportOutletExpectedData[]} */
   let outletRows = [];
+  /** @type {ReportPosOrderExpectedData[]} */
   let posRows = [];
+  /** @type {ReportInventoryPurchaseExpectedData[]} */
   let purchaseRows = [];
+  /** @type {ReportExpenseExpectedData[]} */
   let expenseRows = [];
   let bookingResult = null;
   let confResult = { total: 0 };
@@ -858,6 +949,7 @@ export async function getOutletProfitLoss(startDate, endDate) {
     }
   }
 
+  /** @type {Record<string, {key: ProfitLossBucketKey, name: string, type: string|null}>} */
   const outletMap = {};
   (outletRows || []).forEach((o) => {
     const key = getOutletProfitLossBucket(o);
@@ -865,6 +957,7 @@ export async function getOutletProfitLoss(startDate, endDate) {
   });
 
   // B. Initialize buckets — always present, even if zero
+  /** @type {Record<ProfitLossBucketKey, ProfitLossBucket>} */
   const buckets = {
     kitchen: { key: 'kitchen', name: 'Kitchen', posRevenue: 0, bookingRevenue: 0, revenue: 0, inventoryCost: 0, supplyCost: 0, maintenanceCost: 0, expenses: 0, profit: 0 },
     bar: { key: 'bar', name: 'Bar', posRevenue: 0, bookingRevenue: 0, revenue: 0, inventoryCost: 0, supplyCost: 0, maintenanceCost: 0, expenses: 0, profit: 0 },
@@ -955,8 +1048,8 @@ export async function getDashboardStats() {
         return {
           total_rooms: Number(data.totalRooms || 0),
           occupied_today: Number(data.occupied || 0),
-          checkins_today: (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : []).filter((booking) => booking?.check_in === today).length,
-          checkouts_today: (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : []).filter((booking) => booking?.check_out === today).length,
+          checkins_today: (/** @type {DashboardArrivalExpectedData[]} */ (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : [])).filter((booking) => booking?.check_in === today).length,
+          checkouts_today: (/** @type {DashboardArrivalExpectedData[]} */ (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : [])).filter((booking) => booking?.check_out === today).length,
           revenue_month: Number(data.monthRevenue || 0),
           upcoming_bookings: (Array.isArray(data.upcomingArrivals) ? data.upcomingArrivals : []).length,
           outstanding_total: Number(data.outstandingTotal || 0),
@@ -1033,7 +1126,7 @@ export async function getDashboardStats() {
 
   // Offline: aggregate from cache
   const rooms = readCache('rooms');
-  const bookings = readCache('bookings');
+  const bookings = /** @type {RevenueBookingExpectedData[]} */ (readCache('bookings'));
   return {
     total_rooms: rooms.length,
     occupied_today: bookings.filter(
@@ -1043,7 +1136,7 @@ export async function getDashboardStats() {
     checkouts_today: bookings.filter((b) => b.check_out === today && b.status !== 'cancelled').length,
     revenue_month: bookings.
     filter((b) => b.check_in?.startsWith(thisMonth) && b.status !== 'cancelled').
-    reduce((s, b) => s + (b.total_amount || 0) + (b.charges_total || 0), 0),
+    reduce((s, b) => addExpectedAmount(addExpectedAmount(s, b.total_amount || 0), b.charges_total || 0), INITIAL_EXPECTED_AMOUNT),
     upcoming_bookings: bookings.filter((b) => b.check_in > today && b.status === 'confirmed').length
   };
 }
@@ -1061,7 +1154,7 @@ export async function getTodayActivity() {
     neq('status', 'cancelled').
     or(`check_in.in.(${today},${tomorrow}),check_out.eq.${today}`).
     limit(100);
-    const all = data || [];
+    const all = /** @type {ReportUpcomingRoomBookingExpectedData[]} */ (data || []);
     return {
       checkins_today: all.filter((b) => b.check_in === today),
       checkouts_today: all.filter((b) => b.check_out === today),
@@ -1069,7 +1162,7 @@ export async function getTodayActivity() {
     };
   }
 
-  const bookings = readCache('bookings');
+  const bookings = /** @type {ReportUpcomingRoomBookingExpectedData[]} */ (readCache('bookings'));
   return {
     checkins_today: bookings.filter((b) => b.check_in === today && b.status !== 'cancelled'),
     checkouts_today: bookings.filter((b) => b.check_out === today && b.status !== 'cancelled'),
@@ -1083,6 +1176,7 @@ export async function getUpcomingCheckins() {
   const dayAfterStr = new Date(Date.now() + 172800000).toISOString().split('T')[0];
   const upcomingDates = [todayStr, tomorrowStr, dayAfterStr];
 
+  /** @param {ReportUpcomingRoomBookingExpectedData} b @param {ReportUpcomingCustomerExpectedData[]} customers @param {ReportUpcomingRoomExpectedData[]} rooms */
   const mapBooking = (b, customers, rooms) => {
     const customer = customers.find((c) => c.id === b.customer_id);
     const room = rooms.find((r) => r.id === b.room_id);
@@ -1097,8 +1191,11 @@ export async function getUpcomingCheckins() {
     };
   };
 
+  /** @type {Array<Record<string, unknown>>} */
   let roomBookings = [];
+  /** @type {Array<Record<string, unknown>>} */
   let confBookings = [];
+  /** @type {Array<Record<string, unknown>>} */
   let poolBookings = [];
 
   if (state.isOnline) {
@@ -1124,7 +1221,7 @@ export async function getUpcomingCheckins() {
     limit(50)]
     );
 
-    roomBookings = (roomData || []).map((b) => ({
+    roomBookings = (/** @type {ReportUpcomingRoomBookingExpectedData[]} */ (roomData || [])).map((b) => ({
       ...b,
       customer_name: b.customers?.name,
       customer_phone: b.customers?.phone,
@@ -1134,7 +1231,7 @@ export async function getUpcomingCheckins() {
       booking_type: 'room'
     }));
 
-    confBookings = (confData || []).map((cb) => ({
+    confBookings = (/** @type {ReportUpcomingConferenceExpectedData[]} */ (confData || [])).map((cb) => ({
       id: cb.id,
       customer_name: cb.client_name,
       check_in: cb.booking_date,
@@ -1150,7 +1247,7 @@ export async function getUpcomingCheckins() {
       booking_type: 'conference'
     }));
 
-    poolBookings = (poolData || []).map((pd) => ({
+    poolBookings = (/** @type {ReportUpcomingPoolExpectedData[]} */ (poolData || [])).map((pd) => ({
       id: pd.id,
       customer_name: pd.guest_name,
       check_in: pd.date,
@@ -1167,13 +1264,13 @@ export async function getUpcomingCheckins() {
       booking_type: 'day_use'
     }));
   } else {
-    const customers = readCache('customers');
-    const rooms = readCache('rooms');
-    roomBookings = readCache('bookings').
+    const customers = /** @type {ReportUpcomingCustomerExpectedData[]} */ (readCache('customers'));
+    const rooms = /** @type {ReportUpcomingRoomExpectedData[]} */ (readCache('rooms'));
+    roomBookings = /** @type {ReportUpcomingRoomBookingExpectedData[]} */ (readCache('bookings')).
     filter((b) => upcomingDates.includes(b.check_in) && b.status !== 'cancelled').
     map((b) => mapBooking(b, customers, rooms));
 
-    confBookings = (readCache('conference-bookings') || []).
+    confBookings = (/** @type {ReportUpcomingConferenceExpectedData[]} */ (readCache('conference-bookings') || [])).
     filter((cb) => upcomingDates.includes(cb.booking_date)).
     map((cb) => ({
       id: cb.id,
@@ -1191,7 +1288,7 @@ export async function getUpcomingCheckins() {
       booking_type: 'conference'
     }));
 
-    poolBookings = (readCache('pool-day-use') || []).
+    poolBookings = (/** @type {ReportUpcomingPoolExpectedData[]} */ (readCache('pool-day-use') || [])).
     filter((pd) => upcomingDates.includes(pd.date)).
     map((pd) => ({
       id: pd.id,
@@ -1220,6 +1317,7 @@ export async function getUpcomingCheckins() {
   };
 }
 
+/** @param {number} [days] */
 export async function getForecast(days = 30) {
   const today = new Date().toISOString().split('T')[0];
   const future = new Date();
@@ -1234,8 +1332,8 @@ export async function getForecast(days = 30) {
   neq('status', 'cancelled').
   lte('check_in', futureStr).
   gte('check_out', today).
-  then((r) => r.data || []) :
-  readCache('bookings').filter((b) => b.status !== 'cancelled' && b.check_in <= futureStr && b.check_out >= today)]
+  then((r) => /** @type {ReportBookingCacheExpectedData[]} */ (r.data || [])) :
+  /** @type {ReportBookingCacheExpectedData[]} */ (readCache('bookings')).filter((b) => b.status !== 'cancelled' && b.check_in <= futureStr && b.check_out >= today)]
   );
 
   const totalRooms = roomsData.length || 1;
@@ -1252,6 +1350,7 @@ export async function getForecast(days = 30) {
   return result;
 }
 
+/** @param {string} startDate @param {string} endDate */
 export async function getRoomProfitabilityReport(startDate, endDate) {
   if (state.isOnline) {
     try {
@@ -1261,7 +1360,9 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
         p_end_date: endDate
       });
       if (error) throw error;
-      const rows = Array.isArray(data) ? data : Array.isArray(data?.rows) ? data.rows : null;
+      const rows = Array.isArray(data)
+        ? /** @type {RoomProfitabilityRpcExpectedData[]} */ (data)
+        : Array.isArray(data?.rows) ? /** @type {RoomProfitabilityRpcExpectedData[]} */ (data.rows) : null;
       if (rows) {
         const serverComplete = data?.complete === true || data?._complete === true || rows.every((row) => row?.complete === true || row?._complete === true);
         return withReportMetadata(rows.map((row) => ({
@@ -1288,7 +1389,7 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
 
   let supplyRows = [];
   try {
-    const movementRows = await getRoomSupplyAllocations(startDate, endDate);
+    const movementRows = /** @type {ReportRoomSupplyExpectedData[]} */ (await getRoomSupplyAllocations(startDate, endDate));
     supplyRows = (movementRows || []).map((row) => ({
       room_id: row.room_id,
       total_cost: row.total_cost,
@@ -1298,7 +1399,7 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
     supplyRows = [];
   }
 
-  const maintenanceRows = await getMaintenanceRowsForPeriod(startDate, endDate);
+  const maintenanceRows = /** @type {ReportMaintenanceExpectedData[]} */ (await getMaintenanceRowsForPeriod(startDate, endDate));
 
   const supplyByRoom = {};
   for (const row of supplyRows) {
@@ -1356,6 +1457,7 @@ export async function getRoomProfitabilityReport(startDate, endDate) {
   })), 'derived-estimate', false);
 }
 
+/** @param {string} startDate @param {string} endDate */
 async function getConferenceRevenueSummary(startDate, endDate) {
   if (!state.isOnline) return { total: 0, collected: 0, count: 0 };
   try {
@@ -1377,6 +1479,7 @@ async function getConferenceRevenueSummary(startDate, endDate) {
   }
 }
 
+/** @param {string} startDate @param {string} endDate */
 async function getPoolRevenueSummary(startDate, endDate) {
   if (!state.isOnline) return { total: 0, count: 0 };
   try {
@@ -1397,11 +1500,13 @@ async function getPoolRevenueSummary(startDate, endDate) {
   }
 }
 
+/** @param {string} date */
 export async function getNightAudit(date) {
   if (!state.isOnline) return null;
   const dayStart = `${date}T00:00:00`;
   const dayEnd = `${date}T23:59:59`;
   const bookingAuditSelect = 'id, booking_number, total_amount, charges_total, payment_status, amount_paid, adults, children, notes, status, check_in, check_out, created_at, customers(name), rooms(room_number, room_type)';
+  /** @param {NightAuditBookingExpectedData} booking */
   const mapAuditBooking = (booking) => ({
     ...booking,
     customer_name: booking?.customer_name || booking?.customers?.name || '',
@@ -1449,8 +1554,8 @@ export async function getNightAudit(date) {
     eq('lodge_id', state.lodgeId).in('status', ['confirmed', 'checked_in']).neq('payment_status', 'paid').order('check_in')]
     );
 
-    const posRevenue = (posOrders || []).reduce((s, o) => s + Number(o.total || 0), 0);
-    const outstandingTotal = (outstanding || []).reduce((s, b) => {
+    const posRevenue = (/** @type {ReportPosOrderExpectedData[]} */ (posOrders || [])).reduce((s, o) => s + Number(o.total || 0), 0);
+    const outstandingTotal = (/** @type {ReportBookingCacheExpectedData[]} */ (outstanding || [])).reduce((s, b) => {
       const paid = Number(b.amount_paid || 0);
       return s + Math.max(0, Number(b.total_amount || 0) + Number(b.charges_total || 0) - paid);
     }, 0);

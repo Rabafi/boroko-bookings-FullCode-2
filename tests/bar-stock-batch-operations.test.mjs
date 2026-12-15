@@ -41,7 +41,10 @@ test('desktop and mesh replay expose the exact batch contracts', () => {
 })
 
 test('Count All requires certified versioned stock and reviews all lines before posting', () => {
-  assert.match(stock, /itemsRead\.complete && scopedItems\.length > 0 && scopedItems\.every\(\(item\) => Boolean\(item\?\.updated_at\)\)/)
+  // Certified-read verification is split out (stockReadVerified, incl. the
+  // local-authority source check); Count All readiness builds on it.
+  assert.match(stock, /const stockReadVerified = itemsRead\.complete === true/)
+  assert.match(stock, /const stockCountsReady = stockReadVerified && scopedItems\.length > 0 && scopedItems\.every\(\(item\) => Boolean\(item\?\.updated_at\)\)/)
   assert.match(stock, /Review Count All/)
   assert.match(stock, /postBarPhysicalCount\(/)
   assert.match(stock, /server rejects the whole operation/)

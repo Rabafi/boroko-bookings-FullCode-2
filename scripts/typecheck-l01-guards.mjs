@@ -12,6 +12,7 @@ const root = process.cwd()
 if (ts.version !== '5.9.3') throw new Error(`Expected TypeScript 5.9.3, got ${ts.version}`)
 const profiles = new Map([
   ['tsconfig.typecheck-l01-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts'], types: [] }],
+  ['tsconfig.typecheck-l01-node-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts'], types: ['node'] }],
   ['tsconfig.typecheck-l01-browser-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: [] }],
   ['tsconfig.typecheck-l01-renderer-utils.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: [] }],
   ['manager-pwa/tsconfig.typecheck-l01.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: ['vite/client'] }],
@@ -59,6 +60,42 @@ for (const [project, expected] of profiles) {
   assertL01RuntimeOptions(parsed.options, expected, ts, project)
 }
 console.log(`[typecheck-l01-guards] PASS effective options: ${profiles.size} runtime profiles; all strict sub-options, noEmit, allowJs, skipLibCheck, lib and types enforced`)
+
+const browserSharedPath = 'tsconfig.typecheck-l01-browser-shared.json'
+const browserShared = config(browserSharedPath)
+const browserSharedProgram = ts.createProgram({ rootNames: browserShared.fileNames, options: browserShared.options })
+assertNoNodeAmbientProvenance(browserSharedProgram.getSourceFiles().map((sourceFile) => sourceFile.fileName), root, browserSharedPath)
+
+const nodeSharedPath = 'tsconfig.typecheck-l01-node-shared.json'
+const nodeShared = config(nodeSharedPath)
+const nodeSharedProgram = ts.createProgram({ rootNames: nodeShared.fileNames, options: nodeShared.options })
+const nodeSharedFiles = nodeSharedProgram.getSourceFiles()
+if (nodeSharedFiles.some((sourceFile) => ['lib.dom.d.ts', 'lib.dom.iterable.d.ts'].includes(path.basename(sourceFile.fileName).toLowerCase()))) {
+  throw new Error('Node shared program unexpectedly includes browser DOM declarations')
+}
+const nodeProbePath = path.resolve(root, '__l01-node-shared-browser-globals-probe__.ts')
+const nodeProbeText = 'void window;\nvoid document;\n'
+const nodeHost = ts.createCompilerHost(nodeShared.options)
+const nodeGetSourceFile = nodeHost.getSourceFile.bind(nodeHost)
+nodeHost.getSourceFile = (fileName, languageVersion, ...rest) => path.resolve(fileName) === nodeProbePath
+  ? ts.createSourceFile(fileName, nodeProbeText, languageVersion, true)
+  : nodeGetSourceFile(fileName, languageVersion, ...rest)
+const nodeFileExists = nodeHost.fileExists.bind(nodeHost)
+nodeHost.fileExists = (fileName) => path.resolve(fileName) === nodeProbePath || nodeFileExists(fileName)
+const nodeProbeProgram = ts.createProgram({ rootNames: [...nodeShared.fileNames, nodeProbePath], options: nodeShared.options, host: nodeHost })
+const nodeProbeDiagnostics = ts.getPreEmitDiagnostics(nodeProbeProgram)
+  .filter((diagnostic) => diagnostic.file && path.resolve(diagnostic.file.fileName) === nodeProbePath)
+const nodeProbeResults = nodeProbeDiagnostics
+  .map((diagnostic) => ({
+    line: diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1,
+    code: diagnostic.code,
+  }))
+  .sort((left, right) => left.line - right.line)
+if (JSON.stringify(nodeProbeResults) !== JSON.stringify([{ line: 1, code: 2304 }, { line: 2, code: 2584 }])) {
+  const detail = nodeProbeDiagnostics.map((diagnostic) => `TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`).join('; ')
+  throw new Error(`Node shared browser-global probe: expected TS2304 for window and TS2584 for document, got ${detail || 'no diagnostics'}`)
+}
+console.log('[typecheck-l01-guards] PASS runtime isolation: browser-shared has no Node provenance; Node-shared rejects window/document')
 
 const managerPath = 'manager-pwa/tsconfig.typecheck-l01.json'
 const manager = config(managerPath)

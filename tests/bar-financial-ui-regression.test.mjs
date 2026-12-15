@@ -164,7 +164,7 @@ test('Legacy cash-up and shared revenue reads label cache estimates and withhold
   const pos = await read('src/main/domains/pos.js')
   const truth = await read('src/shared/posFinancialTruth.js')
 
-  assert.match(cashupMain, /return breakdown\n    \.map\(\(row\) =>/)
+  assert.match(cashupMain, /return breakdown\r?\n\s*\.map\(\(row\) =>/)
   assert.match(cashupMain, /financial_truth: 'cache_estimate'/)
   assert.match(cashupUi, /const summaryReady = summary\?\.complete === true/)
   assert.match(cashupUi, /Financial expectations are unavailable until the server confirms/)
@@ -191,7 +191,7 @@ test('Legacy open-tab and customer-display surfaces do not reconstruct posted mo
   assert.match(tabsMigration, /v_missing_line_amount/)
   assert.match(tabsMigration, /left join lateral/)
   assert.match(posDomain, /markCachedPosTabsUncertified/)
-  assert.match(posDomain, /markCachedPosTabsUncertified\(pendingLocal\.filter/)
+  assert.match(posDomain, /markCachedPosTabsUncertified\(pendingLocal\)/)
   assert.match(posDomain, /financial_complete: false/)
 })
 
@@ -394,11 +394,16 @@ test('Bar stock counts queue offline from versioned baselines without inventing 
 test('rejected menu availability changes do not mutate the local sold-out state', async () => {
   const menu = await read('src/renderer/src/components/hospitality-pos/HposMenu.jsx')
   const toggle = menu.match(/const toggleAvailability = async \(item\) => \{[\s\S]*?\n  \};/)?.[0] || ''
-  assert.match(toggle, /const result = await window\.api\.pos\.updateMenuItem/)
+  assert.match(toggle, /await window\.api\.pos\.updateMenuItem\(item\.id/)
   assert.match(toggle, /if \(!result\?\.success\) \{[\s\S]*?throw new Error/)
   assert.ok(
-    toggle.indexOf('if (!result?.success)') < toggle.indexOf('setItems((current)'),
-    'local availability may change only after authoritative success'
+    toggle.indexOf('if (!result?.success)') < toggle.lastIndexOf('setItems((current)'),
+    'hosted availability may change only after authoritative success'
+  )
+  assert.match(toggle, /await sendLocalMenuCommand\(`availability:\$\{item\.id\}`, 'catalogue\.availability\.set'/)
+  assert.ok(
+    toggle.indexOf("await sendLocalMenuCommand(`availability:${item.id}`") < toggle.indexOf('setItems((current)'),
+    'local availability may change only after the committed local command'
   )
 })
 

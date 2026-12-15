@@ -7,4 +7,8 @@ if (!allowedProducts.has(productId)) {
   throw new Error(`BOROKO_PRODUCT must explicitly select a desktop product before Electron starts; received: ${productId || '<empty>'}`)
 }
 
-require(path.join(__dirname, '..', 'out', productId, 'main', 'index.js'))
+if (productId === 'hospitality-pos' && process.env.ELECTRON_RENDERER_URL) {
+  require(path.join(__dirname, '..', '.tmp', 'dev-desktop', productId, 'main', 'index.js'))
+} else {
+  require(path.join(__dirname, '..', 'out', productId, 'main', 'index.js'))
+}

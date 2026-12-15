@@ -99,10 +99,16 @@ test('drawer lives below on one page with its own operator PIN', () => {
   assert.match(combined, /Single scrolling page/)
   assert.match(combined, /No tabs/)
   assert.match(combined, /drawerVisible/)
-  // Exactly one PIN field per surface, each labelled with what it proves:
-  // the header PIN serves clock-out + cash-up, the drawer card PIN serves
-  // each money move.
-  assert.equal((combined.match(/type="password"/g) || []).length, 1)
+  // Exactly one PIN field per rendered surface, each labelled with what it
+  // proves: the header PIN serves clock-out + cash-up, the drawer card PIN
+  // serves each money move. The file now also hosts the delegated-handover
+  // recovery branch (an early return with its own labelled retry/repair PIN
+  // fields), so the count is scoped to the main branch that renders the
+  // clock-in/out page — the branches never render together.
+  const mainBranch = combined.slice(combined.indexOf('Who is using this terminal?'))
+  assert.equal((mainBranch.match(/type="password"/g) || []).length, 1)
+  assert.match(combined, /Different manager PIN/)
+  assert.match(combined, /Original operator’s 4–12 digit Staff PIN/)
   assert.equal((drawerCard.match(/type="password"/g) || []).length, 1)
   assert.match(drawerCard, /Operator Staff PIN/)
   assert.match(combined, /drawer moves ask for the operator PIN on the drawer card itself/)
@@ -114,9 +120,13 @@ test('clock-out never hides behind supplementary content', () => {
   // Single page now: one clock-out action above, drawer card below, no tabs.
   assert.match(combined, /Single action below/)
   assert.match(combined, /can never hide the way/)
-  const clockOutBlock = combined.indexOf('Clock out')
+  // Scoped to the main clock-in/out branch: the delegated-handover branch
+  // above it renders its own drawer card and has no clock-out button, so a
+  // whole-file indexOf would compare across mutually exclusive branches.
+  const mainBranch = combined.slice(combined.indexOf('Who is using this terminal?'))
+  const clockOutBlock = mainBranch.indexOf('Clock out')
   assert.ok(clockOutBlock >= 0, 'clock-out buttons exist')
-  const drawerBlock = combined.indexOf('shared-shift-close-drawer-anchor')
+  const drawerBlock = mainBranch.indexOf('shared-shift-close-drawer-anchor')
   assert.ok(drawerBlock >= 0, 'drawer anchor exists')
   assert.ok(clockOutBlock < drawerBlock, 'clock-out renders above the drawer card')
 })

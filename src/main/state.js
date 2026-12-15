@@ -17,6 +17,7 @@
  *   allowed_outlet_ids?: unknown
  * }} MainStateUser
  */
+/** @typedef {{status: 'checking'|'authenticated'|'offline_trusted'|'validation_unavailable'|'sign_in_required'|'access_denied', generation: number, actorId: string|null, lodgeId: string|null, reason: string, at: string, tokenPresent: boolean, clientBound: boolean}} DesktopAuthRuntimeStatus */
 /**
  * @typedef {object} MainState
  * @property {import('@supabase/supabase-js').SupabaseClient | undefined} supabase
@@ -31,6 +32,10 @@
  * @property {boolean} syncInProgress
  * @property {Promise<unknown> | null} syncQueuePromise
  * @property {boolean} replayAuthReady
+ * @property {number} authSessionGeneration
+ * @property {string|null} authSessionGenerationToken
+ * @property {DesktopAuthRuntimeStatus} authRuntimeStatus
+ * @property {(status: DesktopAuthRuntimeStatus) => void} [emitAuthRuntimeStatus]
  * @property {{ token?: unknown, expires_at?: unknown, session_type?: unknown } | null} backendSession
  * @property {number} consecutiveConnectivityFailures
  * @property {boolean} connectivityCheckInProgress
@@ -44,6 +49,8 @@
  * @property {(type: string, table: string, data: unknown, id?: unknown, meta?: Record<string, unknown>) => unknown} [queueOperation]
  * @property {string} [reviewBookingId]
  * @property {string} [collectPaymentBookingId]
+ * @property {boolean} [historicalReplayContractAvailable]
+ * @property {number} [historicalReplayContractCheckedAt]
  */
 /** @type {MainState} */
 export const state = {
@@ -59,6 +66,12 @@ export const state = {
   syncInProgress: false,
   syncQueuePromise: null,
   replayAuthReady: false,
+  authSessionGeneration: 0,
+  authSessionGenerationToken: null,
+  authRuntimeStatus: {
+    status: 'checking', generation: 0, actorId: null, lodgeId: null,
+    reason: 'startup', at: new Date().toISOString(), tokenPresent: false, clientBound: false
+  },
   backendSession: null,
   consecutiveConnectivityFailures: 0,
   connectivityCheckInProgress: false,
@@ -92,6 +105,12 @@ export function resetState() {
   state.syncInProgress = false
   state.syncQueuePromise = null
   state.replayAuthReady = false
+  state.authSessionGeneration += 1
+  state.authSessionGenerationToken = null
+  state.authRuntimeStatus = {
+    status: 'checking', generation: state.authSessionGeneration, actorId: null, lodgeId: null,
+    reason: 'reset', at: new Date().toISOString(), tokenPresent: false, clientBound: false
+  }
   state.backendSession = null
   state.consecutiveConnectivityFailures = 0
   state.connectivityCheckInProgress = false

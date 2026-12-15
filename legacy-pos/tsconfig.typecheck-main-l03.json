@@ -3,7 +3,7 @@
     "target": "ES2020",
     "module": "Node16",
     "moduleResolution": "Node16",
-    "lib": ["ES2020"],
+    "lib": ["ES2021"],
     "types": ["node"],
     "allowJs": true,
     "checkJs": true,
@@ -12,5 +12,5 @@
     "skipLibCheck": false,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/main/**/*.js", "src/shared/**/*.js"]
+  "include": ["src/main/**/*.js", "src/shared/**/*.js", "src/shared/**/*.d.ts"]
 }

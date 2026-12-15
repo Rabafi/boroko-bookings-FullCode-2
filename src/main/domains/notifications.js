@@ -29,10 +29,14 @@ export async function createNotification(payload = {}) {
   return data
 }
 
+// CC16: failures throw instead of returning []/0. A failed read must never
+// decode as a valid empty inbox or a zero unread count; only a successful
+// RPC may return an empty list or a genuine zero.
+
 // ── List notifications ───────────────────────────────────────────────────────
 /** @param {Record<string, unknown>} [filters] @returns {Promise<unknown>} */
 export async function getNotifications(filters = {}) {
-  if (!state.isOnline) return []
+  if (!state.isOnline) throw new Error('Notifications require an online connection')
   const db = requireAdmin()
   const { data, error } = await db.rpc('get_admin_notifications', {
     p_unread_only: filters.unread_only || false,
@@ -40,40 +44,40 @@ export async function getNotifications(filters = {}) {
     p_limit: filters.limit || 50,
     p_offset: filters.offset || 0
   })
-  if (error) return []
+  if (error) throw error
   return data || []
 }
 
 // ── Get unread count ─────────────────────────────────────────────────────────
 /** @returns {Promise<unknown>} */
 export async function getUnreadCount() {
-  if (!state.isOnline) return 0
+  if (!state.isOnline) throw new Error('Unread count requires an online connection')
   const db = requireAdmin()
   const { data, error } = await db.rpc('get_admin_notification_count')
-  if (error) return 0
+  if (error) throw error
   return data || 0
 }
 
 // ── Mark as read ─────────────────────────────────────────────────────────────
 /** @param {unknown} [ids] @returns {Promise<unknown>} */
 export async function markRead(ids = null) {
-  if (!state.isOnline) return 0
+  if (!state.isOnline) throw new Error('Marking notifications read requires an online connection')
   const db = requireAdmin()
   const { data, error } = await db.rpc('mark_admin_notifications_read', {
     p_ids: ids
   })
-  if (error) return 0
+  if (error) throw error
   return data || 0
 }
 
 // ── Cleanup old notifications ────────────────────────────────────────────────
 /** @param {unknown} [days] @returns {Promise<unknown>} */
 export async function cleanup(days = 90) {
-  if (!state.isOnline) return 0
+  if (!state.isOnline) throw new Error('Notification cleanup requires an online connection')
   const db = requireAdmin()
   const { data, error } = await db.rpc('cleanup_admin_notifications', {
     p_older_than_days: days
   })
-  if (error) return 0
+  if (error) throw error
   return data || 0
 }

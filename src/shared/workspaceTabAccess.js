@@ -10,6 +10,15 @@
  *
  * Action capabilities (posting, approving, paying) stay enforced inside the
  * child components and on the server; this contract governs mounting/reads.
+ *
+ * Local Bar add-on routes additionally pass the outer gate's resolver
+ * outcome as `context.addonState` ({ canOpen, reason } from
+ * resolveBarAddonState). When present, that outcome is authoritative for
+ * the commercial check: a denied add-on denies the tab (reason 'addon')
+ * even if the base-feature map allows it, and an allowed add-on
+ * (trial/active) is never re-denied because the tab's base feature is
+ * absent from the map. Capability checks still apply in both cases. When
+ * `addonState` is absent (hosted mounts), behaviour is unchanged.
  */
 import { canAccessCapability } from './accessControl.js'
 
@@ -53,12 +62,19 @@ export function getTabCapabilities(workspace, tab = {}) {
   return []
 }
 
-/** @param {unknown} workspace @param {unknown} [tab] @param {{access?: unknown, features?: unknown}} [context] */
-export function getTabDecision(workspace, tab = {}, { access = null, features = {} } = {}) {
+/** @param {unknown} workspace @param {unknown} [tab] @param {{access?: unknown, features?: unknown, addonState?: unknown}} [context] */
+export function getTabDecision(workspace, tab = {}, { access = null, features = {}, addonState = null } = {}) {
   const tabFields = /** @type {WorkspaceTab} */ (tab)
   const feature = tabFields.feature
   const featureFields = /** @type {Record<string, unknown>} */ (features)
-  if (feature && features && Object.keys(/** @type {object} */ (features)).length > 0 && featureFields[/** @type {string} */ (feature)] === false) {
+  const addonGate = addonState && typeof addonState === 'object' && 'canOpen' in addonState
+    ? /** @type {{canOpen?: unknown}} */ (addonState) : null
+  if (addonGate) {
+    // Same resolver outcome the outer LocalBarAddonGate mounted on: denial
+    // denies here too; allowance must not be re-denied on base-feature
+    // absence. Capability enforcement below is unaffected either way.
+    if (addonGate.canOpen !== true) return { allowed: false, reason: 'addon' }
+  } else if (feature && features && Object.keys(/** @type {object} */ (features)).length > 0 && featureFields[/** @type {string} */ (feature)] === false) {
     return { allowed: false, reason: 'commercial' }
   }
   const required = getTabCapabilities(workspace, tab)
@@ -68,7 +84,7 @@ export function getTabDecision(workspace, tab = {}, { access = null, features = 
   return { allowed: true, reason: null }
 }
 
-/** @param {unknown} workspace @param {unknown} [tabs] @param {{access?: unknown, features?: unknown}} [context] @returns {unknown[]} */
+/** @param {unknown} workspace @param {unknown} [tabs] @param {{access?: unknown, features?: unknown, addonState?: unknown}} [context] @returns {unknown[]} */
 export function getVisibleWorkspaceTabs(workspace, tabs = [], context = {}) {
   return (Array.isArray(tabs) ? /** @type {unknown[]} */ (tabs) : []).filter((tab) => getTabDecision(workspace, tab, context).allowed)
 }
@@ -78,7 +94,7 @@ export function getVisibleWorkspaceTabs(workspace, tabs = [], context = {}) {
  * Unknown or denied `?tab=` selections resolve to an explicit denial (never
  * a silent switch, never the protected component).
  */
-/** @param {unknown} workspace @param {unknown} [tabs] @param {unknown} [requestedKey] @param {unknown} [defaultKey] @param {{access?: unknown, features?: unknown}} [context] */
+/** @param {unknown} workspace @param {unknown} [tabs] @param {unknown} [requestedKey] @param {unknown} [defaultKey] @param {{access?: unknown, features?: unknown, addonState?: unknown}} [context] */
 export function resolveWorkspaceTab(workspace, tabs = [], requestedKey = null, defaultKey = null, context = {}) {
   const list = Array.isArray(tabs) ? /** @type {unknown[]} */ (tabs) : []
   const visible = getVisibleWorkspaceTabs(workspace, list, context)

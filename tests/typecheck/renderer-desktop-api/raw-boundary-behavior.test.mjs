@@ -59,8 +59,22 @@ function importComponent(sourceText, fileName, api, locationState = null) {
     Fragment: Symbol.for('react.fragment')
   }
   const componentStub = () => null
+  // CC22 decoders are real pure logic; load the actual module for harnesses
+  // whose component imports it instead of a stub.
+  const loadRealModule = (relativePath) => {
+    const source = read(resolve(repoRoot, relativePath))
+    const code = esbuild.transformSync(source, { loader: 'js', format: 'cjs', target: 'es2022' }).code
+    const mod = { exports: {} }
+    new Function('module', 'exports', code)(mod, mod.exports)
+    return mod.exports
+  }
+  let managedSetupModule = null
   const mockRequire = (specifier) => {
     if (specifier === 'react') return react
+    if (specifier.endsWith('utils/managedSetup')) {
+      if (!managedSetupModule) managedSetupModule = loadRealModule('src/renderer/src/utils/managedSetup.js')
+      return managedSetupModule
+    }
     if (specifier === 'react/jsx-runtime') return jsxRuntime
     if (specifier === 'react-router') return { useLocation: () => ({ state: locationState, pathname: '/invoices' }), useNavigate: () => () => {} }
     if (specifier === '../app-context') return { useAuth: () => ({ user: null }), useSettings: () => ({ currency: 'BWP' }) }
@@ -293,7 +307,13 @@ test('actual PaymentGatewayConfig import preserves malformed config/dashboard st
     assert.ok(button, 'actual component rendered its signature-verification action')
     await button.props.onClick()
     assert.deepEqual(calls, [['paygate', 'secret', '{"event":1}', null]])
-    assert.equal(runtime.states[10], rawResult)
+    // CC22: only display-safe decoded fields enter state — the raw RPC
+    // result (extra fields included) is never echoed back to the form.
+    if (fileName.includes('current')) {
+      assert.deepEqual(runtime.states[10], { verified: false, provider: null, reason: 'Verification failed.' })
+    } else {
+      assert.equal(runtime.states[10], rawResult)
+    }
     return { calls, result: runtime.states[10] }
   }
   const malformedStateRun = async (source, fileName) => {
@@ -312,7 +332,10 @@ test('actual PaymentGatewayConfig import preserves malformed config/dashboard st
   const beforeVerify = await verifyRun(before, 'PaymentGatewayConfig.before.jsx')
   const currentVerify = await verifyRun(current, 'PaymentGatewayConfig.current.jsx')
   assert.deepEqual(currentVerify.calls, beforeVerify.calls)
-  assert.deepEqual(currentVerify.result, beforeVerify.result)
+  // CC22 supersedes the raw-result boundary for verification: the call and
+  // its four arguments are preserved, the stored result is decoded.
+  assert.deepEqual(currentVerify.result, { verified: false, provider: null, reason: 'Verification failed.' })
+  assert.equal(beforeVerify.result.verified, 'truthy')
 })
 
 test('VersionControl unknown sync-state boundary preserves its runtime value and setter call', () => {

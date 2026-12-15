@@ -63,7 +63,7 @@ const ACCOMMODATION_ONLY_ROUTES = new Set([
   '/day-use'
 ])
 
-const RESTAURANT_ONLY_ROUTES = new Set(['/restaurant-owner', '/restaurant/service', '/restaurant/cash-close', '/restaurant/floor', '/restaurant/kitchen-workspace', '/restaurant/menu-production'])
+const RESTAURANT_ONLY_ROUTES = new Set(['/restaurant-owner', '/bar-owner', '/restaurant/service', '/restaurant/cash-close', '/restaurant/floor', '/restaurant/kitchen-workspace', '/restaurant/menu-production'])
 
 const HOTEL_ONLY_ROUTES = new Set(['/hotel-dashboard', '/folios', '/checkin-workflow', '/night-audit-enterprise', '/hotel-revenue'])
 

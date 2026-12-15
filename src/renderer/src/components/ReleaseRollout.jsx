@@ -43,21 +43,26 @@ export default function ReleaseRollout() {
     if (!newRelease.version.trim()) return
     setCreating(true)
     try {
-      await window.api.admin.createRelease(newRelease)
+      setError(null)
+      const result = await window.api.admin.createRelease(newRelease)
+      if (result && result.ok === false) throw new Error(result.error || 'Release creation failed') // never report success on backend rejection
       setShowCreate(false)
       setNewRelease({ version: '', release_notes: '', channel: 'stable', force_update: false, min_version: '' })
       await load()
-    } finally { setCreating(false) }
+    } catch (e) { setError(e?.message || 'Release creation failed') }
+    finally { setCreating(false) }
   }
 
   const updateRollout = async (version) => {
-    await window.api.admin.updateRelease(version, { rollout_pct: rolloutPct })
+    const result = await window.api.admin.updateRelease(version, { rollout_pct: rolloutPct })
+    if (result && result.ok === false) { setError(result.error || 'Could not change rollout percentage'); return }
     setEditingVersion(null)
     await load()
   }
 
   const setStatus = async (version, status) => {
-    await window.api.admin.updateRelease(version, { status })
+    const result = await window.api.admin.updateRelease(version, { status })
+    if (result && result.ok === false) { setError(result.error || 'Could not change release status'); return }
     await load()
   }
 

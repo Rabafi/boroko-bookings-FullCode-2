@@ -3,6 +3,11 @@ import { ClipboardList, Plus, Loader2, CheckCircle2, Clock, XCircle, AlertCircle
 import { rpc } from '../lib/publicApi.js'
 import { useGuestPortal } from './GuestPortalSession.jsx'
 
+/** @typedef {{description?: string|null, priority?: string|null}} GuestRequestPayloadExpectedView */
+/** @typedef {{id: string, request_type: string, status: string, payload?: GuestRequestPayloadExpectedView|null, created_at: string|null, updated_at: string|null}} GuestRequestExpectedView */
+/** @typedef {{success?: boolean, error?: string, requests?: GuestRequestExpectedView[]|null, request_id?: string, status?: string}} GuestRequestResponseExpectedView */
+/** @typedef {{message: string}} GuestApiErrorExpectedView */
+
 const REQUEST_TYPES = [
   { value: 'late_checkout', label: 'Late Check-out' },
   { value: 'early_checkin', label: 'Early Check-in' },
@@ -21,6 +26,7 @@ const PRIORITY_OPTIONS = [
   { value: 'high', label: 'High' }
 ]
 
+/** @type {Record<string, {icon: import('lucide-react').LucideIcon, color: string, bg: string, label: string}>} */
 const STATUS_CONFIG = {
   new: { icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50', label: 'Pending' },
   acknowledged: { icon: AlertCircle, color: 'text-blue-600', bg: 'bg-blue-50', label: 'Acknowledged' },
@@ -29,37 +35,59 @@ const STATUS_CONFIG = {
 }
 
 export default function GuestRequests() {
-  const { token } = useGuestPortal()
+  // The provider supplies the URL token after attempting session validation;
+  // its response JSON is not runtime-validated here.
+  const { token } = /** @type {{token: string}} */ (useGuestPortal())
+  /** @type {[GuestRequestExpectedView[], import('react').Dispatch<import('react').SetStateAction<GuestRequestExpectedView[]>>]} */
   const [requests, setRequests] = useState([])
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [loading, setLoading] = useState(true)
+  /** @type {[string|null, import('react').Dispatch<import('react').SetStateAction<string|null>>]} */
   const [error, setError] = useState(null)
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [showForm, setShowForm] = useState(false)
 
+  /** @type {[string, import('react').Dispatch<import('react').SetStateAction<string>>]} */
   const [requestType, setRequestType] = useState('')
+  /** @type {[string, import('react').Dispatch<import('react').SetStateAction<string>>]} */
   const [priority, setPriority] = useState('normal')
+  /** @type {[string, import('react').Dispatch<import('react').SetStateAction<string>>]} */
   const [description, setDescription] = useState('')
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [submitting, setSubmitting] = useState(false)
+  /** @type {[string|null, import('react').Dispatch<import('react').SetStateAction<string|null>>]} */
   const [formError, setFormError] = useState(null)
 
   useEffect(() => {
     loadRequests()
   }, [token])
 
+  /** @returns {Promise<void>} */
   async function loadRequests() {
     setLoading(true)
     setError(null)
     try {
       const { data, error: rpcErr } = await rpc('get_guest_requests', { p_token: token })
-      if (rpcErr) { setError(rpcErr.message); return }
-      if (!data || data.success === false) { setError(data?.error || 'Could not load requests.'); return }
-      setRequests(data.requests || [])
+      if (rpcErr) {
+        // Public API error details are expected strings, not runtime-validated.
+        setError(/** @type {GuestApiErrorExpectedView} */ (rpcErr).message)
+        return
+      }
+      // The RPC constructs this projection. JSONB payload values remain
+      // unvalidated; these fields describe the component's submitted shape.
+      if (!data || /** @type {GuestRequestResponseExpectedView} */ (data).success === false) {
+        setError((/** @type {GuestRequestResponseExpectedView|null} */ (data))?.error || 'Could not load requests.')
+        return
+      }
+      setRequests(/** @type {GuestRequestResponseExpectedView} */ (data).requests || [])
     } catch (e) {
-      setError(e.message || 'Network error.')
+      setError(/** @type {{message?: string|null}} */ (e).message || 'Network error.')
     } finally {
       setLoading(false)
     }
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} e */
   async function handleSubmit(e) {
     e.preventDefault()
     if (!requestType) {
@@ -79,8 +107,14 @@ export default function GuestRequests() {
         p_request_type: requestType,
         p_payload: payload
       })
-      if (rpcErr) { setFormError(rpcErr.message); return }
-      if (!data || data.success === false) { setFormError(data?.error || 'Could not submit request.'); return }
+      if (rpcErr) {
+        setFormError(/** @type {GuestApiErrorExpectedView} */ (rpcErr).message)
+        return
+      }
+      if (!data || /** @type {GuestRequestResponseExpectedView} */ (data).success === false) {
+        setFormError((/** @type {GuestRequestResponseExpectedView|null} */ (data))?.error || 'Could not submit request.')
+        return
+      }
 
       setRequestType('')
       setPriority('normal')
@@ -88,7 +122,7 @@ export default function GuestRequests() {
       setShowForm(false)
       await loadRequests()
     } catch (e) {
-      setFormError(e.message || 'Network error.')
+      setFormError(/** @type {{message?: string|null}} */ (e).message || 'Network error.')
     } finally {
       setSubmitting(false)
     }

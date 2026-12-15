@@ -1,14 +1,24 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, LayoutGrid, MapPinned, Plus, RefreshCw, Trash2, X } from 'lucide-react'
-import { useAccess } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
+import { createLocalHposFloorApi } from '../hospitality-pos/bar-local/hposFloorApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
 const EMPTY_DRAFT = { name: '', seats: '4', area: 'Main dining' }
 
 export default function RestaurantTables() {
   const access = useAccess()
+  const { user } = useAuth()
+  const { settings } = useSettings()
+  const localAuthority = user?.localAuthority === true
+  const outletId = String(settings?.outlet_id || '')
+  const localApi = useMemo(() => {
+    if (!localAuthority || !outletId) return null
+    try { return createLocalHposFloorApi(window.api.barLocal, { outletId }) }
+    catch { return null }
+  }, [localAuthority, outletId])
   const canManageTables = canAccessCapability(access, 'pos.manage')
   const [tables, setTables] = useState([])
   const [viewMode, setViewMode] = useState('grid')
@@ -21,10 +31,15 @@ export default function RestaurantTables() {
 
   const loadTables = useCallback(async () => {
     setLoading(true); setError('')
-    try { setTables(await window.api?.pos?.getTablesWithStatus?.() || []) }
+    try {
+      const rows = localAuthority
+        ? await (localApi?.listTables() ?? Promise.reject(new Error('The authenticated local outlet is not ready. Refresh the Bar session; no cloud table data was used.')))
+        : await window.api?.pos?.getTablesWithStatus?.() || []
+      setTables(Array.isArray(rows) ? rows : [])
+    }
     catch (cause) { setError(cause?.message || 'Could not load the table setup.') }
     finally { setLoading(false) }
-  }, [])
+  }, [localAuthority, localApi])
   useEffect(() => { loadTables() }, [loadTables])
 
   const startCreate = () => { setEditing({}); setDraft(EMPTY_DRAFT); setError(''); setNotice('') }
@@ -35,7 +50,9 @@ export default function RestaurantTables() {
     if (!Number.isInteger(Number(draft.seats)) || Number(draft.seats) < 1) return setError('Seats must be a whole number of at least 1.')
     setSaving(true); setError('')
     try {
-      const result = await window.api?.pos?.saveTable?.({ id: editing?.id, name: draft.name.trim(), table_number: draft.name.trim(), seats: Number(draft.seats), area: draft.area.trim() || null, active: true })
+      const result = localAuthority
+        ? await (localApi?.saveTable({ id: editing?.id, name: draft.name.trim(), table_number: draft.name.trim(), seats: Number(draft.seats), area: draft.area.trim() || null, active: true, expected_version: editing?.version ?? null }) ?? Promise.reject(new Error('The authenticated local outlet is not ready. Refresh the Bar session; no cloud table was saved.')))
+        : await window.api?.pos?.saveTable?.({ id: editing?.id, name: draft.name.trim(), table_number: draft.name.trim(), seats: Number(draft.seats), area: draft.area.trim() || null, active: true })
       if (!result?.success) throw new Error(result?.error || 'Could not save this table.')
       setEditing(null); setNotice(`${draft.name.trim()} is ready for the live floor.`); await loadTables()
     } catch (cause) { setError(cause?.message || 'Could not save this table.') }
@@ -46,7 +63,9 @@ export default function RestaurantTables() {
     if (!window.confirm(`Archive ${table.name || table.table_number}? It will not be available for new transactions.`)) return
     setSaving(true); setError(''); setNotice('')
     try {
-      const result = await window.api?.pos?.saveTable?.({ ...table, name: table.name || table.table_number, active: false })
+      const result = localAuthority
+        ? await (localApi?.archiveTable(table) ?? Promise.reject(new Error('The authenticated local outlet is not ready. Refresh the Bar session; no cloud table was archived.')))
+        : await window.api?.pos?.saveTable?.({ ...table, name: table.name || table.table_number, active: false })
       if (!result?.success) throw new Error(result?.error || 'Could not archive this table.')
       setNotice(`${table.name || table.table_number} was archived.`); await loadTables()
     } catch (cause) { setError(cause?.message || 'Could not archive this table.') }

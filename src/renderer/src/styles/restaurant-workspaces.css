@@ -733,3 +733,40 @@ html[data-product="hospitality-pos"] .restaurant-reservation-table-picker > smal
   .lodge-food-beverage-hub .fnb-table-cards tbody { display: grid; gap: 8px; }
   .lodge-food-beverage-hub .fnb-table-cards tbody tr { display: grid; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
 }
+
+/* Lodge F&B: HposPageHero (Tables banner) in Lodge palette */
+.lodge-food-beverage-hub .hpos-page-hero {
+  background: linear-gradient(135deg, #123d38, #1f725d) !important;
+  border-color: #0f766e !important;
+  box-shadow: 0 15px 40px rgba(18, 61, 56, .18) !important;
+}
+.lodge-food-beverage-hub .hpos-page-hero h1 { color: #fff !important; }
+.lodge-food-beverage-hub .hpos-page-hero > div > p:last-child { color: rgba(255,255,255,.78) !important; }
+.lodge-food-beverage-hub .hpos-page-hero .hpos-secondary-action {
+  background: #fff !important;
+  color: #145c4b !important;
+  border-color: #cfe0d8 !important;
+}
+.lodge-food-beverage-hub .hpos-page-hero button {
+  background: #047857 !important;
+  color: #fff !important;
+  border-color: #047857 !important;
+}
+
+/* Lodge F&B: Tables eyebrow, view toggle, floor map tokens */
+.lodge-food-beverage-hub .hpos-eyebrow { color: rgba(255,255,255,.72) !important; }
+.lodge-food-beverage-hub .hpos-service-view-toggle { border-color: #cfe0d8 !important; background: #f8fafc !important; }
+.lodge-food-beverage-hub .hpos-service-view-toggle button { color: #475569 !important; }
+.lodge-food-beverage-hub .hpos-service-view-toggle button.is-active { background: #047857 !important; color: #fff !important; }
+.lodge-food-beverage-hub .hpos-service-floor-map { border-color: #cfe0d8 !important; background: #f8fafc !important; }
+.lodge-food-beverage-hub .hpos-service-floor-map__label { color: #475569 !important; }
+.lodge-food-beverage-hub .hpos-service-table-card { border-color: #cfe0d8 !important; background: #fff !important; }
+
+/* Lodge till: the linked POS keeps the Lodge emerald/slate language without
+   changing the standalone Restaurant & Bar terminal. Scoped by the lodgeMode
+   root class so the restaurant product is untouched. */
+.lodge-till :is([class*="bg-orange-500"], [class*="bg-blue-600"]) { background-color: #16735a !important; }
+.lodge-till :is([class*="ring-orange-300"], [class*="ring-blue-300"]) { --tw-ring-color: #a7d7c5 !important; }
+.lodge-till :is([class*="bg-orange-50"], [class*="bg-blue-50"], [class*="bg-orange-50/70"], [class*="bg-blue-50/80"]) { background-color: #ecfdf5 !important; }
+.lodge-till :is([class*="text-orange-700"], [class*="text-orange-900"], [class*="text-blue-700"], [class*="text-blue-800"], [class*="text-blue-950"]) { color: #14745a !important; }
+.lodge-till :is([class*="border-orange-200"], [class*="border-orange-100"], [class*="border-blue-200"], [class*="border-blue-100"]) { border-color: #a7d7c5 !important; }

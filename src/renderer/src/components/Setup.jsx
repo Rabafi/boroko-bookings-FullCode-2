@@ -9,6 +9,7 @@ import { getProductDefinition, getRuntimeProductId } from '../../../shared/produ
 import { getPropertyPresentation, toSupportedLodgingType } from '../../../shared/propertyPresentation'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
+import BarLocalSetupHandoff from './hospitality-pos/BarLocalSetupHandoff'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const ALLOWED_PROPERTY_TYPES = new Set(BUILD_PRODUCT.allowedPropertyTypes)
@@ -138,6 +139,7 @@ export default function Setup({ onComplete }) {
   const fileInputRef = useRef(null)
   const [admin, setAdmin] = useState({ name: '', email: '', password: '', confirm: '' })
   const [hospitalityMode, setHospitalityMode] = useState(HOSPITALITY_MODES.RESTAURANT_BAR)
+  const isBarLocal = IS_HOSPITALITY_POS_PRODUCT && hospitalityMode === HOSPITALITY_MODES.BAR_ONLY
   const [form, setForm] = useState({
     property_type: PRODUCT_PROPERTY_TYPES.length === 1 ? PRODUCT_PROPERTY_TYPES[0] : '',
     business_type: PRODUCT_PROPERTY_TYPES.length === 1
@@ -209,6 +211,10 @@ export default function Setup({ onComplete }) {
   }
 
   const handleContinueOperating = async () => {
+    if (isBarLocal) {
+      setStep(3)
+      return
+    }
     try {
       await window.api.settings.updateOperatingProfile(buildHospitalityOperatingProfile())
     } catch (e) {
@@ -300,7 +306,30 @@ export default function Setup({ onComplete }) {
     reader.readAsDataURL(file)
   }
 
+  const openLocalBarSetup = async () => {
+    setSaving(true)
+    setAdminError('')
+    try {
+      // A Bar is a local-first product: it is commissioned by the local Bar
+      // workspace, never created through this cloud business setup.
+      const result = await window.api?.barLocal?.openLocalBarWorkspace?.({
+        entry_mode: 'commission',
+        currency: form.currency || 'BWP'
+      })
+      if (result?.opened !== true || (result?.restart_required !== true && result?.switched !== true)) {
+        throw new Error('Local Bar setup did not confirm the workspace switch. No cloud business was created.')
+      }
+    } catch (cause) {
+      setAdminError(cause?.message || 'Local Bar setup could not be opened. No cloud business was created.')
+      setSaving(false)
+    }
+  }
+
   const handleFinish = async () => {
+    if (isBarLocal) {
+      await openLocalBarSetup()
+      return
+    }
     setAdminError('')
 
     if (!admin.name.trim() || !admin.email.trim() || !admin.password) {
@@ -553,6 +582,10 @@ export default function Setup({ onComplete }) {
                   </div>
                   <button
                     onClick={() => {
+                      if (hospitalityMode === HOSPITALITY_MODES.BAR_ONLY) {
+                        void openLocalBarSetup()
+                        return
+                      }
                       setForm((f) => ({
                         ...f,
                         property_type: 'restaurant',
@@ -560,11 +593,12 @@ export default function Setup({ onComplete }) {
                       }))
                       setStep(2)
                     }}
-                    disabled={!hospitalityMode}
+                    disabled={!hospitalityMode || saving}
                     className="btn-primary w-full mt-2"
                   >
                     Next →
                   </button>
+                  {adminError && <ErrorNotice className="mt-2 text-sm text-red-600">{adminError}</ErrorNotice>}
                 </>
               ) : (
                 <>
@@ -841,7 +875,23 @@ export default function Setup({ onComplete }) {
             </div>
           )}
 
-          {step === 5 && (
+          {step === 5 && isBarLocal ? (
+            <BarLocalSetupHandoff
+              businessName={form.lodge_name || form.company_name}
+              currency={form.currency || 'BWP'}
+              businessProfile={{
+                company_name: form.company_name,
+                address: form.address,
+                city: form.city,
+                country: form.country,
+                phone: form.phone,
+                email: form.email,
+                website: form.website,
+                vat_number: form.vat_number
+              }}
+              onBackToDetails={() => setStep(4)}
+            />
+          ) : step === 5 && (
             <div className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">

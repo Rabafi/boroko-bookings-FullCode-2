@@ -171,6 +171,19 @@ function formatWhatsAppPhone(phone) {
   return p
 }
 
+/**
+ * Expected read-site fields from bookings:getAll, conference:getAll,
+ * rooms:getAll, reports:getUpcomingCheckins/getForecast, and inventory:getLowStock.
+ * IPC and persisted cache rows remain unvalidated; these views only describe
+ * the fields this dashboard consumes.
+ * @typedef {{id:string, is_exclusive_event?:boolean|null, notes?:string|null, check_in?:string|null, check_out?:string|null, status?:string|null, total_amount?:number|string|null, amount_paid?:number|string|null, charges_total?:number|string|null, deposit_amount?:number|string|null, customer_name?:string|null, room_number?:string|null, room_type?:string|null, created_at?:string|null, invoice_number?:string|null}} DashboardBookingExpectedView
+ * @typedef {{id:string, client_name?:string|null, payment_status?:string|null, total_amount?:number|string|null, deposit_paid?:number|string|null, booking_date?:string|null}} DashboardConferenceBookingExpectedView
+ * @typedef {{id:string, room_number?:string|null, accommodation_kind?:string|null, kind?:string|null}} DashboardRoomExpectedView
+ * @typedef {{date:string, occupied:number, total:number, rate?:number}} DashboardForecastExpectedView
+ * @typedef {{id:string, name:string, current_stock:number|string|null, unit?:string|null, category?:string|null, reorder_level?:number|string|null}} DashboardLowStockExpectedView
+ * @typedef {{today?:DashboardBookingExpectedView[], tomorrow?:DashboardBookingExpectedView[], dayAfter?:DashboardBookingExpectedView[]}} DashboardUpcomingExpectedView
+ * @typedef {DashboardBookingExpectedView & {outstanding_balance:number, booking_type?:string, _event_group?:boolean, room_count?:number}} DashboardOverdueBookingExpectedView
+ */
 export default function Dashboard() {
   const { settings } = useSettings()
   const features = useFeatures()
@@ -207,14 +220,14 @@ export default function Dashboard() {
 
   const [stats, setStats] = useState(null)
   const [usageSnapshot, setUsageSnapshot] = useState(null)
-  const [recentBookings, setRecentBookings] = useState([])
+  const [recentBookings, setRecentBookings] = useState(/** @type {DashboardBookingExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(false)
   const [bookingHealth, setBookingHealth] = useState({ outstandingTotal: 0, unpaidCount: 0 })
-  const [overdueBalances, setOverdueBalances] = useState([])
+  const [overdueBalances, setOverdueBalances] = useState(/** @type {DashboardOverdueBookingExpectedView[]} */ ([]))
   const [activeBalanceCount, setActiveBalanceCount] = useState(0)
-  const [upcoming, setUpcoming] = useState({ today: [], tomorrow: [], dayAfter: [] })
-  const [forecast, setForecast] = useState([])
-  const [lowStock, setLowStock] = useState([])
+  const [upcoming, setUpcoming] = useState(/** @type {DashboardUpcomingExpectedView} */ ({ today: [], tomorrow: [], dayAfter: [] }))
+  const [forecast, setForecast] = useState(/** @type {DashboardForecastExpectedView[]} */ ([]))
+  const [lowStock, setLowStock] = useState(/** @type {DashboardLowStockExpectedView[]} */ ([]))
   const [paymentMixToday, setPaymentMixToday] = useState({ total_collected: 0, gross_collected: 0, refunds_issued: 0, by_method: {}, payment_count: 0, date: null })
   const [frontDeskRequests, setFrontDeskRequests] = useState([])
   const [activeSpecials, setActiveSpecials] = useState([])
@@ -284,9 +297,9 @@ export default function Dashboard() {
       const [s, ls, paymentMix, lodgeRequests, users, usage, backups, ...restResults] = await Promise.all([...baseCalls, ...accomCalls, ...restaurantCalls])
       const [bookings, up, fc, rooms, rateOverrides, confBookings] = restaurantMode ? [ [], [], [], [], [], [] ] : restResults.slice(0, 6)
       const [rTables, rTickets, rShifts, rDrawer, rAlerts] = restaurantMode ? restResults.slice(0, 5) : [ [], [], [], null, [] ]
-      const allBookings = Array.isArray(bookings) ? bookings : []
-      const allConfBookings = Array.isArray(confBookings) ? confBookings : []
-      const allRooms = Array.isArray(rooms) ? rooms : []
+       const allBookings = /** @type {DashboardBookingExpectedView[]} */ (Array.isArray(bookings) ? bookings : [])
+       const allConfBookings = /** @type {DashboardConferenceBookingExpectedView[]} */ (Array.isArray(confBookings) ? confBookings : [])
+       const allRooms = /** @type {DashboardRoomExpectedView[]} */ (Array.isArray(rooms) ? rooms : [])
       const allUsers = Array.isArray(users) ? users : []
       setBackupInfo(backups || null)
       setRestaurantTables(Array.isArray(rTables) ? rTables : [])
@@ -360,7 +373,7 @@ export default function Dashboard() {
         const db_ = b_.check_in ? new Date(b_.check_in) : new Date(0)
         return db_ - da
       })
-    setRecentBookings(combined.slice(0, 6))
+       setRecentBookings(/** @type {DashboardBookingExpectedView[]} */ (combined.slice(0, 6)))
     const confMapped = allConfBookings.map((cb) => ({
       id: cb.id,
       customer_name: cb.client_name,
@@ -406,10 +419,10 @@ export default function Dashboard() {
         Math.max(0, Number(booking.total_amount || 0) + Number(booking.charges_total || 0) - Number(booking.amount_paid || 0)) > 0
       )).length
     )
-    setOverdueBalances(mostOverdueBalances.slice(0, 4))
-    setUpcoming(up && typeof up === 'object' ? up : { today: [], tomorrow: [], dayAfter: [] })
-    setForecast(Array.isArray(fc) ? fc : [])
-    setLowStock(Array.isArray(ls) ? ls : [])
+       setOverdueBalances(/** @type {DashboardOverdueBookingExpectedView[]} */ (mostOverdueBalances.slice(0, 4)))
+       setUpcoming(/** @type {DashboardUpcomingExpectedView} */ (up && typeof up === 'object' ? up : { today: [], tomorrow: [], dayAfter: [] }))
+       setForecast(/** @type {DashboardForecastExpectedView[]} */ (Array.isArray(fc) ? fc : []))
+       setLowStock(/** @type {DashboardLowStockExpectedView[]} */ (Array.isArray(ls) ? ls : []))
     setFrontDeskRequests(Array.isArray(lodgeRequests) ? lodgeRequests : [])
     const roomNumberById = new Map((Array.isArray(rooms) ? rooms : []).map((room) => [room.id, room.room_number]))
     const roomKindById = new Map((Array.isArray(rooms) ? rooms : []).map((room) => [room.id, room.accommodation_kind || room.kind || 'room']))

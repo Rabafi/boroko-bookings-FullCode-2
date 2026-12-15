@@ -30,13 +30,13 @@ import tsaBonnoLodgingLogo from '../assets/tsa-bonno-lodgingos-logo-color.png'
 /**
  * Expected consumer views from the existing public booking RPCs. These shapes
  * follow their SQL producers; neither RPC nor session-cache values are validated.
- * @typedef {{found: true, lodge_id: string, lodge_name: string, currency: string, city: string|null, country: string|null, phone: string|null, email: string|null, website: string|null, address: string|null, whatsapp_number: string, booking_tagline: string, booking_description: string, booking_check_in_from: string, booking_check_out_until: string, booking_cancellation_policy: string, booking_payment_terms: string, booking_house_rules: string, booking_faq: unknown, logo: string, hero_image: string}} PublicLodgeProfile
+ * @typedef {{found: true, lodge_id: string, lodge_name: string, currency: string, city: string|null, country: string|null, phone: string|null, email: string|null, website: string|null, address: string|null, whatsapp_number: string, booking_tagline: string, booking_description: string, booking_check_in_from: string, booking_check_out_until: string, booking_cancellation_policy: string, booking_payment_terms: string, booking_house_rules: string, booking_faq: unknown, logo: string|null, hero_image: string}} PublicLodgeProfile
  * @typedef {{found: false, error: string}|PublicLodgeProfile} PublicLodgeProfileResponse
  * The media RPC has a deliberately smaller producer payload than the shell/full profile RPCs.
  * @typedef {{found: true, lodge_id: string, logo: string, hero_image: string}|{found: false, error: string}} PublicLodgeMediaResponse
  * The media cache stores either the successful media RPC result or the reduced media object written by the shell fetch below.
  * @typedef {Extract<PublicLodgeMediaResponse, {found: true}>|Pick<PublicLodgeProfile, 'logo'|'hero_image'>} PublicLodgeMediaCacheView
- * @typedef {{id: string, room_number: string|null, room_type: string|null, rate_per_night: number, max_occupancy: number|null, description: string|null, photos: string[], amenities: string[], nights: number, total_price: number, accommodation_kind: string, capacity_adults: number|null, capacity_children: number, max_tents: number|null, max_vehicles: number|null, is_powered: boolean, site_surface: string|null, shared_facilities: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, photo?: string|null}} PublicAccommodationUnit
+ * @typedef {{id: string, room_number: string, room_type: string, rate_per_night: number, max_occupancy: number, description: string|null, photos: string[], amenities: string[], nights: number, total_price: number, accommodation_kind: string, capacity_adults: number, capacity_children: number, max_tents: number|null, max_vehicles: number|null, is_powered: boolean, site_surface: string|null, shared_facilities: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, photo?: string|null}} PublicAccommodationUnit
  * @typedef {{success: true, rooms: PublicAccommodationUnit[], campsites: PublicAccommodationUnit[]}|{success: false, error: string}} PublicRoomSearchResponse
  * @typedef {{rooms: PublicAccommodationUnit[], campsites: PublicAccommodationUnit[]}} PublicRoomSearchCacheView
  * @typedef {PublicAccommodationUnit[] & {rooms?: PublicAccommodationUnit[], campsites?: PublicAccommodationUnit[]}} PublicRoomArrayCacheView
@@ -44,6 +44,9 @@ import tsaBonnoLodgingLogo from '../assets/tsa-bonno-lodgingos-logo-color.png'
  * @typedef {{key?: string|null, name?: string|null}} PublicDayUseTemplateView
  * @typedef {{success: boolean, offers?: PublicBookingOfferFlags, day_use?: {templates: PublicDayUseTemplateView[]}}} PublicBookingOffersResponse
  * @typedef {{message: unknown, status: number}} PublicRpcErrorView
+ */
+
+/**
  * @template T
  * @typedef {{data: T|null, error: PublicRpcErrorView|null}} PublicRpcResponse
  */
@@ -114,7 +117,7 @@ export default function LodgePage() {
   const [rooms, setRooms] = useState(/** @type {PublicAccommodationUnit[]|null} */ (null))
   const [campsites, setCampsites] = useState(/** @type {PublicAccommodationUnit[]|null} */ (null))
   const [loadingRooms, setLoadingRooms] = useState(false)
-  const [roomError, setRoomError] = useState(null)
+  const [roomError, setRoomError] = useState(/** @type {string|null} */ (null))
   const [searched, setSearched] = useState(false)
   const [sortBy, setSortBy] = useState('recommended')
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
@@ -255,7 +258,10 @@ export default function LodgePage() {
     const cachedOffers = /** @type {PublicBookingOffersResponse|null} */ (readSessionCache(cacheKey, PUBLIC_OFFERS_TTL_MS))
     if (cachedOffers?.success) setOffers(cachedOffers)
     let active = true
-    /** @type {Promise<PublicRpcResponse<PublicBookingOffersResponse>>} */ (rpc('get_public_booking_offers', { p_slug: slug })).then(({ data }) => {
+    // The explicit binding keeps this typed request separate from the preceding
+    // boolean initializer; starting a statement with `(rpc(...))` would call it.
+    const offersRequest = /** @type {Promise<PublicRpcResponse<PublicBookingOffersResponse>>} */ (rpc('get_public_booking_offers', { p_slug: slug }))
+    offersRequest.then(({ data }) => {
       if (!active || !data?.success) return
       writeSessionCache(cacheKey, data)
       setOffers(data)
@@ -283,8 +289,12 @@ export default function LodgePage() {
     const hasCachedRooms = Array.isArray(cachedRooms)
 
     if (hasCachedRooms) {
-      const cachedRoomsList = Array.isArray(cachedRooms?.rooms) ? cachedRooms.rooms : (Array.isArray(cachedRooms) ? cachedRooms : [])
-      const cachedCampsitesList = Array.isArray(cachedRooms?.campsites) ? cachedRooms.campsites : []
+      // Keep the existing array-only cache hit condition. The wider expected
+      // cache view describes fields read from legacy decorated arrays without
+      // treating parsed JSON as validated data.
+      const cachedRoomsView = /** @type {PublicRoomSearchCacheView|PublicRoomArrayCacheView|null} */ (cachedRooms)
+      const cachedRoomsList = /** @type {PublicAccommodationUnit[]} */ (Array.isArray(cachedRoomsView?.rooms) ? cachedRoomsView.rooms : (Array.isArray(cachedRoomsView) ? cachedRoomsView : []))
+      const cachedCampsitesList = /** @type {PublicAccommodationUnit[]} */ (Array.isArray(cachedRoomsView?.campsites) ? cachedRoomsView.campsites : [])
       setRooms(cachedRoomsList)
       setCampsites(cachedCampsitesList)
       setSelectedRoomIds([])
@@ -327,12 +337,12 @@ export default function LodgePage() {
     setCampsites(campsiteList)
     setSelectedRoomIds([])
     setLoadingRooms(false)
-    trackSearch(slug, checkIn, checkOut, roomList.length + campsiteList.length)
+    trackSearch(/** @type {string} */ (slug), checkIn, checkOut, roomList.length + campsiteList.length)
   }
 
   /** @param {PublicAccommodationUnit} room */
   function handleBook(room) {
-    trackSelectRoom(slug, room.id, /** @type {string} */ (room.room_type), Number(room.nights || 1), Number(room.total_price || 0))
+    trackSelectRoom(/** @type {string} */ (slug), room.id, /** @type {string} */ (room.room_type), Number(room.nights || 1), Number(room.total_price || 0))
     const nights = rooms ? Number(room.nights) : 1
     const bookingState = {
       lodge,
@@ -381,7 +391,7 @@ export default function LodgePage() {
   }
 
   const nights = checkIn && checkOut
-    ? Math.max(0, Math.floor((new Date(checkOut) - new Date(checkIn)) / 86400000))
+    ? Math.max(0, Math.floor((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86400000))
     : 0
 
   if (loadingLodge) {
@@ -651,11 +661,11 @@ export default function LodgePage() {
                 <div className="mb-4 flex items-center gap-2">
                   <TentTree size={18} className="text-[var(--brand)]" />
                   <h4 className="font-display text-2xl text-[var(--text)]">
-                    {campsites.length} campsite{campsites.length !== 1 ? 's' : ''}
+                    {campsites?.length} campsite{campsites?.length !== 1 ? 's' : ''}
                   </h4>
                 </div>
                 <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-                  {campsites.map((site) => (
+                  {campsites?.map((site) => (
                     <RoomCard
                       key={site.id}
                       room={site}
@@ -672,12 +682,12 @@ export default function LodgePage() {
             {(rooms?.length || 0) > 0 && (
               <div className="mb-4">
                 <h4 className="font-display text-2xl text-[var(--text)]">
-                  {rooms.length} room{rooms.length !== 1 ? 's' : ''} & units
+                  {rooms?.length} room{rooms?.length !== 1 ? 's' : ''} & units
                 </h4>
               </div>
             )}
 
-            {rooms.length > 1 && (
+            {(rooms?.length || 0) > 1 && (
               <>
                 <div className="mb-5 flex flex-wrap gap-2">
                   {[
@@ -730,7 +740,7 @@ export default function LodgePage() {
 
             {(rooms?.length || 0) > 0 && (
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-              {[...rooms]
+              {[...(rooms || [])]
                 .sort((a, b) => {
                   if (sortBy === 'price') return Number(a.rate_per_night || 0) - Number(b.rate_per_night || 0)
                   if (sortBy === 'guests') return Number(b.max_occupancy || 0) - Number(a.max_occupancy || 0)

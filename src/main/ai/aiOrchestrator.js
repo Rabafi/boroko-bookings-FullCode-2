@@ -126,6 +126,31 @@ function deltaSummary(current, previous) {
 // room names, maintenance notes, etc.) is untrusted and may contain adversarial
 // content designed to trigger unintended tool execution.
 
+/** @typedef {{ type: string }} AiToolArrayItemSchema */
+/** @typedef {{ type: string, enum?: string[], items?: AiToolArrayItemSchema }} AiToolPropertySchema */
+/** @typedef {{ type: string, required: string[], properties?: Record<string, AiToolPropertySchema> }} AiToolParametersSchema */
+/** @typedef {{ name: string, description: string, confirm: boolean, paramsSchema: AiToolParametersSchema }} AiToolSpec */
+/** @typedef {object} AiDatabaseFacade
+ * @property {() => unknown} [getSettingsSync]
+ * @property {() => unknown} getDashboardStats
+ * @property {() => unknown} getAllBookings
+ * @property {() => unknown} getAllRooms
+ * @property {() => unknown} getAllCustomers
+ * @property {() => unknown} [getAllMaintenanceTickets]
+ * @property {() => unknown} getLowStockItems
+ * @property {() => unknown} [getLowStock]
+ * @property {() => unknown} getPendingOnlineBookings
+ * @property {() => unknown} [getSyncStatus]
+ * @property {() => unknown} [getSyncDetails]
+ * @property {() => unknown} [getBackupInfo]
+ * @property {(date?: string) => unknown} getTodayBookingPaymentMix
+ * @property {(days: number) => unknown} getForecast
+ * @property {() => unknown} getTodayActivity
+ * @property {(bookingId: unknown) => unknown} getBookingPayments
+ * @property {() => unknown} [getCurrentUser]
+ * @property {() => unknown} [getActiveProfile]
+ */
+/** @type {AiToolSpec[]} */
 const TOOL_SPECS = [
   {
     name: 'get_attention',
@@ -358,7 +383,10 @@ function extractStrictToolCall(text) {
     return { error: 'unknown_tool', message: `Unknown tool: "${toolName}". This tool is not available.` }
   }
 
-  const spec = TOOL_SPEC_MAP.get(toolName)
+  // Both indexes are constructed from the same private, static TOOL_SPECS
+  // array and neither is mutated. The preceding KNOWN_TOOL_NAMES check
+  // therefore guarantees this map lookup exists.
+  const spec = /** @type {AiToolSpec} */ (TOOL_SPEC_MAP.get(toolName))
   const params = parsed.params ?? parsed.args ?? {}
 
   if (spec.confirm) {
@@ -385,7 +413,9 @@ function extractStrictToolCall(text) {
         if (schema.type === 'string' && typeof paramsRecord[key] !== 'string') {
           return { error: 'invalid_param_type', message: `Tool "${toolName}" parameter "${key}" must be a string.` }
         }
-        if (schema.enum && !schema.enum.includes(paramsRecord[key])) {
+        // TOOL_SPECS enum properties are type:string and the guard above
+        // rejects non-strings; this assertion preserves includes' exact check.
+        if (Array.isArray(schema.enum) && !schema.enum.includes(/** @type {string} */ (paramsRecord[key]))) {
           return { error: 'invalid_param_value', message: `Tool "${toolName}" parameter "${key}" must be one of: ${schema.enum.join(', ')}.` }
         }
       }
@@ -409,6 +439,7 @@ function stripTrailingJson(text) {
 
 // ─── P0-1 + P0-2: PROVIDER CONFIG & ERROR NORMALIZATION ───────────────────
 
+/** @param {Pick<AiDatabaseFacade, 'getSettingsSync'>} db */
 function readAiApiKey(db) {
   const key = (
     process.env.BOROKO_AI_API_KEY ||
@@ -425,7 +456,8 @@ function readAiApiKey(db) {
   if (key) return key
 
   try {
-    const settings = db?.getSettingsSync?.() || null
+    /** Expected database text columns; this assertion does not validate the settings row. */
+    const settings = /** @type {{ai_api_key?: string|null, gemini_api_key?: string|null}|null} */ (db?.getSettingsSync?.() || null)
     if (settings?.ai_api_key) return settings.ai_api_key.trim()
     if (settings?.gemini_api_key) return settings.gemini_api_key.trim()
   } catch {
@@ -438,6 +470,13 @@ function readAiApiKey(db) {
 const AI_BASE_URL = process.env.BOROKO_AI_BASE_URL || ''
 
 /** @typedef {'local' | 'deepseek' | 'gemini' | 'opencode' | 'zen'} SupportedAiProvider */
+/** @typedef {{db: AiDatabaseFacade, model: unknown, system: string, user: unknown, context: unknown, signal?: AbortSignal|undefined}} AiGenerateInput */
+/** @typedef {{apiKey: string, model: unknown, system: string, user: unknown, context: unknown, signal?: AbortSignal|undefined}} CloudProviderInput */
+/** This projection documents expected reads only; parsed provider JSON is not validated. */
+/** @typedef {{error?: {message?: unknown, type?: unknown}|null, choices?: Array<{message?: {content?: unknown}|null}|null>|null, candidates?: Array<{content?: {parts?: Array<{text?: unknown}|null>|null}|null}|null>|null}} ProviderJsonExpectedView */
+/** Native Error retains its existing ToString behavior for raw provider values; no conversion or validation is performed here. */
+/** @typedef {new (message?: unknown) => Error} ProviderErrorConstructorWithRuntimeMessage */
+/** @typedef {{message?: string}|null|undefined} ProviderErrorExpectedView */
 /** @type {Set<SupportedAiProvider>} */
 const SUPPORTED_PROVIDERS = new Set(['local', 'deepseek', 'gemini', 'opencode', 'zen'])
 
@@ -530,8 +569,11 @@ const OFFLINE_NETWORK_ERRORS = [
   'timeout'
 ]
 
+/** @param {unknown} err */
 function isOfflineOrNetworkError(err) {
-  const msg = String(err?.message || err || '').toLowerCase()
+  // Native fetch failures expose an Error message; this is a property view,
+  // not validation of arbitrary thrown values.
+  const msg = String((/** @type {ProviderErrorExpectedView} */ (err))?.message || err || '').toLowerCase()
   return OFFLINE_NETWORK_ERRORS.some((pattern) => msg.includes(pattern.toLowerCase()))
 }
 
@@ -539,6 +581,7 @@ function isOfflineOrNetworkError(err) {
  * Normalizes ANY provider error into a safe, user-facing message.
  * Never leaks: API keys, raw responses, stack traces, full prompts, or request headers.
  */
+/** @param {unknown} err @param {number|null} statusCode */
 function normalizeProviderError(err, statusCode) {
   if (isOfflineOrNetworkError(err)) {
     return 'The cloud AI provider needs an internet connection. Tsa Bonno Assistant can still answer local app-help questions offline.'
@@ -556,7 +599,9 @@ function normalizeProviderError(err, statusCode) {
     }
   }
 
-  const msg = String(err?.message || err || '')
+  // Provider errors are normalized to Error above; retain the legacy fallback
+  // to the thrown value without validating it.
+  const msg = String((/** @type {ProviderErrorExpectedView} */ (err))?.message || err || '')
 
   // Never leak raw provider error messages that might contain keys or internal details
   if (msg.includes('API key') || msg.includes('apikey') || msg.includes('Authorization')) {
@@ -575,21 +620,24 @@ function getProviderModel(provider, requestedModel) {
   return PROVIDER_DEFAULT_MODELS[provider] || DEFAULT_AI_MODEL
 }
 
+/** @param {AiGenerateInput} input */
 async function aiGenerate({ db, model, system, user, context, signal }) {
   // Resolve provider — throws if BOROKO_AI_PROVIDER is set to an unsupported value.
   // Unset → local assistant, supported → use it, unsupported → configuration error.
+  /** @type {SupportedAiProvider} */
   let provider
   try {
     provider = resolveProvider()
   } catch (e) {
     // Re-throw as a configuration error — safe message, no stack leakage to UI
-    throw new Error(e.message)
+    // resolveProvider's only throw site constructs an Error.
+    throw new Error(/** @type {Error} */ (e).message)
   }
 
   const resolvedModel = getProviderModel(provider, model)
 
   if (provider === 'local') {
-    const local = resolveLocalAssistantTurn({ message: user, route: context?.route || null })
+    const local = resolveLocalAssistantTurn({ message: user, route: (/** @type {{route?: unknown}|null|undefined} */ (context))?.route || null })
     return local?.assistantText || 'Tsa Bonno Assistant is running locally. Ask for a workflow, screen, or live operations summary.'
   }
 
@@ -599,9 +647,9 @@ async function aiGenerate({ db, model, system, user, context, signal }) {
   }
 
   // ── Provider routing ─────────────────────────────────────────────────
-  switch (provider) {
+  switch (/** @type {string} */ (provider)) {
     case 'local':
-      return resolveLocalAssistantTurn({ message: user, route: context?.route || null })?.assistantText || ''
+      return resolveLocalAssistantTurn({ message: user, route: (/** @type {{route?: unknown}|null|undefined} */ (context))?.route || null })?.assistantText || ''
     case 'deepseek':
       return await deepseekGenerate({ apiKey, model: resolvedModel, system, user, context, signal })
     case 'opencode':
@@ -616,6 +664,7 @@ async function aiGenerate({ db, model, system, user, context, signal }) {
 }
 
 // ── DeepSeek V4 Pro (OpenAI-compatible) ──────────────────────────────────
+/** @param {CloudProviderInput} input */
 async function deepseekGenerate({ apiKey, model, system, user, context, signal }) {
   const baseUrl = AI_BASE_URL || 'https://api.deepseek.com/chat/completions'
   const messages = []
@@ -643,16 +692,18 @@ async function deepseekGenerate({ apiKey, model, system, user, context, signal }
     throw new Error(normalizeProviderError(e, null))
   }
 
+  /** Expected wire view only; response JSON remains unvalidated. */
+  /** @type {ProviderJsonExpectedView|null|undefined} */
   let data
   try {
-    data = await res.json()
+    data = /** @type {ProviderJsonExpectedView} */ (await res.json())
   } catch {
     data = {}
   }
 
   if (!res.ok) {
     throw new Error(normalizeProviderError(
-      new Error(data?.error?.message || data?.error?.type || `HTTP ${res.status}`),
+      new (/** @type {ProviderErrorConstructorWithRuntimeMessage} */ (Error))(data?.error?.message || data?.error?.type || `HTTP ${res.status}`),
       res.status
     ))
   }
@@ -665,6 +716,7 @@ async function deepseekGenerate({ apiKey, model, system, user, context, signal }
 }
 
 // ── OpenCode/Zen provider ────────────────────────────────────────────────
+/** @param {CloudProviderInput} input */
 async function opencodeGenerate({ apiKey, model, system, user, context, signal }) {
   const baseUrl = AI_BASE_URL || 'https://opencode.ai/zen/v1'
   const url = `${baseUrl}/chat/completions`
@@ -693,16 +745,18 @@ async function opencodeGenerate({ apiKey, model, system, user, context, signal }
     throw new Error(normalizeProviderError(e, null))
   }
 
+  /** Expected wire view only; response JSON remains unvalidated. */
+  /** @type {ProviderJsonExpectedView|null|undefined} */
   let data
   try {
-    data = await res.json()
+    data = /** @type {ProviderJsonExpectedView} */ (await res.json())
   } catch {
     data = {}
   }
 
   if (!res.ok) {
     throw new Error(normalizeProviderError(
-      new Error(data?.error?.message || data?.error?.type || `HTTP ${res.status}`),
+      new (/** @type {ProviderErrorConstructorWithRuntimeMessage} */ (Error))(data?.error?.message || data?.error?.type || `HTTP ${res.status}`),
       res.status
     ))
   }
@@ -714,6 +768,7 @@ async function opencodeGenerate({ apiKey, model, system, user, context, signal }
 }
 
 // ── Gemini provider ──────────────────────────────────────────────────────
+/** @param {CloudProviderInput} input */
 async function geminiGenerate({ apiKey, model, system, user, context, signal }) {
   const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
   const prompt = [
@@ -737,16 +792,18 @@ async function geminiGenerate({ apiKey, model, system, user, context, signal }) 
     throw new Error(normalizeProviderError(e, null))
   }
 
+  /** Expected wire view only; response JSON remains unvalidated. */
+  /** @type {ProviderJsonExpectedView|null|undefined} */
   let data
   try {
-    data = await res.json()
+    data = /** @type {ProviderJsonExpectedView} */ (await res.json())
   } catch {
     data = {}
   }
 
   if (!res.ok) {
     throw new Error(normalizeProviderError(
-      new Error(data?.error?.message || `HTTP ${res.status}`),
+      new (/** @type {ProviderErrorConstructorWithRuntimeMessage} */ (Error))(data?.error?.message || `HTTP ${res.status}`),
       res.status
     ))
   }
@@ -760,6 +817,10 @@ async function geminiGenerate({ apiKey, model, system, user, context, signal }) 
 
 // ─── AUDIT LOGGING ───────────────────────────────────────────────────────
 
+/**
+ * @param {{user?: {id?: unknown, email?: unknown, role?: unknown}|null, lodgeId?: unknown, event: string, payload?: unknown}} input
+ * @param {{userDataPath: string}} options
+ */
 export function writeAiAuditLog({ user, lodgeId, event, payload }, { userDataPath }) {
   try {
     const path = join(userDataPath, 'ai-audit.log')
@@ -843,12 +904,15 @@ function normalizeHandoverPerson(row) {
   }
 }
 
+/** @param {{db: AiDatabaseFacade, appUserDataPath?: string, now?: () => Date}} options */
 function createToolRunner({ db, appUserDataPath, now = () => new Date() }) {
   // Injectable clock: production defaults to wall time; tests pass a fixed
   // `now` so date-relative tools (unpaid buckets, overdue, forecasts) are
   // deterministic. Audit timestamps intentionally keep real time (nowIso).
+  /** @param {unknown} ref */
   const todayKey = (ref) => (ref instanceof Date && !Number.isNaN(ref.getTime()) ? ref : now()).toISOString().slice(0, 10)
   const nowMs = () => now().getTime()
+  /** @param {string} tool @param {Record<string, unknown>} params @returns {Promise<unknown>} */
   return async function runTool(tool, params) {
     switch (tool) {
       case 'get_attention': {
@@ -1041,6 +1105,7 @@ function createToolRunner({ db, appUserDataPath, now = () => new Date() }) {
         const days = Math.max(1, Math.min(14, Number(params?.days || 1)))
         const roomNumber = params?.room_number ? String(params.room_number).toLowerCase() : null
         const today = now()
+        /** @type {string[]} */
         const range = []
         for (let i = 0; i < days; i++) {
           const date = new Date(today.getTime())
@@ -1595,6 +1660,7 @@ function createToolRunner({ db, appUserDataPath, now = () => new Date() }) {
   }
 }
 
+/** @param {{db: AiDatabaseFacade, now?: () => Date}} options */
 export function createLocalReadToolRunner({ db, now = () => new Date() }) {
   const runTool = createToolRunner({ db, now })
   return {
@@ -1609,6 +1675,7 @@ export function createLocalReadToolRunner({ db, now = () => new Date() }) {
 
 // ─── ORCHESTRATOR ────────────────────────────────────────────────────────
 
+/** @param {{appUserDataPath: string, db: AiDatabaseFacade, requireCapability: (capability: string) => unknown, now?: () => Date}} options */
 export function createAiOrchestrator({ appUserDataPath, db, requireCapability, now = () => new Date() }) {
   const localAssistantSessions = new Map()
 

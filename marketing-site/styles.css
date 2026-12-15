@@ -5098,18 +5098,15 @@ body.menu-open .topbar { z-index: calc(var(--z-menu-overlay) + 2); }
    19. Cookie banner (non-modal notice)
    -------------------------------------------------------------------------- */
 .cookie-banner {
-  position: fixed;
-  left: var(--sp-4);
-  right: var(--sp-4);
-  bottom: var(--sp-4);
-  z-index: var(--z-cookie);
+  position: relative;
+  width: calc(100% - 2 * var(--sp-4));
   max-width: 640px;
-  margin-inline: auto;
+  margin: var(--sp-3) auto;
   background: var(--surface-raised);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
-  padding: var(--sp-5);
+  padding: var(--sp-3);
   display: none;
 }
 
@@ -5131,8 +5128,46 @@ body.menu-open .topbar { z-index: calc(var(--z-menu-overlay) + 2); }
 
 body.has-cookie-banner .wa-float { bottom: 130px; }
 
+/* Keep consent choices in document flow so first-visit controls remain reachable. */
+body.has-cookie-banner .wa-float { bottom: var(--sp-4); }
+
+/* Editorial reading, comparison, and contact each get a distinct visual rhythm. */
+body[data-page="blog"] .section .content-card { border-top: 3px solid var(--brand); }
+body[data-page="packages"] .pricing-card { border-top: 4px solid var(--brand); }
+body[data-page="contact"] .faq-grid details { border-left: 3px solid var(--brand); padding-left: var(--sp-4); }
+.image-provenance { margin: 0; padding: .5rem .75rem; font-size: .75rem; line-height: 1.4; color: var(--ink-soft); background: var(--surface); }
+body[data-page="manager-app"] .page-hero h1 { font-size: clamp(2.2rem, 4vw, 3.6rem); }
+
+/* Clear, readable choices and connected workflows on the sales pages. */
+body[data-page="home"] .simple-product-card { height: auto; min-height: 260px; overflow: visible; }
+body[data-page="home"] .simple-card-body { display: flex; flex: 1; flex-direction: column; align-items: flex-start; }
+body[data-page="home"] .simple-product-card a { margin-top: auto; }
+body[data-page="home"] .simple-product-card p:not(.simple-card-label) { margin-bottom: 16px; }
+body[data-page="home"] .simple-product-top { flex-wrap: wrap; }
+@media (max-width: 700px) {
+  body[data-page="restaurant-pos"] .section-contrast div[style*="grid-template-columns:1fr 1fr"]:has(> .feature-card) { grid-template-columns: 1fr !important; }
+}
+body[data-page="lodge-app"] #lodge-owner .story-cards article { background: #fffaf4; color: #203a29; }
+body[data-page="lodge-app"] #lodge-owner .story-cards h3,
+body[data-page="lodge-app"] #lodge-owner .story-cards p { color: #203a29; }
+body[data-page="home"] .simple-product-card::after,
+body[data-page="home"] .simple-product-photo { border-radius: inherit; }
+body[data-page="packages"] .section-contrast .comparison-note { color: #f2eee7; }
+body[data-page="packages"] .comparison-row:not(.comparison-head) { color: #242b26; background: #fffaf4; }
+body[data-page="packages"] .comparison-row:not(.comparison-head) span { color: #242b26; }
+body[data-page="restaurant-pos"] .feature-card { color: #243028; }
+body[data-page="restaurant-pos"] .feature-card li, body[data-page="restaurant-pos"] .feature-card p { color: #354339; }
+body[data-page="lodge-app"] .app-flow article { min-height: 0; background: #f4eee4; color: #203c2c; border: 1px solid #d5dfd2; border-radius: 12px; }
+body[data-page="lodge-app"] .app-flow article::before { color: #386847; margin-bottom: 10px; }
+body[data-page="restaurant-pos"] .pos-mockup-browser-bar,
+body[data-page="restaurant-pos"] div:has(> picture img[src*="illustrations/restaurant-"]) > div:first-child { display: none; }
+body[data-page="restaurant-pos"] div:has(> picture img[src*="illustrations/restaurant-"]) { box-shadow: none !important; border: 0 !important; }
+:is([id], section[id]) { scroll-margin-top: 110px; }
+
 @media (max-width: 560px) {
   .cookie-inner { flex-direction: column; align-items: stretch; text-align: center; }
+  .cookie-banner { padding: var(--sp-3); }
+  .cookie-inner { gap: var(--sp-2); }
   .cookie-actions { justify-content: center; }
   body.has-cookie-banner .wa-float { bottom: 210px; }
 }
@@ -6988,3 +7023,10 @@ body[data-page=home] .desert-device-frame {
   .restaurant-hero-visual img { height: 66vw; min-height: 230px; max-height: 330px; }
   .bar-product-proof figcaption { display: grid; gap: 3px; font-size: .7rem; }
 }
+
+/* Product cards grow with their copy; actions align along the lower edge. */
+body[data-page="home"] .simple-product-card { height: auto; min-height: 270px; overflow: visible; }
+body[data-page="home"] .simple-card-body { display: flex; flex: 1; flex-direction: column; align-items: flex-start; }
+body[data-page="home"] .simple-product-card a { margin-top: auto; }
+body[data-page="home"] .simple-product-card p:not(.simple-card-label) { margin-bottom: 16px; }
+body[data-page="home"] .simple-product-top { flex-wrap: wrap; }

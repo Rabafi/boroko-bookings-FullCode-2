@@ -1,10 +1,12 @@
 // @ts-check
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDownToLine, Banknote, CheckCircle2, HandCoins, RefreshCw, ShieldCheck, WalletCards } from 'lucide-react'
 import { useAuth, useSettings } from '../../app-context'
 import { HposButton, HposNotice, HposStatusBadge } from './HposUi'
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { clearDrawerAttemptKey, drawerAttemptFingerprint, getDrawerAttemptKey } from '../../utils/drawerPeriodSubmission'
+import { createLocalHposDrawerApi } from './bar-local/hposDrawerApi'
+import { useSelfHealingRetry } from '../../utils/selfHealingRetry'
 
 const money = (value, currency) => `${currency} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
@@ -44,10 +46,28 @@ function resolveDrawerAttemptKey(scope, keyPrefix, intent) {
 export default function HposDrawerMovements({ outletId, staffId }) {
   const { user } = useAuth()
   const { settings } = useSettings()
-  const currency = settings?.currency || 'P'
+  const currency = settings?.currency || ''
   const lodgeId = settings?.lodge_id || user?.lodge_id || ''
   const managerActorId = user?.id || ''
+  // Same committed local-authority signal as the shell and Manage. On a local
+  // Bar the shared drawer is owned by the Bar's own service, never by the
+  // cloud POS IPC handlers.
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  const localApi = useMemo(() => {
+    if (!localAuthority) return null
+    try {
+      return createLocalHposDrawerApi(window.api?.barLocal, {
+        businessId: lodgeId,
+        outletId,
+        actorId: managerActorId,
+        deviceId: settings?.device_id || '',
+      })
+    } catch {
+      return null
+    }
+  }, [localAuthority, lodgeId, outletId, managerActorId, settings?.device_id])
   const [state, setState] = useState(null)
+  const [readFailed, setReadFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -62,14 +82,20 @@ export default function HposDrawerMovements({ outletId, staffId }) {
   // keep working with no connection.
   const [operatorPin, setOperatorPin] = useState('')
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ silent = false } = {}) => {
     if (!outletId) { setState(null); setLoading(false); return }
-    setLoading(true)
-    setError('')
+    if (!silent) setLoading(true)
+    if (!silent) setError('')
     try {
-      const result = await window.api?.pos?.getDrawerPeriodState?.(outletId)
+      // A local Bar keeps the shared drawer in its own authority; the desktop
+      // POS handler belongs to the cloud workspace and must not be used here.
+      const result = localApi
+        ? await localApi.read()
+        : await window.api?.pos?.getDrawerPeriodState?.(outletId)
       if (!result?.success) throw new Error(result?.error || 'Could not load the drawer period.')
       setState(result)
+      setReadFailed(false)
+      if (silent) setError('')
       if (result?.period && ['submitted', 'approved'].includes(result.period.status)) {
         setNotice(result.period.status === 'approved'
           ? 'This drawer period is closed.'
@@ -78,13 +104,18 @@ export default function HposDrawerMovements({ outletId, staffId }) {
         setNotice('')
       }
     } catch (loadError) {
-      setError(loadError?.message || 'Could not load the drawer period. Refresh and try again.')
+      setReadFailed(true)
+      if (!silent) setError(loadError?.message || 'Could not load the drawer period. Refresh and try again.')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
-  }, [outletId])
+  }, [outletId, localApi])
 
   useEffect(() => { refresh() }, [refresh])
+
+  // A failed read must never look like "no drawer open" (that invites a
+  // duplicate period). Retry silently until the read succeeds.
+  useSelfHealingRetry({ active: readFailed && !saving, retry: () => refresh({ silent: true }) })
 
   const requirePin = () => {
     if (!operatorPin) { setError('Enter the operator Staff PIN here — it proves this handover.'); return false }
@@ -101,6 +132,17 @@ export default function HposDrawerMovements({ outletId, staffId }) {
     setError('')
     setNotice('')
     try {
+      if (localApi) {
+        await localApi.recordMovement({
+          periodId: state.period.id, movementType, amountValue: amount,
+          notes: reason.trim() || null, operatorStaffId: staffId || '', pin: operatorPin,
+        })
+        setAmount('')
+        setReason('')
+        setNotice(`${MOVEMENT_LABELS[movementType] || 'Movement'} recorded.`)
+        await refresh()
+        return
+      }
       const movementScope = `cash-movement:${state.period.id}`
       const movementKey = resolveDrawerAttemptKey(movementScope, 'pos-cash-movement', {
         lodge_id: lodgeId, outlet_id: outletId, period_id: state.period.id,
@@ -140,6 +182,17 @@ export default function HposDrawerMovements({ outletId, staffId }) {
     setError('')
     setNotice('')
     try {
+      if (localApi) {
+        await localApi.recordHandoverCount({
+          periodId: state.period.id, countedCash: handoverCount,
+          notes: handoverNote.trim() || null, operatorStaffId: staffId || '', pin: operatorPin,
+        })
+        setHandoverCount('')
+        setHandoverNote('')
+        setNotice('Handover recorded. This count changes no balances — it narrows any later variance to a time window.')
+        await refresh()
+        return
+      }
       const handoverScope = `cash-count:${state.period.id}`
       const handoverKey = resolveDrawerAttemptKey(handoverScope, 'pos-cash-count', {
         lodge_id: lodgeId, period_id: state.period.id, count_type: 'handover',
@@ -172,11 +225,20 @@ export default function HposDrawerMovements({ outletId, staffId }) {
 
   const openPeriod = async () => {
     if (saving) return
+    if (readFailed) { setError('Drawer status is still being checked. Wait for it to load before opening a drawer.'); return }
     if (handoverCount === '' || !Number.isFinite(Number(handoverCount)) || Number(handoverCount) < 0) { setError('Count the starting change and enter it before opening the drawer (0.00 starts empty).'); return }
     setSaving(true)
     setError('')
     setNotice('')
     try {
+      if (localApi) {
+        await localApi.openDrawer({ openingFloat: handoverCount, notes: handoverNote.trim() || null })
+        setHandoverCount('')
+        setHandoverNote('')
+        setNotice('Drawer period opened. Record drops, paid-outs and handovers here through the day.')
+        await refresh()
+        return
+      }
       const openScope = `drawer-open:${outletId}`
       const openKey = resolveDrawerAttemptKey(openScope, 'pos-drawer-open', {
         lodge_id: lodgeId, outlet_id: outletId,
@@ -213,7 +275,7 @@ export default function HposDrawerMovements({ outletId, staffId }) {
         <span><WalletCards size={24} /></span>
         <div>
           <p>Shared drawer</p>
-          <h2>{period ? `Drawer · ${period.business_date || 'today'}` : 'Drawer not opened'}</h2>
+          <h2>{period ? `Drawer · ${period.business_date || 'today'}` : readFailed ? 'Drawer status unavailable' : 'Drawer not opened'}</h2>
         </div>
         {period && <HposStatusBadge tone={period.status === 'approved' ? 'success' : period.status === 'submitted' ? 'warning' : period.status === 'rejected' ? 'error' : 'neutral'}>{period.status === 'approved' ? 'Closed' : period.status === 'submitted' ? 'Awaiting review' : period.status === 'rejected' ? 'Returned' : 'Open'}</HposStatusBadge>}
       </header>
@@ -222,6 +284,13 @@ export default function HposDrawerMovements({ outletId, staffId }) {
         {notice && <HposNotice>{notice}</HposNotice>}
         {loading ? (
           <div className="hpos-service-loading"><RefreshCw className="is-spinning" size={22} /><span>Loading the drawer…</span></div>
+        ) : !period && readFailed ? (
+          <>
+            <p style={{ margin: 0, color: '#7f6e76', fontSize: '13px', lineHeight: 1.55 }}>
+              Checking the drawer status automatically — opening is paused until the current period is verified, so a second period can’t be opened by mistake.
+            </p>
+            <HposButton icon={RefreshCw} onClick={() => void refresh()} disabled={loading || saving}>Refresh drawer</HposButton>
+          </>
         ) : !period ? (
           <>
             <p style={{ margin: 0, color: '#7f6e76', fontSize: '13px', lineHeight: 1.55 }}>
@@ -260,7 +329,7 @@ export default function HposDrawerMovements({ outletId, staffId }) {
                   <label><span><Banknote size={17} /> Amount</span><input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} disabled={saving} placeholder="0.00" /></label>
                   <label><span>Why {movementType === 'paid_out' ? '(required)' : '(optional)'}</span><input value={reason} onChange={(event) => setReason(event.target.value)} disabled={saving} placeholder="Ice, airtime…" /></label>
                 </div>
-                <label><span><ShieldCheck size={17} /> Operator Staff PIN</span><input type="password" inputMode="numeric" autoComplete="one-time-code" value={operatorPin} onChange={(event) => setOperatorPin(event.target.value.replace(/\D/g, '').slice(0, 6))} disabled={saving} placeholder="Proves this handover" /><small>Checked here for each move — online by the server, offline against this device.</small></label>
+                <label><span><ShieldCheck size={17} /> Operator Staff PIN</span><input type="password" inputMode="numeric" autoComplete="one-time-code" value={operatorPin} onChange={(event) => setOperatorPin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))} disabled={saving} placeholder="Proves this handover" /><small>Checked here for each move — online by the server, offline against this device.</small></label>
                 <HposButton tone="primary" icon={ArrowDownToLine} onClick={submitMovement} disabled={saving || loading}>{saving ? 'Recording…' : 'Record movement'}</HposButton>
                 <label><span><HandCoins size={17} /> Handover count (changes nothing)</span><input type="number" min="0" step="0.01" value={handoverCount} onChange={(event) => setHandoverCount(event.target.value)} disabled={saving} placeholder="Counted drawer" /></label>
                 <label><span>Handover note (optional)</span><input value={handoverNote} onChange={(event) => setHandoverNote(event.target.value)} disabled={saving} placeholder="Handing to…" /></label>

@@ -3,15 +3,34 @@ import { CreditCard, Loader2, CheckCircle2, Clock, ExternalLink } from 'lucide-r
 import { rpc } from '../lib/publicApi.js'
 import { useGuestPortal } from './GuestPortalSession.jsx'
 
+/**
+ * Expected views from get_guest_portal_booking_details and
+ * get_guest_payment_history. These RPCs return JSON, which is not validated
+ * by the public API helper.
+ * @typedef {{booking_id: string, customer_id: string, customer_name: string, room_number: string|null, room_type: string|null, check_in: string, check_out: string, status: string, total_amount: number|null, amount_paid: number|null, balance: number, booking_reference: string|null, booking_number: number|null, invoice_number: string|null}} GuestPortalBookingView
+ * @typedef {{id: string, amount: number|null, method: string|null, status: string, description: string, created_at: string|null}} GuestPaymentView
+ * @typedef {{success: true, booking: GuestPortalBookingView}|{success: false, error: string}} GuestPortalBookingResponse
+ * @typedef {{success: true, payments: GuestPaymentView[]}|{success: false, error: string}} GuestPaymentHistoryResponse
+ * The SQL producer currently returns the false/error form for payment links;
+ * the existing UI still supports a successful link response if supplied.
+ * @typedef {{success: boolean, error?: string, code?: string, payment_url?: string}} GuestPaymentLinkResponse
+ * @typedef {{message: unknown, status: number}} GuestRpcErrorView
+ */
+
+/**
+ * @template T
+ * @typedef {{data: T|null, error: GuestRpcErrorView|null}} GuestRpcResponse
+ */
+
 export default function GuestPayment() {
   const { token } = useGuestPortal()
-  const [booking, setBooking] = useState(null)
+  const [booking, setBooking] = useState(/** @type {GuestPortalBookingView|null} */ (null))
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
-  const [paymentLink, setPaymentLink] = useState(null)
+  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [paymentLink, setPaymentLink] = useState(/** @type {string|null} */ (null))
   const [requesting, setRequesting] = useState(false)
-  const [requestError, setRequestError] = useState(null)
-  const [paymentHistory, setPaymentHistory] = useState([])
+  const [requestError, setRequestError] = useState(/** @type {string|null} */ (null))
+  const [paymentHistory, setPaymentHistory] = useState(/** @type {GuestPaymentView[]} */ ([]))
 
   useEffect(() => {
     let cancelled = false
@@ -19,13 +38,16 @@ export default function GuestPayment() {
       setLoading(true)
       setError(null)
       try {
-        const [bookingRes, historyRes] = await Promise.all([
-          rpc('get_guest_portal_booking_details', { p_token: token }),
-          rpc('get_guest_payment_history', { p_token: token })
-        ])
+        const bookingRequest = /** @type {Promise<GuestRpcResponse<GuestPortalBookingResponse>>} */ (rpc('get_guest_portal_booking_details', { p_token: token }))
+        const historyRequest = /** @type {Promise<GuestRpcResponse<GuestPaymentHistoryResponse>>} */ (rpc('get_guest_payment_history', { p_token: token }))
+        const [bookingRes, historyRes] = await Promise.all([bookingRequest, historyRequest])
         if (cancelled) return
 
-        if (bookingRes.error) { setError(bookingRes.error.message); return }
+        if (bookingRes.error) {
+          // The API helper carries the upstream error message without validation;
+          // the current public RPC error contract supplies displayable strings.
+          setError(/** @type {string} */ (bookingRes.error.message)); return
+        }
         if (bookingRes.data?.success === false) { setError(bookingRes.data?.error || 'Could not load booking.'); return }
         setBooking(bookingRes.data?.booking || null)
 
@@ -33,7 +55,7 @@ export default function GuestPayment() {
           setPaymentHistory(historyRes.data?.payments || [])
         }
       } catch (e) {
-        if (!cancelled) setError(e.message || 'Network error.')
+        if (!cancelled) setError((/** @type {Error} */ (e)).message || 'Network error.')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -47,8 +69,8 @@ export default function GuestPayment() {
     setRequestError(null)
     setPaymentLink(null)
     try {
-      const { data, error: rpcErr } = await rpc('request_payment_link', { p_token: token })
-      if (rpcErr) { setRequestError(rpcErr.message); return }
+      const { data, error: rpcErr } = /** @type {GuestRpcResponse<GuestPaymentLinkResponse>} */ (await rpc('request_payment_link', { p_token: token }))
+      if (rpcErr) { setRequestError(/** @type {string} */ (rpcErr.message)); return }
       if (!data || data.success === false) {
         setRequestError(
           data?.error
@@ -62,7 +84,7 @@ export default function GuestPayment() {
         setRequestError('Online payment links are not available. Please pay at the property or contact the front desk.')
       }
     } catch (e) {
-      setRequestError(e.message || 'Network error.')
+      setRequestError((/** @type {Error} */ (e)).message || 'Network error.')
     } finally {
       setRequesting(false)
     }
@@ -87,7 +109,7 @@ export default function GuestPayment() {
   }
 
   const balance = booking?.balance != null ? Number(booking.balance) : null
-  const hasBalance = balance > 0
+  const hasBalance = balance !== null && balance > 0
 
   return (
     <div className="space-y-5">

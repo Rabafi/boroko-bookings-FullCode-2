@@ -15,13 +15,13 @@ const { invoke, onIpc } = createPreloadTransport(ipcRenderer)
 const api = {
   auth: {
     // Main constructs the finite outer branches; session/user values stay unknown.
-    login:          (email, password, selectedLodgeId = null) => /** @type {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'auth:login'>>} */ (invoke('auth:login', email, password, selectedLodgeId)),
+    login:          (email, password, selectedLodgeId = null, destination = null) => /** @type {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'auth:login'>>} */ (invoke('auth:login', email, password, selectedLodgeId, destination)),
     getStatus:      (email)           => invoke('auth:status', email),
     healthCheck:    (email)           => invoke('auth:healthCheck', email),
     sendPasswordReset: (email)         => invoke('auth:sendPasswordReset', email),
     restoreSession: (nonce)           => invoke('auth:restoreSession', nonce),
     restoreCurrentSession: ()          => invoke('auth:restoreCurrentSession'),
-    restoreSavedSession: (email, password) => invoke('auth:restoreSavedSession', email, password),
+    restoreSavedSession: (email, password, selectedLodgeId = null) => invoke('auth:restoreSavedSession', email, password, selectedLodgeId),
     validateSession: ()               => invoke('auth:validateSession'),
     // Both main branches return the same constructed success envelope.
     logout:         ()                => /** @type {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'auth:logout'>>} */ (invoke('auth:logout'))
@@ -400,7 +400,7 @@ const api = {
     getCommercialBillingHistory: (lodgeId, productId) => invoke('trial:getCommercialInvoices', lodgeId, { productId })
   },
   usage: {
-    getSnapshot: (options) => invoke('usage:getSnapshot', options)
+    getSnapshot: (options) => /** @type {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'usage:getSnapshot'>>} */ (invoke('usage:getSnapshot', options))
   },
   updates: {
     onAvailable: (cb) => onIpc('update:available', cb),
@@ -416,6 +416,125 @@ const api = {
   },
   outlets: {
     getAll: () => invoke('outlets:getAll')
+  },
+  // Explicit authenticated local Bar bridge. Keep this list finite: the
+  // renderer must never be able to invoke arbitrary IPC channel names.
+  barLocal: {
+    query: (name, filters = {}) => invoke('barLocal:query', name, filters),
+    command: (request) => invoke('barLocal:command', request),
+    getOpenIntents: () => invoke('barLocal:getOpenIntents'),
+    getOperation: (operationId) => invoke('barLocal:getOperation', operationId),
+    staffRoster: () => invoke('barLocal:staffRoster'),
+    openDisplay: (kind, options) => invoke('barLocal:openDisplay', kind, options),
+    toggleFullScreen: (options) => invoke('barLocal:toggleFullScreen', options),
+    retryOperation: (operationId) => invoke('barLocal:retryOperation', operationId),
+    requestApprovalForCommand: (request) => invoke('barLocal:requestApprovalForCommand', request),
+    getControlRecovery: (key) => invoke('barLocal:getControlRecovery', key),
+    listDrawerRecovery: () => invoke('barLocal:listDrawerRecovery'),
+    listDrawerHandoverRecovery: () => invoke('barLocal:listDrawerHandoverRecovery'),
+    setControlRecovery: (request) => invoke('barLocal:setControlRecovery', request),
+    clearControlRecovery: (request) => invoke('barLocal:clearControlRecovery', request),
+    readHposMenu: (kind) => invoke('barLocal:nativeHposMenuRead', kind),
+    verifyManagerPin: (request) => invoke('barLocal:verifyManagerPin', request),
+    saveHposBarProduct: (request) => invoke('barLocal:nativeHposProductSave', request),
+    retryHposBarProduct: (operationId) => invoke('barLocal:nativeHposProductRetry', operationId),
+    getCatalogueSnapshot: (options) => invoke('barLocal:getCatalogueSnapshot', options),
+    refreshReadiness: () => invoke('barLocal:refreshReadiness'),
+    getStatus: () => invoke('barLocal:getStatus'),
+    login: (request) => invoke('barLocal:login', request),
+    consumePostSetupNotice: () => invoke('barLocal:consumePostSetupNotice'),
+    activateTillOperator: (request) => invoke('barLocal:activateTillOperator', request),
+    getServingPrincipal: () => invoke('barLocal:getServingPrincipal'),
+    getNetworkPolicy: () => invoke('barLocal:getNetworkPolicy'),
+    deactivateTillOperator: () => invoke('barLocal:deactivateTillOperator'),
+    changeOwnerEmail: (request) => invoke('barLocal:changeOwnerEmail', request),
+    receiptOutput: (request) => invoke('barLocal:receiptOutput', request),
+    getChooserEntry: () => invoke('barLocal:getChooserEntry'),
+    selectLocalBarWorkspace: () => invoke('barLocal:selectLocalBarWorkspace'),
+    selectCloudWorkspace: () => invoke('barLocal:selectCloudWorkspace'),
+    showWorkspaceChooser: () => invoke('barLocal:showWorkspaceChooser'),
+    openLocalBarWorkspace: (request) => invoke('barLocal:openLocalBarWorkspace', request),
+    logout: () => invoke('barLocal:logout'),
+    reconnectServer: (request) => invoke('barLocal:reconnectServer', request),
+    trainingBegin: (request) => invoke('barLocal:trainingBegin', request),
+    trainingReset: (request) => invoke('barLocal:trainingReset', request),
+    trainingLaunch: () => invoke('barLocal:trainingLaunch'),
+    entitlementChangedPing: () => invoke('barLocal:entitlementChangedPing'),
+    onEntitlementChanged: (cb) => {
+      const listener = (_event, payload) => cb(payload)
+      ipcRenderer.on('barLocal:entitlementChanged', listener)
+      return () => ipcRenderer.off('barLocal:entitlementChanged', listener)
+    },
+    catalogueExport: (request) => invoke('barLocal:catalogueExport', request),
+    // The main process owns the protected import journal. Exposing only its
+    // scoped status reader lets the existing transfer screen resume exact row
+    // and operation IDs after a renderer/app restart.
+    catalogueImportStatus: () => invoke('barLocal:catalogueImportStatus'),
+    catalogueImportPreview: () => invoke('barLocal:catalogueImportPreview'),
+    catalogueImportApply: (request) => invoke('barLocal:catalogueImportApply', request),
+    adminEntitlement: () => invoke('barLocal:adminEntitlement'),
+    adminImportGrant: () => invoke('barLocal:adminImportGrant'),
+    receiptEmailStatus: () => invoke('barLocal:receiptEmailStatus'),
+    receiptEmailConfigStatus: () => invoke('barLocal:receiptEmailConfigStatus'),
+    saveReceiptEmailConfig: (request) => invoke('barLocal:saveReceiptEmailConfig', request),
+    cloudRecoverySignIn: (request) => invoke('barLocal:cloudRecoverySignIn', request),
+    cloudRecoverySignUp: (request) => invoke('barLocal:cloudRecoverySignUp', request),
+    cloudRecoveryVerifyOtp: (request) => invoke('barLocal:cloudRecoveryVerifyOtp', request),
+    cloudRecoveryResendVerification: (request) => invoke('barLocal:cloudRecoveryResendVerification', request),
+    cloudRecoverySessionStatus: () => invoke('barLocal:cloudRecoverySessionStatus'),
+    cloudRecoveryListOwnedBars: () => invoke('barLocal:cloudRecoveryListOwnedBars'),
+    cloudRecoveryListRestorePoints: (scope) => invoke('barLocal:cloudRecoveryListRestorePoints', scope),
+    cloudRecoveryPrepareReplacement: (request) => invoke('barLocal:cloudRecoveryPrepareReplacement', request),
+    cloudRecoveryPreparedReplacementStatus: () => invoke('barLocal:cloudRecoveryPreparedReplacementStatus'),
+    cloudRecoveryDiscardPreparedReplacement: () => invoke('barLocal:cloudRecoveryDiscardPreparedReplacement'),
+    cloudRecoverySignOut: () => invoke('barLocal:cloudRecoverySignOut'),
+    cloudRecoveryCheckpointSessionStatus: () => invoke('barLocal:cloudRecoveryCheckpointSessionStatus'),
+    cloudRecoveryEnableCheckpointSession: () => invoke('barLocal:cloudRecoveryEnableCheckpointSession'),
+    cloudRecoveryDisableCheckpointSession: () => invoke('barLocal:cloudRecoveryDisableCheckpointSession'),
+    cloudRecoveryLoadEscrowedKey: () => invoke('barLocal:cloudRecoveryLoadEscrowedKey'),
+    licenseStatus: () => invoke('barLocal:licenseStatus'),
+    forcePromoteStandby: (request) => invoke('barLocal:forcePromoteStandby', request),
+    refreshEntitlement: () => invoke('barLocal:refreshEntitlement'),
+    getEntitlementDeliveryStatus: () => invoke('barLocal:getEntitlementDeliveryStatus'),
+    failoverStatus: () => invoke('barLocal:failoverStatus'),
+    serverSetupPreflight: () => invoke('barLocal:serverSetupPreflight'),
+    serverSetupStatus: () => invoke('barLocal:serverSetupStatus'),
+    serverSetupBegin: (request) => invoke('barLocal:serverSetupBegin', request),
+    serverSetupUpdateOwnerEmail: (request) => invoke('barLocal:serverSetupUpdateOwnerEmail', request),
+    serverSetupResume: (request) => invoke('barLocal:serverSetupResume', request),
+    serverSetupCancel: () => invoke('barLocal:serverSetupCancel'),
+    serverSetupChooseRecoveryKit: () => invoke('barLocal:serverSetupChooseRecoveryKit'),
+    prepareReplacementReconciliation: (request) => invoke('barLocal:prepareReplacementReconciliation', request),
+    activateReplacementCandidate: (request) => invoke('barLocal:activateReplacementCandidate', request),
+    serverSetupStartReplacementImport: (request) => invoke('barLocal:serverSetupStartReplacementImport', request),
+    serverSetupCreateTillFreshnessChallenge: (request) => invoke('barLocal:serverSetupCreateTillFreshnessChallenge', request),
+    serverSetupImportReplacementJournal: (request) => invoke('barLocal:serverSetupImportReplacementJournal', request),
+    serverSetupReplayReplacementOperation: (request) => invoke('barLocal:serverSetupReplayReplacementOperation', request),
+    serverSetupReplacementImportStatus: () => invoke('barLocal:serverSetupReplacementImportStatus'),
+    serverSetupResetFailedReplacementImport: () => invoke('barLocal:serverSetupResetFailedReplacementImport'),
+    adminChooseRecoveryDestination: () => invoke('barLocal:adminChooseRecoveryDestination'),
+    adminCopyRecoverySet: (request) => invoke('barLocal:adminCopyRecoverySet', request),
+    adminCreateRecoveryBase: (request) => invoke('barLocal:adminCreateRecoveryBase', request),
+    adminExportDeviceJournal: (request) => invoke('barLocal:adminExportDeviceJournal', request),
+    adminExportRecoveryKeys: (request) => invoke('barLocal:adminExportRecoveryKeys', request),
+    adminCheckRecoveryKeys: (request) => invoke('barLocal:adminCheckRecoveryKeys', request),
+    adminExportRecoveryOperations: (request) => invoke('barLocal:adminExportRecoveryOperations', request),
+    adminRecoveryJob: (jobId) => invoke('barLocal:adminRecoveryJob', jobId),
+    adminRestoreDrill: (request) => invoke('barLocal:adminRestoreDrill', request),
+    adminVerifyRecoveryPoint: (request) => invoke('barLocal:adminVerifyRecoveryPoint', request),
+    adminRecoveryStatus: () => invoke('barLocal:adminRecoveryStatus'),
+    adminBackups: () => invoke('barLocal:adminBackups'),
+    adminReplicationStatus: () => invoke('barLocal:adminReplicationStatus'),
+    standbyEnroll: (request) => invoke('barLocal:standbyEnroll', request),
+    adminCloudRecoveryStatus: () => invoke('barLocal:adminCloudRecoveryStatus'),
+    adminCloudRecoveryStatusSavedSession: () => invoke('barLocal:adminCloudRecoveryStatusSavedSession'),
+    adminCloudRecoveryLinkSavedSession: () => invoke('barLocal:adminCloudRecoveryLinkSavedSession'),
+    adminCloudRecoveryRevokeSavedSession: () => invoke('barLocal:adminCloudRecoveryRevokeSavedSession'),
+    adminCloudRecoveryUploadSavedSession: (requestId) => invoke('barLocal:adminCloudRecoveryUploadSavedSession', requestId),
+    adminCloudSyncStatus: () => invoke('barLocal:adminCloudSyncStatus'),
+    adminCloudSyncConfig: (request) => invoke('barLocal:adminCloudSyncConfig', request),
+    adminCloudSyncRun: (request) => invoke('barLocal:adminCloudSyncRun', request),
+    databaseRecoveryStatus: () => invoke('barLocal:databaseRecoveryStatus')
   },
   pos: {
     getMenuItems: () => invoke('pos:getMenuItems'),
@@ -516,9 +635,9 @@ const api = {
     // The main reader constructs the settings record; its handler catch returns {}.
     getHardwareSettings: () => /** @type {Promise<import('../shared/desktopIpcContracts.js').PosHardwareSettingsResult>} */ (invoke('pos:getHardwareSettings')),
     saveHardwareSettings: (data) => invoke('pos:saveHardwareSettings', data),
-    testHardware: (kind) => invoke('pos:testHardware', kind),
+    testHardware: (kind, settings) => invoke('pos:testHardware', kind, settings),
     verifyBarcodeScanner: (data) => /** @type {Promise<import('../shared/desktopIpcContracts.js').BarcodeScannerVerificationResult>} */ (invoke('pos:verifyBarcodeScanner', data)),
-    openCashDrawer: (data) => invoke('pos:openCashDrawer', data),
+    openCashDrawer: (data, settings) => invoke('pos:openCashDrawer', data, settings),
     getStaff: () => invoke('pos:getStaff'),
     selectStaffWithPin: (data) => invoke('pos:selectStaffWithPin', data),
     verifyManagerPin: (data) => invoke('pos:verifyManagerPin', data),
@@ -533,7 +652,7 @@ const api = {
     openDisplay: (kind, options) => invoke('pos:openDisplay', kind, options),
     listDisplays: () => invoke('pos:listDisplays'),
     scanNetworkPrinters: () => invoke('pos:scanNetworkPrinters'),
-    sendPaymentTerminalTotal: (data) => invoke('pos:sendPaymentTerminalTotal', data),
+    sendPaymentTerminalTotal: (data, settings) => invoke('pos:sendPaymentTerminalTotal', data, settings),
     getAuditLog: (limit) => invoke('pos:getAuditLog', limit),
     getActiveBookingForRoom: (roomId) => invoke('pos:getActiveBookingForRoom', roomId),
     getActiveEvents: () => invoke('pos:getActiveEvents'),
@@ -715,7 +834,8 @@ const api = {
     reauthenticateCommandCentral: (password) => invoke('admin:reauthenticateCommandCentral', password),
     exists: () => invoke('admin:exists'),
     setup: (name, email, password) => invoke('admin:setup', name, email, password),
-    getCompanies: () => invoke('admin:getCompanies'),
+    getCompanies: (params) => invoke('admin:getCompanies', params),
+    getCompanyEvidencePack: (lodgeId) => invoke('admin:getCompanyEvidencePack', lodgeId),
     getLicenses: () => invoke('admin:getLicenses'),
     createLicense: (data) => invoke('admin:createLicense', data),
     issueSubscriptionContract: (payload) => invoke('admin:issueSubscriptionContract', payload),
@@ -746,6 +866,8 @@ const api = {
     createSupportTicket: (data) => invoke('admin:createSupportTicket', data),
     updateSupportTicket: (id, updates) => invoke('admin:updateSupportTicket', id, updates),
     addSupportTicketMessage: (id, payload) => invoke('admin:addSupportTicketMessage', id, payload),
+    archiveSupportTicket: (id, reason) => invoke('admin:archiveSupportTicket', id, reason),
+    restoreSupportTicket: (id, reason) => invoke('admin:restoreSupportTicket', id, reason),
     deleteSupportTicket: (id) => invoke('admin:deleteSupportTicket', id),
     // Activity logs
     getActivityLogs: (filters) => invoke('admin:getActivityLogs', filters),
@@ -802,7 +924,11 @@ const api = {
     getNotificationRules: () => invoke('admin:getNotificationRules'),
     upsertNotificationRule: (rule) => invoke('admin:upsertNotificationRule', rule),
     evaluateRule: (ruleKey) => invoke('admin:evaluateRule', ruleKey),
+    previewEvaluateRule: (ruleKey) => invoke('admin:previewEvaluateRule', ruleKey),
     evaluateAllRules: () => invoke('admin:evaluateAllRules'),
+    getDiagnosticCounts: (lodgeId) => invoke('admin:getDiagnosticCounts', lodgeId),
+    getWorkItemStates: (companyId) => invoke('admin:getWorkItemStates', companyId),
+    setWorkItemState: (payload) => invoke('admin:setWorkItemState', payload),
     getNotificationEvents: (opts) => invoke('admin:getNotificationEvents', opts),
     getNotificationEventSummary: () => invoke('admin:getNotificationEventSummary'),
     markEventsDispatched: (eventIds) => invoke('admin:markEventsDispatched', eventIds),
@@ -812,6 +938,7 @@ const api = {
     getLodgeFinancialSummary: () => invoke('admin:getLodgeFinancialSummary'),
     getCollectionsQueue: () => invoke('admin:getCollectionsQueue'),
     getRevenueByMethod: (days) => invoke('admin:getRevenueByMethod', days),
+    getGroupedFinancialAggregates: (days) => invoke('admin:getGroupedFinancialAggregates', days),
     generateCommercialInvoice: (payload) => invoke('admin:generateCommercialInvoice', payload),
     recordCommercialPayment: (payload) => invoke('admin:recordCommercialPayment', payload),
     getCommercialInvoices: (filters) => invoke('admin:getCommercialInvoices', filters),
@@ -826,13 +953,19 @@ const api = {
     bulkNotify: (entityType, entityIds, message) => invoke('admin:bulkNotify', entityType, entityIds, message),
     // Deep Fleet Health + App Update Control
     pushUpdateNotification: (version, message, force) => invoke('admin:pushUpdateNotification', version, message, force),
+    pushUpdateToDevices: (payload) => invoke('admin:pushUpdateToDevices', payload),
     getSyncQueueStatus: () => invoke('admin:getSyncQueueStatus'),
     // Release Rollout Control
     createRelease: (release) => invoke('admin:createRelease', release),
     updateRelease: (version, updates) => invoke('admin:updateRelease', version, updates),
     checkUpdateAvailability: (currentVersion, deviceId) => invoke('admin:checkUpdateAvailability', currentVersion, deviceId),
     getReleases: (productId) => invoke('admin:getReleases', productId),
-    getSurfaceIntelligence: () => invoke('admin:getSurfaceIntelligence')
+    getSurfaceIntelligence: () => invoke('admin:getSurfaceIntelligence'),
+    // Release automation
+    applyReleaseAction: (params) => invoke('admin:applyReleaseAction', params),
+    checkForReleases: (productId, options) => invoke('admin:checkForReleases', productId, options),
+    getReleaseDiscoveryState: (productId) => invoke('admin:getReleaseDiscoveryState', productId),
+    getReleaseAudit: (productId, version, limit) => invoke('admin:getReleaseAudit', productId, version, limit)
   },
   conference: {
     getAll: (start, end) => invoke('conference:getAll', start, end),
@@ -935,6 +1068,8 @@ const api = {
   },
   data: {
     exportAll: (options) => invoke('data:exportAll', options),
+    writeWorkbook: (request) => invoke('data:writeWorkbook', request),
+    writeSalesReportExport: (request) => invoke('data:writeSalesReportExport', request),
     onExportProgress: (cb) => {
       /** @param {unknown} _ @param {unknown} progress */
       const handler = (_, progress) => cb(progress)
@@ -954,9 +1089,9 @@ const api = {
     saveConfig: (data) => invoke('dayuse:saveConfig', data)
   },
   email: {
-    getConfig: () => invoke('email:getConfig'),
-    saveConfig: (config) => invoke('email:saveConfig', config),
-    test: (config) => invoke('email:test', config),
+    getConfig: (scope) => invoke('email:getConfig', scope),
+    saveConfig: (config, scope) => invoke('email:saveConfig', config, scope),
+    test: (config, scope) => invoke('email:test', config, scope),
     sendLicense: (payload) => invoke('email:sendLicense', payload)
   },
   hotel: {

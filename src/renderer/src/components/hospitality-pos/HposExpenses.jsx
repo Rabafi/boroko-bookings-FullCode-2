@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useAccess, useSettings } from '../../app-context';
 import { unpackTransport } from '../../transportUnpack';
+import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
+import { submitLocalExpense, submitLocalExpenseVoid } from './bar-local/hposExpenseApi.js';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import {
   HposButton,
@@ -32,7 +34,27 @@ const CATEGORIES = ['Food & beverage', 'Utilities', 'Payroll', 'Maintenance', 'T
 export default function HposExpenses() {
   const access = useAccess();
   const { settings } = useSettings();
-  const currency = settings?.currency || 'P';
+  const currency = settings?.currency || '';
+  const localAuthority = settings?.authority_mode === 'bar_local';
+  const [expenseAccountCode, setExpenseAccountCode] = useState('');
+  const [paymentAccountCode, setPaymentAccountCode] = useState('');
+  const [accountOptions, setAccountOptions] = useState({ expense: [], payment: [] });
+  useEffect(() => {
+    if (!localAuthority) return undefined;
+    let active = true;
+    (async () => {
+      try {
+        const rows = await loadCompleteBarList((name, filters) => window.api.barLocal.query(name, filters), 'accounting.accounts.list', {});
+        const valid = rows.filter((row) => row && typeof row.account_code === 'string' && typeof row.name === 'string'
+          && typeof row.type === 'string' && row.active !== false);
+        if (!active) return;
+        setAccountOptions({ expense: valid.filter((row) => row.type === 'expense'), payment: valid.filter((row) => row.type === 'asset') });
+      } catch (accountsError) {
+        if (active) setError(accountsError?.message || 'The chart of accounts could not be loaded.');
+      }
+    })();
+    return () => { active = false; };
+  }, [localAuthority]);
   const canManage = canAccessCapability(access, 'expenses.manage');
   const [expenses, setExpenses] = useState([]);
   const [readCompleteness, setReadCompleteness] = useState({ source: 'unknown', complete: false });
@@ -47,11 +69,24 @@ export default function HposExpenses() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [voidPin, setVoidPin] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
+      if (localAuthority) {
+        const localRows = await loadCompleteBarList(
+          (name, filters) => window.api.barLocal.query(name, filters),
+          'expenses.list', { from: start, to: end }
+        )
+        setExpenses(localRows.map((row) => ({
+          ...row, id: row.expense_id, date: row.expense_date,
+          reference_number: row.reference || '', _source: 'local_authority'
+        })))
+        setReadCompleteness({ source: 'local_authority', complete: true });
+        return
+      }
       const rows = unpackTransport(await (window.api?.expenses?.getAll?.(start, end, 'all') ?? []));
       setExpenses(Array.isArray(rows) ? rows : []);
       setReadCompleteness({ source: rows?._source || 'unknown', complete: rows?._complete === true });
@@ -107,6 +142,23 @@ export default function HposExpenses() {
     setNotice('');
     setError('');
     try {
+      if (localAuthority) {
+        if (!expenseAccountCode || !paymentAccountCode) throw new Error('Choose the expense account and the account the money was paid from.');
+        await submitLocalExpense({
+          storage: window.localStorage,
+          payload: {
+            expense_date: form.date, amount: Number(form.amount), category: form.category,
+            description: form.description.trim(), reference: form.reference_number.trim() || null,
+            expense_account_code: expenseAccountCode, payment_account_code: paymentAccountCode
+          },
+          command: (intent) => window.api.barLocal.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload })
+        });
+        setEditing(null);
+        setForm({ ...EMPTY, date: today() });
+        setNotice('Expense recorded and posted to the ledger.');
+        await load();
+        return;
+      }
       const payload = { ...form, description: form.description.trim(), notes: form.notes.trim() || null, evidence_ref: form.evidence_ref.trim() || null, reference_number: form.reference_number.trim() || null, amount: Number(form.amount) };
       const result = editing?.id
         ? await window.api?.expenses?.update?.(editing.id, payload)
@@ -129,10 +181,44 @@ export default function HposExpenses() {
     setPendingDelete(null);
   };
 
+  const exportExpensesPdf = async () => {
+    setNotice('');
+    setError('');
+    try {
+      const rows = filtered.map((expense) => ({
+        Date: expense.date || expense.expense_date || '',
+        Category: expense.category || '',
+        Description: expense.description || '',
+        Status: expense.status || '',
+        Amount: Number(expense.amount || 0)
+      }));
+      if (!rows.length) throw new Error('There is nothing to export for these filters.');
+      const result = await window.api?.admin?.exportPdf?.({ title: 'Expenses', rows });
+      // The generic print-to-PDF handler reports only success/cancel.
+      if (result?.success === true) setNotice(`Expense PDF saved${result.filePath ? `: ${result.filePath}` : '.'}`);
+    } catch (pdfError) {
+      setError(pdfError?.message || 'Could not export expenses to PDF.');
+    }
+  };
   const exportExpenses = async () => {
     setNotice('');
     setError('');
     try {
+      if (localAuthority) {
+        const rows = filtered.map((expense) => ({
+          Date: expense.date || expense.expense_date || '',
+          Category: expense.category || '',
+          Description: expense.description || '',
+          Status: expense.status || '',
+          Amount: Number(expense.amount || 0)
+        }));
+        if (!rows.length) throw new Error('There is nothing to export for these filters.');
+        const result = await window.api?.data?.writeWorkbook?.({ fileName: `expenses-${start}-to-${end}.xlsx`, sheetName: 'Expenses', rows });
+        if (result?.canceled) return;
+        if (!result?.success) throw new Error(result?.error || 'The workbook could not be saved.');
+        setNotice(`Expense workbook saved${result.filePath ? `: ${result.filePath}` : '.'}`);
+        return;
+      }
       const result = await window.api?.data?.exportAll?.({ preset: 'restaurant_dailyClose', startDate: start, endDate: end });
       if (!result?.success) throw new Error(result?.error || 'Export cancelled.');
       setNotice(`Daily close workbook created${result.filePath ? `: ${result.filePath}` : '.'}`);
@@ -152,6 +238,23 @@ export default function HposExpenses() {
     setNotice('');
     setError('');
     try {
+      if (localAuthority) {
+        if (action !== 'delete' && action !== 'reverse') throw new Error('This action is not available on the local Bar. Use Reverse or Void.');
+        if (!/^\d{4,12}$/.test(String(voidPin || ''))) throw new Error('Enter a manager’s Staff PIN to approve this reversal.');
+        await submitLocalExpenseVoid({
+          storage: window.localStorage,
+          payload: { expense_id: expense.id, expected_version: Number(expense.version), reason: payload.reason || 'Controlled reversal requested by the owner' },
+          pin: voidPin,
+          requestApproval: (approvalRequest) => window.api.barLocal.requestApprovalForCommand(approvalRequest),
+          command: (intent) => window.api.barLocal.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload })
+        });
+        window.localStorage?.removeItem(storageKey);
+        setVoidPin('');
+        setPendingDelete(null);
+        setNotice('Expense reversed. The original entry remains in the ledger.');
+        await load();
+        return;
+      }
       const result = action === 'delete'
         ? await window.api?.expenses?.delete?.(expense.id, operationId)
         : await window.api?.expenses?.[action]?.(expense.id, payload, operationId);
@@ -172,7 +275,7 @@ export default function HposExpenses() {
         eyebrow="Spend control"
         title="Operating expenses"
         description="Capture restaurant or bar costs against the right date, then review and export a clean operating register."
-        actions={<div className="hpos-hero-actions"><HposButton icon={Download} onClick={exportExpenses} disabled={!readCompleteness.complete}>Export close pack</HposButton>{canManage && <HposButton tone="primary" icon={Plus} onClick={openCreate}>Record expense</HposButton>}</div>}
+        actions={<div className="hpos-hero-actions"><HposButton icon={Download} onClick={exportExpenses} disabled={!readCompleteness.complete}>{localAuthority ? 'Export Excel' : 'Export close pack'}</HposButton>{localAuthority && <HposButton icon={Download} onClick={exportExpensesPdf} disabled={!readCompleteness.complete}>Export PDF</HposButton>}{canManage && <HposButton tone="primary" icon={Plus} onClick={openCreate}>Record expense</HposButton>}</div>}
       />
       {error && !editing && !pendingDelete && <HposNotice tone="error">{error}</HposNotice>}
       {notice && <HposNotice>{notice}</HposNotice>}
@@ -201,6 +304,7 @@ export default function HposExpenses() {
             <HposStatusBadge tone={expense._pending_sync ? 'warning' : ['voided', 'reversed', 'exception'].includes(expense.status) ? 'danger' : expense.status === 'paid' ? 'success' : 'warning'}>{expense._pending_sync ? 'Pending sync' : expense.status || 'draft'}</HposStatusBadge>
             <strong className="hpos-negative-value"><ArrowDownRight size={13} />{readCompleteness.complete ? formatMoney(expense.amount) : 'Unavailable'}</strong>
             {canManage && <div className="hpos-row-actions">
+              {localAuthority ? (!['voided', 'reversed'].includes(String(expense.status || '').toLowerCase()) && <button type="button" className="is-danger" onClick={() => setPendingDelete(expense)} disabled={saving} aria-label={`Reverse ${expense.description}`}>Reverse</button>) : <>
               {['draft', 'unposted'].includes(expense.status) && <button type="button" onClick={() => runExpenseAction('submit', expense)} disabled={saving}>Submit</button>}
               {expense.status === 'submitted' && <button type="button" onClick={() => runExpenseAction('approve', expense)} disabled={saving}>Approve</button>}
               {expense.status === 'approved' && <button type="button" onClick={() => runExpenseAction('post', expense)} disabled={saving}>Post</button>}
@@ -208,6 +312,7 @@ export default function HposExpenses() {
               {['posted', 'paid'].includes(expense.status) && <button type="button" onClick={() => runExpenseAction('reverse', expense, { reason: 'Operator-requested controlled reversal' })} disabled={saving}>Reverse</button>}
               {['draft', 'unposted'].includes(expense.status) && <button type="button" onClick={() => openEdit(expense)} aria-label={`Edit ${expense.description}`}><Pencil size={15} /></button>}
               {!['voided', 'reversed', 'paid'].includes(expense.status) && <button type="button" className="is-danger" onClick={() => setPendingDelete(expense)} aria-label={`Void ${expense.description}`}><Trash2 size={15} /></button>}
+              </>}
             </div>}
           </article>
         ))}
@@ -228,6 +333,10 @@ export default function HposExpenses() {
               <label>Receipt / evidence reference<input required={!editing.id} value={form.evidence_ref} onChange={(event) => setForm({ ...form, evidence_ref: event.target.value })} placeholder="Receipt number or document link" /></label>
               <label>Reference number<input value={form.reference_number} onChange={(event) => setForm({ ...form, reference_number: event.target.value })} placeholder="Supplier invoice / receipt no." /></label>
               <label>Payment method<select value={form.payment_method} onChange={(event) => setForm({ ...form, payment_method: event.target.value })}><option value="cash">Cash</option><option value="card">Card</option><option value="mobile_money">Mobile money</option><option value="bank">Bank transfer</option><option value="account">On account</option></select></label>
+              {localAuthority && <>
+                <label>Expense account<select required value={expenseAccountCode} onChange={(event) => setExpenseAccountCode(event.target.value)}><option value="">Choose account</option>{accountOptions.expense.map((row) => <option key={row.account_code} value={row.account_code}>{row.account_code} · {row.name}</option>)}</select></label>
+                <label>Paid from<select required value={paymentAccountCode} onChange={(event) => setPaymentAccountCode(event.target.value)}><option value="">Choose account</option>{accountOptions.payment.map((row) => <option key={row.account_code} value={row.account_code}>{row.account_code} · {row.name}</option>)}</select></label>
+              </>}
               <label>Source kind<select value={form.source_kind} onChange={(event) => setForm({ ...form, source_kind: event.target.value })}><option value="direct">Direct-paid expense</option><option value="ap_bill">AP bill link (no duplicate posting)</option><option value="other">Other source document</option></select></label>
             </div>
             {error && <HposNotice tone="error">{error}</HposNotice>}
@@ -241,6 +350,7 @@ export default function HposExpenses() {
           <section className="hpos-confirm-card" role="dialog" aria-modal="true" aria-labelledby="delete-expense-title">
             <span className="hpos-confirm-icon"><Trash2 size={22} /></span><h2 id="delete-expense-title">Void this expense?</h2><p><strong>{pendingDelete.description}</strong> for {readCompleteness.complete ? formatMoney(pendingDelete.amount) : 'an amount currently unavailable'} will be voided from the register. The original record remains in the audit trail.</p>
             {error && <HposNotice tone="error">{error}</HposNotice>}
+            {localAuthority && <label className="hpos-my-cashup-notes" style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '10px 0' }}><span>Manager Staff PIN</span><input type="password" inputMode="numeric" autoComplete="off" value={voidPin} onChange={(event) => setVoidPin(event.target.value.replace(/\D/g, '').slice(0, 12))} maxLength={12} disabled={saving} style={{ minHeight: '40px', width: '110px', border: '1px solid rgba(104,66,74,.2)', borderRadius: '10px', padding: '0 10px', textAlign: 'center', letterSpacing: '.12em' }} /></label>}
             <div className="hpos-modal-actions"><HposButton onClick={() => setPendingDelete(null)}>Cancel</HposButton><button type="button" className="hpos-danger-action" disabled={saving} onClick={remove}>{saving ? 'Voiding…' : 'Void expense'}</button></div>
           </section>
         </div>

@@ -4,6 +4,9 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Building2, Phone, Mail, MapPin, Globe, Hash, Save, Upload, X, Image, Moon, RefreshCw, CheckCircle2, AlertTriangle, Key, ShieldCheck, Clock, CreditCard, Copy, TrendingUp, ArrowUpCircle, Settings as SettingsIcon, MessageCircle, FileText, Info, Send, Sparkles, Download, RotateCcw, Sun, Monitor, Store } from 'lucide-react'
 import { useAccess, useAuth, useSettings, UnsavedChangesContext } from '../app-context'
 import { Modal } from './shared/Modal'
+import BarTrialAddonToggles from './BarTrialAddonToggles'
+import LocalBarReportingSetup from './hospitality-pos/LocalBarReportingSetup'
+import { useSelfHealingRetry } from '../utils/selfHealingRetry'
 import { ErrorNotice } from './shared/ErrorNotice'
 import { extractReleaseHighlights, formatReleaseDate, normalizeReleaseNotes, toReleaseSections } from '../utils/updatePresentation'
 import { applyThemeMode, getStoredThemeMode, resolveThemeMode, saveThemeMode } from '../utils/themeMode'
@@ -69,6 +72,67 @@ const PUBLIC_OFFER_DEFAULT_TRUE = new Set(['public_offer_rooms', 'public_offer_m
 const SETTINGS_SAVE_TIMEOUT_MS = 20000
 /** @typedef {Pick<import('../types/desktop-api.js').DesktopUpdateStateReadView, 'version' | 'releaseName' | 'releaseDate' | 'releaseNotes'> & {progress?: import('../types/desktop-api.js').DesktopUpdateProgressReadView | null}} SettingsUpdateMetadataReadView */
 /** @typedef {SettingsUpdateMetadataReadView | {version?: undefined, releaseName?: undefined, releaseDate?: undefined, releaseNotes?: undefined, progress: import('../types/desktop-api.js').DesktopUpdateProgressReadView}} SettingsUpdateMetaReadView */
+/** @typedef {NonNullable<ReturnType<typeof useSettings>['settings']> & {updated_at?: string | null}} SettingsRowReadView */
+/** @typedef {Record<string, unknown> & {hospitality_mode?: string | null, campsite_profile?: {enabled?: boolean} | null, accommodation_mix?: {rooms_or_units?: boolean, whole_property_exclusive_use?: boolean} | null, till_operator_policy?: {mode?: string, inactivity_minutes?: number} | null}} SettingsOperatingProfileReadView */
+/**
+ * The renderer form is the settings-row view plus the additional fields shown
+ * and edited on this page. Optional members preserve the database's existing
+ * property-omission semantics; this is a consumer view, not payload validation.
+ * @typedef {SettingsRowReadView & {
+ *   updated_at?: string | null,
+ *   slug?: string | null,
+ *   hero_image?: string | null,
+ *   booking_faq?: unknown,
+ *   enterprise_addons?: string[] | null,
+ *   public_offer_rooms?: boolean | null,
+ *   public_offer_multi_room?: boolean | null,
+ *   public_offer_full_lodge?: boolean | null,
+ *   public_offer_day_use?: boolean | null,
+ *   public_offer_events?: boolean | null,
+ *   booking_tagline?: string | null,
+ *   booking_description?: string | null,
+ *   whatsapp_number?: string | null,
+ *   booking_check_in_from?: string | null,
+ *   booking_check_out_until?: string | null,
+ *   booking_cancellation_policy?: string | null,
+ *   booking_payment_terms?: string | null,
+ *   booking_house_rules?: string | null,
+ *   operating_profile?: SettingsOperatingProfileReadView | string | null
+ * }} SettingsFormView
+ */
+/** @typedef {SettingsFormView & Record<string, unknown>} OpenSettingsFormView */
+/** @typedef {{tone: 'info' | 'warning' | 'success', message: string}} SettingsNoticeView */
+/** @typedef {{provider: string, host: string, port: number, user: string, pass: string, from: string, reply_to: string, to: string, allow_insecure_tls: boolean, auto_send_quotations: boolean, auto_send_booking_invoice: boolean, auto_send_booking_confirmation: boolean, auto_send_booking_cancellation: boolean}} EmailSettingsConfigView */
+/** @typedef {{label: string, host: string, port: number, allow_insecure_tls: boolean, hint: string}} EmailProviderPresetView */
+/** @typedef {{host?: string | null, port?: number | string | null, user?: string | null, pass?: string | null, from?: string | null, reply_to?: string | null, to?: string | null, allow_insecure_tls?: boolean, auto_send_quotations?: boolean, auto_send_booking_invoice?: boolean, auto_send_booking_confirmation?: boolean, auto_send_booking_cancellation?: boolean}} EmailSettingsConfigReadView */
+/** @typedef {{ok: boolean, msg: string}} EmailSettingsStatusView */
+/** @typedef {{status?: string | null, plan?: string | null, subscription_plan?: string | null, effective_features?: {online_booking?: boolean | null} | null}} LicenseStatusReadView */
+/** @typedef {{id?: string, number?: string, status?: string, amount?: number, created_at?: string}} InvoiceSummaryReadView */
+/** @typedef {{id: string, name?: string | null, cash_model?: string | null}} OutletCashModelReadView */
+/** @typedef {{success?: boolean, error?: string | null, plan?: string | null}} LicenseActivationReadView */
+/** @typedef {{success?: boolean, error?: string | null, message?: string | null}} EmailOperationResultReadView */
+/** @typedef {{success?: boolean, error?: string | null, data?: SettingsFormView | null, meta?: {persistence?: string, online?: boolean, pending?: boolean, skippedColumns?: string[], warnings?: string[]} | null}} SettingsSaveResultReadView */
+/** @typedef {{dev?: boolean, success?: boolean, error?: string | null, updateAvailable?: boolean, latestVersion?: string, releaseName?: string | null, releaseDate?: string | null, releaseNotes?: unknown}} UpdateCheckResultReadView */
+/** @typedef {{success?: boolean, error?: string | null}} UpdateDownloadResultReadView */
+/** @typedef {{id: string, lodge_name?: string | null, title: string, description: string, category: string, priority: string}} SupportTicketCreateInputView */
+/** @typedef {{tone: 'info' | 'warning' | 'success', message: string}} TransitionNoticeView */
+/** @typedef {{kind: string, message: string, retryable: boolean}} TransitionFailureView */
+/** @typedef {TransitionFailureView | {kind: 'storage', message: string, retryable: true}} PropertyTransitionFailureView */
+/** @typedef {string | {code?: string, message?: string, repair?: string}} PropertyTransitionIssueReadView */
+/** @typedef {{wording?: {from_label?: string, to_label?: string, unit_label_from?: string, unit_label_to?: string, exclusive_use_from?: string, exclusive_use_to?: string} | null, accommodation_mix?: {rooms?: number, sites?: number} | null, navigation?: {notes?: PropertyTransitionIssueReadView[] | null} | null, blockers?: PropertyTransitionIssueReadView[] | null, expected_match?: boolean | null}} PropertyTransitionPreviewDataReadView */
+/** @typedef {{success?: boolean, error?: string | null, message?: string | null, code?: string | null, data?: PropertyTransitionPreviewDataReadView | null}} PropertyTransitionPreviewResponseReadView */
+/** @typedef {{advisory: true, targetType: string, expectedPropertyType: string, expectedUpdatedAt: string | null, diff: string[], at: string} | {advisory: false, targetType: string, expectedPropertyType: string, expectedUpdatedAt: string | null, data: PropertyTransitionPreviewDataReadView | null, at: string}} PropertyTransitionPreviewView */
+/** @typedef {{data?: {changed?: boolean, target_type?: string, previous_type?: string, created_at?: string} | null, changed?: boolean, target_type?: string, previous_type?: string, created_at?: string, replayed?: boolean}} PropertyTransitionOutcomeReadView */
+/** @typedef {{stale?: boolean, retired?: boolean, op?: PropertyTransitionOperationView, refresh?: {ok: boolean, reason?: string, detail?: unknown}, result?: PropertyTransitionOutcomeReadView}} TransitionSubmitResultReadView */
+/** @typedef {{stale?: boolean, found?: boolean, retired?: boolean, result?: PropertyTransitionOutcomeReadView}} TransitionOutcomeCheckResultReadView */
+/** @typedef {{found: boolean, code?: string, message?: string, targetType?: string, previousType?: string, changed?: boolean, at?: string}} PropertyTransitionStatusReportView */
+/** @typedef {NonNullable<ReturnType<typeof loadStoredTransitionOp>>} PropertyTransitionOperationView */
+/** @typedef {ReturnType<typeof createTransitionController>} PropertyTransitionControllerView */
+/** @typedef {{stale?: boolean, found?: boolean, result?: PropertyTransitionOutcomeReadView}} ArchivedTransitionLookupView */
+/** @typedef {Record<string, unknown> & {op?: {idempotencyKey?: string, targetType?: string}, terminal?: {at?: string, reason?: string}}} ArchivedTransitionEntryReadView */
+/** @typedef {{isDirty: boolean, confirmLeave: ((onProceed: () => void) => void) | null}} UnsavedChangesGuardView */
+/** @typedef {{current?: UnsavedChangesGuardView, isDirty?: boolean, confirmLeave?: null}} UnsavedChangesContextTargetView */
+/** @typedef {{type: 'success' | 'error', text: string}} LicenseActivationNoticeView */
 const EMAIL_PROVIDER_PRESETS = {
   gmail: {
     label: 'Gmail',
@@ -107,6 +171,7 @@ const EMAIL_PROVIDER_PRESETS = {
   }
 }
 
+/** @param {string | null | undefined} [host] */
 function inferEmailProvider(host = '') {
   const normalized = String(host || '').trim().toLowerCase()
   if (normalized.includes('smtp.gmail.com')) return 'gmail'
@@ -116,6 +181,7 @@ function inferEmailProvider(host = '') {
   return 'custom'
 }
 
+/** @param {string | null | undefined} plan */
 function normalizePlanName(plan) {
   const raw = String(plan || '').trim().toLowerCase()
   if (raw === 'premium') return 'Pro'
@@ -126,19 +192,34 @@ function normalizePlanName(plan) {
   return plan || ''
 }
 
+/**
+ * Clone the already typed settings-form snapshot using the existing JSON
+ * round trip. Parsing here preserves existing behavior; it does not validate
+ * stored or IPC data.
+ * @param {SettingsFormView | null | undefined} value
+ * @returns {SettingsFormView | null | undefined}
+ */
 function cloneSettings(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value))
 }
 
+/** @param {unknown} left @param {unknown} right */
 function settingsEqual(left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} [timeoutMs]
+ * @returns {Promise<T>}
+ */
 function withSettingsSaveTimeout(promise, timeoutMs = SETTINGS_SAVE_TIMEOUT_MS) {
+  /** @type {ReturnType<typeof setTimeout>} */
   let timer
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      const error = new Error('Saving settings timed out. Check the internet connection and try Save Settings again.')
+      const error = /** @type {Error & {code?: string}} */ (new Error('Saving settings timed out. Check the internet connection and try Save Settings again.'))
       error.code = 'settings_save_timeout'
       reject(error)
     }, timeoutMs)
@@ -154,6 +235,11 @@ function newTransitionUuid() {
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`.toLowerCase()
 }
 
+/**
+ * The caller supplies the narrow expected RPC view; this function does not
+ * validate the remote payload.
+ * @param {PropertyTransitionPreviewResponseReadView} res
+ */
 function readTransitionResult(res) {
   if (res && typeof res === 'object' && res.success === true) return { ok: true, result: res }
   const error = new Error(res?.error || res?.message || 'The property-type service rejected this request.')
@@ -172,6 +258,7 @@ function readTransitionResult(res) {
 // they retire into the append-only per-scope archive and stay recoverable by
 // key. Another scope's record is read-only here — counted, never opened,
 // submitted, modified or deleted.
+/** @param {unknown} lodgeId @param {unknown} userId */
 function scopeKeyForTransition(lodgeId, userId) {
   try {
     return buildStorageKey({ lodgeId, userId })
@@ -192,6 +279,7 @@ function readTransitionStorage() {
 // Fail-closed scoped load. Returns `{ op, storageError }`: a blocked store
 // surfaces an actionable TransitionStorageError instead of silently
 // orphaning the operation key.
+/** @param {string | null} storageKey */
 function loadScopedTransitionOp(storageKey) {
   const storage = readTransitionStorage()
   try {
@@ -211,6 +299,7 @@ function loadScopedTransitionOp(storageKey) {
 // Pending records filed under a different scope key (another lodge/user on
 // this device). Presence only: details are never read for display, and
 // nothing here is ever submitted, modified or deleted from this scope.
+/** @param {string | null} currentKey */
 function findForeignTransitionKeys(currentKey) {
   try {
     const storage = readTransitionStorage()
@@ -237,17 +326,25 @@ function findForeignTransitionKeys(currentKey) {
 // deleted). Read-only here: entries are listed for recovery by their ORIGINAL
 // keys and are never edited, resubmitted or deleted. Listing is scoped to the
 // current lodge/user — switching scope shows only that scope's history.
+/**
+ * @param {unknown} lodgeId
+ * @param {unknown} userId
+ * @returns {ArchivedTransitionEntryReadView[]}
+ */
 function listScopedArchivedOps(lodgeId, userId) {
   try {
     const storage = readTransitionStorage()
     if (!storage || !lodgeId) return []
     const entries = listArchivedTransitionOps(storage, { lodgeId, userId })
-    return Array.isArray(entries) ? entries : []
+    // The archive helper parses JSON and confirms only an array. This view
+    // describes fields the UI expects; archive records remain unvalidated.
+    return Array.isArray(entries) ? /** @type {ArchivedTransitionEntryReadView[]} */ (entries) : []
   } catch {
     return []
   }
 }
 
+/** @param {unknown} targetType */
 function transitionTargetLabel(targetType) {
   try {
     return getLodgingTypeOptions().find((option) => option.value === targetType)?.label || String(targetType || '')
@@ -264,6 +361,9 @@ function transitionTargetLabel(targetType) {
  * scope, same-product, expected version, key binding) is server-side; this UI
  * only previews, confirms explicitly, and recovers.
  */
+/**
+ * @param {{globalSettings: SettingsRowReadView | null, access: ReturnType<typeof useAccess>, canManage: boolean, onCommitted?: (() => void | Promise<void>) | null}} props
+ */
 export function PropertyTypeSection({ globalSettings, access, canManage, onCommitted }) {
   const { user } = useAuth() || {}
   const lodgeId = globalSettings?.lodge_id || null
@@ -273,7 +373,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   const currentSupported = toSupportedLodgingType(globalSettings?.property_type || globalSettings?.business_type || '')
   const settingsIdentity = `${globalSettings?.lodge_id || ''}::${currentType}::${globalSettings?.updated_at || ''}`
   const [target, setTarget] = useState('')
-  const [preview, setPreview] = useState(null)
+  const [preview, setPreview] = useState(/** @type {PropertyTransitionPreviewView | null} */ (null))
   const [previewBusy, setPreviewBusy] = useState(false)
   const [commitBusy, setCommitBusy] = useState(false)
   const [statusBusy, setStatusBusy] = useState(false)
@@ -292,15 +392,15 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   const [archiveEntries, setArchiveEntries] = useState(() => listScopedArchivedOps(globalSettings?.lodge_id || null, user?.id || user?.email || null))
   // Scoped archive/history recovery selection: which archived entry the
   // operator chose to check, its latest read-only lookup, and in-flight flag.
-  const [selectedArchivedKey, setSelectedArchivedKey] = useState(null)
-  const [archivedLookups, setArchivedLookups] = useState({})
+  const [selectedArchivedKey, setSelectedArchivedKey] = useState(/** @type {string | null} */ (null))
+  const [archivedLookups, setArchivedLookups] = useState(/** @type {Record<string, ArchivedTransitionLookupView>} */ ({}))
   const [archivedBusy, setArchivedBusy] = useState(false)
-  const [storageBlocked, setStorageBlocked] = useState(() => loadScopedTransitionOp(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))?.storageError || null)
+  const [storageBlocked, setStorageBlocked] = useState(() => /** @type {TransitionStorageError | null} */ (loadScopedTransitionOp(scopeKeyForTransition(globalSettings?.lodge_id || null, user?.id || user?.email || null))?.storageError || null))
   const [discardArmed, setDiscardArmed] = useState(false)
-  const [refreshWarning, setRefreshWarning] = useState(null)
-  const [notice, setNotice] = useState(null)
-  const [failure, setFailure] = useState(null)
-  const [statusReport, setStatusReport] = useState(null)
+  const [refreshWarning, setRefreshWarning] = useState(/** @type {string | null} */ (null))
+  const [notice, setNotice] = useState(/** @type {TransitionNoticeView | null} */ (null))
+  const [failure, setFailure] = useState(/** @type {PropertyTransitionFailureView | null} */ (null))
+  const [statusReport, setStatusReport] = useState(/** @type {PropertyTransitionStatusReportView | null} */ (null))
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
   // Live scope mirror for fenced async callbacks: late results for a previous
   // scope or superseded key are ignored and can never clear a newer operation.
@@ -312,11 +412,11 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   const scopeEpochRef = useRef(0)
   const previousScopeKeyRef = useRef(scopeKey)
   const archivedLookupTicketRef = useRef(0)
-  const controllerRef = useRef(null)
+  const controllerRef = useRef(/** @type {PropertyTransitionControllerView | null} */ (null))
   // Records the latest outcome check per operation key ('NOT_FOUND …',
   // 'stored outcome not yet completed', 'authoritative outcome found') so the
   // archive-and-supersede reason can state what the operator ACTUALLY did.
-  const statusCheckRef = useRef({})
+  const statusCheckRef = useRef(/** @type {Record<string, string>} */ ({}))
   // Set when the server confirmed a mutation but the on-device archive write
   // failed: the outcome stays visible and the op stays checkable by key.
   const archiveFailedRef = useRef(false)
@@ -461,7 +561,9 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     }
     setPreviewBusy(true)
     try {
-      const res = await api.previewPropertyTypeChange(target)
+      // The IPC declaration is intentionally unknown until the shared contract
+      // is connected; this names the expected response shape without validating it.
+      const res = /** @type {PropertyTransitionPreviewResponseReadView} */ (await api.previewPropertyTypeChange(target))
       const read = readTransitionResult(res)
       if (!read.ok) throw read.error
       setPreview({
@@ -503,6 +605,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     setStatusReport(null)
   }
 
+  /** @param {unknown} error */
   const storageFailureOf = (error) => (error instanceof TransitionStorageError
     ? { kind: 'storage', message: error.message, retryable: true }
     : mapPropertyTransitionError(error))
@@ -514,6 +617,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   // reapplied after the server committed. Entitlement/access refresh failure
   // is reported truthfully too. The completed mutation is retained in every
   // path and is NEVER resubmitted to repair a refresh failure.
+  /** @param {{ok: boolean, reason?: string, detail?: unknown} | null | undefined} serverRefresh */
   const settleRefreshPending = async (serverRefresh) => {
     if (!serverRefresh || serverRefresh.ok !== true) {
       const reason = serverRefresh ? (serverRefresh.reason || 'refresh-failed') : 'refresh-unavailable'
@@ -530,7 +634,8 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     try {
       await access?.refreshEntitlement?.({ forceFresh: true })
     } catch (error) {
-      const reason = error?.message || String(error)
+      const refreshError = /** @type {Error & {message?: string}} */ (error)
+      const reason = refreshError?.message || String(error)
       setRefreshWarning(`Change saved on server, but access/entitlement refresh failed (${reason}) — use “Retry refresh only” below. No new submission will be made.`)
       return false
     }
@@ -566,11 +671,14 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   // submit/check flows settle inline after their await; this handler only
   // reconciles completions that arrive outside those flows. late-retired and
   // refresh-pending are idempotent with the inline paths.
+  /** @param {string} name @param {unknown} detail */
   const handleControllerEvent = (name, detail) => {
     const controller = controllerRef.current
     if (!controller) return
     if (name === 'late-retired') {
-      const op = detail?.op || null
+      // Event details are an internal controller view; they are not validated.
+      const eventDetail = /** @type {{op?: {targetType?: string} | null} | null | undefined} */ (detail)
+      const op = eventDetail?.op || null
       syncFromController()
       clearTransitionForm()
       setFailure(null)
@@ -610,7 +718,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
           if (typeof window !== 'undefined' && typeof window.api?.settings?.commitPropertyTypeChange === 'function') {
             return window.api.settings.commitPropertyTypeChange(payload)
           }
-          const error = new Error('The property-type commit service is unavailable in this build.')
+          const error = /** @type {Error & {code?: string}} */ (new Error('The property-type commit service is unavailable in this build.'))
           error.code = 'unavailable'
           return Promise.reject(error)
         },
@@ -618,13 +726,15 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
           if (typeof window !== 'undefined' && typeof window.api?.settings?.getPropertyTypeTransitionStatus === 'function') {
             return window.api.settings.getPropertyTypeTransitionStatus(idempotencyKey)
           }
-          const error = new Error('The property-type status service is unavailable in this build.')
+          const error = /** @type {Error & {code?: string}} */ (new Error('The property-type status service is unavailable in this build.'))
           error.code = 'unavailable'
           return Promise.reject(error)
         },
         refresh: () => {
           if (typeof window !== 'undefined' && typeof window.api?.settings?.refreshSettingsFromServer === 'function') {
-            return window.api.settings.refreshSettingsFromServer()
+            // The assertion documents the existing main-process response view;
+            // the controller still checks `ok` before declaring refresh success.
+            return /** @type {Promise<{ok: boolean, reason?: string, detail?: unknown, settings?: unknown, updatedAt?: unknown}>} */ (window.api.settings.refreshSettingsFromServer())
           }
           return Promise.resolve({ ok: false, reason: 'refresh-unavailable' })
         }
@@ -642,6 +752,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   // request is in flight; an ambiguous timeout keeps the op
   // (awaiting-outcome) instead of minting a replacement key, and a late
   // completion retires exactly once via the controller event above.
+  /** @param {PropertyTransitionOperationView | null} op */
   const submitStoredOp = async (op) => {
     const controller = controllerRef.current
     if (!controller || !op) {
@@ -662,7 +773,9 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     }
     setCommitBusy(true)
     try {
-      const res = await controller.submitCurrent()
+      // This expected view names the fields read from the controller's raw RPC
+      // result; it does not assert that the server payload was validated.
+      const res = /** @type {TransitionSubmitResultReadView} */ (await controller.submitCurrent())
       if (res?.stale) {
         // A scope switch or supersede landed mid-flight: nothing changed.
         syncFromController()
@@ -761,9 +874,13 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     // BEFORE any RPC call. A blocked store throws TransitionStorageError here
     // with zero RPC calls — the change is NOT submitted. A later genuine
     // change mints its own fresh key because retire/archive clears the record.
+    /** @type {PropertyTransitionOperationView} */
     let op
     try {
-      op = controllerRef.current.beginNew({
+      // The controller is initialized above before a user action can reach this
+      // handler; keep the existing synchronous beginNew call.
+      const controller = /** @type {PropertyTransitionControllerView} */ (controllerRef.current)
+      op = controller.beginNew({
         targetType: target,
         expectedPropertyType: previewForTarget.expectedPropertyType,
         expectedUpdatedAt: previewForTarget.expectedUpdatedAt,
@@ -817,6 +934,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
   // the controller never submits on this path and never touches the current
   // stored op — and fenced here too: a scope switch or a different selection
   // mid-flight drops the result instead of showing it under the wrong entry.
+  /** @param {string} entryKey */
   const checkArchivedEntry = async (entryKey) => {
     const controller = controllerRef.current
     if (!controller || !entryKey || archivedBusy) return
@@ -830,7 +948,9 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     setArchivedBusy(true)
     setFailure(null)
     try {
-      const res = await controller.checkArchivedOutcome(entryKey)
+      // Status lookup bodies remain unvalidated RPC data; this view only names
+      // the fields consumed below.
+      const res = /** @type {ArchivedTransitionLookupView} */ (await controller.checkArchivedOutcome(entryKey))
       if (!lookupIsCurrent()) return
       if (res?.stale) {
         setNotice({ tone: 'info', message: 'That archived lookup returned a mismatched receipt — nothing was displayed as its outcome and nothing was changed. The current operation above is untouched.' })
@@ -886,7 +1006,9 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
     }
     setStatusBusy(true)
     try {
-      const res = await controller.checkOutcome()
+      // Outcome data is raw RPC data returned through the controller. The
+      // view describes existing renderer reads and performs no validation.
+      const res = /** @type {TransitionOutcomeCheckResultReadView} */ (await controller.checkOutcome())
       if (res?.stale) {
         // A scope switch or supersede landed mid-flight: nothing changed.
         syncFromController()
@@ -1289,7 +1411,7 @@ export function PropertyTypeSection({ globalSettings, access, canManage, onCommi
 
 
 
-export default function Settings() {
+function CloudSettings() {
   const navigate = useNavigate()
   const UPDATE_SNOOZE_KEY = 'bb_update_snooze_until'
   const access = useAccess()
@@ -1318,23 +1440,25 @@ export default function Settings() {
     const nextTab = searchParams.get('tab') || location.state?.activeTab
     if (nextTab && nextTab !== activeTab) setActiveTab(nextTab)
   }, [searchParams, location.state?.activeTab])
-  const [form, setForm] = useState(null)
+  const [form, setForm] = useState(/** @type {SettingsFormView | null} */ (null))
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
-  const [saveNotice, setSaveNotice] = useState(null)
-  const [logoPreview, setLogoPreview] = useState(null)
-  const [heroPreview, setHeroPreview] = useState(null)
+  const [saveNotice, setSaveNotice] = useState(/** @type {SettingsNoticeView | null} */ (null))
+  const [logoPreview, setLogoPreview] = useState(/** @type {string | null} */ (null))
+  const [heroPreview, setHeroPreview] = useState(/** @type {string | null} */ (null))
   const [bookingFaqText, setBookingFaqText] = useState('')
   const [dragOver, setDragOver] = useState(false)
-  const fileInputRef = useRef(null)
-  const heroInputRef = useRef(null)
-  const savedFormSnapshotRef = useRef(null)
-  const savedEmailSnapshotRef = useRef(null)
-  const formRef = useRef(null)
+  const fileInputRef = useRef(/** @type {HTMLInputElement | null} */ (null))
+  const heroInputRef = useRef(/** @type {HTMLInputElement | null} */ (null))
+  const savedFormSnapshotRef = useRef(/** @type {SettingsFormView | null} */ (null))
+  const savedEmailSnapshotRef = useRef(/** @type {EmailSettingsConfigView | null} */ (null))
+  const formRef = useRef(/** @type {SettingsFormView | null} */ (null))
   const [showUnsavedModal, setShowUnsavedModal] = useState(false)
   const [modalSaving, setModalSaving] = useState(false)
-  const pendingNavRef = useRef(null)
-  const navGuard = useContext(UnsavedChangesContext)
+  const pendingNavRef = useRef(/** @type {(() => void) | null} */ (null))
+  // App supplies a ref; the context's default is a local inert view. The
+  // optional current property models both existing provider shapes.
+  const navGuard = /** @type {UnsavedChangesContextTargetView} */ (useContext(UnsavedChangesContext))
 
   // Theme mode
   const [themeMode, setThemeMode] = useState(() => getStoredThemeMode())
@@ -1350,7 +1474,7 @@ export default function Settings() {
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
   const [updateSnoozedUntil, setUpdateSnoozedUntil] = useState('')
   const updateListenersAdded = useRef(false)
-  const [emailConfig, setEmailConfig] = useState({
+  const [emailConfig, setEmailConfig] = useState(/** @type {EmailSettingsConfigView} */ ({
     provider: 'gmail',
     host: 'smtp.gmail.com',
     port: 587,
@@ -1364,12 +1488,13 @@ export default function Settings() {
     auto_send_booking_invoice: true,
     auto_send_booking_confirmation: true,
     auto_send_booking_cancellation: true
-  })
+  }))
   const [emailSaving, setEmailSaving] = useState(false)
   const [emailTesting, setEmailTesting] = useState(false)
-  const [emailStatus, setEmailStatus] = useState(null)
+  const [emailStatus, setEmailStatus] = useState(/** @type {EmailSettingsStatusView | null} */ (null))
   const [emailTouched, setEmailTouched] = useState(false)
 
+  /** @param {number} [bytes] */
   const formatBytes = (bytes = 0) => {
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -1396,6 +1521,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (!isDirty) return
+    /** @param {BeforeUnloadEvent} e */
     const handler = (e) => {
       e.preventDefault()
       e.returnValue = ''
@@ -1446,7 +1572,7 @@ export default function Settings() {
         }
         if (info.phase === 'downloading') {
           setUpdateStatus('available')
-          setUpdateMessage(info.progress?.bytesPerSecond > 0 ? `Downloading at ${formatBytes(info.progress.bytesPerSecond)}/s` : 'Downloading update…')
+          setUpdateMessage((/** @type {number} */ (info.progress?.bytesPerSecond)) > 0 ? `Downloading at ${formatBytes(/** @type {number} */ (info.progress?.bytesPerSecond))}/s` : 'Downloading update…')
           setDownloadProgress(info.progress || null)
         } else if (info.phase === 'ready') {
           setUpdateReady(true)
@@ -1466,22 +1592,25 @@ export default function Settings() {
     window.api.email.getConfig()
       .then((config) => {
         if (!active || !config) return
-        const provider = inferEmailProvider(config.host)
+        // This expected view describes the existing email-config IPC payload;
+        // it does not validate the response.
+        const emailConfigView = /** @type {EmailSettingsConfigReadView} */ (config)
+        const provider = inferEmailProvider(emailConfigView.host)
         const preset = EMAIL_PROVIDER_PRESETS[provider] || EMAIL_PROVIDER_PRESETS.custom
         const initialConfig = {
           provider,
-          host: config.host || preset.host,
-          port: Number(config.port) || preset.port,
-          user: config.user || '',
-          pass: config.pass || '',
-          from: config.from || '',
-          reply_to: config.reply_to || '',
-          to: config.to || '',
-          allow_insecure_tls: config.allow_insecure_tls === true,
-          auto_send_quotations: config.auto_send_quotations === true,
-          auto_send_booking_invoice: config.auto_send_booking_invoice === true,
-          auto_send_booking_confirmation: config.auto_send_booking_confirmation === true,
-          auto_send_booking_cancellation: config.auto_send_booking_cancellation === true
+          host: emailConfigView.host || preset.host,
+          port: Number(emailConfigView.port) || preset.port,
+          user: emailConfigView.user || '',
+          pass: emailConfigView.pass || '',
+          from: emailConfigView.from || '',
+          reply_to: emailConfigView.reply_to || '',
+          to: emailConfigView.to || '',
+          allow_insecure_tls: emailConfigView.allow_insecure_tls === true,
+          auto_send_quotations: emailConfigView.auto_send_quotations === true,
+          auto_send_booking_invoice: emailConfigView.auto_send_booking_invoice === true,
+          auto_send_booking_confirmation: emailConfigView.auto_send_booking_confirmation === true,
+          auto_send_booking_cancellation: emailConfigView.auto_send_booking_cancellation === true
         }
         setEmailConfig(initialConfig)
         if (!savedEmailSnapshotRef.current) {
@@ -1543,7 +1672,9 @@ export default function Settings() {
     setDownloadProgress(null)
     setUpdateReady(false)
     try {
-      const res = await window.api.updates.check()
+      // The update service has a small established response contract; this is
+      // an expected-data view, not runtime payload validation.
+      const res = /** @type {UpdateCheckResultReadView} */ (await window.api.updates.check())
       if (res.dev) {
         setUpdateStatus('uptodate')
         setUpdateMessage('Running in development mode — update checks disabled.')
@@ -1565,8 +1696,9 @@ export default function Settings() {
         setUpdateMessage('You\'re running the latest version.')
       }
     } catch (e) {
+      const updateError = /** @type {Error & {message?: string}} */ (e)
       setUpdateStatus('error')
-      setUpdateMessage(e.message || 'Update check failed.')
+      setUpdateMessage(updateError.message || 'Update check failed.')
     }
   }
 
@@ -1576,15 +1708,16 @@ export default function Settings() {
     setDownloadProgress({ percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 })
     setUpdateReady(false)
     try {
-      const res = await window.api.updates.download()
+      const res = /** @type {UpdateDownloadResultReadView} */ (await window.api.updates.download())
       if (!res?.success) {
         setUpdateStatus('error')
         setUpdateMessage(res?.error || 'Could not start the update download.')
         setDownloadProgress(null)
       }
     } catch (error) {
+      const updateError = /** @type {Error & {message?: string}} */ (error)
       setUpdateStatus('error')
-      setUpdateMessage(error?.message || 'Could not start the update download.')
+      setUpdateMessage(updateError?.message || 'Could not start the update download.')
       setDownloadProgress(null)
     }
   }
@@ -1607,33 +1740,37 @@ export default function Settings() {
     return () => media.removeEventListener?.('change', handleSystemTheme)
   }, [themeMode])
 
+  /** @param {'system' | 'light' | 'dark'} mode */
   const setTheme = (mode) => {
     setThemeMode(mode)
     setDarkModeActive(saveThemeMode(mode))
   }
 
   // License & Billing
-  const [licenseStatus, setLicenseStatus] = useState(null)
+  const [licenseStatus, setLicenseStatus] = useState(/** @type {LicenseStatusReadView | null} */ (null))
   const [licenseKey, setLicenseKey] = useState('')
   const [activating, setActivating] = useState(false)
-  const [activateMsg, setActivateMsg] = useState(null) // { type: 'success'|'error', text }
+  const [activateMsg, setActivateMsg] = useState(/** @type {LicenseActivationNoticeView | null} */ (null))
   const [lodgeIdCopied, setLodgeIdCopied] = useState(false)
   const [slugCopied, setSlugCopied] = useState(false)
 
   // Auto-generate slug from lodge name (only when slug is blank)
+  /** @param {string | null | undefined} name */
   const toSlug = (name) =>
     (name || '').toLowerCase()
       .replace(/[^a-z0-9\s-]/g, '').replace(/\s+/g, '-')
       .replace(/-+/g, '-').replace(/^-+|-+$/g, '').substring(0, 50)
 
+  /** @param {unknown} items */
   const faqToText = (items) => {
     if (!Array.isArray(items) || items.length === 0) return ''
     return items
-      .map((item) => `${item?.question || ''} | ${item?.answer || ''}`.trim())
+      .map((/** @type {{question?: unknown, answer?: unknown} | null | undefined} */ item) => `${item?.question || ''} | ${item?.answer || ''}`.trim())
       .filter((line) => line !== '|' && line !== '')
       .join('\n')
   }
 
+  /** @param {string | null | undefined} value */
   const textToFaq = (value) => {
     return String(value || '')
       .split('\n')
@@ -1655,15 +1792,19 @@ export default function Settings() {
   const [upgradeMsg, setUpgradeMsg] = useState('')
   const [upgradeSending, setUpgradeSending] = useState(false)
   const [upgradeSent, setUpgradeSent] = useState(false)
-  const [invoices, setInvoices] = useState([])
+  const [invoices, setInvoices] = useState(/** @type {InvoiceSummaryReadView[]} */ ([]))
   const [generalDataLoaded, setGeneralDataLoaded] = useState(false)
   const [licenseDataLoaded, setLicenseDataLoaded] = useState(false)
 
+  /** @param {string | null | undefined} lodgeId @param {{forceFresh?: boolean}} [options] */
   const refreshLicenseStatus = (lodgeId, { forceFresh = false } = {}) => {
     if (lodgeId && window.api?.trial) {
       return window.api.trial.getStatus(lodgeId, { forceFresh: forceFresh === true }).then((status) => {
-        setLicenseStatus(status)
-        return status
+        // This names the expected trial-status fields consumed by this view;
+        // the IPC/cache result itself is not runtime-validated here.
+        const statusView = /** @type {LicenseStatusReadView} */ (status)
+        setLicenseStatus(statusView)
+        return statusView
       }).catch(() => null)
     }
     return Promise.resolve(null)
@@ -1678,7 +1819,9 @@ export default function Settings() {
   useEffect(() => {
     if (activeTab !== 'license') return
     if (licenseStatus?.status === 'licensed' && globalSettings?.lodge_id && window.api?.trial?.getInvoices) {
-      window.api.trial.getInvoices(globalSettings.lodge_id).then(setInvoices).catch(() => {})
+      // Invoice rows are read-only display data from the existing IPC method;
+      // this expected array view does not validate the response.
+      /** @type {Promise<InvoiceSummaryReadView[]>} */ (window.api.trial.getInvoices(globalSettings.lodge_id)).then(setInvoices).catch(() => {})
     }
   }, [activeTab, licenseStatus?.status, globalSettings?.lodge_id])
 
@@ -1692,18 +1835,21 @@ export default function Settings() {
     setActivating(true)
     try {
       const lodgeId = globalSettings?.lodge_id
-      const res = await window.api.trial.activateKey(lodgeId, licenseKey)
+      // The activation panel consumes this existing response view; the result
+      // is not validated here.
+      const res = /** @type {LicenseActivationReadView} */ (await window.api.trial.activateKey(/** @type {string} */ (lodgeId), licenseKey))
       if (res?.success) {
         setActivateMsg({ type: 'success', text: `License activated! Plan: ${res.plan || 'Starter'}` })
         setLicenseKey('')
         const nextStatus = await access?.refreshEntitlement?.({ forceFresh: true })
-        if (nextStatus) setLicenseStatus(nextStatus)
+        if (nextStatus) setLicenseStatus(/** @type {LicenseStatusReadView} */ (nextStatus))
         else await refreshLicenseStatus(lodgeId, { forceFresh: true })
       } else {
         setActivateMsg({ type: 'error', text: res?.error || 'Activation failed.' })
       }
     } catch (e) {
-      setActivateMsg({ type: 'error', text: e.message || 'Activation failed.' })
+      const activationError = /** @type {Error & {message?: string}} */ (e)
+      setActivateMsg({ type: 'error', text: activationError.message || 'Activation failed.' })
     }
     setActivating(false)
   }
@@ -1738,7 +1884,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (globalSettings) {
-      const s = normalizeSettingsForForm(globalSettings)
+        const s = normalizeSettingsForForm(globalSettings)
       // A global settings refresh can happen while this page is open. Never
       // replace a draft that the operator has already started editing.
       if (formRef.current && savedFormSnapshotRef.current && !settingsEqual(formRef.current, savedFormSnapshotRef.current)) {
@@ -1753,7 +1899,9 @@ export default function Settings() {
     }
 
     window.api.settings.get().then((sn) => {
-      const s = normalizeSettingsForForm(sn)
+      // Settings IPC returns the existing row projection; this type view does
+      // not validate the remote or cached object.
+      const s = normalizeSettingsForForm(/** @type {SettingsFormView | null} */ (sn))
       if (formRef.current && savedFormSnapshotRef.current && !settingsEqual(formRef.current, savedFormSnapshotRef.current)) {
         return
       }
@@ -1765,6 +1913,7 @@ export default function Settings() {
     })
   }, [globalSettings])
 
+  /** @param {SettingsFormView | null | undefined} settings */
   const normalizeSettingsForForm = (settings) => {
     if (!settings) return settings
     const normalized = {
@@ -1777,6 +1926,7 @@ export default function Settings() {
     return normalized
   }
 
+  /** @param {SettingsFormView} settings */
   const applySavedSettings = (settings) => {
     const savedSettings = normalizeSettingsForForm(settings)
     setGlobalSettings(savedSettings)
@@ -1794,7 +1944,11 @@ export default function Settings() {
   const refreshAfterPropertyTransition = async () => {
     try {
       const fresh = await window.api.settings.get()
-      if (fresh) applySavedSettings(fresh)
+      if (fresh) {
+        // This is the existing settings row projection; the view does not
+        // validate the IPC response.
+        applySavedSettings(/** @type {SettingsFormView} */ (fresh))
+      }
     } catch {
       // Keep the committed outcome visible; the operator can reload Settings.
     }
@@ -1824,26 +1978,38 @@ export default function Settings() {
     setSaveNotice(null)
   }
 
+  /**
+   * @template {keyof SettingsFormView} K
+   * @param {K} field
+   * @param {SettingsFormView[K]} value
+   */
   const set = (field, value) => {
     setSaveNotice(null)
     setSaveError('')
-    setForm((f) => ({ ...f, [field]: value }))
+    setForm((f) => /** @type {SettingsFormView} */ ({ ...f, [field]: value }))
   }
 
   const tillOperatorPolicy = getTillOperatorPolicy(form || globalSettings || {})
+  /** @param {'mode' | 'inactivity_minutes'} field @param {string | number} value */
   const setTillOperatorPolicy = (field, value) => {
     setSaveNotice(null)
     setSaveError('')
-    setForm((current) => ({
+    setForm((current) => {
+      // The settings row may carry its profile as a JSON string. Existing
+      // runtime spreads/accesses it as-is; this view documents the expected
+      // object shape without changing or validating that input.
+      const operatingProfile = /** @type {SettingsOperatingProfileReadView} */ (current?.operating_profile || {})
+      return /** @type {SettingsFormView} */ ({
       ...current,
       operating_profile: {
-        ...(current?.operating_profile || {}),
+        ...operatingProfile,
         till_operator_policy: {
-          ...(current?.operating_profile?.till_operator_policy || {}),
+          ...(operatingProfile.till_operator_policy || {}),
           [field]: value
         }
       }
-    }))
+      })
+    })
   }
 
   const toggleAssistant = () => {
@@ -1853,6 +2019,11 @@ export default function Settings() {
 
   // ── Logo handling ──────────────────────────────────────────────────────────
 
+  /**
+   * @param {File | null | undefined} file
+   * @param {(base64: string) => void} onDone
+   * @param {{max?: number, minWidth?: number, minHeight?: number, label?: string}} [options]
+   */
   const processImageFile = (file, onDone, { max = 400, minWidth = 1, minHeight = 1, label = 'Image' } = {}) => {
     if (!file || !file.type.startsWith('image/')) return
 
@@ -1868,34 +2039,41 @@ export default function Settings() {
         const ratio = Math.min(max / img.width, max / img.height, 1)
         canvas.width = img.width * ratio
         canvas.height = img.height * ratio
-        const ctx = canvas.getContext('2d')
+        // The existing image path assumes a 2D context is available and calls
+        // drawImage directly; keep that runtime behavior unchanged.
+        const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'))
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
         const base64 = canvas.toDataURL('image/png')
         onDone(base64)
       }
-      img.src = e.target.result
+      // FileReader's load callback targets this reader; the result is expected
+      // to be the data URL created by readAsDataURL above.
+      img.src = /** @type {string} */ (/** @type {FileReader} */ (e.target).result)
     }
     reader.readAsDataURL(file)
   }
 
+  /** @param {import('react').ChangeEvent<HTMLInputElement>} e */
   const handleFileChange = (e) => {
     processImageFile(e.target.files[0], (base64) => {
       setSaveNotice(null)
       setSaveError('')
       setLogoPreview(base64)
-      setForm((f) => ({ ...f, logo: base64 }))
+      setForm((f) => /** @type {SettingsFormView} */ ({ ...f, logo: base64 }))
     }, { max: 400, minWidth: 128, minHeight: 128, label: 'Logo' })
   }
 
+  /** @param {import('react').ChangeEvent<HTMLInputElement>} e */
   const handleHeroFileChange = (e) => {
     processImageFile(e.target.files[0], (base64) => {
       setSaveNotice(null)
       setSaveError('')
       setHeroPreview(base64)
-      setForm((f) => ({ ...f, hero_image: base64 }))
+      setForm((f) => /** @type {SettingsFormView} */ ({ ...f, hero_image: base64 }))
     }, { max: 1400, minWidth: 800, minHeight: 400, label: 'Hero image' })
   }
 
+  /** @param {import('react').DragEvent<HTMLDivElement>} e */
   const handleDrop = (e) => {
     e.preventDefault()
     setDragOver(false)
@@ -1903,7 +2081,7 @@ export default function Settings() {
       setSaveNotice(null)
       setSaveError('')
       setLogoPreview(base64)
-      setForm((f) => ({ ...f, logo: base64 }))
+      setForm((f) => /** @type {SettingsFormView} */ ({ ...f, logo: base64 }))
     }, { max: 400, minWidth: 128, minHeight: 128, label: 'Logo' })
   }
 
@@ -1911,7 +2089,7 @@ export default function Settings() {
     setSaveNotice(null)
     setSaveError('')
     setLogoPreview(null)
-    setForm((f) => ({ ...f, logo: '' }))
+    setForm((f) => /** @type {SettingsFormView} */ ({ ...f, logo: '' }))
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
@@ -1919,18 +2097,22 @@ export default function Settings() {
     setSaveNotice(null)
     setSaveError('')
     setHeroPreview(null)
-    setForm((f) => ({ ...f, hero_image: '' }))
+    setForm((f) => /** @type {SettingsFormView} */ ({ ...f, hero_image: '' }))
     if (heroInputRef.current) heroInputRef.current.value = ''
   }
 
+  /** @param {SettingsFormView | null} draft */
   const validateSettingsForm = (draft) => {
     if (!draft?.lodge_name?.trim()) return `Enter your ${businessLabel.toLowerCase()} name before saving.`
     return ''
   }
 
+  /** @param {SettingsFormView} draft */
   const buildSettingsSavePayload = (draft) => {
     const propertyType = normalizePropertyType(draft?.property_type || draft?.business_type || 'lodge')
-    const existingProfile = draft?.operating_profile || globalSettings?.operating_profile || {}
+    // Existing save logic reads these fields from the row's profile without
+    // parsing a string profile; retain that behavior and type only the view.
+    const existingProfile = /** @type {SettingsOperatingProfileReadView} */ (draft?.operating_profile || globalSettings?.operating_profile || {})
     return {
       ...draft,
       property_type: propertyType,
@@ -1953,14 +2135,21 @@ export default function Settings() {
     }
   }
 
+  /** @param {SettingsFormView} serverSettings @param {SettingsFormView | null} savedDraft @param {SettingsFormView | null} latestDraft */
   const preserveDraftChanges = (serverSettings, savedDraft, latestDraft) => {
-    const merged = { ...serverSettings }
-    Object.keys(latestDraft || {}).forEach((field) => {
-      if (!settingsEqual(latestDraft[field], savedDraft?.[field])) merged[field] = latestDraft[field]
+    // The server may include columns beyond this form's declared view. Keep
+    // the existing enumerable-key merge behavior for those fields as well.
+    const merged = /** @type {OpenSettingsFormView} */ ({ ...serverSettings })
+    const saved = /** @type {OpenSettingsFormView | null} */ (savedDraft)
+    const latest = /** @type {OpenSettingsFormView | null} */ (latestDraft)
+    Object.keys(latest || {}).forEach((field) => {
+      if (!settingsEqual(latest?.[field], saved?.[field])) merged[field] = latest?.[field]
     })
     return merged
   }
 
+  /** @param {SettingsSaveResultReadView} res @param {boolean} draftChangedDuringSave */
+  /** @param {SettingsSaveResultReadView} res @param {boolean} draftChangedDuringSave @returns {SettingsNoticeView} */
   const getSaveNotice = (res, draftChangedDuringSave) => {
     const meta = res?.meta || {}
     const skippedColumns = Array.isArray(meta.skippedColumns) ? meta.skippedColumns : []
@@ -2013,16 +2202,17 @@ export default function Settings() {
       return { success: true, noop: true }
     }
 
-    const draftAtSave = cloneSettings(form)
+    // Validation above rejects a missing form before any save can start.
+    const draftAtSave = /** @type {SettingsFormView} */ (cloneSettings(form))
     const savePayload = buildSettingsSavePayload(draftAtSave)
     setSaving(true)
     setSaveNotice(null)
     setSaveError('')
     try {
-      const res = await withSettingsSaveTimeout(
+      const res = /** @type {SettingsSaveResultReadView} */ (await withSettingsSaveTimeout(
         window.api.settings.save(savePayload),
         SETTINGS_SAVE_TIMEOUT_MS
-      )
+      ))
       if (!res?.success) throw new Error(res?.error || 'Settings could not be saved right now.')
 
       const latestDraft = formRef.current
@@ -2070,7 +2260,8 @@ export default function Settings() {
       return { ...res, draftChangedDuringSave, retryablePending }
     } catch (err) {
       console.error(err)
-      const message = err?.message || 'Settings could not be saved right now.'
+      const saveErrorResult = /** @type {Error & {message?: string}} */ (err)
+      const message = saveErrorResult?.message || 'Settings could not be saved right now.'
       setSaveError(message)
       return { success: false, error: message }
     } finally {
@@ -2078,18 +2269,27 @@ export default function Settings() {
     }
   }
 
+  /** @param {import('react').SyntheticEvent} e */
   const handleSave = async (e) => {
     e?.preventDefault?.()
     return saveSettingsDraft()
   }
 
+  /**
+   * @template {keyof EmailSettingsConfigView} K
+   * @param {K} field
+   * @param {EmailSettingsConfigView[K]} value
+   */
   const setEmailField = (field, value) => {
     setEmailTouched(true)
-    setEmailConfig((current) => ({ ...current, [field]: value }))
+    setEmailConfig((current) => /** @type {EmailSettingsConfigView} */ ({ ...current, [field]: value }))
   }
 
+  /** @param {string} provider */
   const applyEmailProvider = (provider) => {
-    const preset = EMAIL_PROVIDER_PRESETS[provider] || EMAIL_PROVIDER_PRESETS.custom
+    // The existing fallback handles any value not present in the preset table.
+    const presets = /** @type {Record<string, EmailProviderPresetView>} */ (EMAIL_PROVIDER_PRESETS)
+    const preset = presets[provider] || EMAIL_PROVIDER_PRESETS.custom
     setEmailTouched(true)
     setEmailConfig((current) => ({
       ...current,
@@ -2109,10 +2309,10 @@ export default function Settings() {
         || (form?.lodge_name?.trim() && emailConfig.user?.trim()
           ? `"${form.lodge_name.trim()}" <${emailConfig.user.trim()}>`
           : '')
-      const result = await window.api.email.saveConfig({
+      const result = /** @type {EmailOperationResultReadView} */ (await window.api.email.saveConfig({
         ...emailConfig,
         from: fromValue
-      })
+      }))
       if (result?.success) {
         setEmailStatus({ ok: true, msg: `Email setup saved. Automatic ${restaurantMode ? 'customer' : 'guest'} emails can now use these details.` })
         const nextConfig = { ...emailConfig, from: fromValue || emailConfig.from }
@@ -2123,7 +2323,8 @@ export default function Settings() {
         setEmailStatus({ ok: false, msg: result?.error || 'Could not save email setup right now.' })
       }
     } catch (error) {
-      setEmailStatus({ ok: false, msg: error?.message || 'Could not save email setup right now.' })
+      const emailError = /** @type {Error & {message?: string}} */ (error)
+      setEmailStatus({ ok: false, msg: emailError?.message || 'Could not save email setup right now.' })
     }
     setEmailSaving(false)
   }
@@ -2136,17 +2337,18 @@ export default function Settings() {
         || (form?.lodge_name?.trim() && emailConfig.user?.trim()
           ? `"${form.lodge_name.trim()}" <${emailConfig.user.trim()}>`
           : '')
-      const result = await window.api.email.test({
+      const result = /** @type {EmailOperationResultReadView} */ (await window.api.email.test({
         ...emailConfig,
         from: fromValue
-      })
+      }))
       if (result?.success) {
         setEmailStatus({ ok: true, msg: `Test email sent to ${emailConfig.to || 'your test inbox'}.` })
       } else {
         setEmailStatus({ ok: false, msg: result?.error || 'Test email failed.' })
       }
     } catch (error) {
-      setEmailStatus({ ok: false, msg: error?.message || 'Test email failed.' })
+      const emailError = /** @type {Error & {message?: string}} */ (error)
+      setEmailStatus({ ok: false, msg: emailError?.message || 'Test email failed.' })
     }
     setEmailTesting(false)
   }
@@ -2157,16 +2359,18 @@ export default function Settings() {
   // and React throws "Rendered more hooks than during the previous render",
   // landing Settings on the recovery screen (crashed opening ?tab=outlets
   // from Cash & close). Do not move these back down.
-  const [outletSetupOutlets, setOutletSetupOutlets] = useState([])
+  const [outletSetupOutlets, setOutletSetupOutlets] = useState(/** @type {OutletCashModelReadView[]} */ ([]))
   const [outletSetupOutletId, setOutletSetupOutletId] = useState('')
-  const [outletSetupChoice, setOutletSetupChoice] = useState('shared_drawer')
+  const [outletSetupChoice, setOutletSetupChoice] = useState(/** @type {'shared_drawer' | 'personal_bank'} */ ('shared_drawer'))
   const [outletSetupBusy, setOutletSetupBusy] = useState(false)
   const [outletSetupError, setOutletSetupError] = useState('')
   const [outletSetupNotice, setOutletSetupNotice] = useState('')
   const loadOutletSetup = async () => {
     try {
       const rows = await window.api?.outlets?.getAll?.()
-      const all = Array.isArray(rows) ? rows : []
+      // Array.isArray is the existing runtime check; individual outlet rows
+      // remain unvalidated and this only names the fields consumed below.
+      const all = /** @type {OutletCashModelReadView[]} */ (Array.isArray(rows) ? rows : [])
       setOutletSetupOutlets(all)
       setOutletSetupOutletId((current) => (current && all.some((row) => row.id === current) ? current : all[0]?.id || ''))
     } catch {
@@ -2187,6 +2391,7 @@ export default function Settings() {
 
   // ── Helpers for License tab ────────────────────────────────────────────────
 
+  /** @param {string | number | Date | null | undefined} d */
   const fmtDate = (d) => {
     if (!d) return '—'
     const date = new Date(d)
@@ -2194,8 +2399,10 @@ export default function Settings() {
     return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
   }
 
+  /** @param {string | null | undefined} status */
   const paymentBadge = (status) => {
     if (!status) return null
+    /** @type {Record<string, {bg: string, label: string}>} */
     const map = {
       active:    { bg: 'bg-green-100 text-green-700',  label: 'Active' },
       overdue:   { bg: 'bg-red-100 text-red-700',      label: 'Overdue' },
@@ -2233,12 +2440,15 @@ export default function Settings() {
     setOutletSetupError('')
     setOutletSetupNotice('')
     try {
-      const result = await window.api?.pos?.setOutletCashModel?.(outlet.id, outletSetupChoice)
+      // The main-process result is an unvalidated IPC object; the existing
+      // screen reads only this success/error view.
+      const result = /** @type {{success?: boolean, error?: string | null} | null | undefined} */ (await window.api?.pos?.setOutletCashModel?.(outlet.id, outletSetupChoice))
       if (!result?.success) throw new Error(result?.error || 'The cash counting model could not be changed.')
       setOutletSetupNotice(`${outlet.name || 'Outlet'} now counts ${wanted}. Open the drawer in Staff shift close before trading.`)
       await loadOutletSetup()
     } catch (switchError) {
-      setOutletSetupError(switchError?.message || 'The cash counting model could not be changed.')
+      const cashModelError = /** @type {Error & {message?: string}} */ (switchError)
+      setOutletSetupError(cashModelError?.message || 'The cash counting model could not be changed.')
       // Resync the dropdown to the authoritative model: a refused switch must
       // never leave the control displaying the unapplied choice as truth.
       await loadOutletSetup()
@@ -3453,4 +3663,981 @@ export default function Settings() {
       )}
     </div>
   )
+}
+
+/** Local Bars stay on their signed local authority. Keep the established
+ * Settings route, but do not mount cloud Settings effects or cloud IPC here. */
+/** @typedef {{company_name:string,address:string,city:string,country:string,phone:string,email:string,website:string,vat_number:string,logo_data_url:string}} LocalBarBusinessProfileFields */
+/** @typedef {{businessId:string,outletId:string,actorId:string,role:string,deviceId:string,authorityId:string,authorityEpoch:number,fingerprint:string,storageKey:string,version:number,name:string,currency:string,timezone:string,profile:LocalBarBusinessProfileFields}} LocalBarBusinessProfileSnapshot */
+/** @typedef {{business_name:string,currency:string,timezone:string,profile:LocalBarBusinessProfileFields}} LocalBarBusinessProfileDraft */
+/** @typedef {{business_name:string,currency:string,timezone:string,profile:LocalBarBusinessProfileFields,expected_version:number,reason:string}} LocalBarBusinessProfilePayload */
+/** @typedef {{command:'business.profile.update',operation_id:string,payload:LocalBarBusinessProfilePayload}} LocalBarPendingBusinessProfileIntent */
+/** @typedef {{key:string,storageKey:string,command:'settings.update',operation_id:string,operationId:string,payload:{key:string,value:unknown,expected_version:number}}} LocalBarPendingSettingIntent */
+/** @typedef {Record<string,{version:number,value:unknown}|null>} LocalBarSettingRows */
+/** @typedef {{status:'configured'|'unset'|'unavailable',from?:string,reason?:string,configured?:boolean,sender_configured?:boolean}} LocalBarReceiptEmailStatus */
+/** @typedef {{host:string,port:string,user:string,password:string,from:string,reply_to:string}} LocalBarReceiptEmailConfig */
+/** @typedef {{entitlement:{version:number,features:unknown[]},trust:{configured:boolean}}} LocalBarGrantSnapshot */
+/** The local client validates its outer query envelope; nested values stay unknown until existing Settings guards narrow them. */
+/** @typedef {{complete?:unknown,pagination?:{has_more?:unknown}|null,snapshot_watermark?:number,unavailable?:unknown,scope?:Record<string,unknown>|null,data?:{business?:{id?:unknown}|null,outlet?:{id?:unknown,name?:unknown,cash_model?:unknown,version?:unknown}|null,operator?:{staff_id?:unknown}|null,settings?:unknown,id?:unknown,name?:unknown,currency?:unknown,timezone?:unknown,version?:number,profile?:unknown}|null}} LocalBarSettingsQueryExpectedView */
+/** @typedef {{cash_model:'shared_drawer'|'personal_bank',version:number,scopeKey:string}} LocalBarOutletCashModelSnapshot */
+/** @typedef {{command:'outlet.cash_model.update',operation_id:string,payload:{cash_model:'shared_drawer'|'personal_bank',expected_version:number},storageKey:string}} LocalBarPendingCashModelIntent */
+/** @typedef {{ok?:unknown,entitlement?:{version?:number,features?:unknown[]}|null,trust?:{configured?:boolean}|null,error?:unknown,message?:unknown}} LocalBarGrantResponseExpectedView */
+/** @typedef {{status?:unknown,from?:string,reason?:string,configured?:boolean,sender_configured?:boolean}} LocalBarReceiptStatusExpectedView */
+function localBarCapabilityMessage(error, feature, fallback) {
+  const message = error instanceof Error ? error.message : ''
+  if (/(?:no such route|(?:route|query).{0,80}(?:not registered|unregistered|not supported)|unknown query)/i.test(message)) {
+    return `This local Bar service does not support the ${feature} read. Its status is unverified and no cloud values were used. Update the local Bar app and service together, then refresh.`
+  }
+  return message || fallback
+}
+export default function Settings() {
+  const { settings } = useSettings()
+  return settings?.authority_mode === 'bar_local' ? <LocalBarSettings /> : <CloudSettings />
+}
+
+function LocalBarSettings() {
+  const { settings } = useSettings()
+  const { user } = useAuth()
+  const access = useAccess()
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialTab = searchParams.get('tab') === 'license' ? 'license' : 'general'
+  const [activeTab, setActiveTab] = useState(initialTab)
+  const [grantState, setGrantState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
+  const [grantError, setGrantError] = useState('')
+  const [grantSnapshot, setGrantSnapshot] = useState(/** @type {LocalBarGrantSnapshot|null} */ (null))
+  const [localLicense, setLocalLicense] = useState(/** @type {Record<string,unknown>|null} */ (null))
+  const [emailState, setEmailState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
+  const [emailStatus, setEmailStatus] = useState(/** @type {LocalBarReceiptEmailStatus|null} */ (null))
+  const [emailConfig, setEmailConfig] = useState(/** @type {LocalBarReceiptEmailConfig} */ ({ host: '', port: '587', user: '', password: '', from: '', reply_to: '' }))
+  const [localSettingsState, setLocalSettingsState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
+  const [localSettingsError, setLocalSettingsError] = useState('')
+  const [localSettingRows, setLocalSettingRows] = useState(/** @type {LocalBarSettingRows|null} */ (null))
+  const [localSettingDrafts, setLocalSettingDrafts] = useState(/** @type {Record<string,unknown>} */ ({}))
+  const [pendingSettingOps, setPendingSettingOps] = useState(/** @type {LocalBarPendingSettingIntent[]} */ ([]))
+  const [localOutletCashModel, setLocalOutletCashModel] = useState(/** @type {LocalBarOutletCashModelSnapshot|null} */ (null))
+  const [localOutletCashModelDraft, setLocalOutletCashModelDraft] = useState(/** @type {'shared_drawer'|'personal_bank'|''} */ (''))
+  const [localOutletCashModelState, setLocalOutletCashModelState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
+  const [pendingCashModelIntent, setPendingCashModelIntent] = useState(/** @type {LocalBarPendingCashModelIntent|null} */ (null))
+  const [cashModelIssue, setCashModelIssue] = useState(/** @type {{scopeKey:string,message:string}|null} */ (null))
+  const [localProfileState, setLocalProfileState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
+  const [localProfileError, setLocalProfileError] = useState('')
+  const [localProfileSnapshot, setLocalProfileSnapshot] = useState(/** @type {LocalBarBusinessProfileSnapshot|null} */ (null))
+  const [localProfileDraft, setLocalProfileDraft] = useState(/** @type {LocalBarBusinessProfileDraft|null} */ (null))
+  const [localProfileReason, setLocalProfileReason] = useState('')
+  const [pendingProfileIntent, setPendingProfileIntent] = useState(/** @type {LocalBarPendingBusinessProfileIntent|null} */ (null))
+  const [ownerEmailForm, setOwnerEmailForm] = useState({ new_email: '', current_password: '' })
+  const [ownerEmailBusy, setOwnerEmailBusy] = useState(false)
+  const [ownerEmailNotice, setOwnerEmailNotice] = useState('')
+  const [ownerEmailError, setOwnerEmailError] = useState('')
+  const [busy, setBusy] = useState('')
+  const [message, setMessage] = useState('')
+  const isOwner = user?.role === 'owner'
+  const canManage = isOwner && access?.capabilities?.['settings.manage_general'] === true
+  const canManageCashModel = access?.capabilities?.['settings.manage'] === true
+  const scopeKey = `${settings?.id || ''}:${settings?.outlet_id || ''}:${user?.id || ''}`
+  const scopeRef = useRef(scopeKey)
+  scopeRef.current = scopeKey
+
+  // Changes the local sign-in identity only. The server re-checks the owner
+  // role, the current password and the exact stored credential.
+  const submitOwnerEmailChange = async (event) => {
+    event.preventDefault()
+    if (ownerEmailBusy) return
+    setOwnerEmailBusy(true); setOwnerEmailNotice(''); setOwnerEmailError('')
+    try {
+      if (!isOwner) throw new Error('Only the signed-in Bar owner can change the sign-in email.')
+      const email = ownerEmailForm.new_email.trim().toLowerCase()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new Error('Enter a valid email address.')
+      if (!ownerEmailForm.current_password) throw new Error('Enter your current owner password.')
+      const result = await window.api.barLocal.changeOwnerEmail({ new_email: email, current_password: ownerEmailForm.current_password })
+      const saved = typeof result?.email === 'string' ? result.email : email
+      setOwnerEmailForm({ new_email: '', current_password: '' })
+      setOwnerEmailNotice(result?.outcome === 'unchanged'
+        ? `The owner sign-in email is already ${saved}.`
+        : `Owner sign-in email changed to ${saved}. Use it the next time you sign in.`)
+    } catch (cause) {
+      setOwnerEmailError(cause?.message || 'The owner sign-in email was not changed.')
+    } finally {
+      setOwnerEmailBusy(false)
+    }
+  }
+
+  const localProfileFieldLimits = {
+    company_name: 200, address: 240, city: 120, country: 120,
+    phone: 80, email: 254, website: 240, vat_number: 80, logo_data_url: 174786
+  }
+  const localProfileStoragePrefix = 'bar-local-business-profile-v1'
+  /** @returns {Promise<{businessId:string,outletId:string,actorId:string,role:string,deviceId:string,authorityId:string,authorityEpoch:number,fingerprint:string}>} */
+  const readVerifiedProfileScope = async () => {
+    const businessId = String(settings?.id || settings?.lodge_id || '')
+    const outletId = String(settings?.outlet_id || '')
+    const actorId = String(user?.id || '')
+    const role = typeof user?.role === 'string' ? user.role : ''
+    const api = window.api?.barLocal
+    if (!businessId || !outletId || !actorId || !role || typeof api?.getStatus !== 'function') {
+      throw new Error('The current local Bar, outlet and operator scope is incomplete. No identity change was submitted.')
+    }
+    const status = await api.getStatus()
+    const session = status?.session
+    const staff = session?.staff
+    const authority = status?.adapter?.authority
+    const deviceId = String(session?.device_id || '')
+    if (status?.authority_mode !== 'bar_local' || status?.session_active !== true
+      || session?.business_id !== businessId || session?.outlet_id !== outletId
+      || staff?.staff_id !== actorId || staff?.role !== role || !deviceId
+      || authority?.authority_mode !== 'bar_local' || authority?.business_id !== businessId
+      || authority?.active_outlet_id !== outletId || !/^[0-9a-f-]{36}$/i.test(String(authority?.authority_id || ''))
+      || !Number.isSafeInteger(authority?.authority_epoch) || authority.authority_epoch < 0) {
+      throw new Error('The signed-in local Bar, outlet, operator or authority changed. Refresh Settings before editing business identity.')
+    }
+    const fingerprint = [businessId, outletId, actorId, role, deviceId, authority.authority_id, authority.authority_epoch].join(':')
+    return { businessId, outletId, actorId, role, deviceId, authorityId: authority.authority_id, authorityEpoch: authority.authority_epoch, fingerprint }
+  }
+  const profileStorageKey = (profileScope) => `${localProfileStoragePrefix}:${profileScope.fingerprint}`
+  /** @param {string} storageKey @returns {LocalBarPendingBusinessProfileIntent|null} */
+  const readPendingProfileIntent = (storageKey) => {
+    if (typeof storageKey !== 'string' || !storageKey) return null
+    const raw = window.localStorage.getItem(storageKey)
+    if (!raw) return null
+    const intent = JSON.parse(raw)
+    const payload = intent?.payload
+    const profile = payload?.profile
+    const exactPayloadKeys = ['business_name', 'currency', 'timezone', 'profile', 'expected_version', 'reason']
+    const profileFields = Object.keys(localProfileFieldLimits)
+    if (!intent || intent.command !== 'business.profile.update'
+      || !/^[0-9a-f-]{36}$/i.test(String(intent.operation_id || ''))
+      || !payload || typeof payload !== 'object' || Array.isArray(payload)
+      || Object.keys(payload).sort().join('|') !== exactPayloadKeys.slice().sort().join('|')
+      || typeof payload.business_name !== 'string' || payload.business_name.length < 1 || payload.business_name.length > 200
+      || typeof payload.currency !== 'string' || !/^[A-Z]{3}$/.test(payload.currency)
+      || typeof payload.timezone !== 'string' || payload.timezone.length < 1 || payload.timezone.length > 80
+      || !Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1
+      || typeof payload.reason !== 'string' || payload.reason.trim().length < 8 || payload.reason.length > 500
+      || !profile || typeof profile !== 'object' || Array.isArray(profile)
+      || Object.keys(profile).sort().join('|') !== profileFields.slice().sort().join('|')
+      || profileFields.some((field) => typeof profile[field] !== 'string' || profile[field].length > localProfileFieldLimits[field])) {
+      throw new Error('The saved business-profile operation is invalid. Preserve its details and contact the local Bar owner before editing again.')
+    }
+    return { command: intent.command, operation_id: intent.operation_id, payload }
+  }
+
+  const refreshGrant = async ({ silent = false } = {}) => {
+    const requestedScope = scopeKey
+    if (!silent) setGrantState('loading')
+    try {
+      const [result, licenseResult] = await Promise.all([
+        window.api?.barLocal?.adminEntitlement?.(),
+        window.api?.barLocal?.licenseStatus?.().catch(() => null),
+      ])
+      if (scopeRef.current !== requestedScope) return false
+      // Licence/trial status is independent of grant-trust status: keep the
+      // verified licence read even when the grant read cannot be trusted.
+      const license = licenseResult?.license && typeof licenseResult.license === 'object' ? licenseResult.license : null
+      if (license) setLocalLicense(license)
+      if (!result || result.ok !== true || !result.entitlement || !Number.isSafeInteger(result.entitlement.version)
+        || result.entitlement.version < 0 || !Array.isArray(result.entitlement.features)
+        || !result.trust || typeof result.trust.configured !== 'boolean') {
+        throw new Error(result?.error || 'The local add-on grant response is incomplete and cannot be trusted.')
+      }
+      setGrantSnapshot(/** @type {LocalBarGrantSnapshot} */ (result))
+      setGrantState('verified')
+      setGrantError('')
+      return true
+    } catch (error) {
+      if (scopeRef.current !== requestedScope) return false
+      setGrantSnapshot(null)
+      setGrantState('unavailable')
+      // One section-specific message only (the Subscription card); the generic
+      // top banner is not duplicated for this read.
+      setGrantError(localBarCapabilityMessage(error, 'add-on grant', 'The local add-on grant could not be verified.'))
+      return false
+    }
+  }
+  const refreshEmail = async ({ silent = false } = {}) => {
+    const requestedScope = scopeKey
+    if (!silent) setEmailState('loading')
+    try {
+      const [receipt, config] = await Promise.all([
+        window.api?.barLocal?.receiptEmailStatus?.(),
+        canManage ? window.api?.barLocal?.receiptEmailConfigStatus?.() : Promise.resolve(null)
+      ])
+      if (!receipt || !['configured', 'unset', 'unavailable'].includes(receipt.status)) throw new Error(receipt?.reason || 'Receipt email status could not be verified.')
+      if (scopeRef.current !== requestedScope) return
+      setEmailStatus(/** @type {LocalBarReceiptEmailStatus} */ (/** @type {LocalBarReceiptStatusExpectedView} */ (receipt)))
+      if (config) setEmailConfig((current) => ({
+        ...current,
+        host: String(config.host || ''), port: String(config.port || 587), user: String(config.user || ''),
+        from: String(config.from || ''), reply_to: String(config.reply_to || ''), password: ''
+      }))
+      setEmailState(receipt.status === 'unavailable' ? 'unavailable' : 'verified')
+    } catch (error) {
+      if (scopeRef.current !== requestedScope) return
+      setEmailStatus(null)
+      setEmailState('unavailable')
+      if (!silent) setMessage(error?.message || 'Receipt email status could not be verified.')
+    }
+  }
+  // Exact decimal shifting on strings only — never Number(money), which the
+  // canonical serializer rejects and which can round fractional percentages.
+  const shiftDecimalString = (text, places) => {
+    const [intPartRaw = '', fracPartRaw = ''] = String(text).split('.')
+    let digits = (intPartRaw + fracPartRaw).replace(/^0+(?=\d)/, '')
+    if (!digits || digits === '0') return '0'
+    const scale = fracPartRaw.length - places
+    if (scale <= 0) return digits + '0'.repeat(-scale)
+    const padded = digits.padStart(scale + 1, '0')
+    const whole = padded.slice(0, padded.length - scale) || '0'
+    const frac = padded.slice(padded.length - scale).replace(/0+$/, '')
+    return frac ? `${whole}.${frac}` : whole
+  }
+  const parsePercentInput = (text, maxDecimalPlaces) => {
+    const trimmed = String(text ?? '').trim()
+    if (!/^\d{1,3}(?:\.\d{1,4})?$/.test(trimmed)) return null
+    const [intPart, fracPart = ''] = trimmed.split('.')
+    if (fracPart.length > maxDecimalPlaces) return null
+    const intValue = Number(intPart)
+    if (intValue > 100 || (intValue === 100 && /[1-9]/.test(fracPart))) return null
+    return trimmed
+  }
+  const rateToPercentDisplay = (value) => {
+    const text = String(value ?? '').trim()
+    return /^\d+(?:\.\d{1,4})?$/.test(text) ? shiftDecimalString(text, 2) : String(value ?? '')
+  }
+  /** @returns {LocalBarPendingSettingIntent[]} */
+  const readPendingSettings = () => {
+    const prefix = `bar-local-settings-v1:${scopeKey}:`
+    const rows = []
+    for (const key of ['tax_inclusive', 'default_tax_rate', 'receipt_series', 'receipt_footer', 'discount_approval_threshold_percent', 'allow_negative_stock']) {
+      const storageKey = `${prefix}${key}`
+      const raw = window.localStorage.getItem(storageKey)
+      if (!raw) continue
+      const intent = JSON.parse(raw)
+      if (!intent || intent.command !== 'settings.update' || !/^[0-9a-f-]{36}$/i.test(String(intent.operation_id || ''))
+        || intent.payload?.key !== key || !Object.hasOwn(intent.payload || {}, 'value')
+        || !Number.isSafeInteger(intent.payload?.expected_version)) throw new Error(`Saved ${key} recovery details are invalid. Preserve the operation and contact support.`)
+      rows.push({ key, storageKey, command: intent.command, operation_id: intent.operation_id, operationId: intent.operation_id, payload: intent.payload })
+    }
+    return rows
+  }
+  const readPendingCashModelIntent = () => {
+    const storageKey = `bar-local-cash-model-v1:${scopeKey}`
+    try {
+      const raw = window.localStorage.getItem(storageKey)
+      if (!raw) return { storageKey, intent: null, error: '' }
+      const saved = JSON.parse(raw)
+      if (!saved || saved.command !== 'outlet.cash_model.update'
+        || !/^[0-9a-f-]{36}$/i.test(String(saved.operation_id || ''))
+        || !['shared_drawer', 'personal_bank'].includes(saved.payload?.cash_model)
+        || !Number.isSafeInteger(saved.payload?.expected_version) || saved.payload.expected_version < 1) {
+        return { storageKey, intent: null, error: 'Saved cash handling recovery details are invalid. Preserve them and contact support before making another change.' }
+      }
+      return { storageKey, intent: { ...saved, storageKey }, error: '' }
+    } catch {
+      return { storageKey, intent: null, error: 'Saved cash handling recovery details could not be read. Preserve them and contact support before making another change.' }
+    }
+  }
+  const refreshLocalSettings = async ({ silent = false } = {}) => {
+    const requestedScope = scopeKey
+    if (!silent) {
+      setLocalSettingsState('loading'); setLocalSettingsError('')
+      setLocalOutletCashModelState('loading'); setCashModelIssue(null)
+    }
+    try {
+      const result = /** @type {LocalBarSettingsQueryExpectedView|null|undefined} */ (await window.api?.barLocal?.query?.('bootstrap', {}))
+      const expected = { business_id: settings?.id || settings?.lodge_id, outlet_id: settings?.outlet_id, actor_staff_id: user?.id, device_id: settings?.device_id, role: user?.role }
+      if (!result || result.complete !== true || result.pagination?.has_more !== false
+        || !Number.isSafeInteger(result.snapshot_watermark) || result.snapshot_watermark < 0
+        || !Array.isArray(result.unavailable) || result.unavailable.length !== 0
+        || Object.entries(expected).some(([key, value]) => !value || result.scope?.[key] !== value)
+        || result.data?.business?.id !== expected.business_id || result.data?.outlet?.id !== expected.outlet_id
+        || result.data?.operator?.staff_id !== expected.actor_staff_id
+        || !result.data?.settings || typeof result.data.settings !== 'object' || Array.isArray(result.data.settings)) {
+        throw new Error('The local Settings snapshot is incomplete or belongs to a different signed-in Bar scope.')
+      }
+      if (scopeRef.current !== requestedScope) return
+      const keys = ['tax_inclusive', 'default_tax_rate', 'receipt_series', 'receipt_footer', 'discount_approval_threshold_percent', 'allow_negative_stock']
+      const rows = Object.fromEntries(keys.map((key) => {
+        const row = (/** @type {Record<string,unknown>} */ (result.data.settings))[key]
+        return [key, row && Number.isSafeInteger(row.version) && row.version > 0 && Object.hasOwn(row, 'value') ? row : null]
+      }))
+      setLocalSettingRows(rows)
+      setLocalSettingDrafts(Object.fromEntries(keys.map((key) => [key, key === 'default_tax_rate' ? rateToPercentDisplay(rows[key]?.value) : rows[key]?.value])))
+      setPendingSettingOps(readPendingSettings())
+      const outletModel = result.data?.outlet?.cash_model
+      const outletVersion = result.data?.outlet?.version
+      const cashModelSnapshot = (outletModel === 'shared_drawer' || outletModel === 'personal_bank')
+        && Number.isSafeInteger(outletVersion) && Number(outletVersion) > 0
+        ? { cash_model: outletModel, version: Number(outletVersion), scopeKey: requestedScope }
+        : null
+      setLocalOutletCashModel(cashModelSnapshot)
+      setLocalOutletCashModelState(cashModelSnapshot ? 'verified' : 'unavailable')
+      if (cashModelSnapshot) setLocalOutletCashModelDraft(cashModelSnapshot.cash_model)
+      const pendingCashModel = readPendingCashModelIntent()
+      setPendingCashModelIntent(pendingCashModel.intent)
+      setCashModelIssue(pendingCashModel.error ? { scopeKey: requestedScope, message: pendingCashModel.error } : null)
+      setLocalSettingsState('verified')
+      return { outletCashModel: cashModelSnapshot }
+    } catch (error) {
+      if (scopeRef.current !== requestedScope) return
+      setLocalSettingRows(null); setLocalSettingsState('unavailable')
+      setLocalOutletCashModel(null); setLocalOutletCashModelState('unavailable')
+      setCashModelIssue({ scopeKey: requestedScope, message: error?.message || 'The local outlet cash model could not be verified.' })
+      setLocalSettingsError(error?.message || 'The local Settings snapshot could not be verified.')
+    }
+  }
+  const validLocalLogo = (dataUrl) => {
+    if (typeof dataUrl !== 'string' || dataUrl.length > localProfileFieldLimits.logo_data_url) return false
+    if (!dataUrl) return true
+    const match = /^data:image\/png;base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(dataUrl)
+    if (!match) return false
+    try {
+      const encoded = match[1]
+      const decoded = atob(encoded)
+      if (decoded.length < 33 || decoded.length > 131072 || btoa(decoded) !== encoded) return false
+      const bytes = Uint8Array.from(decoded, (character) => character.charCodeAt(0))
+      const signature = [137, 80, 78, 71, 13, 10, 26, 10]
+      if (signature.some((value, index) => bytes[index] !== value)
+        || bytes[8] !== 0 || bytes[9] !== 0 || bytes[10] !== 0 || bytes[11] !== 13
+        || String.fromCharCode(...bytes.slice(12, 16)) !== 'IHDR'
+        || bytes[24] !== 8 || ![2, 6].includes(bytes[25])
+        || bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] !== 0) return false
+      const width = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(16, false)
+      const height = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(20, false)
+      return width >= 1 && height >= 1 && width <= 1024 && height <= 1024 && width * height <= 1_000_000
+    } catch { return false }
+  }
+  const refreshLocalProfile = async ({ silent = false } = {}) => {
+    const requestedScope = scopeKey
+    if (!silent) { setLocalProfileState('loading'); setLocalProfileError('') }
+    try {
+      const profileScope = await readVerifiedProfileScope()
+      const response = /** @type {LocalBarSettingsQueryExpectedView|null|undefined} */ (await window.api?.barLocal?.query?.('business.profile', {}))
+      const expectedScope = {
+        business_id: profileScope.businessId,
+        outlet_id: profileScope.outletId,
+        actor_staff_id: profileScope.actorId,
+        device_id: profileScope.deviceId,
+        role: profileScope.role
+      }
+      const data = response?.data
+      const rawProfile = data?.profile
+      if (response?.complete !== true || response?.pagination?.has_more !== false
+        || !Array.isArray(response?.unavailable) || response.unavailable.length !== 0
+        || !Number.isSafeInteger(response?.snapshot_watermark) || response.snapshot_watermark < 0
+        || Object.entries(expectedScope).some(([key, value]) => response?.scope?.[key] !== value)
+        || data?.id !== profileScope.businessId || typeof data?.name !== 'string' || !data.name.trim()
+        || typeof data?.currency !== 'string' || !/^[A-Z]{3}$/.test(data.currency)
+        || typeof data?.timezone !== 'string' || !data.timezone.trim()
+        || !Number.isSafeInteger(data?.version) || data.version < 1
+        || !rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)) {
+        throw new Error('The local business identity response is incomplete or belongs to a different Bar, outlet or operator.')
+      }
+      const profile = /** @type {LocalBarBusinessProfileFields} */ (Object.fromEntries(Object.keys(localProfileFieldLimits).map((key) => {
+        const value = Object.hasOwn(rawProfile, key) ? rawProfile[key] : ''
+        if (typeof value !== 'string' || value.length > localProfileFieldLimits[key]) {
+          throw new Error(`The verified local ${key.replaceAll('_', ' ')} field is unavailable or invalid.`)
+        }
+        return [key, value]
+      })))
+      if (!validLocalLogo(profile.logo_data_url)) throw new Error('The saved local logo is not a supported PNG. Preserve the profile and ask the local Bar owner to review it.')
+      const scopeAfterRead = await readVerifiedProfileScope()
+      if (scopeAfterRead.fingerprint !== profileScope.fingerprint) {
+        throw new Error('The local Bar, outlet, operator or authority changed while the profile was loading. Refresh before editing.')
+      }
+      if (scopeRef.current !== requestedScope) return
+      const storageKey = profileStorageKey(profileScope)
+      const pending = readPendingProfileIntent(storageKey)
+      const snapshot = /** @type {LocalBarBusinessProfileSnapshot} */ ({
+        ...profileScope,
+        storageKey,
+        version: data.version,
+        name: data.name,
+        currency: data.currency,
+        timezone: data.timezone,
+        profile
+      })
+      setLocalProfileSnapshot(snapshot)
+      setLocalProfileDraft({ business_name: data.name, currency: data.currency, timezone: data.timezone, profile: { ...profile } })
+      setPendingProfileIntent(pending)
+      setLocalProfileReason('')
+      setLocalProfileState('verified')
+    } catch (error) {
+      if (scopeRef.current !== requestedScope) return
+      setLocalProfileSnapshot(null); setLocalProfileDraft(null); setLocalProfileState('unavailable')
+      setLocalProfileError(localBarCapabilityMessage(error, 'business identity', 'The local business identity could not be verified.'))
+    }
+  }
+  const submitLocalBusinessProfile = async (savedIntent = null, draftOverride = null) => {
+    if (!canManage) throw new Error('Only an owner with local settings permission can edit the Bar business identity.')
+    const snapshot = localProfileSnapshot
+    if (!snapshot || localProfileState !== 'verified') throw new Error('Refresh the verified local business profile before saving.')
+    const freshScope = await readVerifiedProfileScope()
+    if (freshScope.fingerprint !== snapshot.fingerprint || scopeRef.current !== scopeKey) {
+      throw new Error('The local Bar, outlet or operator changed. Refresh the business profile before retrying.')
+    }
+    const storageKey = snapshot.storageKey
+    const pending = savedIntent || readPendingProfileIntent(storageKey)
+    const draft = draftOverride || localProfileDraft
+    if (!draft || typeof draft !== 'object' || !draft.profile || typeof draft.profile !== 'object') {
+      throw new Error('The business profile form is unavailable. Refresh before saving.')
+    }
+    const normalizedProfile = Object.fromEntries(Object.keys(localProfileFieldLimits).map((key) => {
+      const value = typeof draft.profile[key] === 'string' ? draft.profile[key].trim() : ''
+      if (value.length > localProfileFieldLimits[key]) throw new Error(`${key.replaceAll('_', ' ')} is too long.`)
+      if (key === 'logo_data_url' && !validLocalLogo(value)) throw new Error('Choose a supported PNG no larger than 128 KiB and 1024 × 1024 pixels.')
+      return [key, value]
+    }))
+    const payload = pending?.payload || {
+      business_name: String(draft.business_name || '').trim(),
+      currency: String(draft.currency || '').trim().toUpperCase(),
+      timezone: String(draft.timezone || '').trim(),
+      profile: normalizedProfile,
+      expected_version: snapshot.version,
+      reason: String(localProfileReason || '').trim()
+    }
+    if (!pending && (payload.business_name.length < 1 || payload.business_name.length > 200
+      || !/^[A-Z]{3}$/.test(payload.currency) || payload.timezone.length < 1 || payload.timezone.length > 80
+      || payload.reason.length < 8 || payload.reason.length > 500)) {
+      throw new Error('Enter a business name, three-letter currency, time zone and reason of at least eight characters.')
+    }
+    let intent = pending
+    if (pending && draftOverride && JSON.stringify(pending.payload) !== JSON.stringify(payload)) {
+      throw new Error('A different exact business-profile change is still saved. Retry or resolve it before making another change.')
+    }
+    if (!intent) {
+      const open = await window.api.barLocal.getOpenIntents()
+      if (!Array.isArray(open) || open.length) throw new Error('Resolve the existing local operation before changing business identity.')
+      const operation_id = globalThis.crypto?.randomUUID?.()
+      if (!operation_id) throw new Error('A stable profile operation ID could not be created. No change was submitted.')
+      intent = { command: 'business.profile.update', operation_id, payload }
+      window.localStorage.setItem(storageKey, JSON.stringify(intent))
+    }
+    const currentScope = await readVerifiedProfileScope()
+    if (currentScope.fingerprint !== snapshot.fingerprint || scopeRef.current !== scopeKey) {
+      throw new Error('The signed-in business profile scope changed before submission. The exact operation was kept for review.')
+    }
+    const open = await window.api.barLocal.getOpenIntents()
+    if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. Keep this exact profile change pending.')
+    const ownIntentOpen = open.some((operation) => operation?.operation_id === intent.operation_id)
+    if (open.some((operation) => operation?.operation_id !== intent.operation_id)) {
+      throw new Error('Another local operation is unresolved. Resolve it before changing the business profile.')
+    }
+    const result = ownIntentOpen
+      ? await window.api.barLocal.retryOperation(intent.operation_id)
+      : await window.api.barLocal.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload })
+    if (result?.outcome === 'committed_local') {
+      window.localStorage.removeItem(storageKey)
+      setPendingProfileIntent(null)
+      setLocalProfileReason('')
+      window.dispatchEvent(new CustomEvent('bar-local-business-profile-updated', {
+        detail: {
+          business_id: snapshot.businessId,
+          outlet_id: snapshot.outletId,
+          actor_staff_id: snapshot.actorId,
+          device_id: snapshot.deviceId,
+          role: snapshot.role,
+          authority_id: snapshot.authorityId,
+          authority_epoch: snapshot.authorityEpoch
+        }
+      }))
+      await refreshLocalProfile()
+      return result
+    }
+    if (result?.outcome === 'refused') {
+      window.localStorage.removeItem(storageKey)
+      setPendingProfileIntent(null)
+      throw new Error(result?.error?.message || result?.error || 'The local authority refused the business-profile change.')
+    }
+    setPendingProfileIntent(intent)
+    throw new Error('The result of this profile change is uncertain. Retry the same saved operation before changing any value again.')
+  }
+  const saveLocalBusinessProfile = async (event) => {
+    event.preventDefault(); setBusy('business-profile'); setMessage(''); setLocalProfileError('')
+    try {
+      if (pendingProfileIntent) throw new Error('Retry the exact saved business-profile operation before editing these values.')
+      const result = await submitLocalBusinessProfile()
+      if (result?.outcome === 'committed_local') setMessage('The local Bar authority saved the business identity and confirmed its new version.')
+    } catch (error) {
+      try { setPendingProfileIntent(readPendingProfileIntent(localProfileSnapshot?.storageKey)) } catch {}
+      setLocalProfileError(error?.message || 'The local business profile could not be saved.')
+    } finally { setBusy('') }
+  }
+  const retryLocalBusinessProfile = async () => {
+    if (!pendingProfileIntent) return
+    setBusy('business-profile-retry'); setLocalProfileError('')
+    try {
+      const result = await submitLocalBusinessProfile(pendingProfileIntent)
+      if (result?.outcome === 'committed_local') setMessage('The saved business-profile operation was confirmed by the local authority.')
+    } catch (error) { setLocalProfileError(error?.message || 'The exact saved business-profile operation remains unresolved.') }
+    finally { setBusy('') }
+  }
+  const chooseLocalLogo = async (event) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    try {
+      if (file.size < 33 || file.size > 131072) throw new Error('Choose a PNG file no larger than 128 KiB.')
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const signature = [137, 80, 78, 71, 13, 10, 26, 10]
+      if (signature.some((value, index) => bytes[index] !== value)
+        || bytes[8] !== 0 || bytes[9] !== 0 || bytes[10] !== 0 || bytes[11] !== 13
+        || String.fromCharCode(...bytes.slice(12, 16)) !== 'IHDR') throw new Error('Choose a valid PNG file.')
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      const width = view.getUint32(16, false); const height = view.getUint32(20, false)
+      if (width < 1 || height < 1 || width > 1024 || height > 1024 || width * height > 1_000_000
+        || bytes[24] !== 8 || ![2, 6].includes(bytes[25]) || bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] !== 0) {
+        throw new Error('The PNG must be RGB or RGBA, no larger than 1024 × 1024 pixels, and non-interlaced.')
+      }
+      let binary = ''
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)))
+      }
+      const logo = `data:image/png;base64,${btoa(binary)}`
+      if (!validLocalLogo(logo)) throw new Error('The PNG could not be represented as a supported local logo.')
+      setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, logo_data_url: logo } } : current)
+      setLocalProfileError('')
+    } catch (error) { setLocalProfileError(error?.message || 'The local logo could not be read.') }
+  }
+  const submitLocalSetting = async (key, value, savedIntent = null) => {
+    if (!canManage) throw new Error('Only a local Bar owner with settings permission can change these values.')
+    const row = localSettingRows?.[key]
+    if (!savedIntent && !row) throw new Error(`${key} is not present in the verified local settings snapshot.`)
+    const storageKey = savedIntent?.storageKey || `bar-local-settings-v1:${scopeKey}:${key}`
+    const pending = savedIntent || JSON.parse(window.localStorage.getItem(storageKey) || 'null')
+    const nextPayload = pending?.payload || { key, value, expected_version: row.version }
+    if (pending && (pending.command !== 'settings.update' || !/^[0-9a-f-]{36}$/i.test(String(pending.operation_id || ''))
+      || !Number.isSafeInteger(nextPayload.expected_version))) {
+      throw new Error('Saved settings recovery details are invalid. Preserve the operation and contact support.')
+    }
+    if (nextPayload.key !== key || (!savedIntent && JSON.stringify(nextPayload.value) !== JSON.stringify(value))) {
+      throw new Error('A different exact settings change is pending. Resolve the saved change before changing this value again.')
+    }
+    let intent = pending
+    if (!intent) {
+      const open = await window.api.barLocal.getOpenIntents()
+      if (!Array.isArray(open) || open.length) throw new Error('Resolve the existing local operation before changing Settings.')
+      const operation_id = globalThis.crypto?.randomUUID?.()
+      if (!operation_id) throw new Error('A stable settings operation ID could not be created. No change was submitted.')
+      intent = { command: 'settings.update', operation_id, payload: nextPayload }
+      window.localStorage.setItem(storageKey, JSON.stringify(intent))
+    }
+    const open = await window.api.barLocal.getOpenIntents()
+    if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. Keep this settings change pending.')
+    const result = open.some((operation) => operation?.operation_id === intent.operation_id)
+      ? await window.api.barLocal.retryOperation(intent.operation_id)
+      : await window.api.barLocal.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload })
+    if (result?.outcome === 'committed_local') {
+      window.localStorage.removeItem(storageKey)
+      await refreshLocalSettings()
+      return result
+    }
+    if (result?.outcome === 'refused') {
+      window.localStorage.removeItem(storageKey)
+      setPendingSettingOps(readPendingSettings())
+      throw new Error(result?.error?.message || 'The local authority refused the settings change.')
+    }
+    setPendingSettingOps(readPendingSettings())
+    throw new Error(`The result of ${key} is uncertain. Retry the exact saved operation before changing it again.`)
+  }
+  const submitLocalCashModel = async (cashModel, savedIntent = null) => {
+    if (!canManageCashModel) throw new Error('Your signed-in Bar role does not have permission to change outlet cash handling.')
+    const requestedScope = scopeKey
+    const snapshot = localOutletCashModel?.scopeKey === requestedScope ? localOutletCashModel : null
+    if (!snapshot) throw new Error('The active outlet cash model and version could not be verified. Refresh before changing it.')
+    const recovery = readPendingCashModelIntent()
+    if (recovery.error) throw new Error(recovery.error)
+    const storageKey = recovery.storageKey
+    let intent = savedIntent || recovery.intent
+    const payload = intent?.payload || { cash_model: cashModel, expected_version: snapshot.version }
+    if (intent && (intent.command !== 'outlet.cash_model.update' || intent.storageKey !== storageKey
+      || !/^[0-9a-f-]{36}$/i.test(String(intent.operation_id || ''))
+      || !['shared_drawer', 'personal_bank'].includes(payload.cash_model)
+      || !Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) {
+      throw new Error('The saved cash handling operation is invalid. Preserve it and contact support before retrying.')
+    }
+    if (intent && payload.cash_model !== cashModel) {
+      throw new Error('A different cash handling change is already saved. Retry that exact operation before choosing another model.')
+    }
+    if (!intent) {
+      const open = await window.api.barLocal.getOpenIntents()
+      if (scopeRef.current !== requestedScope) throw new Error('The active business or outlet changed while checking the operation journal. Refresh Settings before changing cash handling.')
+      if (!Array.isArray(open) || open.length) throw new Error('Resolve the existing local operation before changing outlet cash handling.')
+      const operation_id = globalThis.crypto?.randomUUID?.()
+      if (!operation_id) throw new Error('A stable cash handling operation ID could not be created. No change was submitted.')
+      intent = { command: 'outlet.cash_model.update', operation_id, payload, storageKey }
+      window.localStorage.setItem(storageKey, JSON.stringify({ command: intent.command, operation_id, payload }))
+      setPendingCashModelIntent(intent)
+    }
+    const open = await window.api.barLocal.getOpenIntents()
+    if (scopeRef.current !== requestedScope) throw new Error('The active business or outlet changed while checking the saved operation. Retry from its original outlet after refreshing Settings.')
+    if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. Keep this cash handling change pending.')
+    const result = open.some((operation) => operation?.operation_id === intent.operation_id)
+      ? await window.api.barLocal.retryOperation(intent.operation_id)
+      : await window.api.barLocal.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload })
+    if (scopeRef.current !== requestedScope) return result
+    if (result?.outcome === 'committed_local') {
+      const refreshed = await refreshLocalSettings()
+      if (scopeRef.current !== requestedScope) return result
+      const verified = refreshed?.outletCashModel
+      if (!verified || verified.cash_model !== payload.cash_model || verified.version <= payload.expected_version) {
+        setPendingCashModelIntent(intent)
+        throw new Error('The local authority accepted this change, but the active outlet has not confirmed it yet. Retry the same saved operation after refreshing.')
+      }
+      window.localStorage.removeItem(storageKey)
+      setPendingCashModelIntent(null)
+      setCashModelIssue(null)
+      return result
+    }
+    if (result?.outcome === 'refused') {
+      window.localStorage.removeItem(storageKey)
+      setPendingCashModelIntent(null)
+      await refreshLocalSettings()
+      throw new Error(result?.error?.message || result?.error || 'The local authority refused the cash handling change.')
+    }
+    setPendingCashModelIntent(intent)
+    throw new Error('The result of this cash handling change is uncertain. Retry the exact saved operation before changing it again.')
+  }
+  const saveLocalCashModel = async () => {
+    const requestedScope = scopeKey
+    setBusy('cash-model'); setCashModelIssue(null); setMessage('')
+    try {
+      await submitLocalCashModel(localOutletCashModelDraft)
+      if (scopeRef.current === requestedScope) setMessage('The local authority saved the outlet cash model and confirmed its current version.')
+    } catch (error) {
+      if (scopeRef.current === requestedScope) setCashModelIssue({ scopeKey: requestedScope, message: error?.message || 'The outlet cash model could not be changed.' })
+      try { setPendingCashModelIntent(readPendingCashModelIntent().intent) } catch {}
+    } finally { setBusy('') }
+  }
+  const retryLocalCashModel = async () => {
+    const intent = pendingCashModelIntent
+    if (!intent || intent.storageKey !== `bar-local-cash-model-v1:${scopeKey}`) return
+    const requestedScope = scopeKey
+    setBusy('cash-model'); setCashModelIssue(null); setMessage('')
+    try {
+      await submitLocalCashModel(intent.payload.cash_model, intent)
+      if (scopeRef.current === requestedScope) setMessage('The exact saved cash handling operation has been confirmed by the local authority.')
+    } catch (error) {
+      if (scopeRef.current === requestedScope) setCashModelIssue({ scopeKey: requestedScope, message: error?.message || 'The exact saved cash handling operation remains unresolved.' })
+    } finally { setBusy('') }
+  }
+  useEffect(() => {
+    if (isOwner) {
+      void refreshGrant().catch(() => {})
+      void refreshEmail().catch(() => {})
+    } else {
+      setGrantState('unavailable')
+      setEmailState('unavailable')
+    }
+    void refreshLocalSettings().catch(() => {})
+    void refreshLocalProfile().catch(() => {})
+  }, [isOwner, canManage, scopeKey])
+
+  // Self-healing Settings reads: retry only while a section is still in its
+  // never-verified unavailable state (a verified section's drafts are never
+  // touched by a silent retry).
+  useSelfHealingRetry({ active: isOwner && grantState === 'unavailable', retry: () => refreshGrant({ silent: true }) })
+  useSelfHealingRetry({ active: isOwner && emailState === 'unavailable', retry: () => refreshEmail({ silent: true }) })
+  useSelfHealingRetry({ active: localSettingsState === 'unavailable', retry: () => refreshLocalSettings({ silent: true }) })
+  useSelfHealingRetry({ active: localProfileState === 'unavailable', retry: () => refreshLocalProfile({ silent: true }) })
+  useEffect(() => {
+    const queryTab = searchParams.get('tab')
+    setActiveTab(queryTab === 'license' ? 'license' : 'general')
+    if (queryTab && queryTab !== 'license') {
+      setSearchParams((current) => { const next = new URLSearchParams(current); next.delete('tab'); return next }, { replace: true })
+    }
+  }, [searchParams, setSearchParams])
+
+  const chooseTab = (tab) => {
+    setMessage('')
+    setActiveTab(tab)
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      if (tab === 'license') next.set('tab', 'license')
+      else next.delete('tab')
+      return next
+    }, { replace: true })
+  }
+  const importGrant = async () => {
+    const requestedScope = scopeKey
+    setBusy('grant'); setMessage('')
+    try {
+      const result = await window.api?.barLocal?.adminImportGrant?.()
+      if (result?.canceled) return
+      if (!result || result.ok !== true || result.activated !== true) throw new Error(result?.error || result?.message || 'The signed grant was not installed.')
+      await window.api?.barLocal?.entitlementChangedPing?.().catch(() => {})
+      if (scopeRef.current !== requestedScope) return
+      const grantVerified = await refreshGrant()
+      await access?.refreshEntitlement?.({ forceFresh: true })
+      setMessage(grantVerified
+        ? 'The local authority accepted the grant. Confirm the verified add-on list below before opening its workspace.'
+        : 'The grant was installed, but its verified status could not be read back. Refresh status before opening add-on workspaces.')
+    } catch (error) { setMessage(error?.message || 'The signed grant could not be installed.') }
+    finally { setBusy('') }
+  }
+  const refreshGrantFromAccount = async () => {
+    const requestedScope = scopeKey
+    setBusy('grant-refresh'); setMessage('')
+    try {
+      const result = await window.api?.barLocal?.refreshEntitlement?.()
+      if (!result || result.ok !== true) throw new Error(result?.error || result?.message || 'No licence could be received from your account.')
+      if (scopeRef.current !== requestedScope) return
+      const grantVerified = await refreshGrant()
+      await access?.refreshEntitlement?.({ forceFresh: true })
+      setMessage(grantVerified
+        ? (result.message || 'Your licence was received and verified.')
+        : 'Your licence was received, but the verified local status could not be read back. Use Refresh status before relying on it.')
+    } catch (error) { setMessage(error?.message || 'The licence could not be received from your account.') }
+    finally { setBusy('') }
+  }
+  const saveEmail = async (event) => {
+    const requestedScope = scopeKey
+    event.preventDefault(); setBusy('email'); setMessage('')
+    try {
+      const result = await window.api?.barLocal?.saveReceiptEmailConfig?.({ ...emailConfig, port: Number(emailConfig.port) })
+      if (!result?.success) throw new Error(result?.error || result?.reason || 'SMTP settings could not be verified after saving.')
+      if (scopeRef.current !== requestedScope) return
+      setEmailConfig((current) => ({ ...current, password: '' }))
+      await refreshEmail()
+      setMessage(result.message || 'Local receipt email settings were saved securely.')
+    } catch (error) { if (scopeRef.current === requestedScope) setMessage(error?.message || 'SMTP settings could not be saved.') }
+    finally { setBusy('') }
+  }
+  const saveLocalSetting = async (event, key) => {
+    event.preventDefault(); setBusy(key); setMessage(''); setLocalSettingsError('')
+    try {
+      let value
+      if (key === 'tax_inclusive' || key === 'allow_negative_stock') {
+        value = Boolean(localSettingDrafts[key])
+      } else if (key === 'default_tax_rate') {
+        const percent = parsePercentInput(localSettingDrafts[key], 2)
+        if (!percent) throw new Error('Enter the tax percentage from 0 to 100 with up to 2 decimal places — for example 14 for 14%.')
+        value = shiftDecimalString(percent, -2)
+      } else if (key === 'discount_approval_threshold_percent') {
+        const percent = parsePercentInput(localSettingDrafts[key], 4)
+        if (!percent) throw new Error('Enter an approval threshold from 0 to 100 percent with up to 4 decimal places — for example 10.25.')
+        value = shiftDecimalString(percent, 0)
+      } else {
+        value = String(localSettingDrafts[key] ?? '')
+      }
+      if (key === 'receipt_series' && !/^[A-Za-z0-9_-]{1,8}$/.test(value)) throw new Error('Use 1–8 letters, digits, hyphens or underscores for the receipt prefix.')
+      if (key === 'receipt_footer' && value.length > 500) throw new Error('The receipt footer can be at most 500 characters.')
+      await submitLocalSetting(key, value)
+      setMessage('The local authority saved the setting and confirmed its new version.')
+    } catch (error) {
+      try { setPendingSettingOps(readPendingSettings()) } catch {}
+      setLocalSettingsError(error?.message || 'The local setting could not be saved.')
+    }
+    finally { setBusy('') }
+  }
+  const retryLocalSetting = async (intent) => {
+    setBusy(intent.key); setLocalSettingsError('')
+    try {
+      let effectiveIntent = intent
+      let value = intent.payload.value
+      if (typeof value === 'number' && (intent.key === 'default_tax_rate' || intent.key === 'discount_approval_threshold_percent')) {
+        // Attempts saved by the old numeric path were rejected by the canonical
+        // serializer before journaling. Repair only the renderer recovery copy
+        // to the exact decimal string (same operation ID), and only after a
+        // POSITIVE scoped check proves no durable journal record exists in
+        // either the open-intents list or the authoritative operation status.
+        // Any failed/ambiguous check preserves the intent exactly as saved.
+        const open = await window.api.barLocal.getOpenIntents().catch(() => null)
+        if (!Array.isArray(open)) throw new Error('Saved operations could not be checked, so this attempt was preserved unchanged. Retry the check before changing it.')
+        let statusRecord = null
+        let statusKnown = false
+        try {
+          statusRecord = await window.api.barLocal.getOperation(intent.operationId)
+          statusKnown = true
+        } catch (statusError) {
+          if (statusError?.code === 'OPERATION_NOT_FOUND') statusKnown = true
+          else throw new Error('The saved operation status could not be confirmed, so this attempt was preserved unchanged. Retry the check before changing it.')
+        }
+        const journaled = open.some((operation) => operation?.operation_id === intent.operationId)
+          || Boolean(statusRecord && ['executing', 'committed', 'refused'].includes(String(statusRecord.status || '')))
+        if (!journaled && statusKnown) {
+          value = String(value)
+          effectiveIntent = { ...intent, payload: { ...intent.payload, value } }
+          try { window.localStorage.setItem(intent.storageKey, JSON.stringify({ command: intent.command, operation_id: intent.operationId, payload: effectiveIntent.payload })) } catch { /* the submit below still uses the repaired in-memory intent */ }
+        }
+      }
+      await submitLocalSetting(intent.key, value, effectiveIntent); setMessage(`Saved ${intent.key} change was confirmed.`) }
+    catch (error) { setLocalSettingsError(error?.message || 'The exact saved settings change remains unresolved.') }
+    finally { setBusy('') }
+  }
+  const sectionClass = 'rounded-2xl border border-[#e5d9de] bg-white p-5 shadow-sm'
+  const inputClass = 'mt-1 w-full rounded-xl border border-[#d7c9c8] bg-white px-3 py-2.5 text-sm text-[#35242c] focus:border-[#c95635] focus:outline-none focus:ring-2 focus:ring-[#f4d2bb]'
+  const profileDraftMatchesSnapshot = Boolean(localProfileDraft && localProfileSnapshot
+    && localProfileDraft.business_name === localProfileSnapshot.name
+    && localProfileDraft.currency === localProfileSnapshot.currency
+    && localProfileDraft.timezone === localProfileSnapshot.timezone
+    && Object.keys(localProfileFieldLimits).every((key) => localProfileDraft.profile?.[key] === localProfileSnapshot.profile?.[key]))
+  const grantVersion = Number(grantSnapshot?.entitlement?.version)
+  const grantFeatures = Array.isArray(grantSnapshot?.entitlement?.features) ? grantSnapshot.entitlement.features : []
+  const grantStatus = grantState !== 'verified' ? 'Unavailable' : grantVersion === 0 && grantFeatures.length === 0
+    ? (localLicense?.reason === 'trial_active' ? 'Trial active. No paid licence installed yet.' : 'No signed add-on grant installed (version 0)')
+    : `Verified local grant version ${grantVersion}`
+  const licenseDate = (value) => { const text = String(value || ''); return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : '' }
+  const licenseLine = !localLicense
+    ? 'Local trial/licence status unavailable — the grant status above is shown separately.'
+    : localLicense.reason === 'trial_active'
+      ? `Trial active — ${Number.isSafeInteger(localLicense.days_remaining) ? `${localLicense.days_remaining} day(s) remaining` : 'days remaining unknown'}${licenseDate(localLicense.trial_expires_at) ? ` (ends ${licenseDate(localLicense.trial_expires_at)})` : ''}. Every add-on is included during the trial.`
+      : localLicense.reason === 'license_active'
+        ? (localLicense.license_perpetual === true
+          ? 'Licence active — perpetual (no expiry date).'
+          : `Licence active — ${Number.isSafeInteger(localLicense.days_remaining) ? `${localLicense.days_remaining} day(s) remaining` : 'expiry unknown'}${licenseDate(localLicense.license_expires_at) ? ` (expires ${licenseDate(localLicense.license_expires_at)})` : ''}.`)
+        : localLicense.reason === 'license_expired'
+          ? 'Licence expired — new trading is locked. Refresh from your account or import a signed grant below; existing records and backups stay available.'
+          : localLicense.reason === 'trial_expired'
+            ? 'Trial expired — new trading is locked. Refresh from your account or import a signed grant below; existing records and backups stay available.'
+            : 'Local trial/licence status unavailable — the grant status above is shown separately.'
+  const installedAddons = grantFeatures
+  const cashModelStorageKey = `bar-local-cash-model-v1:${scopeKey}`
+  const verifiedOutletCashModel = localOutletCashModel?.scopeKey === scopeKey ? localOutletCashModel : null
+  const currentCashModelIntent = pendingCashModelIntent?.storageKey === cashModelStorageKey ? pendingCashModelIntent : null
+  const currentCashModelIssue = cashModelIssue?.scopeKey === scopeKey ? cashModelIssue.message : ''
+
+  return <div className="hpos-settings-workspace mx-auto max-w-5xl p-4 md:p-6">
+    <header className="hpos-settings-hero mb-5 flex items-center justify-between gap-4 rounded-2xl border border-[#eadfe4] bg-[#fffaf7] p-5">
+      <div><p className="hpos-eyebrow">Manage · local Bar</p><h1 className="text-2xl font-bold text-gray-800">Settings</h1><p className="mt-1 text-sm text-gray-600">These controls use the authenticated local Bar authority for {settings?.business_name || settings?.lodge_name || 'this business'}.</p></div>
+      <button type="button" onClick={() => { setMessage(''); void refreshGrant(); void refreshEmail(); void refreshLocalSettings() }} disabled={busy !== ''} className="rounded-xl border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e] disabled:opacity-50">Refresh status</button>
+    </header>
+    <nav className="hpos-settings-tabs mb-5 flex gap-2 overflow-x-auto" aria-label="Settings sections">
+      {[['general', 'General & receipts'], ['license', 'Subscription & Access']].map(([key, label]) => <button key={key} type="button" onClick={() => chooseTab(key)} aria-current={activeTab === key ? 'page' : undefined} className={`rounded-xl px-4 py-2 text-sm font-bold ${activeTab === key ? 'bg-[#c95635] text-white' : 'border border-[#e5d9de] bg-white text-[#5d464e]'}`}>{label}</button>)}
+    </nav>
+    {activeTab === 'general' && <nav aria-label="Local Bar system pages" className="mb-5 flex flex-wrap gap-2 rounded-xl border border-[#e5d9de] bg-white p-3">
+      <button type="button" onClick={() => navigate('/hpos/system-health?tab=devices')} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Devices & system health</button>
+      <button type="button" onClick={() => navigate('/hpos/system-health?tab=recovery')} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Local Recovery</button>
+      <button type="button" onClick={() => navigate('/data-management')} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Data & backups</button>
+    </nav>}
+    {message && <p role="status" className="mb-4 rounded-xl border border-[#efd09e] bg-[#fff3df] px-4 py-3 text-sm text-[#794017]">{message}</p>}
+    {activeTab === 'license' ? <section className={sectionClass}>
+      <div className="flex items-start gap-3"><CreditCard className="mt-1 text-[#c95635]"/><div><h2 className="text-lg font-bold text-[#35242c]">Subscription & Access</h2><p className="mt-1 text-sm text-[#806d73]">Local Bar add-ons are activated only by a signed grant verified by this Bar’s local service. No cloud plan or price is changed here.</p></div></div>
+      <BarTrialAddonToggles />
+      <div className="mt-4 rounded-xl border border-[#e5d9de] bg-[#faf5f7] p-4">
+        {grantState === 'loading' ? <p className="text-sm text-[#806d73]">Checking local grant status…</p> : grantState === 'unavailable' ? <div><p role="alert" className="text-sm text-[#8b3027]">{grantError || 'Local grant status could not be verified.'}</p><button type="button" onClick={() => void refreshGrant()} className="mt-2 rounded-lg border border-[#d7c9c8] bg-white px-3 py-1.5 text-xs font-bold text-[#5d464e]">Retry grant status</button></div> : <>
+          <p className="text-sm font-semibold text-[#35242c]">Authority status: {grantStatus}</p>
+          <p className="mt-2 text-sm text-[#5d464e]">{licenseLine}</p>
+          {grantSnapshot?.trust?.configured === false && <p className="mt-2 text-sm text-[#8b3027]">Offline grant installation is unavailable because this local service has no pinned entitlement signing key configured.</p>}
+          {installedAddons.length ? <ul className="mt-2 list-disc pl-5 text-sm text-[#5d464e]">{installedAddons.map((name) => <li key={String(name)}>{String(name)}</li>)}</ul> : <p className="mt-2 text-sm text-[#806d73]">This verified local response contains no enabled add-on features.</p>}
+        </>}
+      </div>
+      {isOwner && <button type="button" onClick={refreshGrantFromAccount} disabled={busy !== ''} className="mt-4 mr-2 rounded-xl border border-[#c95635] bg-white px-4 py-2.5 text-sm font-bold text-[#c95635] disabled:opacity-50">{busy === 'grant-refresh' ? 'Checking your account…' : 'Refresh licence from account'}</button>}
+      {isOwner && <button type="button" onClick={importGrant} disabled={busy !== ''} className="mt-4 rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy === 'grant' ? 'Verifying signed grant…' : 'Import signed grant'}</button>}
+      {!isOwner && <p className="mt-4 text-sm text-[#806d73]">Only the signed-in local Bar owner can install a grant.</p>}
+      <LocalBarReportingSetup isOwner={isOwner} scope={{ business_id: settings?.id || settings?.lodge_id || '', outlet_id: settings?.outlet_id || '', account_id: user?.id || '' }} />
+    </section> : <div className="space-y-5">
+      <section className={sectionClass}>
+        <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-[#35242c]">Business identity and receipt details</h2><p className="mt-1 text-sm text-[#806d73]">These details are read from this Bar’s local business profile. Each save includes a reason and expected profile version.</p></div><button type="button" onClick={() => void refreshLocalProfile()} disabled={busy !== ''} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-xs font-bold text-[#5d464e] disabled:opacity-50">Refresh profile</button></div>
+        {localProfileState === 'loading' ? <p role="status" className="mt-4 text-sm text-[#806d73]">Reading the local business profile for the signed-in Bar scope…</p>
+          : localProfileState === 'unavailable' ? <p role="alert" className="mt-4 rounded-xl border border-[#e7b8b1] bg-[#fff4f2] p-3 text-sm text-[#8b3027]">{localProfileError || 'The local business identity is unavailable. No cloud business details are used.'}</p>
+            : localProfileDraft && <>
+              <p className="mt-3 text-xs text-[#806d73]">Local profile version {localProfileSnapshot?.version} · outlet {localProfileSnapshot?.outletId} · signed-in operator {localProfileSnapshot?.actorId}</p>
+              {pendingProfileIntent && <div className="mt-4 rounded-xl border border-[#efd09e] bg-[#fff3df] p-4 text-sm text-[#794017]"><strong>A business-profile save needs resolution</strong><p className="mt-1">Operation {pendingProfileIntent.operation_id} is kept with its exact scope, values, version and reason. Retry it before editing these values.</p><button type="button" onClick={retryLocalBusinessProfile} disabled={busy !== ''} className="mt-3 rounded-lg border border-[#c89650] bg-white px-3 py-2 text-xs font-bold disabled:opacity-50">{busy === 'business-profile-retry' ? 'Checking saved operation…' : 'Retry saved profile change'}</button></div>}
+              {localProfileError && <p role="alert" className="mt-4 rounded-xl border border-[#e7b8b1] bg-[#fff4f2] p-3 text-sm text-[#8b3027]">{localProfileError}</p>}
+              <form onSubmit={saveLocalBusinessProfile} className="mt-4 grid gap-4">
+                <fieldset disabled={!canManage || busy !== '' || Boolean(pendingProfileIntent)} className="grid gap-4 disabled:opacity-75">
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <label className="text-sm font-semibold text-[#5d464e]">Business name<input required maxLength={200} value={localProfileDraft.business_name} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, business_name: event.target.value } : current)} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">This is the name shown for the local Bar business.</small></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Company or legal name<input maxLength={200} value={localProfileDraft.profile.company_name} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, company_name: event.target.value } } : current)} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">Printed as the company identity on receipts when supplied.</small></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Address<input maxLength={240} autoComplete="street-address" value={localProfileDraft.profile.address} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, address: event.target.value } } : current)} className={inputClass}/></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">City or town<input maxLength={120} autoComplete="address-level2" value={localProfileDraft.profile.city} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, city: event.target.value } } : current)} className={inputClass}/></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Country<input maxLength={120} autoComplete="country-name" value={localProfileDraft.profile.country} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, country: event.target.value } } : current)} className={inputClass}/></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Phone<input type="tel" maxLength={80} autoComplete="tel" value={localProfileDraft.profile.phone} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, phone: event.target.value } } : current)} className={inputClass}/></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Contact email<input type="email" maxLength={254} autoComplete="email" value={localProfileDraft.profile.email} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, email: event.target.value } } : current)} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">This is business contact information; it does not configure receipt delivery.</small></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Website<input maxLength={240} autoComplete="url" value={localProfileDraft.profile.website} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, website: event.target.value } } : current)} className={inputClass}/></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">VAT registration number<input maxLength={80} value={localProfileDraft.profile.vat_number} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, vat_number: event.target.value } } : current)} className={inputClass}/></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Currency code<input required minLength={3} maxLength={3} autoCapitalize="characters" value={localProfileDraft.currency} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, currency: event.target.value.toUpperCase() } : current)} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">Historical currency is locked after sales or accounting activity.</small></label>
+                    <label className="text-sm font-semibold text-[#5d464e]">Business time zone<input required maxLength={80} value={localProfileDraft.timezone} onChange={(event) => setLocalProfileDraft((current) => current ? { ...current, timezone: event.target.value } : current)} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">Use a supported zone such as Africa/Gaborone. Open shifts and drawer periods can prevent a change.</small></label>
+                  </div>
+                  <div className="rounded-xl border border-[#e5d9de] bg-[#fffdfb] p-4">
+                    <label className="block text-sm font-bold text-[#35242c]">Business logo (PNG)</label>
+                    <p className="mt-1 text-xs text-[#806d73]">The local profile accepts RGB or RGBA PNG images up to 128 KiB and 1024 × 1024 pixels.</p>
+                    {localProfileDraft.profile.logo_data_url ? <img src={localProfileDraft.profile.logo_data_url} alt="Local business logo preview" className="mt-3 max-h-20 max-w-48 object-contain"/> : <p className="mt-3 text-sm text-[#806d73]">No local business logo saved.</p>}
+                    <div className="mt-3 flex flex-wrap gap-2"><label className="cursor-pointer rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-xs font-bold text-[#5d464e]">Choose PNG<input type="file" accept="image/png" onChange={chooseLocalLogo} className="sr-only"/></label>{localProfileDraft.profile.logo_data_url && <button type="button" onClick={() => setLocalProfileDraft((current) => current ? { ...current, profile: { ...current.profile, logo_data_url: '' } } : current)} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-xs font-bold text-[#5d464e]">Remove logo</button>}</div>
+                  </div>
+                  <label className="text-sm font-semibold text-[#5d464e]">Reason for change<textarea required minLength={8} maxLength={500} value={localProfileReason} onChange={(event) => setLocalProfileReason(event.target.value)} className={`${inputClass} min-h-20 resize-y`}/><small className="mt-1 block font-normal text-[#806d73]">This reason is recorded with the local authority’s versioned change.</small></label>
+                  <button type="submit" disabled={!canManage || busy !== '' || Boolean(pendingProfileIntent) || profileDraftMatchesSnapshot || localProfileReason.trim().length < 8} className="w-fit rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy === 'business-profile' ? 'Saving local profile…' : 'Save business identity'}</button>
+                </fieldset>
+                {!canManage && <p className="text-sm text-[#806d73]">Only the signed-in local Bar owner with settings permission can edit business identity.</p>}
+              </form>
+            </>}
+      </section>
+      <section className={sectionClass}>
+        <div><h2 className="text-lg font-bold text-[#35242c]">Owner sign-in email</h2><p className="mt-1 text-sm text-[#806d73]">This is the email you use to sign in to this Bar. It is separate from the business contact email above, and changing it does not change your password or PIN.</p></div>
+        {ownerEmailNotice && <p role="status" className="mt-4 rounded-xl border border-[#bcd9c3] bg-[#f2fbf4] p-3 text-sm text-[#245c35]">{ownerEmailNotice}</p>}
+        {ownerEmailError && <p role="alert" className="mt-4 rounded-xl border border-[#e7b8b1] bg-[#fff4f2] p-3 text-sm text-[#8b3027]">{ownerEmailError}</p>}
+        <form onSubmit={submitOwnerEmailChange} className="mt-4 grid gap-4 md:grid-cols-2">
+          <label className="text-sm font-semibold text-[#5d464e]">New sign-in email<input type="email" required maxLength={254} autoComplete="email" value={ownerEmailForm.new_email} onChange={(event) => setOwnerEmailForm((current) => ({ ...current, new_email: event.target.value }))} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">Current owner password<input type="password" required maxLength={128} autoComplete="current-password" value={ownerEmailForm.current_password} onChange={(event) => setOwnerEmailForm((current) => ({ ...current, current_password: event.target.value }))} className={inputClass}/></label>
+          <button type="submit" disabled={ownerEmailBusy || !isOwner} className="w-fit rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{ownerEmailBusy ? 'Saving sign-in email…' : 'Change sign-in email'}</button>
+        </form>
+        {!isOwner && <p className="mt-3 text-sm text-[#806d73]">Only the signed-in local Bar owner can change the sign-in email.</p>}
+      </section>
+      <section className={sectionClass}>
+        <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-[#35242c]">Local selling and receipt settings</h2><p className="mt-1 text-sm text-[#806d73]">Each value is read from this Bar’s local database and saved with its current version. Missing or unreadable fields stay unavailable.</p></div><button type="button" onClick={() => void refreshLocalSettings()} disabled={busy !== ''} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-xs font-bold text-[#5d464e] disabled:opacity-50">Refresh local settings</button></div>
+        {localSettingsState === 'loading' ? <p className="mt-4 text-sm text-[#806d73]">Reading the verified local settings snapshot…</p> : localSettingsState === 'unavailable' ? <p role="alert" className="mt-4 text-sm text-[#8b3027]">{localSettingsError || 'Local settings are unavailable. No values are assumed.'}</p> : <>
+          {pendingSettingOps.length > 0 && <div className="mt-4 rounded-xl border border-[#efd09e] bg-[#fff3df] p-4 text-sm text-[#794017]"><strong>A settings change needs resolution</strong><p className="mt-1">Retry the same saved operation before making another change. Operation IDs and values are retained without credentials.</p><div className="mt-3 flex flex-wrap gap-2">{pendingSettingOps.map((intent) => <button key={intent.operationId} type="button" onClick={() => retryLocalSetting(intent)} disabled={busy !== ''} className="rounded-lg border border-[#c89650] bg-white px-3 py-2 text-xs font-bold">Retry {intent.key}</button>)}</div></div>}
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {[
+              ['tax_inclusive', 'Product prices include tax', 'When enabled, each product price is treated as already including its saved tax rate. Changing this while tabs are open is refused by the local authority.'],
+              ['default_tax_rate', 'Default tax rate (%)', 'Enter 14 for 14%. New product tax defaults use this value.'],
+              ['receipt_series', 'Receipt prefix', 'This short prefix appears before the receipt number. Use 1–8 letters, digits, hyphens or underscores.'],
+              ['receipt_footer', 'Receipt footer', 'A short message printed after the sale details. Keep it to 500 characters or fewer.'],
+              ['discount_approval_threshold_percent', 'Manager approval threshold (%)', 'Discounts above this percentage need a different authorised manager. A manager can approve up to the full sale value; the local authority rejects a discount larger than that sale value.'],
+              ['allow_negative_stock', 'Allow stock below zero', 'When enabled, a sale can bring the recorded stock below zero. The local authority still records the exact stock movement.']
+            ].map(([key, label, description]) => {
+              const row = localSettingRows?.[key]
+              if (!row) return <article key={key} className="rounded-xl border border-dashed border-[#d7c9c8] p-4"><h3 className="font-bold text-[#35242c]">{label}</h3><p className="mt-1 text-sm text-[#806d73]">This field is not present in the verified local settings snapshot.</p></article>
+              const checked = Boolean(localSettingDrafts[key])
+              const value = localSettingDrafts[key]
+              return <form key={key} onSubmit={(event) => saveLocalSetting(event, key)} className="rounded-xl border border-[#e5d9de] bg-[#fffdfb] p-4">
+                <label className="block text-sm font-bold text-[#35242c]" htmlFor={`bar-setting-${key}`}>{label}</label><p id={`bar-setting-help-${key}`} className="mt-1 text-xs text-[#806d73]">{description}</p>
+                {key === 'tax_inclusive' || key === 'allow_negative_stock'
+                  ? <label className="mt-3 flex items-center gap-2 text-sm font-semibold text-[#5d464e]"><input id={`bar-setting-${key}`} aria-describedby={`bar-setting-help-${key}`} type="checkbox" checked={checked} onChange={(event) => setLocalSettingDrafts({ ...localSettingDrafts, [key]: event.target.checked })}/>{checked ? 'Enabled' : 'Disabled'}</label>
+                  : key === 'receipt_footer'
+                    ? <textarea id={`bar-setting-${key}`} aria-describedby={`bar-setting-help-${key}`} maxLength={500} value={String(value ?? '')} onChange={(event) => setLocalSettingDrafts({ ...localSettingDrafts, [key]: event.target.value })} className={`${inputClass} min-h-20 resize-y`}/>
+                    : <input id={`bar-setting-${key}`} aria-describedby={`bar-setting-help-${key}`} required inputMode="decimal" value={String(value ?? '')} onChange={(event) => setLocalSettingDrafts({ ...localSettingDrafts, [key]: event.target.value })} className={inputClass}/>}
+                <button type="submit" disabled={busy !== '' || (key === 'tax_inclusive' || key === 'allow_negative_stock' ? checked === Boolean(row.value) : String(value ?? '') === String(key === 'default_tax_rate' ? rateToPercentDisplay(row.value) : (row.value ?? '')))} className="mt-3 rounded-lg bg-[#c95635] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy === key ? 'Saving…' : 'Save setting'}</button>
+              </form>
+            })}
+          </div>
+          <div className="mt-5 rounded-xl border border-[#e5d9de] bg-[#faf5f7] p-4">
+            <h3 className="font-bold text-[#35242c]">Outlet cash handling</h3>
+            <p className="mt-1 text-xs text-[#806d73]">Choose one shared drawer for the outlet, or separate staff cash-ups. Changing the model is blocked until all Till shifts are closed and every drawer period and cash-up is settled and reviewed.</p>
+            {localOutletCashModelState === 'loading' ? <p role="status" className="mt-3 text-sm text-[#806d73]">Verifying this outlet’s cash handling…</p>
+              : !verifiedOutletCashModel ? <p role="alert" className="mt-3 text-sm text-[#8b3027]">The outlet cash handling model or version is unavailable. Refresh the local Settings snapshot before changing it.</p>
+                : <>
+                  <p className="mt-3 text-sm font-semibold text-[#35242c]">Current model: {verifiedOutletCashModel.cash_model === 'shared_drawer' ? 'One shared drawer' : 'Separate staff cash-ups'} · version {verifiedOutletCashModel.version}</p>
+                  {currentCashModelIntent && <div className="mt-3 rounded-lg border border-[#efd09e] bg-[#fff3df] p-3 text-sm text-[#794017]"><strong>A saved cash handling change needs resolution.</strong><p className="mt-1">Keep its original operation ID and retry the exact change before selecting another model.</p><button type="button" onClick={retryLocalCashModel} disabled={!canManageCashModel || busy !== ''} className="mt-2 rounded-lg border border-[#c89650] bg-white px-3 py-2 text-xs font-bold disabled:opacity-50">{busy === 'cash-model' ? 'Checking saved change…' : 'Retry saved change'}</button></div>}
+                  {canManageCashModel ? <div className="mt-3 flex flex-wrap items-end gap-3">
+                    <label htmlFor="bar-outlet-cash-model" className="min-w-56 flex-1 text-sm font-semibold text-[#5d464e]">Cash handling model<select id="bar-outlet-cash-model" aria-describedby="bar-outlet-cash-model-help" value={localOutletCashModelDraft} disabled={busy !== '' || Boolean(currentCashModelIntent) || Boolean(currentCashModelIssue)} onChange={(event) => setLocalOutletCashModelDraft(event.target.value)} className={inputClass}><option value="shared_drawer">One shared drawer</option><option value="personal_bank">Separate staff cash-ups</option></select></label>
+                    <button type="button" onClick={saveLocalCashModel} disabled={busy !== '' || !verifiedOutletCashModel || Boolean(currentCashModelIntent) || Boolean(currentCashModelIssue) || localOutletCashModelDraft === verifiedOutletCashModel.cash_model} className="rounded-lg bg-[#c95635] px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busy === 'cash-model' ? 'Saving…' : 'Save cash handling'}</button>
+                  </div> : <p className="mt-3 text-sm text-[#806d73]">Your signed-in Bar role may view this model but cannot change it.</p>}
+                  <p id="bar-outlet-cash-model-help" className="mt-2 text-xs text-[#806d73]">The local authority checks your permission, outlet version, shifts, drawer periods and pending cash-ups before it accepts a change.</p>
+                </>}
+            {currentCashModelIssue && <p role="alert" className="mt-3 rounded-lg border border-[#e7b8b1] bg-[#fff4f2] p-3 text-sm text-[#8b3027]">{currentCashModelIssue}</p>}
+          </div>
+        </>}
+      </section>
+      <section className={sectionClass}>
+        <div className="flex items-start gap-3"><Mail className="mt-1 text-[#c95635]"/><div><h2 className="text-lg font-bold text-[#35242c]">Receipt email delivery</h2><p className="mt-1 text-sm text-[#806d73]">SMTP credentials are encrypted by this computer and scoped to the signed-in Bar. They are never sent to cloud Settings.</p></div></div>
+        <div className="mt-4 rounded-xl border border-[#e5d9de] bg-[#faf5f7] p-4">
+          <p className="text-sm font-semibold text-[#35242c]">Receipt delivery: {emailState === 'loading' ? 'Checking…' : emailState === 'unavailable' ? 'Unavailable' : emailStatus?.status === 'configured' ? 'Configured' : 'Not configured'}</p>
+          {emailStatus?.from && <p className="mt-1 text-sm text-[#5d464e]">Sender: {emailStatus.from}</p>}
+          {emailStatus?.reason && <p className="mt-1 text-sm text-[#806d73]">{emailStatus.reason}</p>}
+        </div>
+        {canManage ? <form onSubmit={saveEmail} className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm font-semibold text-[#5d464e]">SMTP host<input required autoComplete="off" value={emailConfig.host} onChange={(event) => setEmailConfig({ ...emailConfig, host: event.target.value })} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">Port<input required type="number" min="1" max="65535" value={emailConfig.port} onChange={(event) => setEmailConfig({ ...emailConfig, port: event.target.value })} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">SMTP username<input required autoComplete="off" value={emailConfig.user} onChange={(event) => setEmailConfig({ ...emailConfig, user: event.target.value })} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">SMTP password<input required type="password" autoComplete="new-password" value={emailConfig.password} onChange={(event) => setEmailConfig({ ...emailConfig, password: event.target.value })} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">Enter it when saving; the saved password is never read back into this form.</small></label>
+          <label className="text-sm font-semibold text-[#5d464e]">From address<input required type="email" autoComplete="off" value={emailConfig.from} onChange={(event) => setEmailConfig({ ...emailConfig, from: event.target.value })} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">Reply-to address<input type="email" autoComplete="off" value={emailConfig.reply_to} onChange={(event) => setEmailConfig({ ...emailConfig, reply_to: event.target.value })} className={inputClass}/></label>
+          <button type="submit" disabled={busy !== ''} className="sm:col-span-2 w-fit rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy === 'email' ? 'Saving securely…' : 'Save local email settings'}</button>
+        </form> : <p className="mt-4 text-sm text-[#806d73]">SMTP details are available only to an owner with local settings permission.</p>}
+      </section>
+    </div>}
+  </div>
 }

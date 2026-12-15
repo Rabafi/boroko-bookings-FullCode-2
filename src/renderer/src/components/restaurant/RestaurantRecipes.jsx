@@ -1,10 +1,30 @@
 // @ts-check
-import { useState, useEffect } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { useSearchParams } from "react-router";
 import { Plus, Pencil, Trash2, X } from "lucide-react";
+import { useAuth, useSettings } from "../../app-context";
 import { ErrorNotice } from "../shared/ErrorNotice";
+import { createBarLocalRecipesApi } from "./barLocalRecipesApi";
 
 export default function RestaurantRecipes() {
+  const { settings } = useSettings();
+  const { user } = useAuth();
+  const localAuthority = settings?.authority_mode === "bar_local" || user?.localAuthority === true;
+  const localScope = useMemo(() => ({
+    businessId: String(settings?.id || settings?.lodge_id || user?.lodge_id || ""),
+    outletId: String(settings?.outlet_id || ""),
+    staffId: String(user?.id || user?.user_id || ""),
+  }), [settings?.id, settings?.lodge_id, settings?.outlet_id, user?.lodge_id, user?.id, user?.user_id]);
+  const localApi = useMemo(() => {
+    if (!localAuthority) return null;
+    try { return createBarLocalRecipesApi(window.api?.barLocal, localScope); }
+    catch (error) { return { error }; }
+  }, [localAuthority, localScope]);
+  const requireLocalApi = () => {
+    if (!localApi || localApi.error) throw localApi?.error || new Error("The signed-in local Bar scope is unavailable. No hosted recipe request was made.");
+    return localApi;
+  };
+  const [localPending, setLocalPending] = useState([]);
   const [searchParams] = useSearchParams();
   const [recipes, setRecipes] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
@@ -24,7 +44,7 @@ export default function RestaurantRecipes() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [localAuthority, localApi]);
 
   useEffect(() => {
     const menuItemId = searchParams.get("menu_item_id");
@@ -35,7 +55,7 @@ export default function RestaurantRecipes() {
       menu_item_id: menuItemId,
       serving_size: "1",
       ingredients: [
-        { inventory_item_id: "", quantity: "", unit: "", waste_percent: "" },
+        { inventory_item_id: "", quantity: "", unit: "", waste_percent: "", unit_cost: "" },
       ],
     });
     setError("");
@@ -49,6 +69,15 @@ export default function RestaurantRecipes() {
     try {
       setLoading(true);
       setError("");
+      if (localAuthority) {
+        const api = requireLocalApi();
+        const loaded = await api.load();
+        setRecipes(Array.isArray(loaded.recipes) ? loaded.recipes : []);
+        setMenuItems(Array.isArray(loaded.menuItems) ? loaded.menuItems : []);
+        setInventoryItems(Array.isArray(loaded.inventoryItems) ? loaded.inventoryItems : []);
+        setLocalPending(api.pendingAll(window.localStorage));
+        return;
+      }
       const [r, m, inventory] = await Promise.all([
         window.api.pos.getRecipes(),
         window.api.pos.getMenuItems(),
@@ -72,7 +101,7 @@ export default function RestaurantRecipes() {
       menu_item_id: "",
       serving_size: "",
       ingredients: [
-        { inventory_item_id: "", quantity: "", unit: "", waste_percent: "" },
+        { inventory_item_id: "", quantity: "", unit: "", waste_percent: "", unit_cost: "" },
       ],
     });
     setShowForm(true);
@@ -91,6 +120,7 @@ export default function RestaurantRecipes() {
               quantity: i.quantity || "",
               unit: i.unit || "",
               waste_percent: i.wastage_pct || i.waste_percent || "",
+              unit_cost: i.unit_cost ?? i.recipe_unit_cost ?? i.latest_unit_cost ?? "",
             }))
           : [
               {
@@ -98,6 +128,7 @@ export default function RestaurantRecipes() {
                 quantity: "",
                 unit: "",
                 waste_percent: "",
+                unit_cost: "",
               },
             ],
     });
@@ -109,7 +140,7 @@ export default function RestaurantRecipes() {
       ...form,
       ingredients: [
         ...form.ingredients,
-        { inventory_item_id: "", quantity: "", unit: "", waste_percent: "" },
+        { inventory_item_id: "", quantity: "", unit: "", waste_percent: "", unit_cost: "" },
       ],
     });
   }
@@ -117,7 +148,28 @@ export default function RestaurantRecipes() {
   function updateIngredient(index, field, value) {
     const updated = [...form.ingredients];
     updated[index] = { ...updated[index], [field]: value };
+    if (localAuthority && field === "inventory_item_id") {
+      const item = inventoryItems.find((row) => row.id === value);
+      if (item) updated[index].unit_cost = item.latest_unit_cost ?? item.unit_cost ?? updated[index].unit_cost ?? "";
+    }
     setForm({ ...form, ingredients: updated });
+  }
+
+  async function retryLocalPending() {
+    try {
+      setSaving(true);
+      setError("");
+      setNotice("");
+      const api = requireLocalApi();
+      for (const pending of localPending) await api.retry(window.localStorage, pending.productId);
+      setNotice("Saved recipe operation confirmed. Recipes refreshed from this Bar.");
+      await loadData();
+    } catch (err) {
+      console.error("Failed to confirm saved recipe operation:", err);
+      setError(err.message || "Could not confirm the saved recipe operation. Keep it pending and retry the exact operation before editing that recipe.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   function removeIngredient(index) {
@@ -155,6 +207,38 @@ export default function RestaurantRecipes() {
       setSaving(true);
       setError("");
       setNotice("");
+      if (localAuthority) {
+        const api = requireLocalApi();
+        if (!form.menu_item_id) {
+          setError("Choose the menu item this recipe belongs to. On this Bar a recipe cannot be saved without its menu item, and no hosted recipe was created.");
+          return;
+        }
+        const lines = validIngredients.map((i) => {
+          const stockItem = inventoryItems.find((row) => row.id === i.inventory_item_id);
+          return {
+            ingredient_product_id: i.inventory_item_id,
+            quantity: String(i.quantity ?? "").trim(),
+            unit_cost: String(i.unit_cost ?? stockItem?.latest_unit_cost ?? stockItem?.unit_cost ?? "").trim(),
+          };
+        });
+        const invalidLine = lines.find((line) => !/^\d+(?:\.\d{1,6})?$/.test(line.quantity) || Number(line.quantity) <= 0 || !/^\d+(?:\.\d{1,2})?$/.test(line.unit_cost));
+        if (invalidLine) {
+          setError("Each ingredient on this Bar needs a positive quantity (up to six decimal places) and a unit cost with at most two decimal places. Set the stock item's cost in Stock first, then save again — no recipe was changed.");
+          return;
+        }
+        const existingRecipe = recipes.find((recipe) => recipe.menu_item_id === form.menu_item_id);
+        const localPayload = {
+          product_id: form.menu_item_id,
+          expected_version: existingRecipe ? Number(existingRecipe.version) || 0 : 0,
+          lines,
+        };
+        await api.save(window.localStorage, localPayload);
+        setShowForm(false);
+        setEditingRecipe(null);
+        setNotice(`Recipe ${editingRecipe ? "updated" : "saved"} on this Bar and linked ingredient quantities saved.`);
+        await loadData();
+        return;
+      }
       if (editingRecipe) {
         payload.id = editingRecipe.id;
         payload.version = (editingRecipe.version || 1) + 1;
@@ -177,6 +261,10 @@ export default function RestaurantRecipes() {
   }
 
   async function deleteRecipe(id) {
+    if (localAuthority) {
+      setError("This Bar has no hosted recipe delete. Clear the recipe's ingredients and save, or use Menu & Modifiers — no recipe was deleted.");
+      return;
+    }
     if (!confirm("Delete this recipe?")) return;
     try {
       setError("");
@@ -224,6 +312,27 @@ export default function RestaurantRecipes() {
       {notice && (
         <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
           {notice}
+        </div>
+      )}
+      {localAuthority && localPending.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>
+            {localPending.length} saved recipe change{localPending.length === 1 ? "" : "s"} still need{localPending.length === 1 ? "s" : ""} confirmation on this Bar. Retry uses the exact saved operation — do not edit that recipe until it resolves.
+          </p>
+          <ul className="mt-1 list-disc pl-5 text-xs">
+            {localPending.map((pending) => (
+              <li key={pending.operationId}>
+                Recipe for menu item {pending.productId} — operation {pending.operationId}
+              </li>
+            ))}
+          </ul>
+          <button
+            onClick={retryLocalPending}
+            disabled={saving}
+            className="bb-btn-outline mt-2 text-sm"
+          >
+            Retry saved recipe operation{localPending.length === 1 ? "" : "s"}
+          </button>
         </div>
       )}
 
@@ -310,12 +419,14 @@ export default function RestaurantRecipes() {
                       >
                         <Pencil size={14} />
                       </button>
-                      <button
-                        onClick={() => deleteRecipe(recipe.id)}
-                        className="text-gray-400 hover:text-red-600 p-1"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      {!localAuthority && (
+                        <button
+                          onClick={() => deleteRecipe(recipe.id)}
+                          className="text-gray-400 hover:text-red-600 p-1"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -457,6 +568,14 @@ export default function RestaurantRecipes() {
                   is optional—for example, enter 5 when roughly 5% is lost
                   during preparation.
                 </p>
+                {localAuthority && (
+                  <p className="mb-2 text-xs leading-5 text-gray-500">
+                    On this Bar the recipe belongs to the chosen menu item.
+                    Quantity and unit cost per serving set its cost and
+                    margin; a recipe is removed by clearing its ingredients
+                    and saving.
+                  </p>
+                )}
                 <div className="space-y-3">
                   {form.ingredients.map((ing, i) => (
                     <div
@@ -541,6 +660,23 @@ export default function RestaurantRecipes() {
                             placeholder="e.g. 5"
                           />
                         </label>
+                        {localAuthority && (
+                          <label className="text-xs font-medium text-gray-600">
+                            Unit cost (P)
+                            <input
+                              value={ing.unit_cost || ""}
+                              onChange={(e) =>
+                                updateIngredient(i, "unit_cost", e.target.value)
+                              }
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className="bb-input w-full mt-1"
+                              placeholder="e.g. 0.10"
+                              aria-label={`Unit cost for ingredient ${i + 1}`}
+                            />
+                          </label>
+                        )}
                       </div>
                       {form.ingredients.length > 1 && (
                         <button

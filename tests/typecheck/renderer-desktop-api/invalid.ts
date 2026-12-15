@@ -78,6 +78,36 @@ if ('financialPendingBookingIds' in syncStatusResult) {
   const unvalidatedBookingId: string = syncStatusResult.financialPendingBookingIds[0];
   void unvalidatedBookingId;
 }
+if ('mesh' in syncStatusResult && syncStatusResult.mesh) {
+  const unvalidatedMeshLock: string = syncStatusResult.mesh.activeLocks[0];
+  void unvalidatedMeshLock;
+}
+
+type UsageSnapshotResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'usage:getSnapshot'>;
+type UsageSnapshotSuccess = Extract<UsageSnapshotResult, { stale: boolean }>;
+declare const usageSuccess: UsageSnapshotSuccess;
+const invalidUsageSource: UsageSnapshotSuccess = { ...usageSuccess, source: 'manual' };
+void invalidUsageSource;
+
+type PosDiscardResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'pos:discardLocalVoidRecord'>;
+const invalidVoidDisposition: PosDiscardResult = { success: true, discarded: 'override-3', disposition: 'unknown', orderId: null };
+void invalidVoidDisposition;
+
+type BookingRefundResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'bookings:refund'>;
+declare const bookingRefundResult: BookingRefundResult;
+if (bookingRefundResult.success === true && bookingRefundResult.offline === undefined) {
+  const unvalidatedRefundApprover: string = bookingRefundResult.approved_by;
+  void unvalidatedRefundApprover;
+}
+if (bookingRefundResult.success === true) {
+  const unvalidatedRefundBookingId: string = bookingRefundResult.booking_id;
+  void unvalidatedRefundBookingId;
+}
+const invalidRefundAmount: BookingRefundResult = { success: true, offline: true, pending_approval: true, booking_id: 'booking-1', request_id: 'refund-request-1', request: null, refund_amount: '75', retained_amount: 25, retained_percent: 25, method: 'bank_transfer', proof_reference: 'receipt-1', notes: '' };
+void invalidRefundAmount;
+type BookingRefundGroupResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'bookings:refundGroup'>;
+const invalidGroupedRefundFailure: BookingRefundGroupResult = { success: true, group_id: 'group-1', invoice_number: 'INV-1', refund_amount: 75, retained_amount: 25, results: [{ booking_id: 'booking-1', refund_amount: 75, retained_amount: 25, result: { success: false, error: 'Refund rejected' } }] };
+void invalidGroupedRefundFailure;
 
 // @ts-expect-error -- Node globals are excluded from the browser renderer profile.
 const processVersion = process.version;

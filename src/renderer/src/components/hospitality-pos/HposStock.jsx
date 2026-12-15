@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { AlertTriangle, Boxes, ClipboardCheck, History, PackageCheck, Plus, Printer, RefreshCw, ScanLine, Search, X } from 'lucide-react'
-import { useAccess, useSettings } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
@@ -11,18 +11,35 @@ import HposProductWizard from './HposProductWizard'
 import { unpackTransport } from '../../transportUnpack'
 import { buildOptionalUnitCostPatch } from '../../../../shared/inventoryStockForm'
 import { createBarcodeScannerDecoder } from '../../../../shared/barcodeScanner'
+import { useSelfHealingRetry } from '../../utils/selfHealingRetry'
 import { formatStockMutationNotice, validateSingleStockQuantity } from './hposStockState'
 import { WASTE_MOVEMENT_PREFIX } from '../../../../shared/wasteSummary'
 import { transportErrorMessage } from '../../../../shared/transportErrors'
 import { isArchivedOnlyStockItem } from '../../../../shared/archivedStock'
+import { createLocalHposStockApi } from './bar-local/nativeStockApi.js'
 
 /** @typedef {{rows: unknown[], source: unknown, complete: boolean, loading: boolean, error: string}} StockHistoryReadState */
 
-/** @param {unknown} item */
+/**
+ * Expected inventory-item projection from inventory.js INVENTORY_ITEM_SELECT
+ * plus its legacy-column defaults. Persisted/cache rows are not validated by
+ * the main read path; this view does not assert that they were validated.
+ * @typedef {{id:string,name:string,category?:string|null,unit?:string|null,current_stock?:number|string|null,reorder_level?:number|string|null,selling_price?:number|string|null,outlet_id?:string|null,latest_unit_cost?:number|string|null,created_at?:string|null,updated_at?:string|null,sku?:string|null,barcode?:string|null,is_active?:boolean,lodge_id?:string|null,_pending_sync?:boolean,_sync_state?:string,_deleted_offline?:boolean}} StockItemExpectedReadView
+ * The main handler also returns this caught-error envelope on lookup failure.
+ * @typedef {(StockItemExpectedReadView & {success?:true})|{success:false,error:unknown}} StockBarcodeLookupExpectedResult
+ * @typedef {{item_id:string,item_name:string,unit:string,expected_qty:number,expected_updated_at:string|null,actual_qty:string|number,reason_code:string,reason:string}} StockCountLineDraft
+ * @typedef {{item_id:string,item_name:string,unit:string,quantity:string|number,reason_code:string,reason:string}} StockDeliveryLineDraft
+ * @typedef {{mode:'count'|'receive'|'waste',item:StockItemExpectedReadView,operationId:string}} StockActionDraft
+ * Native Error applies ECMAScript ToString to its message argument; this view
+ * describes the constructor only and does not narrow or coerce the error leaf.
+ * @typedef {new (message?:unknown) => Error} ErrorConstructorWithRuntimeMessage
+ */
+
+/** @param {StockItemExpectedReadView} item */
 const stockNumber = (item) => Number(item.current_stock || 0)
-/** @param {unknown} item */
+/** @param {StockItemExpectedReadView} item */
 const reorderNumber = (item) => Number(item.reorder_level || 0)
-/** @param {unknown} item */
+/** @param {StockItemExpectedReadView} item */
 const isLow = (item) => reorderNumber(item) > 0 && stockNumber(item) <= reorderNumber(item)
 /** @param {unknown} value */
 const isOutletId = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''))
@@ -71,11 +88,22 @@ const ageDescription = (row) => {
 export default function HposStock() {
   const access = useAccess()
   const { settings } = useSettings()
+  const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const barOnly = isBarOnlyMode(settings)
-  const currency = settings?.currency || 'P'
+  // Match the same committed-authority signal as the shell, Manage hub and
+  // Products screen so stock reads/writes never fall through to cloud IPC.
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  const currency = settings?.currency || ''
   const canManage = canAccessCapability(access, 'inventory.manage')
+  const stockApi = useMemo(() => localAuthority
+    ? createLocalHposStockApi(window.api?.barLocal, { canManageMenu: canManage })
+    : window.api, [localAuthority, canManage])
+  const inventoryApi = stockApi.inventory
+  const outletsApi = stockApi.outlets
+  const posApi = stockApi.pos
+  const localOutletId = localAuthority ? String(settings?.outlet_id || '') : ''
   // `null` is the canonical unrestricted value (manager/admin); an array is
   // an assigned-outlet scope (cashier/supervisor). Never turn an empty scoped
   // array into a lodge-wide request.
@@ -83,7 +111,7 @@ export default function HposStock() {
     ? access.allowedOutletIds.map((id) => String(id))
     : null
   const outletScoped = Array.isArray(allowedOutletIds)
-  const [items, setItems] = useState(/** @type {unknown[]} */ ([]))
+  const [items, setItems] = useState(/** @type {StockItemExpectedReadView[]} */ ([]))
   const [itemsRead, setItemsRead] = useState({ source: 'unknown', complete: false })
   const [menuItems, setMenuItems] = useState([])
   const [showArchived, setShowArchived] = useState(false)
@@ -101,7 +129,7 @@ export default function HposStock() {
   const [showWizard, setShowWizard] = useState(false)
   const [wizardModifiers, setWizardModifiers] = useState([])
   const [editingItem, setEditingItem] = useState(null)
-  const [stockAction, setStockAction] = useState(null)
+  const [stockAction, setStockAction] = useState(/** @type {StockActionDraft|null} */ (null))
   const [lowOnly, setLowOnly] = useState(false)
   const [historyItemId, setHistoryItemId] = useState(null)
   const [movementHistory, setMovementHistory] = useState(/** @type {Record<string, StockHistoryReadState>} */ ({}))
@@ -109,12 +137,12 @@ export default function HposStock() {
   const [allHistory, setAllHistory] = useState(/** @type {StockHistoryReadState} */ ({ rows: [], source: 'unknown', complete: false, loading: false, error: '' }))
   const [printSheet, setPrintSheet] = useState(false)
   const [countAllOpen, setCountAllOpen] = useState(false)
-  const [countOperationId, setCountOperationId] = useState(null)
-  const [countLines, setCountLines] = useState([])
+  const [countOperationId, setCountOperationId] = useState(/** @type {string|null} */ (null))
+  const [countLines, setCountLines] = useState(/** @type {StockCountLineDraft[]} */ ([]))
   const [countNotes, setCountNotes] = useState('')
   const [deliveryOpen, setDeliveryOpen] = useState(false)
-  const [deliveryOperationId, setDeliveryOperationId] = useState(null)
-  const [deliveryLines, setDeliveryLines] = useState([])
+  const [deliveryOperationId, setDeliveryOperationId] = useState(/** @type {string|null} */ (null))
+  const [deliveryLines, setDeliveryLines] = useState(/** @type {StockDeliveryLineDraft[]} */ ([]))
   const [deliveryNotes, setDeliveryNotes] = useState('')
   const [deliveryBarcode, setDeliveryBarcode] = useState('')
   const [deliveryLookup, setDeliveryLookup] = useState('')
@@ -123,7 +151,10 @@ export default function HposStock() {
   const [barcodeCaptureActive, setBarcodeCaptureActive] = useState(false)
   const [barcodeScanStatus, setBarcodeScanStatus] = useState('')
   const barcodeInputRef = useRef(null)
-  const [actionForm, setActionForm] = useState({ quantity: '', reasonCode: '', reasonDetail: '', reason: '' })
+  const [stockItemOperation, setStockItemOperation] = useState(/** @type {{ id: string, payload: string }|null} */ (null))
+  const [stockItemOutcomeUnknown, setStockItemOutcomeUnknown] = useState(false)
+  const [actionForm, setActionForm] = useState({ quantity: '', reasonCode: '', reasonDetail: '', reason: '', approvalPin: '' })
+  const stockReadSequence = useRef(0)
 
   useEffect(() => {
     const onAfterPrint = () => setPrintSheet(false)
@@ -166,47 +197,65 @@ export default function HposStock() {
     return () => { clearTimeout(idleTimer); window.removeEventListener('keydown', onKeyDown, true) }
   }, [showCreate, barcodeCaptureActive])
 
+  /** @param {string} [requestedOutletId] */
   const loadItems = async (requestedOutletId = outletId) => {
+    const requestSequence = ++stockReadSequence.current
     setLoading(true)
     setError('')
     setAgingError('')
+    if (localAuthority) setItems([])
     // A failed refresh must never leave a prior server-certified envelope
     // authorizing a count against stale last-known rows.
     setItemsRead({ source: 'refreshing', complete: false })
     let outletRows = []
     try {
-      outletRows = await window.api?.outlets?.getAll?.() ?? []
+      outletRows = await outletsApi?.getAll?.() ?? []
     } catch (outletError) {
       if (outletScoped) setError(outletError?.message || 'Assigned stock outlets could not be loaded.')
     }
+    if (requestSequence !== stockReadSequence.current) return
     const activeOutlets = (Array.isArray(outletRows) ? outletRows : [])
       .filter((outlet) => outlet?.is_active !== false)
       .filter((outlet) => isOutletId(outlet?.id))
+      .filter((outlet) => !localAuthority || String(outlet.id) === localOutletId)
       .filter((outlet) => !outletScoped || allowedOutletIds.includes(String(outlet.id)))
     const requested = isOutletId(requestedOutletId) ? String(requestedOutletId) : ''
-    const nextOutletId = outletScoped
+    const nextOutletId = localAuthority
+      ? (activeOutlets.some((outlet) => String(outlet.id) === localOutletId) ? localOutletId : '')
+      : outletScoped
       ? (activeOutlets.some((outlet) => String(outlet.id) === requested) ? requested : String(activeOutlets[0]?.id || ''))
       : requested
     setOutlets(activeOutlets)
     setOutletId(nextOutletId)
-    const agingPromise = outletScoped && !nextOutletId
+    if (localAuthority && (!isOutletId(localOutletId) || !activeOutlets.some((outlet) => String(outlet.id) === localOutletId))) {
+      setItems([])
+      setMenuItems([])
+      setAging([])
+      setItemsRead({ source: 'unavailable', complete: false })
+      setError('The authenticated Bar outlet could not be verified. Refresh the local outlet list before relying on stock or recording a movement.')
+      setLoading(false)
+      return
+    }
+    const agingPromise = (outletScoped || localAuthority) && !nextOutletId
       ? Promise.reject(new Error('No assigned outlet is available for stock aging.'))
-      : (window.api?.inventory?.getBarStockAging?.(nextOutletId || null) ?? [])
-    const stockReadPromise = window.api?.inventory?.getItemsWithReadStatus
-      ? window.api.inventory.getItemsWithReadStatus()
+      : (inventoryApi?.getBarStockAging?.(nextOutletId || null) ?? [])
+    const stockReadPromise = inventoryApi?.getItemsWithReadStatus
+      ? inventoryApi.getItemsWithReadStatus()
       : Promise.reject(new Error('This app version cannot verify the stock source. Restart the app and refresh.'))
     // Menu catalogue is fail-soft: it only drives the archived-only clutter
     // filter below. A menu-read failure must never hide stock or block counts.
-    const menuPromise = window.api?.pos?.getMenuItems?.() ?? Promise.resolve([])
+    const menuPromise = posApi?.getMenuItems?.() ?? Promise.resolve([])
     const [itemsResult, agingResult, menuResult] = await Promise.allSettled([
       stockReadPromise,
       agingPromise,
       menuPromise
     ])
+    if (requestSequence !== stockReadSequence.current) return
     setMenuItems(menuResult?.status === 'fulfilled' && Array.isArray(menuResult.value) ? menuResult.value : [])
     if (itemsResult.status === 'fulfilled') {
       const inventoryRead = itemsResult.value || {}
-      const rows = unpackTransport(inventoryRead.items)
+      const rows = /** @type {StockItemExpectedReadView[]} */ (unpackTransport(inventoryRead.items))
+        .filter((item) => !localAuthority || String(item.outlet_id || '') === localOutletId)
       setItems(rows)
       setItemsRead({ source: inventoryRead.source || 'unknown', complete: inventoryRead.complete === true })
     }
@@ -219,27 +268,36 @@ export default function HposStock() {
     setLoading(false)
   }
 
-  useEffect(() => { loadItems() }, [])
+  useEffect(() => { loadItems(localAuthority ? localOutletId : outletId) }, [stockApi, localAuthority, localOutletId])
+
+  // Self-heal a failed stock load until the operator opens a dialog or saves;
+  // loadItems is sequence-guarded and read-only.
+  useSelfHealingRetry({
+    active: Boolean(error) && !saving && !showCreate && !stockAction && !countAllOpen && !deliveryOpen,
+    retry: () => loadItems(localAuthority ? localOutletId : outletId),
+  })
 
   // Modifier groups for the wizard's sizes & extras notice. Fail-soft:
   // the wizard works without them and Products remains the manager.
   useEffect(() => {
     let active = true
-    window.api?.pos?.getModifierGroups?.()
+    posApi?.getModifierGroups?.()
       .then((groups) => { if (active) setWizardModifiers(Array.isArray(groups) ? groups : []) })
       .catch(() => { if (active) setWizardModifiers([]) })
     return () => { active = false }
-  }, [])
+  }, [posApi])
 
+  /** @param {StockItemExpectedReadView} item */
   const openReceiveAction = (item) => {
     if (!item?.id) return
-    setActionForm({ quantity: '', reasonCode: 'delivery_received', reasonDetail: '', reason: '' })
+    setActionForm({ quantity: '', reasonCode: 'delivery_received', reasonDetail: '', reason: '', approvalPin: '' })
     setStockAction({ mode: 'receive', item, operationId: crypto.randomUUID() })
   }
 
+  /** @param {StockItemExpectedReadView} item */
   const openWasteAction = (item) => {
     if (!item?.id) return
-    setActionForm({ quantity: '', reasonCode: 'burnt_spoilt', reasonDetail: '', reason: '' })
+    setActionForm({ quantity: '', reasonCode: 'burnt_spoilt', reasonDetail: '', reason: '', approvalPin: '' })
     setStockAction({ mode: 'waste', item, operationId: crypto.randomUUID() })
   }
 
@@ -277,13 +335,17 @@ export default function HposStock() {
       ? (!outletScoped || !item.outlet_id || allowedOutletIds.includes(String(item.outlet_id)))
       : String(item.outlet_id || '') === String(outletId))
   )), [items, menuItems, outletId, outletScoped, allowedOutletIds, showArchived])
-  const stockCountsReady = itemsRead.complete && scopedItems.length > 0 && scopedItems.every((item) => Boolean(item?.updated_at))
+  const stockReadVerified = itemsRead.complete === true && (localAuthority
+    ? itemsRead.source === 'bar_local'
+    : !['unknown', 'unavailable', 'refreshing'].includes(itemsRead.source))
+  const stockCountsReady = stockReadVerified && scopedItems.length > 0 && scopedItems.every((item) => Boolean(item?.updated_at))
   // Offline counts queue against last-known expected quantities (same contract
   // as deliveries/waste). Certified reads stay required for certified labels;
   // this gate only allows queueing when every line carries a known baseline.
-  const stockCountsQueueable = scopedItems.length > 0 && scopedItems.every((item) => Boolean(item?.updated_at))
+  const stockCountsQueueable = scopedItems.length > 0 && scopedItems.every((item) => Boolean(item?.updated_at)) && (!localAuthority || stockCountsReady)
   const agingByItem = useMemo(() => new Map(aging.map((row) => [row.item_id, row])), [aging])
 
+  /** @param {StockItemExpectedReadView} item */
   const loadMovementHistory = async (item) => {
     if (!item?.id) return
     setHistoryItemId(item.id)
@@ -292,10 +354,10 @@ export default function HposStock() {
       [item.id]: { ...(current[item.id] || {}), loading: true, error: '' }
     }))
     try {
-      if (typeof window.api?.inventory?.getMovementsWithReadStatus !== 'function') {
+      if (typeof inventoryApi?.getMovementsWithReadStatus !== 'function') {
         throw new Error('This app version cannot certify item movement history. Restart the app and refresh.')
       }
-      const result = await window.api.inventory.getMovementsWithReadStatus({ item_id: item.id, limit: 50 })
+      const result = await inventoryApi.getMovementsWithReadStatus({ item_id: item.id, limit: 50 })
       setMovementHistory((current) => ({
         ...current,
         [item.id]: {
@@ -334,17 +396,22 @@ export default function HposStock() {
     setError('')
     setBarcodeScanStatus('')
     setEditingItem(null)
+    setStockItemOperation(null)
+    setStockItemOutcomeUnknown(false)
     setBarcodeTouched(false)
     setBarcodeCaptureActive(false)
     const preferredBarOutletId = String(outlets.find((outlet) => outlet?.is_active !== false && outlet?.type === 'beverage')?.id || '')
-    setNewItem({ name: '', category: 'Beer', barcode: '', opening_stock: '', unit: 'bottle', reorder_level: '', unit_cost: '', outlet_id: outletId || (barOnly ? preferredBarOutletId : '') })
+    setNewItem({ name: '', category: 'Beer', barcode: '', opening_stock: '', unit: 'bottle', reorder_level: '', unit_cost: '', outlet_id: localAuthority ? localOutletId : outletId || (barOnly ? preferredBarOutletId : '') })
     setShowCreate(true)
   }
 
+  /** @param {StockItemExpectedReadView} item */
   const openEdit = (item) => {
     setError('')
     setBarcodeScanStatus('')
     setEditingItem(item)
+    setStockItemOperation(null)
+    setStockItemOutcomeUnknown(false)
     setBarcodeTouched(false)
     setBarcodeCaptureActive(false)
     setNewItem({
@@ -355,7 +422,7 @@ export default function HposStock() {
       unit: item.unit || 'each',
       reorder_level: String(item.reorder_level ?? ''),
       unit_cost: item.latest_unit_cost == null ? '' : String(item.latest_unit_cost),
-      outlet_id: item.outlet_id || outletId || (barOnly ? String(outlets.find((outlet) => outlet?.is_active !== false && outlet?.type === 'beverage')?.id || '') : ''),
+      outlet_id: localAuthority ? localOutletId : item.outlet_id || outletId || (barOnly ? String(outlets.find((outlet) => outlet?.is_active !== false && outlet?.type === 'beverage')?.id || '') : ''),
     })
     setShowCreate(true)
   }
@@ -368,43 +435,59 @@ export default function HposStock() {
       return
     }
     setSaving(true); setError(''); setNotice('')
+    let localCommandSubmitted = false
     try {
-      const durableOutletId = isOutletId(newItem.outlet_id) && outlets.some((outlet) => String(outlet.id) === String(newItem.outlet_id))
-        ? String(newItem.outlet_id)
-        : null
+      const durableOutletId = localAuthority
+        ? (isOutletId(localOutletId) && outlets.some((outlet) => String(outlet.id) === localOutletId) ? localOutletId : null)
+        : isOutletId(newItem.outlet_id) && outlets.some((outlet) => String(outlet.id) === String(newItem.outlet_id))
+          ? String(newItem.outlet_id)
+          : null
+      if (localAuthority && !durableOutletId) throw new Error('The authenticated Bar outlet is not verified. Refresh stock before saving.')
       const barcodePatch = editingItem
-        ? (barcodeTouched ? { barcode: String(newItem.barcode || '').trim() || null } : {})
+        ? (localAuthority || barcodeTouched ? { barcode: String(newItem.barcode || '').trim() || null } : {})
         : { barcode: String(newItem.barcode || '').trim() || null }
+      const request = editingItem
+        ? {
+            name: newItem.name.trim(), category: newItem.category.trim() || null,
+            unit: newItem.unit.trim() || 'each', reorder_level: Number(newItem.reorder_level || 0),
+            ...costPatch.patch, ...barcodePatch, outlet_id: durableOutletId,
+            ...(localAuthority ? { expected_version: editingItem.product_version } : {})
+          }
+        : {
+            name: newItem.name.trim(), category: newItem.category.trim() || null,
+            current_stock: Number(newItem.opening_stock || 0), unit: newItem.unit.trim() || 'each',
+            reorder_level: Number(newItem.reorder_level || 0), ...costPatch.patch,
+            ...barcodePatch, outlet_id: durableOutletId
+          }
+      const payloadKey = JSON.stringify(request)
+      const operationId = localAuthority
+        ? (stockItemOperation?.payload === payloadKey ? stockItemOperation.id : crypto.randomUUID())
+        : undefined
+      if (localAuthority) setStockItemOperation({ id: operationId, payload: payloadKey })
+      if (localAuthority) localCommandSubmitted = true
       const result = editingItem
-        ? await window.api.inventory.updateItem(editingItem.id, {
-            name: newItem.name.trim(),
-            category: newItem.category.trim() || null,
-            unit: newItem.unit.trim() || 'each',
-            reorder_level: Number(newItem.reorder_level || 0),
-            ...costPatch.patch,
-            ...barcodePatch,
-            outlet_id: durableOutletId,
-          })
-        : await window.api.inventory.createItem({
-            name: newItem.name.trim(),
-            category: newItem.category.trim() || null,
-            current_stock: Number(newItem.opening_stock || 0),
-            unit: newItem.unit.trim() || 'each',
-            reorder_level: Number(newItem.reorder_level || 0),
-            ...costPatch.patch,
-            ...barcodePatch,
-            outlet_id: durableOutletId,
-          })
-      if (!result?.success) throw new Error(result?.error || 'Could not create this stock item.')
+        ? await inventoryApi.updateItem(editingItem.id, { ...request, ...(operationId ? { operation_id: operationId } : {}) })
+        : await inventoryApi.createItem({ ...request, ...(operationId ? { operation_id: operationId } : {}) })
+      if (!result?.success) {
+        const mutationError = new Error(result?.error || 'Could not create this stock item.')
+        mutationError.outcome = result?.outcome
+        throw mutationError
+      }
       setNewItem({ name: '', category: 'Beer', barcode: '', opening_stock: '', unit: 'bottle', reorder_level: '', unit_cost: '', outlet_id: '' })
       setBarcodeTouched(false)
       setBarcodeCaptureActive(false)
       setBarcodeScanStatus('')
       setEditingItem(null)
       setShowCreate(false)
+      setStockItemOperation(null)
+      setStockItemOutcomeUnknown(false)
       setNotice(editingItem ? 'Stock item details updated.' : 'Stock item created. You can now link it to a sellable product.')
       await loadItems()
-    } catch (saveError) { setError(saveError?.message || (editingItem ? 'Could not update this stock item.' : 'Could not create this stock item.')) }
+    } catch (saveError) {
+      const message = saveError?.message || (editingItem ? 'Could not update this stock item.' : 'Could not create this stock item.')
+      if (localAuthority && localCommandSubmitted && saveError?.outcome !== 'rejected') setStockItemOutcomeUnknown(true)
+      setError(message)
+    }
     finally { setSaving(false) }
   }
 
@@ -427,8 +510,8 @@ export default function HposStock() {
     setSaving(true); setError(''); setNotice('')
     try {
       const result = stockAction.mode === 'count'
-        ? await window.api.inventory.postBarPhysicalCount({
-            outlet_id: outletId || stockAction.item.outlet_id || null,
+        ? await inventoryApi.postBarPhysicalCount({
+            outlet_id: localAuthority ? localOutletId : outletId || stockAction.item.outlet_id || null,
             operation_id: stockAction.operationId,
             notes: null,
             lines: [{
@@ -443,14 +526,15 @@ export default function HposStock() {
             }]
           })
         : stockAction.mode === 'waste'
-        ? await window.api.inventory.adjustStock(
+        ? await inventoryApi.adjustStock(
             stockAction.item.id,
             -entered,
             `${WASTE_MOVEMENT_PREFIX} reason_code=${actionForm.reasonCode} · ${actionReasonLabel(stockAction.mode, actionForm.reasonCode)} · ${reasonDetail}`,
             null,
             stockAction.operationId,
+            actionForm.approvalPin,
           )
-        : await window.api.inventory.adjustStock(
+        : await inventoryApi.adjustStock(
             stockAction.item.id,
             entered,
             `Simple delivery · reason_code=${actionForm.reasonCode} · ${actionReasonLabel(stockAction.mode, actionForm.reasonCode)} · ${reasonDetail}`,
@@ -459,7 +543,7 @@ export default function HposStock() {
           )
       if (!result?.success) throw new Error(result?.error || 'Could not record this stock change.')
       setNotice(formatStockMutationNotice(stockAction.mode, stockAction.item.name, result))
-      setStockAction(null); setActionForm({ quantity: '', reasonCode: '', reasonDetail: '', reason: '' })
+      setStockAction(null); setActionForm({ quantity: '', reasonCode: '', reasonDetail: '', reason: '', approvalPin: '' })
       await loadItems()
     } catch (saveError) { setError(saveError?.message || 'Could not record this stock change.') }
     finally { setSaving(false) }
@@ -496,7 +580,7 @@ export default function HposStock() {
     if (invalid) { setError('Enter a non-negative quantity for every line; add a detail for an exceptional reason or variance.'); return }
     setSaving(true); setError(''); setNotice('')
     try {
-      const result = await window.api.inventory.postBarPhysicalCount({
+      const result = await inventoryApi.postBarPhysicalCount({
         outlet_id: outletId || null,
         operation_id: countOperationId,
         notes: countNotes,
@@ -521,6 +605,7 @@ export default function HposStock() {
     setError('')
   }
 
+  /** @param {StockItemExpectedReadView} item */
   const addDeliveryItem = (item) => {
     if (!item?.id) return
     if (deliveryLines.some((line) => line.item_id === item.id)) {
@@ -536,8 +621,8 @@ export default function HposStock() {
     if (!barcode) { setDeliveryLookup('Scan or enter a barcode first.'); return }
     setDeliveryLookup('Looking up barcode…')
     try {
-      const result = await window.api.inventory.findByBarcode(barcode, outletId || null)
-      if (result?.success === false) throw new Error(result.error)
+      const result = /** @type {StockBarcodeLookupExpectedResult|null} */ (await inventoryApi.findByBarcode(barcode, outletId || null))
+      if (result?.success === false) throw new (/** @type {ErrorConstructorWithRuntimeMessage} */ (Error))(result.error)
       if (!result) throw new Error('No stock item matches that barcode in the selected outlet.')
       addDeliveryItem(result)
       setDeliveryBarcode('')
@@ -549,7 +634,7 @@ export default function HposStock() {
     if (!deliveryLines.length || invalid) { setError('Add at least one delivery line with a positive quantity; add detail when using Other.'); return }
     setSaving(true); setError(''); setNotice('')
     try {
-      const result = await window.api.inventory.postBarSimpleDelivery({
+      const result = await inventoryApi.postBarSimpleDelivery({
         outlet_id: outletId || null,
         operation_id: deliveryOperationId,
         notes: deliveryNotes,
@@ -568,16 +653,20 @@ export default function HposStock() {
     setAllHistoryOpen(true)
     setAllHistory((current) => ({ ...current, loading: true, error: '' }))
     try {
-      const result = await window.api.inventory.getBarStockCountHistory(outletId || null, 200)
+      const result = await inventoryApi.getBarStockCountHistory(outletId || null, 200)
       setAllHistory({ rows: Array.isArray(result?.rows) ? result.rows : [], source: result?.source || 'unknown', complete: result?.complete === true, loading: false, error: '' })
     } catch (historyError) { setAllHistory((current) => ({ ...current, loading: false, error: historyError?.message || 'Could not load history.' })) }
   }
 
+  /** @param {StockItemExpectedReadView} item */
   const printBarcodeLabel = async (item) => {
     if (!item?.barcode) { setError('Add a barcode to this stock item before printing a label.'); return }
     setError(''); setNotice('')
     try {
-      const result = await window.api.inventory.printBarcodeLabels([{ item_id: item.id }])
+      if (localAuthority || typeof inventoryApi?.printBarcodeLabels !== 'function') {
+        throw new Error('Barcode label printing is not configured as a local Bar device. No cloud printer route was used.')
+      }
+      const result = await inventoryApi.printBarcodeLabels([{ item_id: item.id }])
       if (!result?.success) throw new Error(result?.error || 'Could not print the barcode label.')
       setNotice(`Barcode label sent for ${item.name}.`)
     } catch (printError) { setError(printError?.message || 'Could not print the barcode label.') }
@@ -625,9 +714,9 @@ export default function HposStock() {
         </div>
         <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 10, marginTop: 22 }}>
           {[
-            ['Tracked items', stockCountsReady ? filtered.length : '—', Boxes, outletScoped ? 'Assigned outlet stock' : outletId ? 'Selected outlet stock' : 'All inventory records'],
-            ['Need attention', stockCountsReady ? lowStock.length : '—', AlertTriangle, stockCountsReady ? (lowStock.length ? 'Below reorder level' : 'Nothing below reorder level') : 'Server confirmation required'],
-            ['Available', stockCountsReady ? healthyStock.length : '—', PackageCheck, stockCountsReady ? 'Not below reorder level' : 'Server confirmation required']
+            ['Tracked items', stockReadVerified ? filtered.length : '—', Boxes, localAuthority ? 'Authenticated Bar outlet stock' : outletScoped ? 'Assigned outlet stock' : outletId ? 'Selected outlet stock' : 'All inventory records'],
+            ['Need attention', stockReadVerified ? lowStock.length : '—', AlertTriangle, stockReadVerified ? (lowStock.length ? 'Below reorder level' : 'Nothing below reorder level') : 'Server confirmation required'],
+            ['Available', stockReadVerified ? healthyStock.length : '—', PackageCheck, stockReadVerified ? 'Not below reorder level' : 'Server confirmation required']
           ].map(([label, value, Icon, description]) => <div key={label} style={{ padding: '13px 14px', borderRadius: 13, border: '1px solid rgba(255,255,255,.13)', background: 'rgba(16,10,16,.22)' }}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'rgba(255,255,255,.75)', fontSize: 11, fontWeight: 800 }}><span>{label}</span><Icon size={15} /></div><strong style={{ display: 'block', marginTop: 5, fontSize: 24 }}>{value}</strong><small style={{ color: 'rgba(255,255,255,.64)', fontSize: 10 }}>{description}</small></div>)}
         </div>
       </section>
@@ -637,27 +726,30 @@ export default function HposStock() {
           <div><h3 style={{ margin: 0, color: '#33232b', fontSize: 16 }}>Service stock list</h3><p style={{ margin: '4px 0 0', color: '#806f76', fontSize: 12 }}>Red rows need a manager decision before they affect service.</p></div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', justifyContent: 'flex-end', gap: 8 }}>
             <label style={{ minWidth: 190, color: '#695961', fontSize: 10, fontWeight: 800, letterSpacing: '.05em', textTransform: 'uppercase' }}>
-              Stock outlet
-              <select aria-label="Stock outlet" value={outletScoped ? outletId : outletId || 'all'} onChange={(event) => { const next = event.target.value === 'all' ? '' : event.target.value; setOutletId(next); loadItems(next) }} disabled={loading || (outletScoped && !outlets.length)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 4, padding: '9px 10px', borderRadius: 10, border: '1px solid rgba(72,45,56,.18)', background: '#fff', color: '#33232b', outline: 'none', fontSize: 12 }}>
-                {!outletScoped && <option value="all">All outlets</option>}
-                {outletScoped && !outlets.length && <option value="">No assigned outlet</option>}
+              {localAuthority ? 'Authenticated Bar outlet' : 'Stock outlet'}
+              <select aria-label={localAuthority ? 'Authenticated Bar outlet' : 'Stock outlet'} value={localAuthority ? (outletId || localOutletId) : outletScoped ? outletId : outletId || 'all'} onChange={(event) => { const next = event.target.value === 'all' ? '' : event.target.value; setOutletId(next); loadItems(next) }} disabled={loading || localAuthority || (outletScoped && !outlets.length)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 4, padding: '9px 10px', borderRadius: 10, border: '1px solid rgba(72,45,56,.18)', background: '#fff', color: '#33232b', outline: 'none', fontSize: 12 }}>
+                {!localAuthority && !outletScoped && <option value="all">All outlets</option>}
+                {!localAuthority && outletScoped && !outlets.length && <option value="">No assigned outlet</option>}
                 {outlets.map((outlet) => <option key={outlet.id} value={outlet.id}>{outlet.name}</option>)}
               </select>
-              <small style={{ display: 'block', marginTop: 3, color: '#917f87', fontSize: 10, fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>{outletScoped ? 'Assigned outlet only' : 'Lodge-wide or selected outlet'}</small>
+              <small style={{ display: 'block', marginTop: 3, color: '#917f87', fontSize: 10, fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>{localAuthority ? 'Stock operations stay within the signed-in Bar outlet.' : outletScoped ? 'Assigned outlet only' : 'Lodge-wide or selected outlet'}</small>
             </label>
             <label style={{ position: 'relative', minWidth: 240 }}><Search size={15} style={{ position: 'absolute', left: 11, top: 10, color: '#8c7b82' }} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find stock…" style={{ width: '100%', boxSizing: 'border-box', padding: '9px 12px 9px 34px', borderRadius: 10, border: '1px solid rgba(72,45,56,.18)', background: '#fff', color: '#33232b', outline: 'none', fontSize: 12 }} /></label>
           </div>
         </div>
         {error && <ErrorNotice style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#9a3027', background: '#fff1ef', fontSize: 12 }}>{transportErrorMessage(error)}</ErrorNotice>}
         {notice && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#215e47', background: '#e9f6ef', fontSize: 12 }}>{notice}</div>}
-        {(!stockCountsReady || agingError) && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#79551e', background: '#fff6df', fontSize: 12 }}>Offline — showing last saved stock. Reconnect and refresh before counting.{agingError ? ` ${transportErrorMessage(agingError)}` : ''}</div>}
+        {localAuthority && !stockReadVerified && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#79551e', background: '#fff6df', fontSize: 12 }}>Local stock is unavailable or unverified. Refresh the local stock read before relying on counts; this state does not confirm an empty stock list.</div>}
+        {localAuthority && stockReadVerified && !scopedItems.length && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#695961', background: '#fffdf9', fontSize: 12 }}>Verified local stock list is empty for this Bar outlet. Add the first counted item through the existing Products setup flow.</div>}
+        {localAuthority && agingError && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#79551e', background: '#fff6df', fontSize: 12 }}>Stock age details are unavailable; on-hand rows remain a separate read. {transportErrorMessage(agingError)}</div>}
+        {!localAuthority && (!stockCountsReady || agingError) && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#79551e', background: '#fff6df', fontSize: 12 }}>Offline — showing last saved stock. Reconnect and refresh before counting.{agingError ? ` ${transportErrorMessage(agingError)}` : ''}</div>}
         {loading ? <div aria-live="polite" style={{ padding: 52, textAlign: 'center', color: '#806f76', fontSize: 13 }}>Loading stock…</div> : <div style={{ overflowX: 'auto' }}><table aria-label="Service stock list" style={{ width: '100%', minWidth: 980, borderCollapse: 'collapse', fontSize: 13 }}><thead><tr style={{ background: 'rgba(74,44,56,.045)' }}>{['Item', 'Barcode', 'Status', 'On hand', 'Reorder point', 'Unit cost', 'Stock age', 'Actions'].map((heading) => <th key={heading} style={{ padding: '11px 18px', textAlign: 'left', color: '#806f76', fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase' }}>{heading}</th>)}</tr></thead><tbody>{filtered.map((item) => {
           const attention = isLow(item)
           const age = agingByItem.get(item.id)
           const receiptDate = formatAgeDate(age?.last_received_at)
           const soldDate = formatAgeDate(age?.last_sold_at)
-              return <tr key={item.id} style={{ background: attention ? 'rgba(194, 70, 55, .055)' : 'transparent', borderTop: '1px solid rgba(72,45,56,.08)' }}><td style={{ padding: '13px 18px', color: '#33232b', fontWeight: 800 }}>{item.name}<small style={{ display: 'block', marginTop: 2, color: '#917f87', fontWeight: 500 }}>{item.category || 'Uncategorised'}</small></td><td style={{ padding: '13px 18px', color: '#695961', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 11 }}>{item.barcode || '—'}</td><td style={{ padding: '13px 18px' }}><span style={{ display: 'inline-block', padding: '4px 8px', borderRadius: 999, fontSize: 10, fontWeight: 800, color: attention ? '#a53a30' : '#28624d', background: attention ? '#fde5e1' : '#e4f4ea' }}>{attention ? 'Needs attention' : 'Available'}</span></td><td style={{ padding: '13px 18px', color: attention ? '#a53a30' : '#2e6450', fontWeight: 800 }}>{stockNumber(item)} {item.unit || 'each'}</td><td style={{ padding: '13px 18px', color: '#695961' }}>{reorderNumber(item) || '—'}</td><td style={{ padding: '13px 18px', color: '#695961' }}>{item.latest_unit_cost != null ? `${currency}${Number(item.latest_unit_cost).toFixed(2)}` : '—'}</td><td style={{ padding: '13px 18px', color: '#695961' }}><strong style={{ display: 'block', color: age?.age_bucket?.startsWith('Critical') ? '#a53a30' : '#5b4851', fontSize: 11 }}>{age?.age_bucket || 'Unavailable'}</strong><small style={{ display: 'block', marginTop: 2 }}>{ageDescription(age)}{receiptDate ? ` · ${receiptDate}` : ''}</small><small style={{ display: 'block', marginTop: 2, color: '#917f87' }}>{soldDate ? `Last sold ${soldDate}` : 'No recorded sale'}</small></td><td style={{ padding: '13px 18px' }}>{canManage ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}><button type="button" onClick={() => openEdit(item)} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}>Edit</button><button type="button" onClick={() => { setActionForm({ quantity: '', reasonCode: 'delivery_received', reasonDetail: '', reason: '' }); setStockAction({ mode: 'receive', item, operationId: crypto.randomUUID() }) }} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}>Receive</button><button type="button" onClick={() => { setActionForm({ quantity: String(stockNumber(item)), reasonCode: 'routine_count', reasonDetail: '', reason: '' }); setStockAction({ mode: 'count', item, operationId: crypto.randomUUID() }) }} style={{ border: 0, background: '#3d2b34', color: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}><ClipboardCheck size={12} style={{ display: 'inline', marginRight: 4 }}/>Count</button><button type="button" onClick={() => openWasteAction(item)} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}>Waste</button><button type="button" onClick={() => printBarcodeLabel(item)} disabled={!item.barcode} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11, opacity: item.barcode ? 1 : .55 }}>Print label</button></div> : '—'}</td></tr>
-        })}{!filtered.length && <tr><td colSpan="8" style={{ padding: 44, textAlign: 'center', color: '#806f76' }}>{items.length ? (outletScoped && !outletId ? 'No assigned outlet is available for this operator.' : 'No stock items match this outlet or search.') : 'No stock items yet. Add the first bottle, keg, snack or prepared portion.'}</td></tr>}</tbody></table></div>}
+              return <tr key={item.id} style={{ background: attention ? 'rgba(194, 70, 55, .055)' : 'transparent', borderTop: '1px solid rgba(72,45,56,.08)' }}><td style={{ padding: '13px 18px', color: '#33232b', fontWeight: 800 }}>{item.name}<small style={{ display: 'block', marginTop: 2, color: '#917f87', fontWeight: 500 }}>{item.category || 'Uncategorised'}</small></td><td style={{ padding: '13px 18px', color: '#695961', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 11 }}>{item.barcode || '—'}</td><td style={{ padding: '13px 18px' }}><span style={{ display: 'inline-block', padding: '4px 8px', borderRadius: 999, fontSize: 10, fontWeight: 800, color: attention ? '#a53a30' : '#28624d', background: attention ? '#fde5e1' : '#e4f4ea' }}>{attention ? 'Needs attention' : 'Available'}</span></td><td style={{ padding: '13px 18px', color: attention ? '#a53a30' : '#2e6450', fontWeight: 800 }}>{stockNumber(item)} {item.unit || 'each'}</td><td style={{ padding: '13px 18px', color: '#695961' }}>{reorderNumber(item) || '—'}</td><td style={{ padding: '13px 18px', color: '#695961' }}>{item.latest_unit_cost != null ? `${currency}${Number(item.latest_unit_cost).toFixed(2)}` : '—'}</td><td style={{ padding: '13px 18px', color: '#695961' }}><strong style={{ display: 'block', color: age?.age_bucket?.startsWith('Critical') ? '#a53a30' : '#5b4851', fontSize: 11 }}>{age?.age_bucket || 'Unavailable'}</strong><small style={{ display: 'block', marginTop: 2 }}>{ageDescription(age)}{receiptDate ? ` · ${receiptDate}` : ''}</small><small style={{ display: 'block', marginTop: 2, color: '#917f87' }}>{soldDate ? `Last sold ${soldDate}` : 'No recorded sale'}</small></td><td style={{ padding: '13px 18px' }}>{canManage ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}><button type="button" onClick={() => openEdit(item)} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}>Edit</button><button type="button" onClick={() => { setActionForm({ quantity: '', reasonCode: 'delivery_received', reasonDetail: '', reason: '' }); setStockAction({ mode: 'receive', item, operationId: crypto.randomUUID() }) }} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}>Receive</button><button type="button" onClick={() => { setActionForm({ quantity: String(stockNumber(item)), reasonCode: 'routine_count', reasonDetail: '', reason: '' }); setStockAction({ mode: 'count', item, operationId: crypto.randomUUID() }) }} style={{ border: 0, background: '#3d2b34', color: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}><ClipboardCheck size={12} style={{ display: 'inline', marginRight: 4 }}/>Count</button><button type="button" onClick={() => openWasteAction(item)} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11 }}>Waste</button>{!localAuthority && <button type="button" onClick={() => printBarcodeLabel(item)} disabled={!item.barcode} style={{ border: '1px solid #d7c4ba', background: '#fff', borderRadius: 8, padding: '6px 8px', fontWeight: 800, fontSize: 11, opacity: item.barcode ? 1 : .55 }}>Print label</button>}</div> : '—'}</td></tr>
+        })}{!filtered.length && <tr><td colSpan="8" style={{ padding: 44, textAlign: 'center', color: '#806f76' }}>{!stockReadVerified ? 'Stock could not be verified. Refresh and resolve the local stock-read error before treating this list as empty.' : items.length ? (outletScoped && !outletId ? 'No assigned outlet is available for this operator.' : 'No stock items match this outlet or search.') : localAuthority ? 'No stock items yet. Add the first counted item in Products to start.' : 'No stock items yet. Add the first bottle, keg, snack or prepared portion.'}</td></tr>}</tbody></table></div>}
       </section>
 
       {showWizard && barOnly && (
@@ -670,7 +762,7 @@ export default function HposStock() {
         />
       )}
 
-      {showCreate && <div className="hpos-modal-backdrop" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-create-title"><button className="hpos-service-dialog__close" type="button" onClick={() => { setShowCreate(false); setEditingItem(null) }} disabled={saving} aria-label="Close"><X size={18}/></button><p className="hpos-eyebrow">Base bar stock</p><h2 id="bar-stock-create-title">{editingItem ? 'Edit stock item' : 'Add a counted stock item'}</h2><p>{editingItem ? 'Update the name, category, counted unit, reorder point or cost basis. Use Receive, Count or Waste to change on-hand stock.' : 'Use one record for the exact unit you count, such as a 330ml bottle, one keg, one snack packet, one prepared food portion, or kilograms of potatoes.'}</p><div className="hpos-service-form hpos-service-form--two"><label className="is-wide">Item name<input autoFocus value={newItem.name} onChange={(e) => setNewItem({ ...newItem, name: e.target.value })} placeholder="Heineken 330ml"/></label><label>Category<input value={newItem.category} onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}/></label><label>Counted unit<select value={newItem.unit} onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })}>{BAR_COUNTED_UNITS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><small>Use kilograms or grams for weighed ingredients such as potatoes.</small></label><label>Stock location<select value={newItem.outlet_id || ''} onChange={(e) => setNewItem({ ...newItem, outlet_id: e.target.value })}><option value="">Unassigned</option>{outlets.filter((outlet) => outlet?.is_active !== false).map((outlet) => <option key={outlet.id} value={outlet.id}>{outlet.name}{outlet.type === 'beverage' ? ' (Bar)' : ''}</option>)}</select>{barOnly && <small>Use a Bar location when this item may be sold as a 6-pack, 12-pack or case.</small>}</label>{!editingItem && <label>Opening quantity<input type="number" min="0" step="0.01" value={newItem.opening_stock} onChange={(e) => setNewItem({ ...newItem, opening_stock: e.target.value })}/></label>}<label>Low-stock level<input type="number" min="0" step="0.01" value={newItem.reorder_level} onChange={(e) => setNewItem({ ...newItem, reorder_level: e.target.value })}/></label><label className="is-wide">Barcode<div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input ref={barcodeInputRef} value={newItem.barcode} onChange={(e) => { setBarcodeTouched(true); setBarcodeScanStatus(''); setNewItem({ ...newItem, barcode: e.target.value }) }} placeholder="Scan or enter barcode" inputMode="text" autoComplete="off" style={{ flex: 1 }} /><button type="button" onClick={() => { setBarcodeCaptureActive(true); setBarcodeScanStatus('Waiting for scanner…'); requestAnimationFrame(() => barcodeInputRef.current?.focus()) }} disabled={saving} aria-label="Scan barcode"><ScanLine size={14} /> {barcodeCaptureActive ? 'Scanning…' : 'Scan'}</button>{newItem.barcode && <button type="button" onClick={() => { setNewItem({ ...newItem, barcode: '' }); setBarcodeTouched(true); setBarcodeScanStatus('Barcode cleared') }} disabled={saving} aria-label="Clear barcode"><X size={14} /></button>}</div><small>Leading zeroes are preserved. Scan the product label or enter the code manually.</small>{barcodeScanStatus && <span role="status" style={{ display: 'block', marginTop: 4, color: barcodeCaptureActive ? '#79551e' : '#28624d', fontSize: 11 }}>{barcodeScanStatus}</span>}</label><label>Unit cost ({currency})<input type="number" min="0" step="0.01" value={newItem.unit_cost} onChange={(e) => setNewItem({ ...newItem, unit_cost: e.target.value })}/></label></div><footer><button type="button" onClick={() => { setShowCreate(false); setEditingItem(null) }} disabled={saving}>Cancel</button><button type="button" className="hpos-primary-action" onClick={saveItem} disabled={saving}>{saving ? 'Saving…' : editingItem ? 'Save changes' : 'Add stock item'}</button></footer></section></div>}
+      {showCreate && <div className="hpos-modal-backdrop" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-create-title"><button className="hpos-service-dialog__close" type="button" onClick={() => { setShowCreate(false); setEditingItem(null); setStockItemOperation(null); setStockItemOutcomeUnknown(false) }} disabled={saving || stockItemOutcomeUnknown} aria-label="Close"><X size={18}/></button><p className="hpos-eyebrow">Base bar stock</p><h2 id="bar-stock-create-title">{editingItem ? 'Edit stock item' : 'Add a counted stock item'}</h2><p>{editingItem ? 'Update the name, category, counted unit, reorder point or cost basis. Use Receive, Count or Waste to change on-hand stock.' : 'Use one record for the exact unit you count, such as a 330ml bottle, one keg, one snack packet, one prepared food portion, or kilograms of potatoes.'}</p><div className="hpos-service-form hpos-service-form--two"><label className="is-wide">Item name<input autoFocus value={newItem.name} onChange={(e) => setNewItem({ ...newItem, name: e.target.value })} placeholder="Heineken 330ml" disabled={stockItemOutcomeUnknown}/></label><label>Category<input value={newItem.category} onChange={(e) => setNewItem({ ...newItem, category: e.target.value })} disabled={stockItemOutcomeUnknown}/></label><label>Counted unit<select value={newItem.unit} onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })} disabled={stockItemOutcomeUnknown}>{BAR_COUNTED_UNITS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><small>Use kilograms or grams for weighed ingredients such as potatoes.</small></label>{localAuthority ? <label>Stock location<input readOnly value={outlets.find((outlet) => String(outlet.id) === localOutletId)?.name || 'Unavailable'} /><small>Bound to the authenticated Bar outlet.</small></label> : <label>Stock location<select value={newItem.outlet_id || ''} onChange={(e) => setNewItem({ ...newItem, outlet_id: e.target.value })} disabled={stockItemOutcomeUnknown}><option value="">Unassigned</option>{outlets.filter((outlet) => outlet?.is_active !== false).map((outlet) => <option key={outlet.id} value={outlet.id}>{outlet.name}{outlet.type === 'beverage' ? ' (Bar)' : ''}</option>)}</select>{barOnly && <small>Use a Bar location when this item may be sold as a 6-pack, 12-pack or case.</small>}</label>}{!editingItem && <label>Opening quantity<input type="number" min="0" step="0.01" value={newItem.opening_stock} onChange={(e) => setNewItem({ ...newItem, opening_stock: e.target.value })} disabled={stockItemOutcomeUnknown}/></label>}<label>Low-stock level<input type="number" min="0" step="0.01" value={newItem.reorder_level} onChange={(e) => setNewItem({ ...newItem, reorder_level: e.target.value })} disabled={stockItemOutcomeUnknown}/></label><label className="is-wide">Barcode<div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input ref={barcodeInputRef} value={newItem.barcode} onChange={(e) => { setBarcodeTouched(true); setBarcodeScanStatus(''); setNewItem({ ...newItem, barcode: e.target.value }) }} placeholder="Scan or enter barcode" inputMode="text" autoComplete="off" style={{ flex: 1 }} disabled={stockItemOutcomeUnknown}/><button type="button" onClick={() => { setBarcodeCaptureActive(true); setBarcodeScanStatus('Waiting for scanner…'); requestAnimationFrame(() => barcodeInputRef.current?.focus()) }} disabled={saving || stockItemOutcomeUnknown} aria-label="Scan barcode"><ScanLine size={14} /> {barcodeCaptureActive ? 'Scanning…' : 'Scan'}</button>{newItem.barcode && <button type="button" onClick={() => { setNewItem({ ...newItem, barcode: '' }); setBarcodeTouched(true); setBarcodeScanStatus('Barcode cleared') }} disabled={saving || stockItemOutcomeUnknown} aria-label="Clear barcode"><X size={14} /></button>}</div><small>Leading zeroes are preserved. Scan the product label or enter the code manually.</small>{barcodeScanStatus && <span role="status" style={{ display: 'block', marginTop: 4, color: barcodeCaptureActive ? '#79551e' : '#28624d', fontSize: 11 }}>{barcodeScanStatus}</span>}</label><label>Unit cost ({currency})<input type="number" min="0" step="0.01" value={newItem.unit_cost} onChange={(e) => setNewItem({ ...newItem, unit_cost: e.target.value })} disabled={stockItemOutcomeUnknown}/></label></div>{stockItemOutcomeUnknown && <p role="alert">The save outcome is unknown. Retry with these unchanged details to resolve the saved operation; the form is locked.</p>}<footer><button type="button" onClick={() => { setShowCreate(false); setEditingItem(null); setStockItemOperation(null); setStockItemOutcomeUnknown(false) }} disabled={saving || stockItemOutcomeUnknown}>Cancel</button><button type="button" className="hpos-primary-action" onClick={saveItem} disabled={saving}>{saving ? 'Saving…' : stockItemOutcomeUnknown ? 'Retry exact save' : editingItem ? 'Save changes' : 'Add stock item'}</button></footer></section></div>}
 
       {countAllOpen && (
         <div className="hpos-modal-backdrop" role="presentation">
@@ -707,7 +799,7 @@ export default function HposStock() {
         </div>
       )}
 
-      {stockAction && <div className="hpos-modal-backdrop" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-action-title"><button className="hpos-service-dialog__close" type="button" onClick={() => setStockAction(null)} disabled={saving} aria-label="Close"><X size={18}/></button><p className="hpos-eyebrow">Audited stock movement</p><h2 id="bar-stock-action-title">{stockAction.mode === 'count' ? `Count ${stockAction.item.name}` : stockAction.mode === 'waste' ? `Record waste — ${stockAction.item.name}` : `Receive ${stockAction.item.name}`}</h2><p>{stockAction.mode === 'count' ? `Enter the physical quantity on hand. The system currently records ${stockNumber(stockAction.item)} ${stockAction.item.unit || 'each'}.` : stockAction.mode === 'waste' ? `Enter only the quantity wasted or lost. The system currently records ${stockNumber(stockAction.item)} ${stockAction.item.unit || 'each'}. This removes stock with an auditable waste movement.` : 'Enter only the quantity physically received in this delivery.'}</p><div className="hpos-service-form"><label>{stockAction.mode === 'count' ? 'Physical quantity on hand' : stockAction.mode === 'waste' ? 'Quantity wasted' : 'Quantity received'}<input autoFocus type="number" min="0" step="0.01" value={actionForm.quantity} onChange={(e) => setActionForm({ ...actionForm, quantity: e.target.value })}/></label><label>Reason category<select value={actionForm.reasonCode} onChange={(e) => setActionForm({ ...actionForm, reasonCode: e.target.value })}>{(STOCK_ACTION_REASONS[stockAction.mode] || []).map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}</select></label><label>{stockAction.mode === 'count' ? 'Count note / reference' : stockAction.mode === 'waste' ? 'Waste note / reference' : 'Delivery note / reference'}<input value={actionForm.reasonDetail || actionForm.reason || ''} onChange={(e) => setActionForm({ ...actionForm, reasonDetail: e.target.value, reason: e.target.value })} placeholder={stockAction.mode === 'count' ? 'Weekly bottle count' : stockAction.mode === 'waste' ? 'Burnt fries batch' : 'Delivery note or reference'}/></label></div><p style={{ fontSize: 12, color: '#806f76' }}>Reason code and custom detail are stored with one idempotent, auditable stock movement. It never edits the displayed balance directly.</p><footer><button type="button" onClick={() => setStockAction(null)} disabled={saving}>Cancel</button><button type="button" className="hpos-primary-action" onClick={recordStockAction} disabled={saving}>{saving ? 'Recording…' : stockAction.mode === 'count' ? 'Post count' : stockAction.mode === 'waste' ? 'Record waste' : 'Receive stock'}</button></footer></section></div>}
+      {stockAction && <div className="hpos-modal-backdrop" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-action-title"><button className="hpos-service-dialog__close" type="button" onClick={() => { setStockAction(null); setActionForm({ quantity: '', reasonCode: '', reasonDetail: '', reason: '', approvalPin: '' }) }} disabled={saving} aria-label="Close"><X size={18}/></button><p className="hpos-eyebrow">Audited stock movement</p><h2 id="bar-stock-action-title">{stockAction.mode === 'count' ? `Count ${stockAction.item.name}` : stockAction.mode === 'waste' ? `Record waste — ${stockAction.item.name}` : `Receive ${stockAction.item.name}`}</h2><p>{stockAction.mode === 'count' ? `Enter the physical quantity on hand. The system currently records ${stockNumber(stockAction.item)} ${stockAction.item.unit || 'each'}.` : stockAction.mode === 'waste' ? `Enter only the quantity wasted or lost. The system currently records ${stockNumber(stockAction.item)} ${stockAction.item.unit || 'each'}. This removes stock with an auditable waste movement.` : 'Enter only the quantity physically received in this delivery.'}</p><div className="hpos-service-form"><label>{stockAction.mode === 'count' ? 'Physical quantity on hand' : stockAction.mode === 'waste' ? 'Quantity wasted' : 'Quantity received'}<input autoFocus type="number" min="0" step="0.01" value={actionForm.quantity} onChange={(e) => setActionForm({ ...actionForm, quantity: e.target.value })}/></label><label>Reason category<select value={actionForm.reasonCode} onChange={(e) => setActionForm({ ...actionForm, reasonCode: e.target.value })}>{(STOCK_ACTION_REASONS[stockAction.mode] || []).map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}</select></label><label>{stockAction.mode === 'count' ? 'Count note / reference' : stockAction.mode === 'waste' ? 'Waste note / reference' : 'Delivery note / reference'}<input value={actionForm.reasonDetail || actionForm.reason || ''} onChange={(e) => setActionForm({ ...actionForm, reasonDetail: e.target.value, reason: e.target.value })} placeholder={stockAction.mode === 'count' ? 'Weekly bottle count' : stockAction.mode === 'waste' ? 'Burnt fries batch' : 'Delivery note or reference'}/></label>{localAuthority && stockAction.mode === 'waste' && <label>Different manager PIN<input type="password" inputMode="numeric" autoComplete="off" value={actionForm.approvalPin || ''} onChange={(e) => setActionForm({ ...actionForm, approvalPin: e.target.value })} placeholder="Manager enters PIN"/><small>A different authorised manager must approve this local waste movement.</small></label>}</div><p style={{ fontSize: 12, color: '#806f76' }}>Reason code and custom detail are stored with one idempotent, auditable stock movement. It never edits the displayed balance directly.</p><footer><button type="button" onClick={() => { setStockAction(null); setActionForm({ quantity: '', reasonCode: '', reasonDetail: '', reason: '', approvalPin: '' }) }} disabled={saving}>Cancel</button><button type="button" className="hpos-primary-action" onClick={recordStockAction} disabled={saving}>{saving ? 'Recording…' : stockAction.mode === 'count' ? 'Post count' : stockAction.mode === 'waste' ? 'Record waste' : 'Receive stock'}</button></footer></section></div>}
       {allHistoryOpen && <div className="hpos-modal-backdrop no-print" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-all-history-title" style={{ maxWidth: 980 }}><button className="hpos-service-dialog__close" type="button" onClick={() => setAllHistoryOpen(false)} aria-label="Close"><X size={18} /></button><p className="hpos-eyebrow">Immutable stock evidence</p><h2 id="bar-stock-all-history-title">Count and delivery history</h2><p>Read-only history includes the server-recorded actor, expected quantity, physical quantity, delta and reason. It never substitutes a cache for a certified ledger.</p>{allHistory.loading && <p role="status">Loading stock operation history…</p>}{allHistory.error && <ErrorNotice style={{ color: '#a53a30' }}>{allHistory.error}</ErrorNotice>}{!allHistory.loading && !allHistory.error && <><p style={{ fontSize: 11, color: allHistory.complete ? '#28624d' : '#9a621e' }}>{allHistory.complete ? 'Server-confirmed history.' : `Not certified (${allHistory.source || 'unknown'}). Reconnect before relying on this history.`}</p><div style={{ maxHeight: 420, overflowY: 'auto' }}>{allHistory.rows.length ? <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}><thead><tr><th style={{ textAlign: 'left', padding: 7 }}>Date</th><th style={{ textAlign: 'left', padding: 7 }}>Item</th><th style={{ textAlign: 'left', padding: 7 }}>Operation</th><th style={{ textAlign: 'right', padding: 7 }}>Expected</th><th style={{ textAlign: 'right', padding: 7 }}>Actual</th><th style={{ textAlign: 'right', padding: 7 }}>Delta</th><th style={{ textAlign: 'left', padding: 7 }}>Reason / actor</th></tr></thead><tbody>{allHistory.rows.map((row) => <tr key={row.id || `${row.operation_id}-${row.item_id}`} style={{ borderTop: '1px solid #eee5e9' }}><td style={{ padding: 7 }}>{formatAgeDate(row.created_at) || '—'}</td><td style={{ padding: 7 }}>{row.item_name || 'Item'}<small style={{ display: 'block', color: '#917f87' }}>{row.item_unit || 'each'}</small></td><td style={{ padding: 7 }}>{row.reference_type === 'bar_physical_count' ? 'Physical count' : 'Simple delivery'}</td><td style={{ padding: 7, textAlign: 'right' }}>{row.expected_qty == null ? '—' : Number(row.expected_qty)}</td><td style={{ padding: 7, textAlign: 'right' }}>{row.actual_qty == null ? '—' : Number(row.actual_qty)}</td><td style={{ padding: 7, textAlign: 'right' }}>{Number(row.delta || 0)}</td><td style={{ padding: 7 }}>{row.reason_code || '—'}{row.notes ? ` · ${row.notes}` : ''}<small style={{ display: 'block', color: '#917f87' }}>{row.actor_name || row.actor_id || 'Unknown actor'}</small></td></tr>)}</tbody></table> : <p>No Bar Base count or delivery operations recorded.</p>}</div></>}</section></div>}
       {historyItemId && <div className="hpos-modal-backdrop no-print" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-history-title"><button className="hpos-service-dialog__close" type="button" onClick={() => setHistoryItemId(null)} aria-label="Close"><X size={18} /></button><p className="hpos-eyebrow">Read-only ledger</p><h2 id="bar-stock-history-title">Movement history</h2><p>Server-scoped history for {filtered.find((item) => item.id === historyItemId)?.name || 'this item'}. It cannot change stock.</p>{movementHistory[historyItemId]?.loading && <p role="status">Loading movement history…</p>}{movementHistory[historyItemId]?.error && <ErrorNotice style={{ color: '#a53a30' }}>{movementHistory[historyItemId].error}</ErrorNotice>}{movementHistory[historyItemId] && !movementHistory[historyItemId].loading && !movementHistory[historyItemId].error && <><p style={{ fontSize: 11, color: movementHistory[historyItemId].complete ? '#28624d' : '#9a621e' }}>{movementHistory[historyItemId].complete ? 'Server-confirmed ledger read.' : `Not certified (${movementHistory[historyItemId].source || 'unknown'}). Reconnect before relying on this history.`}</p><div style={{ maxHeight: 360, overflowY: 'auto' }}>{movementHistory[historyItemId].rows?.length ? <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}><thead><tr><th style={{ textAlign: 'left', padding: 7 }}>Date</th><th style={{ textAlign: 'left', padding: 7 }}>Movement</th><th style={{ textAlign: 'right', padding: 7 }}>Quantity</th><th style={{ textAlign: 'left', padding: 7 }}>Reason / reference</th></tr></thead><tbody>{movementHistory[historyItemId].rows.map((row) => <tr key={row.id || `${row.created_at}-${row.quantity}`} style={{ borderTop: '1px solid #eee5e9' }}><td style={{ padding: 7 }}>{formatAgeDate(row.created_at) || '—'}</td><td style={{ padding: 7 }}>{row.movement_type || 'Movement'}</td><td style={{ padding: 7, textAlign: 'right' }}>{Number(row.quantity || 0)}</td><td style={{ padding: 7 }}>{row.notes || row.reference_type || '—'}</td></tr>)}</tbody></table> : <p>No movements recorded for this item.</p>}</div></>}</section></div>}
       {printSheet && <section className="hpos-stock-print-sheet" aria-label="Printable blank stock count sheet"><h1>Blank physical stock count sheet</h1><p>{settings?.business_name || settings?.company_name || 'Bar'} · {outletId ? (outlets.find((outlet) => String(outlet.id) === String(outletId))?.name || 'Selected outlet') : 'All outlets'} · Printed {new Date().toLocaleString()}</p><p className={stockCountsReady ? 'is-certified' : 'is-provisional'}>{stockCountsReady ? 'Prepared from a server-confirmed item list. Quantity fields are intentionally blank for a physical count.' : 'PROVISIONAL ITEM LIST — server confirmation is unavailable. Do not use this sheet as certified stock-on-hand evidence; reconnect and refresh first.'}</p><table><thead><tr><th>Item</th><th>Category</th><th>Unit</th><th>Physical quantity</th><th>Notes / reason</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.category || 'Uncategorised'}</td><td>{item.unit || 'each'}</td><td>&nbsp;</td><td>&nbsp;</td></tr>)}</tbody></table><footer>Post completed counts through the audited Count action. This blank sheet does not alter stock and does not include cached on-hand quantities.</footer></section>}

@@ -13,11 +13,11 @@ test('Products cards name out-of-stock and low stock from counted links', () => 
   const source = menu()
   assert.match(source, /stockQtyFor/)
   assert.match(source, /Out of stock/)
-  assert.match(source, /Only \{countedQty\} \{stockQty\.unit\} left/)
+  assert.match(source, /Only \{countedQty\} \{stockQty\?\.unit\} left/)
   // On-hand count rides on the direct-stock line.
   assert.match(source, /on hand/)
   // Availability flags stay separate: a zero count never flips them.
-  assert.match(source, /stockQty=\{stockQtyFor\(item\)\}/)
+  assert.match(source, /stockQty=\{stockReadinessVerified \? stockQtyFor\(item\) : null\}/)
 })
 
 test('Products header counts out-of-stock alongside sold out', () => {

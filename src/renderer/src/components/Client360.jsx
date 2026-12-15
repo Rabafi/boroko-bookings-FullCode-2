@@ -1,16 +1,21 @@
 // @ts-check
-import { useState, useEffect, useCallback } from 'react'
-import { Building2, CreditCard, LifeBuoy, Activity, Server, FileText, Clock, CheckCircle, AlertTriangle, AlertCircle, XCircle, RefreshCw, Mail, Phone, MapPin, Calendar, TrendingUp, Users, ArrowLeft, Banknote } from 'lucide-react'
+import { useState } from 'react'
+import { Building2, CreditCard, LifeBuoy, Activity, Server, FileText, Clock, CheckCircle, AlertTriangle, AlertCircle, XCircle, RefreshCw, Mail, Phone, MapPin, Calendar, TrendingUp, Users, ArrowLeft, Banknote, Download } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
+import { useScopedRead } from '../utils/useScopedRead'
+import { isOpenTicketStatus } from '../utils/commandCentralCards'
+import { presentMoneyAmount } from '../utils/adminMetrics'
+import { ErrorNotice } from './shared/ErrorNotice'
 
 function fmt(dt) {
   if (!dt) return '—'
   return new Date(dt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-function fmtMoney(n, currency = 'BWP') {
-  if (n == null) return '—'
-  return `${currency || 'BWP'} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+// CC14: money renders only with a source-declared currency (validated
+// presenter). Unknown money is unavailable — never defaulted to BWP.
+function fmtMoney(n, currency) {
+  return presentMoneyAmount({ amount: n, currency }) || 'Unavailable — currency not declared by source'
 }
 
 function Section({ title, icon: Icon, children, error, onRetry }) {
@@ -24,7 +29,7 @@ function Section({ title, icon: Icon, children, error, onRetry }) {
         {error ? (
           <div className="text-center py-4">
             <AlertCircle size={20} className="mx-auto mb-2 text-red-400 opacity-60" />
-            <p className="text-red-300 text-xs">{error}</p>
+            <ErrorNotice className="text-red-300 text-xs">{error}</ErrorNotice>
             {onRetry && <button onClick={onRetry} className="mt-2 text-xs text-gray-400 hover:text-white underline">Retry</button>}
           </div>
         ) : children}
@@ -47,51 +52,89 @@ function Field({ label, value }) {
 }
 
 export default function Client360({ company, licenses, onBack }) {
-  const [invoices, setInvoices] = useState([])
-  const [tickets, setTickets] = useState([])
-  const [activityLogs, setActivityLogs] = useState([])
-  const [devices, setDevices] = useState([])
-  const [financialSummary, setFinancialSummary] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
-  const [loadWarnings, setLoadWarnings] = useState(null)
   const [activeTab, setActiveTab] = useState('overview')
+  const [evidenceBusy, setEvidenceBusy] = useState(false)
+  const [evidenceError, setEvidenceError] = useState('')
+  const [evidenceNotice, setEvidenceNotice] = useState('')
 
   const lodgeId = company?.lodge_id
 
-  const load = useCallback(async () => {
-    if (!lodgeId) return
-    setLoading(true)
-    setError(null)
-    setLoadWarnings(null)
-    try {
+  // CC07 single selected target: one scoped detail loader keyed by company.
+  // The CC04 guard drops every result that is no longer current, so a slow
+  // response for company A can never overwrite company B. Backend gap: the
+  // fleet rollup and lodge financial summary bridges still return the whole
+  // portfolio (no lodge-scoped variant exists), so those two reads are
+  // filtered to this company here until scoped authority reads land.
+  const detailKey = lodgeId ? `client360:${lodgeId}` : null
+  const { data: detail, error: detailError, loading, reload } = useScopedRead(
+    detailKey,
+    async (key) => {
+      const id = key.slice('client360:'.length)
       const { data, errors } = await safeLoadAll(
-        window.api.admin.getInvoicesByLodge?.(lodgeId) || Promise.reject(new Error('Booking invoice API is unavailable. Restart or update the desktop app.')),
-        window.api.admin.getSupportTickets?.({ lodge_id: lodgeId }) || Promise.resolve([]),
-        window.api.admin.getActivityLogs?.({ lodge_id: lodgeId, limit: 50 }) || Promise.resolve([]),
+        window.api.admin.getInvoicesByLodge?.(id) || Promise.reject(new Error('Booking invoice API is unavailable. Restart or update the desktop app.')),
+        window.api.admin.getSupportTickets?.({ lodge_id: id }) || Promise.resolve([]),
+        window.api.admin.getActivityLogs?.({ lodge_id: id, limit: 50 }) || Promise.resolve([]),
         window.api.admin.getFleetHealthRollup?.() || Promise.resolve([]),
         window.api.admin.getLodgeFinancialSummary?.() || Promise.reject(new Error('Financial summary API is unavailable. Restart or update the desktop app.'))
       )
       const [invData, ticketData, logData, deviceData, financialData] = data
-      setInvoices(Array.isArray(invData) ? invData : [])
-      setTickets(Array.isArray(ticketData) ? ticketData : [])
-      setActivityLogs(Array.isArray(logData) ? logData : [])
-      setDevices((Array.isArray(deviceData) ? deviceData : []).filter(d => d.lodge_id === lodgeId))
-      setFinancialSummary(financialData?.lodges?.find(row => String(row.lodge_id) === String(lodgeId)) || null)
       if (financialData?.ok === false) {
         errors[4] = financialData.error || 'Financial summary query failed'
       }
-      if (hasPartialFailures(errors)) {
-        setLoadWarnings(getFailureSummary(errors, ['Booking Invoices', 'Tickets', 'Activity Logs', 'Fleet Health', 'Financial Summary']))
+      return {
+        ok: true,
+        value: {
+          invoices: Array.isArray(invData) ? invData : [],
+          tickets: Array.isArray(ticketData) ? ticketData : [],
+          activityLogs: Array.isArray(logData) ? logData : [],
+          devices: (Array.isArray(deviceData) ? deviceData : []).filter(d => d.lodge_id === id),
+          financialSummary: financialData?.lodges?.find(row => String(row.lodge_id) === String(id)) || null,
+          warnings: hasPartialFailures(errors) ? getFailureSummary(errors, ['Booking Invoices', 'Tickets', 'Activity Logs', 'Fleet Health', 'Financial Summary']) : null
+        }
       }
-    } catch (err) {
-      setError(err?.message || 'Failed to load client data')
-    } finally {
-      setLoading(false)
-    }
-  }, [lodgeId])
+    },
+    { enabled: detailKey !== null }
+  )
 
-  useEffect(() => { load() }, [load])
+  // CC08 interim: scoped, redacted, audited evidence bundle assembled in
+  // Main from existing Command Central reads. The pack carries its own
+  // limitations (no Bar snapshot producer / revision store exists yet), so
+  // this button never claims a live or versioned support snapshot.
+  const downloadEvidencePack = async () => {
+    if (!lodgeId || evidenceBusy) return
+    setEvidenceBusy(true)
+    setEvidenceError('')
+    setEvidenceNotice('')
+    try {
+      const pack = await window.api.admin.getCompanyEvidencePack?.(lodgeId)
+      if (!pack || pack.kind !== 'command-central-company-evidence-pack') {
+        throw new Error('Evidence pack API is unavailable in this desktop build. Restart or update the desktop app.')
+      }
+      const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `support-evidence-${String(lodgeId).slice(0, 8)}-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+      setEvidenceNotice('Evidence pack downloaded. It lists its own limitations — it is an interim bundle assembled from Command Central reads, not a Bar support snapshot.')
+    } catch (error) {
+      setEvidenceError((/** @type {{message?: string}} */ (error))?.message || 'Evidence pack export failed')
+    } finally {
+      setEvidenceBusy(false)
+    }
+  }
+
+  const invoices = detail?.invoices || []
+  const tickets = detail?.tickets || []
+  const activityLogs = detail?.activityLogs || []
+  const devices = detail?.devices || []
+  const financialSummary = detail?.financialSummary || null
+  const loadWarnings = detail?.warnings || null
+  const error = detailError
+  const load = reload
 
   // ── Derived data ──────────────────────────────────────────────────────────
   const activeLicense = licenses.find(l => l.lodge_id === lodgeId && l.is_active !== false)
@@ -100,9 +143,11 @@ export default function Client360({ company, licenses, onBack }) {
 
   const overdueInvoices = invoices.filter(i => i.status === 'overdue' || i.status === 'unpaid')
   const totalOwed = Number(financialSummary?.total_outstanding || 0)
-  const currency = invoices[0]?.currency || 'BWP'
+  // CC14: the lodge financial summary RPC declares no currency; only a
+  // row-declared currency (when the source provides one) may label money.
+  const currency = financialSummary?.currency || null
 
-  const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'in_progress')
+  const openTickets = tickets.filter(t => isOpenTicketStatus(t.status))
   const urgentTickets = openTickets.filter(t => t.priority === 'urgent' || t.priority === 'high')
 
   const staleDevices = devices.filter(d => d.stale)
@@ -126,7 +171,7 @@ export default function Client360({ company, licenses, onBack }) {
         </button>
         <div className="bg-gray-800 rounded-xl px-6 py-16 text-center">
           <AlertTriangle size={32} className="mx-auto mb-3 text-red-400 opacity-60" />
-          <p className="text-red-300 text-sm">{error}</p>
+          <ErrorNotice className="text-red-300 text-sm">{error}</ErrorNotice>
           <button onClick={load} className="mt-3 text-xs text-gray-400 hover:text-white underline">Retry</button>
         </div>
       </div>
@@ -172,6 +217,22 @@ export default function Client360({ company, licenses, onBack }) {
             )}
           </div>
         </div>
+      </div>
+
+      {/* CC08 interim evidence export (scoped + redacted + audited in Main) */}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={downloadEvidencePack}
+          disabled={!lodgeId || evidenceBusy}
+          className="inline-flex items-center gap-2 rounded-lg bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-gray-700 disabled:opacity-40"
+        >
+          <Download size={14} />
+          {evidenceBusy ? 'Preparing evidence pack…' : 'Download evidence pack (JSON)'}
+        </button>
+        <span className="text-[11px] text-gray-500">Interim bundle from scoped Command Central reads — not a Bar support snapshot (see pack limitations).</span>
+        {evidenceNotice && <span className="text-[11px] text-emerald-300">{evidenceNotice}</span>}
+        {evidenceError && <ErrorNotice className="text-[11px] text-red-300">{evidenceError}</ErrorNotice>}
       </div>
 
       {/* Risk banner */}
@@ -339,7 +400,10 @@ export default function Client360({ company, licenses, onBack }) {
                   <div className="flex items-center gap-4 text-gray-500">
                     <span>Pending: {d.pending_queue || 0}</span>
                     <span>Failed: {d.failed_queue || 0}</span>
+                    <span>Unresolved: {d.unresolved || 0}</span>
                     <span>Heartbeat: {d.reported_at ? new Date(d.reported_at).toLocaleString() : 'never'}</span>
+                    <span>Last confirmed sync: {d.last_sync_at ? new Date(d.last_sync_at).toLocaleString() : 'never'}</span>
+                    <span>Version: not reported</span>
                   </div>
                 </div>
               ))}

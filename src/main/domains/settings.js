@@ -6,6 +6,7 @@ import {
   propertyTypeToBusinessType,
   resolveLockedPropertyType
 } from '../../shared/propertyTypes.js';
+import { BAR_LOCAL_SETUP_MESSAGE, BAR_LOCAL_SETUP_REQUIRED, isLocalBarSetupRequest } from '../../shared/barLocalCompanySetup.js';
 import { state } from '../state.js';
 import { readAuthCache, upsertCachedUser, writeAuthCache } from './authCache.js';
 import {
@@ -24,11 +25,14 @@ import {
   clearSessionNonce,
   createUser,
   ensureDir,
+  ensureSupabaseAuthStaffUserReady,
+  findLodgeUserByEmail,
   readCache,
   readSyncQueue,
   refreshAllCaches,
   runAuthHealthCheck,
   writeCache,
+  writeFailedSyncQueue,
   writeSyncQueue
 } from './infrastructure.js';
 import { checkOnline } from './connectivity.js';
@@ -156,18 +160,28 @@ function isRowLevelSecurityError(message = '') {
  * admin client when available, otherwise the security-definer bootstrap RPC.
  */
 async function bootstrapRemoteSettingsRecord(settings, { skippedColumns = [], timeoutMs = SETTINGS_SAVE_TIMEOUT_MS } = {}) {
+  // Both ordinary and privileged callers go through the SAME server operation.
+  // `bootstrap_company_settings` (SECURITY DEFINER) atomically refuses to
+  // rewrite a completed company and keeps setup_complete=false; it is never
+  // used to finalize. Regular Settings saves are unaffected.
   if (state.adminDb) {
-    const result = await withTimeout(
-      state.adminDb.from('settings').upsert(settings, { onConflict: 'lodge_id' }).select().maybeSingle(),
+    const privileged = await withTimeout(
+      state.adminDb.rpc('bootstrap_company_settings', { p_payload: settings }),
       timeoutMs,
       'Saving settings timed out while contacting the server. Check the internet connection and try again.'
     );
-    if (!result.error) {
-      return { data: { ...settings, ...(result.data || {}) }, mode: 'service_role_bootstrap', skippedColumns };
+    if (!privileged.error && privileged.data?.success) {
+      return { data: { ...settings, ...(privileged.data.settings || {}), lodge_id: settings.lodge_id }, mode: 'service_role_bootstrap', skippedColumns };
     }
-    if (!isRowLevelSecurityError(result.error.message || '')) {
-      // Fall through to RPC for schema/RLS-independent bootstrap.
-      console.warn('[SETUP] adminDb settings upsert failed, trying bootstrap RPC:', result.error.message);
+    if (!privileged.error && privileged.data?.success === false) {
+      const err = new Error(privileged.data?.error || 'Could not bootstrap company settings.');
+      err.code = privileged.data?.code || 'settings_bootstrap_failed';
+      throw err;
+    }
+    if (privileged.error) {
+      // Fall through to the ordinary caller path; the server still applies the
+      // atomic completed-company guard.
+      console.warn('[SETUP] privileged bootstrap call failed, trying ordinary RPC:', privileged.error.message);
     }
   }
 
@@ -200,6 +214,11 @@ async function bootstrapRemoteSettingsRecord(settings, { skippedColumns = [], ti
 }
 
 async function saveRemoteSettingsRecord(settings, { allowBootstrap = false, deadline = Date.now() + SETTINGS_SAVE_TIMEOUT_MS } = {}) {
+  if (allowBootstrap && settings.setup_complete === false) {
+    // Company drafts must use the server's atomic completed-company guard.
+    return bootstrapRemoteSettingsRecord(settings, { timeoutMs: Math.max(1, deadline - Date.now()) });
+  }
+
   const optionalRemoteColumns = new Set([
     'assistant_enabled',
     'slug',
@@ -467,6 +486,10 @@ export function resetToNewLodge() {
 export async function saveSettings(data, options = {}) {
   if (!state.lodgeId) throw new Error('Choose a lodge profile on this computer before saving settings.');
   const allowBootstrap = options?.allowBootstrap === true;
+  // Callers can save a business row WITHOUT marking it complete. First-run setup
+  // keeps cloud setup incomplete until the owner's identity and membership are
+  // verified; only then is setup_complete turned on.
+  const setupComplete = options?.setupComplete !== false;
   // hospitality_mode is a commercial product choice (restaurant vs bar pricing).
   // Once set, never let client Settings patches switch it.
   const existingSettings = getCachedSettings() || getDefaultSettings() || {};
@@ -527,7 +550,7 @@ export async function saveSettings(data, options = {}) {
     public_offer_day_use: data.public_offer_day_use === true,
     public_offer_events: data.public_offer_events === true,
     operating_profile: lockedOperatingProfile,
-    setup_complete: true,
+    setup_complete: setupComplete,
     updated_at: new Date().toISOString(),
     lodge_id: state.lodgeId
   };
@@ -676,7 +699,66 @@ export async function updateOperatingProfile(profile) {
   return updated;
 }
 
+export async function finalizeCompanySetup(userId, emailLower, currentSettings = null) {
+  const client = state.adminDb || state.supabase;
+  if (!client) throw createAppError('setup_finalization_failed', 'No cloud client is available to finalize setup.');
+  if (!state.lodgeId || !userId || !emailLower) {
+    throw createAppError('owner_verification_failed', 'Owner identity and membership are required before finalizing setup.');
+  }
+  const { data, error } = await client.rpc('finalize_company_setup', {
+    p_lodge_id: state.lodgeId,
+    p_owner_user_id: userId,
+    p_owner_email: emailLower
+  });
+  if (error) {
+    if (isBackendAuthSchemaError(error.message || '') || /finalize_company_setup|could not find|schema cache/i.test(error.message || '')) {
+      throw createAppError('backend_auth_schema_outdated', 'The database is missing the additive cloud-setup finalization contract. Apply migration 20261205120000_bootstrap_company_setup_finalize.sql, then retry.', { cause: error.message });
+    }
+    throw createAppError('setup_finalization_failed', error.message || 'Could not confirm cloud setup finalization.', { cause: error.message });
+  }
+  if (!data?.success) {
+    throw createAppError(data?.code || 'setup_finalization_failed', data?.error || 'Could not confirm cloud setup finalization.', { response: data || null });
+  }
+
+  // Retry after an uncertain finalization: re-verify the exact business + owner
+  // (same p_lodge_id/p_owner_user_id/p_owner_email) and READ BACK the completed
+  // state before marking the desktop profile Ready. `finalize_company_setup`
+  // re-checks membership and authorization even when already complete; this
+  // read-back confirms the server persisted setup_complete=true for THIS lodge.
+  let readBackRow = null;
+  try {
+    const { data: readBack, error: readBackError } = await client
+      .from('settings')
+      .select('lodge_id, setup_complete, lodge_name, company_name')
+      .eq('lodge_id', state.lodgeId)
+      .maybeSingle();
+    if (readBackError) throw new Error(readBackError.message || 'Could not read back finalized setup.');
+    readBackRow = readBack || null;
+  } catch (readBackFailure) {
+    throw createAppError('setup_finalization_unconfirmed', `Finalized state could not be read back: ${readBackFailure?.message || readBackFailure}.`, { lodge_id: state.lodgeId });
+  }
+  if (!readBackRow || normalizeLodgeId(readBackRow.lodge_id) !== normalizeLodgeId(state.lodgeId)) {
+    throw createAppError('setup_finalization_unconfirmed', 'Could not confirm the finalized company for this exact business.', { lodge_id: state.lodgeId });
+  }
+  if (readBackRow.setup_complete !== true) {
+    throw createAppError('setup_finalization_unconfirmed', 'The server has not confirmed setup_complete=true for this company.', { lodge_id: state.lodgeId, read_back: readBackRow });
+  }
+
+  // Fall back to `data.settings`, then read-back, never an invented complete
+  // row. Server is authoritative.
+  const finalized = { ...(data?.settings || {}), ...readBackRow, lodge_id: state.lodgeId, setup_complete: true };
+  // Reflect server truth locally only once the server confirms + read-back.
+  try {
+    const existing = readCache('settings');
+    writeCache('settings', [{ ...(existing?.[0] || currentSettings || {}), ...finalized, lodge_id: state.lodgeId, setup_complete: true }]);
+  } catch { /* local cache is best-effort; server is authoritative */ }
+  return finalized;
+}
+
 export async function initializeCompanySetup({ settings, admin }) {
+  if (isLocalBarSetupRequest(settings)) {
+    throw createAppError(BAR_LOCAL_SETUP_REQUIRED, BAR_LOCAL_SETUP_MESSAGE, { required_flow: 'bar_local_commissioning' });
+  }
   const activeProfile = getActiveProfile();
   if (!activeProfile) {
     throw createAppError('no_draft_profile_selected', 'Create a new lodge profile on this computer before running setup.');
@@ -701,32 +783,72 @@ export async function initializeCompanySetup({ settings, admin }) {
     );
   }
 
+  const emailLower = normalizeEmail(admin?.email);
+  if (!settings || !admin || !admin.name?.trim() || !emailLower || !admin.password) {
+    throw new Error('Incomplete setup payload.');
+  }
+
   const { data: remoteSettings } = await state.supabase.
   from('settings').
   select('setup_complete, lodge_name, company_name').
   eq('lodge_id', state.lodgeId).
   maybeSingle();
-  if (remoteSettings?.setup_complete === true) {
+  // A repeated setup after a partial failure may find settings already saved and
+  // the owner profile already created. Resume that same business instead of
+  // refusing it, but never resume an unrelated completed company that has no
+  // matching owner profile in this business.
+  const existingUser = await findLodgeUserByEmail(emailLower);
+  const existingRole = String(existingUser?.role || '').trim().toLowerCase();
+  const existingOwner = existingUser && (existingRole === 'admin' || existingRole === 'super_admin')
+    ? existingUser
+    : null;
+  if (remoteSettings?.setup_complete === true && !existingOwner) {
     throw createAppError(
       'remote_lodge_already_exists',
       'This draft lodge profile is already linked to a completed company in Supabase. Switch to that lodge instead of running setup again.',
       { lodge_id: state.lodgeId, remote_settings: remoteSettings }
     );
   }
-
-  const emailLower = normalizeEmail(admin?.email);
-  if (!settings || !admin || !admin.name?.trim() || !emailLower || !admin.password) {
-    throw new Error('Incomplete setup payload.');
+  if (existingUser && !existingOwner) {
+    // Never promote an existing ordinary staff profile into the owner by
+    // matching its email. The exact draft owner must be an admin profile.
+    throw createAppError(
+      'setup_owner_email_in_use',
+      'This email already belongs to a staff member in this business. Use the owner email for setup or change that staff email first.',
+      { lodge_id: state.lodgeId, email: emailLower, user_id: existingUser.id, role: existingUser.role || null }
+    );
   }
 
-  console.log('[SETUP] initializeCompany started:', { lodge_id: state.lodgeId, email: emailLower, profile_status: activeProfile.status });
+  console.log('[SETUP] initializeCompany started:', { lodge_id: state.lodgeId, email: emailLower, profile_status: activeProfile.status, resuming: Boolean(existingOwner) });
+
+  // Prove the existing owner and credentials before writing cloud company
+  // settings or marking the profile READY. A wrong password or an unrelated
+  // owner must leave the existing remote settings untouched.
+  let userId;
+  if (existingOwner) {
+    userId = existingOwner.id;
+    await ensureSupabaseAuthStaffUserReady(existingOwner, admin.password, {
+      lodgeId: state.lodgeId,
+      requireOwnership: true
+    });
+  }
 
   let savedSettings;
   try {
     // Draft company setup has no lodge session yet. Allow security-definer /
     // service-role bootstrap so the first settings row can be created before
     // the first admin user exists (required for multi-product same-email setup).
-    savedSettings = await saveSettings(settings, { allowBootstrap: true });
+    // Save the company row WITHOUT marking setup complete: cloud setup stays
+    // incomplete until the owner's identity and membership are verified.
+    if (remoteSettings?.setup_complete !== true) {
+      try {
+        savedSettings = await saveSettings(settings, { allowBootstrap: true, setupComplete: false });
+      } catch (error) {
+        // A verified owner can reconcile a concurrent completion via the
+        // idempotent finalizer below. Never retry by overwriting the draft.
+        if (error?.code !== 'remote_lodge_already_exists' || !userId) throw error;
+      }
+    }
   } catch (error) {
     if (error?.code) throw error;
     const message = error?.message || 'Could not save lodge settings.';
@@ -738,12 +860,18 @@ export async function initializeCompanySetup({ settings, admin }) {
     throw createAppError(code, message, { lodge_id: state.lodgeId, email: emailLower });
   }
 
-  const userId = await createUser({
-    name: admin.name.trim(),
-    email: emailLower,
-    password: admin.password,
-    role: admin.role || 'admin'
-  });
+  if (!userId) {
+    // No existing owner in THIS company. Create the owner + membership. If the
+    // email already has a shared cloud sign-in, verify ownership and link this
+    // company's membership without changing the shared password/access. This
+    // runs while cloud setup is still incomplete.
+    userId = await createUser({
+      name: admin.name.trim(),
+      email: emailLower,
+      password: admin.password,
+      role: admin.role || 'admin'
+    }, { requireAuthIdentity: true });
+  }
 
   const authHealth = await runAuthHealthCheck(emailLower, { expectedUserId: userId });
   if (!authHealth.ok) {
@@ -757,6 +885,21 @@ export async function initializeCompanySetup({ settings, admin }) {
   if (authHealth.user) {
     upsertCachedUser(authHealth.user);
   }
+
+  // Owner identity + membership are now verified. Only now mark cloud setup
+  // complete, then mark the local profile READY. Includes the case where an
+  // existing email is new to this company. Finalization is server-authorized
+  // and safe to retry; if it cannot be confirmed, the profile stays Draft and
+  // cloud setup remains incomplete.
+  let finalizedSettings;
+  try {
+    finalizedSettings = await finalizeCompanySetup(userId, emailLower, savedSettings);
+  } catch (error) {
+    if (error?.code) throw error;
+    throw createAppError('setup_finalization_failed', error?.message || 'Could not confirm cloud setup finalization.', { lodge_id: state.lodgeId, email: emailLower, user_id: userId });
+  }
+  if (finalizedSettings) savedSettings = finalizedSettings;
+
   updateProfileMetadata(state.lodgeId, {
     label: profileLabelFromSettings(savedSettings, activeProfile.label),
     status: PROFILE_STATUS.READY

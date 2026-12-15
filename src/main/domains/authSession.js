@@ -34,6 +34,138 @@ import {
   getRuntimeProductId,
   isProductCompatiblePropertyType
 } from '../../shared/productIdentity.js';
+import { isLocalBarSetupRequest } from '../../shared/barLocalCompanySetup.js';
+import { getAuthoritativeTrialStatus } from './entitlements.js';
+
+const HOSPITALITY_POS_PRODUCT_ID = 'hospitality-pos';
+
+function createBarLocalAuthorityRequiredError() {
+  const error = new Error('This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+  error.code = 'BAR_LOCAL_AUTHORITY_REQUIRED';
+  return error;
+}
+
+function createBusinessScopeMismatchError() {
+  const error = new Error('The active business scope changed during POS sign-in or queue replay. Select the intended business and sign in again.');
+  error.code = 'business_scope_mismatch';
+  return error;
+}
+
+function getBusinessPropertyType(record) {
+  return String(record?.property_type || record?.business_type || '').trim().toLowerCase();
+}
+
+function isBarAdmissionRecord(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+  if (isLocalBarSetupRequest(record)) return true;
+  let profile = record.operating_profile;
+  if (typeof profile === 'string') {
+    try { profile = JSON.parse(profile); } catch { profile = null; }
+  }
+  const nested = profile && typeof profile === 'object' && !Array.isArray(profile) ? profile : {};
+  return [
+    record.product_id, record.product_family, record.product_family_id, record.product_key,
+    nested.product_id, nested.product_family, nested.product_family_id, nested.product_key
+  ].some((value) => ['bar', 'bar_only', 'bar_pos'].includes(String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_')));
+}
+
+export function isBarOnlyCloudBusiness(record) {
+  return isBarAdmissionRecord(record);
+}
+
+/**
+ * Recheck the selected POS business against the active, tenant-scoped settings row.
+ * This is used at cloud login/session validation and before replaying old cloud work.
+ * @param {string} lodgeId
+ * @param {{user?: Record<string, unknown>|null, membership?: Record<string, unknown>|null, allowProfileSwitch?: boolean}} [options]
+ */
+export async function verifyCloudPosBusinessAdmission(lodgeId, { user = state.currentUser, membership = null, allowProfileSwitch = false } = {}) {
+  if (getRuntimeProductId() !== HOSPITALITY_POS_PRODUCT_ID) return null;
+  const targetLodgeId = normalizeLodgeId(lodgeId);
+  if (!targetLodgeId || (!allowProfileSwitch && normalizeLodgeId(state.lodgeId) !== targetLodgeId)) {
+    throw createBusinessScopeMismatchError();
+  }
+  if (!user?.lodge_id || normalizeLodgeId(user.lodge_id) !== targetLodgeId) {
+    throw createBusinessScopeMismatchError();
+  }
+  if (isBarAdmissionRecord(user.business_classification)) throw createBarLocalAuthorityRequiredError();
+  const expectedActorId = String(user.id || '');
+  const expectedActiveLodgeId = normalizeLodgeId(state.lodgeId);
+  if (membership) {
+    if (!membership.lodge_id || normalizeLodgeId(membership.lodge_id) !== targetLodgeId) {
+      throw createBusinessScopeMismatchError();
+    }
+    if (isBarAdmissionRecord(membership)) throw createBarLocalAuthorityRequiredError();
+  }
+  if (!state.isOnline || !state.supabase) return null;
+
+  let result;
+  try {
+    result = await state.supabase.from('settings').select('*').eq('lodge_id', targetLodgeId).maybeSingle();
+  } catch {
+    return null;
+  }
+  if (result?.error) return null;
+  const settings = result?.data;
+  if (!settings || normalizeLodgeId(settings.lodge_id) !== targetLodgeId) {
+    if (settings) throw createBusinessScopeMismatchError();
+    return null;
+  }
+  if (!allowProfileSwitch && (
+    normalizeLodgeId(state.lodgeId) !== expectedActiveLodgeId
+    || String(state.currentUser?.id || '') !== expectedActorId
+  )) throw createBusinessScopeMismatchError();
+  if (isBarAdmissionRecord(settings)) throw createBarLocalAuthorityRequiredError();
+  const propertyType = getBusinessPropertyType(settings);
+  if (!propertyType) return null;
+  if (!isProductCompatiblePropertyType(HOSPITALITY_POS_PRODUCT_ID, propertyType)) {
+    const error = new Error(`This business is classified as ${propertyType}, which cannot use the Hospitality POS cloud client.`);
+    error.code = 'product_profile_mismatch';
+    throw error;
+  }
+  let entitlement;
+  try {
+    entitlement = await getAuthoritativeTrialStatus(targetLodgeId);
+  } catch { entitlement = null; }
+  if (entitlement && normalizeLodgeId(entitlement.lodge_id) === targetLodgeId) {
+    if (entitlement.product_id && entitlement.product_id !== HOSPITALITY_POS_PRODUCT_ID) entitlement = null;
+    else if (isBarAdmissionRecord(entitlement)) throw createBarLocalAuthorityRequiredError();
+  } else entitlement = null;
+
+  return {
+    verified: true,
+    source: 'tenant_scoped_settings',
+    product_id: HOSPITALITY_POS_PRODUCT_ID,
+    lodge_id: targetLodgeId,
+    property_type: propertyType,
+    business_type: settings.business_type || null,
+    hospitality_mode: settings.hospitality_mode || settings.operating_mode || null,
+    operating_profile: settings.operating_profile || null,
+    commercial_package_key: entitlement?.commercial_package_key || settings.commercial_package_key || settings.package_key || null,
+    verified_at: new Date().toISOString()
+  };
+}
+
+/** Cheap same-run fence after the authoritative cloud classification has been fetched. */
+export function assertCloudPosReplayContext(admission, actorId, lodgeId) {
+  if (getRuntimeProductId() !== HOSPITALITY_POS_PRODUCT_ID) return true;
+  const target = normalizeLodgeId(lodgeId);
+  if (String(state.currentUser?.id || '') !== String(actorId || '')
+    || normalizeLodgeId(state.currentUser?.lodge_id) !== target
+    || normalizeLodgeId(state.lodgeId) !== target) {
+    throw createBusinessScopeMismatchError();
+  }
+  if (isBarAdmissionRecord(admission)
+    || isBarAdmissionRecord(state.currentUser?.business_classification)) {
+    throw createBarLocalAuthorityRequiredError();
+  }
+  if (!assertCachedSettingsMatchCurrentProduct(state.currentUser?.business_classification)) {
+    const error = new Error('The active business profile is not compatible with the Hospitality POS cloud client.');
+    error.code = 'product_profile_mismatch';
+    throw error;
+  }
+  return true;
+}
 
 function authTrace(label, payload = {}) {
   if (process.env.BOROKO_AUTH_TRACE !== '1') return;
@@ -44,13 +176,77 @@ function authTrace(label, payload = {}) {
   }
 }
 
+/** @param {'checking'|'authenticated'|'offline_trusted'|'validation_unavailable'|'sign_in_required'|'access_denied'} status @param {string} reason */
+function publishAuthRuntimeStatus(status, reason) {
+  const tokenPresent = Boolean(state.backendSession?.token);
+  const next = {
+    status,
+    generation: state.authSessionGeneration,
+    actorId: state.currentUser?.id ? String(state.currentUser.id) : null,
+    lodgeId: state.lodgeId ? normalizeLodgeId(state.lodgeId) : null,
+    reason: String(reason || 'unspecified').slice(0, 80),
+    at: new Date().toISOString(),
+    tokenPresent,
+    clientBound: Boolean(state.supabase && tokenPresent)
+  };
+  const previous = state.authRuntimeStatus;
+  state.authRuntimeStatus = next;
+  if (previous?.status !== next.status || previous?.reason !== next.reason || previous?.generation !== next.generation) {
+    console.info('[AUTH STATE]', {
+      status: next.status,
+      reason: next.reason,
+      generation: next.generation,
+      actorId: next.actorId,
+      lodgeId: next.lodgeId,
+      tokenPresent: next.tokenPresent,
+      clientBound: next.clientBound,
+      at: next.at
+    });
+  }
+  try { state.emitAuthRuntimeStatus?.({ ...next }); } catch { /* best-effort renderer notice */ }
+  return next;
+}
+
+export function getAuthRuntimeStatus() {
+  return { ...state.authRuntimeStatus };
+}
+
+/** Snapshot used only to prevent an old protected request from changing a newer session. */
+export function getAuthRequestContext() {
+  return {
+    generation: state.authSessionGeneration,
+    actorId: state.currentUser?.id ? String(state.currentUser.id) : null,
+    lodgeId: state.lodgeId ? normalizeLodgeId(state.lodgeId) : null
+  };
+}
+
+/** @param {{generation?: number, actorId?: string|null, lodgeId?: string|null}|null|undefined} context */
+function authRequestContextIsCurrent(context) {
+  return Boolean(context
+    && context.generation === state.authSessionGeneration
+    && context.actorId === (state.currentUser?.id ? String(state.currentUser.id) : null)
+    && context.lodgeId === (state.lodgeId ? normalizeLodgeId(state.lodgeId) : null));
+}
+
+function bumpAuthSessionGeneration() {
+  state.authSessionGeneration += 1;
+  state.authSessionGenerationToken = null;
+}
+
 /**
  * Fail closed when the active profile's cached property type does not match
  * the running product binary (restaurant.exe must not operate hotel data).
  * Missing settings are allowed so first-run / draft setup is not blocked.
  */
-function assertCachedSettingsMatchCurrentProduct() {
-  const settings = readCache('settings')?.[0] || null;
+function assertCachedSettingsMatchCurrentProduct(businessClassification = null) {
+  const settingsRows = readCache('settings');
+  const targetLodgeId = normalizeLodgeId(state.lodgeId);
+  const settings = Array.isArray(settingsRows)
+    ? settingsRows.find((row) => normalizeLodgeId(row?.lodge_id) === targetLodgeId) || null
+    : null;
+  if (getRuntimeProductId() === HOSPITALITY_POS_PRODUCT_ID && (
+    isBarAdmissionRecord(businessClassification) || isBarAdmissionRecord(settings)
+  )) return false;
   if (!settings) return true;
   const propertyType = settings.property_type || settings.business_type;
   if (!propertyType) return true;
@@ -67,7 +263,9 @@ function clearSessionForProductMismatch() {
   state.replayAuthReady = false;
   state.currentUser = null;
   clearBackendSession();
-  clearSessionNonce();
+  // Keep the protected identity and queue evidence. A product mismatch blocks
+  // this cloud session; it must not erase the user's saved local recovery path.
+  bumpAuthSessionGeneration();
 }
 
 function isPosFullAccessRole(role) {
@@ -157,6 +355,7 @@ function buildTrustedSessionRecord(user, nonce, password = '') {
     name: normalizedUser.name || null,
     role: normalizedUser.role || null,
     lodge_id: normalizedUser.lodge_id || null,
+    business_classification: normalizedUser.business_classification || null,
     ...(Object.prototype.hasOwnProperty.call(normalizedUser, 'allowed_outlet_ids') ?
     { allowed_outlet_ids: normalizedUser.allowed_outlet_ids } :
     {}),
@@ -236,12 +435,35 @@ export function createSessionNonce(user, password = '') {
 }
 
 export function setCurrentUser(user) {
-  state.currentUser = normalizeSessionUser(user);
+  const previousUser = state.currentUser;
+  const nextUser = normalizeSessionUser(user);
+  const backendToken = typeof state.backendSession?.token === 'string' ? state.backendSession.token : null;
+  const actorChanged = String(previousUser?.id || '') !== String(nextUser?.id || '');
+  const lodgeChanged = normalizeLodgeId(previousUser?.lodge_id || state.lodgeId)
+    !== normalizeLodgeId(nextUser?.lodge_id || state.lodgeId);
+  if (actorChanged || lodgeChanged || (backendToken && backendToken !== state.authSessionGenerationToken)) {
+    state.authSessionGeneration += 1;
+    state.authSessionGenerationToken = backendToken || null;
+  }
+  state.currentUser = nextUser;
   if (state.currentUser?.isMasterAdmin) {
     clearBackendSession();
+    state.replayAuthReady = false;
+    publishAuthRuntimeStatus('authenticated', 'master_admin_local_session');
   }
   if (state.currentUser) {
-    state.replayAuthReady = true;
+    if (!state.currentUser.isMasterAdmin) {
+      const barAdmissionDenied = getRuntimeProductId() === HOSPITALITY_POS_PRODUCT_ID
+        && (isBarAdmissionRecord(state.currentUser.business_classification)
+          || !assertCachedSettingsMatchCurrentProduct(state.currentUser.business_classification));
+      state.replayAuthReady = Boolean(backendToken && !barAdmissionDenied);
+      const status = backendToken
+        ? barAdmissionDenied ? 'sign_in_required' : 'authenticated'
+        : state.isOnline ? 'sign_in_required' : 'offline_trusted';
+      publishAuthRuntimeStatus(status, backendToken
+        ? barAdmissionDenied ? 'bar_local_authority_required' : 'login_or_restore'
+        : state.isOnline ? 'missing_backend_token' : 'offline_restore');
+    }
     // Trigger local P2P Mesh initialization
     import('./mesh/meshLifecycle.js').then((module) => {
       module.initializeMesh();
@@ -256,9 +478,11 @@ export function getCurrentUser() {
 export function logoutCurrentUser({ forgetTrustedSession = false } = {}) {
   const wasMasterAdmin = Boolean(state.currentUser?.isMasterAdmin);
   state.currentUser = null;
+  bumpAuthSessionGeneration();
   state.replayAuthReady = false;
   clearBackendSession();
   if (forgetTrustedSession || wasMasterAdmin) clearSessionNonce();
+  publishAuthRuntimeStatus('sign_in_required', 'user_signed_out');
 
   // Shut down local P2P Mesh operations
   import('./mesh/meshLifecycle.js').then((module) => {
@@ -331,7 +555,7 @@ export function restoreUserSession(nonce, options = {}) {
     return safeUser;
   }
 
-  if (!assertCachedSettingsMatchCurrentProduct()) {
+  if (!assertCachedSettingsMatchCurrentProduct(stored.business_classification)) {
     clearSessionForProductMismatch();
     authTrace('restoreSession result', { restored: false, reason: 'product_profile_mismatch' });
     return null;
@@ -364,6 +588,7 @@ export function restoreUserSession(nonce, options = {}) {
       name: stored.name || '',
       role: stored.role,
       lodge_id: stored.lodge_id || state.lodgeId,
+      ...(stored.business_classification ? { business_classification: stored.business_classification } : {}),
       ...(hasStoredScope ? { allowed_outlet_ids: stored.allowed_outlet_ids } : {})
     });
     const mergedUser = hasStoredScope ?
@@ -427,17 +652,36 @@ export function restoreUserSession(nonce, options = {}) {
   return safeUser;
 }
 
-export function restoreSavedTrustedSession(email = '', password = '') {
+/**
+ * @param {string} email
+ * @param {string} password
+ * @param {string|null} [selectedLodgeId] Explicit business chosen for this
+ *   sign-in. When provided it overrides the active profile; the saved session
+ *   must be a business (non-master-admin) session for that EXACT business id
+ *   before anything is restored. Valid scoped sessions are preserved on disk.
+ */
+export function restoreSavedTrustedSession(email = '', password = '', selectedLodgeId = null) {
   const emailLower = normalizeEmail(email);
+  // The exact business the operator selected wins over ambient profile state.
+  // A saved session may only be opened for that business; never substitute
+  // another business or an unscoped/master-admin session.
+  const targetLodgeId = normalizeLodgeId(selectedLodgeId || state.lodgeId);
+  // Require an exact matching saved session. No unscoped fallback, no other
+  // business, no master-admin session.
+  if (!targetLodgeId) {
+    authTrace('restoreSavedTrustedSession result', { restored: false, reason: 'business_session_required', email: emailLower });
+    return { user: null, nonce: '', code: 'business_session_required', error: 'Choose the business for this saved offline session. No exact matching saved session can be opened.' };
+  }
   const sessions = pruneExpiredTrustedSessions().
   map(normalizeTrustedSessionRecord).
   filter(Boolean).
-  filter((session) => !session.lodge_id || session.lodge_id === normalizeLodgeId(state.lodgeId));
+  filter((session) => !session.isMasterAdmin).
+  filter((session) => normalizeLodgeId(session.lodge_id) === targetLodgeId);
 
   const legacy = normalizeTrustedSessionRecord(readSessionNonce());
   const candidates = [
   ...sessions,
-  ...(legacy ? [legacy] : [])].
+  ...(legacy && !legacy.isMasterAdmin && normalizeLodgeId(legacy.lodge_id) === targetLodgeId ? [legacy] : [])].
   filter((session, index, all) => {
     const key = session.id || session.email || session.nonce;
     return all.findIndex((entry) => (entry.id || entry.email || entry.nonce) === key) === index;
@@ -461,6 +705,19 @@ export function restoreSavedTrustedSession(email = '', password = '') {
   }
 
   const session = matches[0];
+  // Require an exact selected business and a non-admin saved session BEFORE
+  // changing any session state. Session candidates are already filtered, but
+  // re-check here so a restored record can never broaden access.
+  if (!session || session.isMasterAdmin || normalizeLodgeId(session.lodge_id) !== targetLodgeId) {
+    return {
+      user: null,
+      nonce: '',
+      code: session?.isMasterAdmin ? 'business_session_required' : 'business_scope_mismatch',
+      error: session?.isMasterAdmin
+        ? 'The saved session is not a business session. Sign in again.'
+        : 'The saved offline session is not for the selected business. Choose the correct business and sign in again.'
+    };
+  }
   if (!session.offline_password_hash) {
     authTrace('restoreSavedTrustedSession result', { restored: false, reason: 'password_not_prepared', email: emailLower });
     return {
@@ -476,6 +733,19 @@ export function restoreSavedTrustedSession(email = '', password = '') {
   }
 
   const user = restoreUserSession(session.nonce, { trustedUnlock: true });
+  // Final exact-business fence: a saved business session may only be set for
+  // the business it was issued for, never a different business or master admin.
+  if (!user || normalizeLodgeId(user.lodge_id) !== targetLodgeId) {
+    return {
+      user: null,
+      nonce: '',
+      code: 'business_scope_mismatch',
+      error: 'The saved offline session is not for the selected business. Choose the correct business and sign in again.'
+    };
+  }
+  if (user?.isMasterAdmin) {
+    return { user: null, nonce: '', code: 'business_session_required', error: 'The saved session is not a business session. Sign in again.' };
+  }
   const inactiveMessage = ensureActiveSessionUser(user);
   if (inactiveMessage) {
     return { user: null, nonce: '', code: 'account_inactive', error: inactiveMessage };
@@ -486,17 +756,22 @@ export function restoreSavedTrustedSession(email = '', password = '') {
 }
 
 export async function validateCurrentSession() {
-  if (state.currentUser?.isMasterAdmin) return state.currentUser;
+  if (state.currentUser?.isMasterAdmin) {
+    publishAuthRuntimeStatus('authenticated', 'master_admin_local_session');
+    return state.currentUser;
+  }
 
   const session = getBackendSession();
   if (!state.currentUser) {
     console.warn('[AUTH] Session validation failed: missing user');
+    publishAuthRuntimeStatus('sign_in_required', 'missing_main_user');
     return null;
   }
 
-  if (!assertCachedSettingsMatchCurrentProduct()) {
+  if (!assertCachedSettingsMatchCurrentProduct(state.currentUser?.business_classification)) {
     clearSessionForProductMismatch();
     authTrace('validateCurrentSession result', { valid: false, reason: 'product_profile_mismatch' });
+    publishAuthRuntimeStatus('sign_in_required', 'product_profile_mismatch');
     return null;
   }
 
@@ -506,6 +781,7 @@ export async function validateCurrentSession() {
       userId: state.currentUser?.id || null,
       lodge_id: state.lodgeId
     });
+    publishAuthRuntimeStatus(state.isOnline ? 'sign_in_required' : 'offline_trusted', state.isOnline ? 'missing_backend_token' : 'offline_restore');
     return state.currentUser;
   }
 
@@ -517,6 +793,8 @@ export async function validateCurrentSession() {
       state.currentUser = null;
       clearBackendSession();
       clearSessionNonce();
+      bumpAuthSessionGeneration();
+      publishAuthRuntimeStatus('sign_in_required', 'locally_expired_server_session');
       return null;
     }
   }
@@ -526,6 +804,7 @@ export async function validateCurrentSession() {
   const timeout = new Promise((r) => setTimeout(() => r('timeout'), 3000));
   const result = await Promise.race([onlineCheck, timeout]);
   if (result === 'timeout' || !state.isOnline) {
+    publishAuthRuntimeStatus(result === 'timeout' && state.isOnline ? 'validation_unavailable' : 'offline_trusted', result === 'timeout' ? 'reachability_check_timeout' : 'offline');
     return state.currentUser;
   }
 
@@ -545,6 +824,8 @@ export async function validateCurrentSession() {
       state.currentUser = null;
       clearBackendSession();
       clearSessionNonce();
+      bumpAuthSessionGeneration();
+      publishAuthRuntimeStatus('sign_in_required', 'server_session_missing_or_revoked');
       return null;
     }
 
@@ -557,7 +838,28 @@ export async function validateCurrentSession() {
       state.currentUser = null;
       clearBackendSession();
       clearSessionNonce();
+      bumpAuthSessionGeneration();
+      publishAuthRuntimeStatus('sign_in_required', 'server_session_scope_mismatch');
       return null;
+    }
+
+    let businessClassification = state.currentUser?.business_classification || null;
+    if (getRuntimeProductId() === HOSPITALITY_POS_PRODUCT_ID) {
+      try {
+        businessClassification = await verifyCloudPosBusinessAdmission(rowLodgeId || state.lodgeId, {
+          user: state.currentUser
+        });
+      } catch (admissionError) {
+        state.replayAuthReady = false;
+        const code = String(admissionError?.code || '');
+        if (code === 'BAR_LOCAL_AUTHORITY_REQUIRED' || code === 'product_profile_mismatch' || code === 'business_scope_mismatch') {
+          clearSessionForProductMismatch();
+          publishAuthRuntimeStatus('sign_in_required', code.toLowerCase());
+          return null;
+        }
+        publishAuthRuntimeStatus('validation_unavailable', 'business_classification_unavailable');
+        return state.currentUser;
+      }
     }
 
     const refreshedUser = normalizeSessionUser({
@@ -566,7 +868,8 @@ export async function validateCurrentSession() {
       name: row.name || state.currentUser.name,
       email: row.email || state.currentUser.email,
       role: row.role || state.currentUser.role,
-      lodge_id: row.lodge_id || state.currentUser.lodge_id || state.lodgeId
+      lodge_id: row.lodge_id || state.currentUser.lodge_id || state.lodgeId,
+      ...(businessClassification ? { business_classification: businessClassification } : {})
     });
 
     setCurrentUser(refreshedUser);
@@ -589,12 +892,37 @@ export async function validateCurrentSession() {
       }
     }
 
+    // This reason is consumed by narrowly scoped IPC mutations that require
+    // affirmative online validation, rather than a cached/offline identity.
+    publishAuthRuntimeStatus('authenticated', 'server_validation_succeeded');
     return refreshedUser;
   } catch (error) {
     authTrace('validateCurrentSession failed', {
       message: error?.message || 'unknown_error',
       lodge_id: state.lodgeId
     });
+    const errorCode = String(error?.code || '');
+    publishAuthRuntimeStatus(state.isOnline ? 'validation_unavailable' : 'offline_trusted', errorCode ? `validation_error:${errorCode.slice(0, 48)}` : 'network_or_validation_error');
     return state.currentUser;
+  }
+}
+
+/** @param {unknown} error @param {string} source @param {{generation?: number, actorId?: string|null, lodgeId?: string|null}|null|undefined} [requestContext] */
+export async function reportAuthRequestFailure(error, source = 'protected_request', requestContext = getAuthRequestContext()) {
+  if (!authRequestContextIsCurrent(requestContext)) return;
+  const view = /** @type {{message?: unknown, code?: unknown}|null|undefined} */ (error);
+  const code = String(view?.code || '');
+  const message = String(view?.message || error || '');
+  if (code === '42501' || /access denied|not allowed to perform|role does not have access|not authorized to/i.test(message)) {
+    await validateCurrentSession();
+    if (!authRequestContextIsCurrent(requestContext)) return;
+    if (state.authRuntimeStatus.status === 'authenticated') {
+      state.replayAuthReady = false;
+      publishAuthRuntimeStatus('access_denied', `request_scope_denied:${source}`);
+    }
+    return;
+  }
+  if (code === '401' || code === 'PGRST301' || /not authenticated|valid app session|session (has )?(expired|been revoked)|invalid session/i.test(message)) {
+    await validateCurrentSession();
   }
 }

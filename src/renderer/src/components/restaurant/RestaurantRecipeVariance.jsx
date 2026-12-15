@@ -1,10 +1,11 @@
 // @ts-check
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { AlertTriangle, CheckCircle2, TrendingUp, Search } from 'lucide-react'
-import { useSettings } from '../../app-context'
+import { useAuth, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { unpackTransport } from '../../transportUnpack'
 import { ErrorNotice } from '../shared/ErrorNotice'
+import { createBarLocalStockProApi } from './barLocalStockProApi'
 
 const SEVERITY_COLORS = {
   ok: 'bg-emerald-100 text-emerald-700 border-emerald-200',
@@ -15,7 +16,19 @@ const SEVERITY_COLORS = {
 
 export default function RestaurantRecipeVariance() {
   const { settings } = useSettings()
+  const { user } = useAuth()
   const barOnly = isBarOnlyMode(settings)
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  const localScope = useMemo(() => ({
+    businessId: String(settings?.id || settings?.lodge_id || user?.lodge_id || ''),
+    outletId: String(settings?.outlet_id || ''),
+    staffId: String(user?.id || user?.user_id || '')
+  }), [settings?.id, settings?.lodge_id, settings?.outlet_id, user?.lodge_id, user?.id, user?.user_id])
+  const localApi = useMemo(() => {
+    if (!localAuthority) return null
+    try { return createBarLocalStockProApi(window.api?.barLocal, localScope) }
+    catch (error) { return { error } }
+  }, [localAuthority, localScope])
   const [report, setReport] = useState([])
   const [preparationLosses, setPreparationLosses] = useState([])
   const [preparationLossIngredients, setPreparationLossIngredients] = useState([])
@@ -26,7 +39,7 @@ export default function RestaurantRecipeVariance() {
   const [search, setSearch] = useState('')
   const [error, setError] = useState('')
 
-  useEffect(() => { loadReport() }, [])
+  useEffect(() => { loadReport() }, [localAuthority, localApi])
 
   async function loadReport() {
     if (startDate > endDate) {
@@ -36,6 +49,19 @@ export default function RestaurantRecipeVariance() {
     try {
       setLoading(true)
       setError('')
+      if (localAuthority) {
+        if (!localApi || localApi.error) throw localApi?.error || new Error('The signed-in local Stock Pro scope is unavailable. No hosted variance request was made.')
+        const loaded = await localApi.loadVariance(startDate, endDate)
+        setReport(Array.isArray(loaded.report) ? loaded.report : [])
+        setPreparationLosses(Array.isArray(loaded.preparationLosses) ? loaded.preparationLosses : [])
+        setPreparationLossIngredients(Array.isArray(loaded.preparationLossIngredients) ? loaded.preparationLossIngredients : [])
+        const evidenceComplete = loaded.unsnapshottedSaleLines === 0 && loaded.unvaluedPreparationLossLines === 0
+        setSourceComplete(evidenceComplete)
+        if (!evidenceComplete) {
+          setError(`Variance totals are unavailable: ${loaded.unsnapshottedSaleLines} sale line(s) in this period have no frozen recipe snapshot and ${loaded.unvaluedPreparationLossLines} preparation-loss line(s) have no confirmed cost. The listed rows are investigation evidence only, not complete financial truth.`)
+        }
+        return
+      }
       const pos = window.api?.pos
       if (typeof pos?.getRecipePreparationLosses !== 'function' || typeof pos?.getRecipePreparationLossIngredientSummary !== 'function') {
         throw new Error('This report needs the latest desktop update. Close every Tsa Bonno window and reopen the app, then try again.')

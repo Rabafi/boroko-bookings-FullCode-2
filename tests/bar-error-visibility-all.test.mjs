@@ -31,6 +31,32 @@ const SHARED_PATH_SKIP = new Set([
   'hospitality-pos/HposManageHub.jsx',
   'hotel/VenueManagement.jsx',
   'restaurant/RestaurantFinanceOverview.jsx',
+  // Embedded cards/panels whose only error render is an inline role="alert"
+  // directly under the control that caused it (same rationale as above):
+  // small Bar-local action cards, form-field errors in the F&B editors,
+  // wizard steps, and centered short-card shells that are always in view.
+  'fnb/FnbAddItem.jsx',
+  'fnb/FnbMenuAvailability.jsx',
+  'fnb/FnbRecipeEditor.jsx',
+  'hospitality-pos/BarLocalDiscountPolicy.jsx',
+  'hospitality-pos/BarLocalDrawerHandover.jsx',
+  'hospitality-pos/BarLocalFinanceWorkspace.jsx',
+  'hospitality-pos/BarLocalLoyaltyAdjustment.jsx',
+  'hospitality-pos/BarLocalStaffStatus.jsx',
+  'hospitality-pos/BarLocalTipActions.jsx',
+  'hospitality-pos/BarMainServerSetupWizard.jsx',
+  'hospitality-pos/BarReplacementRestoreWizard.jsx',
+  'hospitality-pos/LocalBarHposShell.jsx',
+  'hospitality-pos/LocalBarReportingSetup.jsx',
+  'hospitality-pos/LocalCatalogueTransfer.jsx',
+  'hospitality-pos/SavedLocalBarLoginChoice.jsx',
+  'restaurant/RestaurantLocalTips.jsx',
+  'restaurant/RestaurantPurchaseSuggestions.jsx',
+  'StarterRecoveryWorkspace.jsx',
+  // Amber guidance, not failures: counts unknown / stale badge may follow,
+  // never read as zero.
+  'AdminToday.jsx',
+  'NotificationInbox.jsx',
 ])
 
 const SHARED_REFS = ['ErrorNotice', 'HposNotice', 'AccountingNotice', 'errorAnchorRef', 'useErrorAnchor']

@@ -29,6 +29,7 @@ import {
   BarChart3
 } from 'lucide-react'
 import { Modal } from './shared/Modal'
+import { createLocalStaffApi } from './hospitality-pos/bar-local/hposStaffLocalApi.js'
 import { ErrorNotice } from './shared/ErrorNotice'
 import UsageLimitIndicator from './shared/UsageLimitIndicator'
 import UsageUpgradePrompt from './shared/UpgradePromptModal'
@@ -62,6 +63,7 @@ const emptyForm = {
   name: '',
   email: '',
   pin: '',
+  approverPin: '',
   role: 'receptionist',
   status: 'active',
   pwa_enabled: false,
@@ -73,7 +75,8 @@ const emptyForm = {
 
 const emptyResetForm = {
   password: '',
-  confirmPassword: ''
+  confirmPassword: '',
+  approverPin: ''
 }
 
 const MANAGER_MANAGED_ROLES = new Set(['cashier', 'supervisor', 'receptionist', 'operations'])
@@ -169,14 +172,16 @@ function statusTone(status) {
   }[normalizeStaffStatus(status)] || 'bg-slate-100 text-slate-600'
 }
 
-function summarizeActivity(staffUser) {
+function summarizeActivity(staffUser, localAuthority = false) {
   const items = []
   if (staffUser.last_desktop_sign_in_at) items.push(`Desktop sign-in ${formatDateTime(staffUser.last_desktop_sign_in_at)}`)
   if (staffUser.last_pwa_sign_in_at) items.push(`Mobile sign-in ${formatDateTime(staffUser.last_pwa_sign_in_at)}`)
   if (staffUser.last_activity_at) items.push(`Last activity ${formatDateTime(staffUser.last_activity_at)}`)
   if (staffUser.invite_sent_at && !staffUser.last_sign_in_at) items.push(`Invite sent ${formatDateTime(staffUser.invite_sent_at)}`)
   if (staffUser.password_updated_at) items.push(`Password updated ${formatDateTime(staffUser.password_updated_at)}`)
-  items.push(staffUser.has_pin || staffUser.pin_hash ? 'Approval PIN set' : 'No approval PIN')
+  // The local staff read deliberately does not expose PIN presence, so it
+  // must not claim that no PIN exists.
+  if (!localAuthority) items.push(staffUser.has_pin || staffUser.pin_hash ? 'Approval PIN set' : 'No approval PIN')
   return items
 }
 
@@ -231,11 +236,28 @@ function StaffMembers() {
   const barOnly = isBarOnlyMode(settings)
   const propertyLabel = barOnly ? 'bar' : restaurantMode ? 'restaurant' : 'lodge'
   const currentRole = normalizeAppRole(currentUser?.role)
+  // Same committed local signal as the Bar shell. Local Bar staff reads and
+  // creates use the local adapter; cloud IPC is not registered in this workspace.
+  const localAuthority = settings?.authority_mode === 'bar_local' || currentUser?.localAuthority === true
+  const localStaffApi = useMemo(() => {
+    if (!localAuthority) return null
+    try {
+      return createLocalStaffApi(window.api.barLocal, {
+        businessId: settings?.lodge_id || settings?.id,
+        outletId: settings?.outlet_id,
+        staffId: currentUser?.id
+      })
+    } catch { return null }
+  }, [localAuthority, settings?.lodge_id, settings?.id, settings?.outlet_id, currentUser?.id])
   const canManageStaff = canAccessCapability(access, 'staff.manage')
   const canSetRoles = canManageStaff && !starterAccessLite && ['admin', 'super_admin'].includes(currentRole)
   const isLimitedStaffManager = canManageStaff && currentRole === 'manager'
 
   const [users, setUsers] = useState([])
+  const [statusRequest, setStatusRequest] = useState(null)
+  const [statusPin, setStatusPin] = useState('')
+  const [statusBusy, setStatusBusy] = useState(false)
+  const [statusError, setStatusError] = useState('')
   const [usageSnapshot, setUsageSnapshot] = useState(null)
   const usageLimits = usageSnapshot?.limits || getEffectiveUsageLimits(access?.entitlement || {})
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false)
@@ -270,11 +292,28 @@ function StaffMembers() {
   const currentPlan = normalizeSubscriptionPlan(usageSnapshot?.plan || access?.entitlement?.plan || 'Starter')
 
   useEffect(() => {
-    window.api.outlets.getAll()
-      .then(d => setOutlets(d || []))
-      .catch(() => setOutlets([]))
-      .finally(() => setOutletsReady(true))
-  }, [])
+    let active = true
+    setOutletsReady(false)
+    // A local Bar owns its outlet list. The cloud outlet API is not the
+    // authority there, so assigning a cashier must read the signed-in Bar's
+    // own outlets instead of showing an empty list.
+    const read = localAuthority
+      ? Promise.resolve(window.api?.barLocal?.query?.('bootstrap', {})).then((result) => {
+        const scope = result?.scope
+        const rows = result?.data?.outlets
+        if (result?.complete !== true || result?.pagination?.has_more !== false
+          || !scope || !Array.isArray(rows)) {
+          throw new Error('The local outlet list could not be verified.')
+        }
+        return rows.filter((row) => row && typeof row.id === 'string' && typeof row.name === 'string')
+      })
+      : window.api.outlets.getAll()
+    read
+      .then(d => { if (active) setOutlets(Array.isArray(d) ? d : []) })
+      .catch(() => { if (active) setOutlets([]) })
+      .finally(() => { if (active) setOutletsReady(true) })
+    return () => { active = false }
+  }, [localAuthority])
 
   const availableRoles = useMemo(() => {
     return getRoleOptions().filter((role) => {
@@ -291,24 +330,40 @@ function StaffMembers() {
     setLoadingUsers(true)
     setLoadError('')
     try {
-      const data = await window.api.users.getAll()
+      let data
+      if (localAuthority) {
+        if (!localStaffApi) throw new Error('Your local Bar staff service is unavailable. Sign in again on this Bar; no cloud staff data was used.')
+        data = await localStaffApi.list()
+      } else {
+        data = await window.api.users.getAll()
+      }
       setUsers(Array.isArray(data) ? data : [])
-      window.api.usage.getSnapshot?.().then((snapshot) => {
-        if (!snapshot?.error) setUsageSnapshot(snapshot)
-      }).catch(() => {})
+      // A local Bar's limits come from its own entitlement, not the cloud
+      // usage snapshot. Keep the local staff count as the used value.
+      if (!localAuthority) {
+        window.api.usage.getSnapshot?.().then((snapshot) => {
+          if (!snapshot?.error) setUsageSnapshot(snapshot)
+        }).catch(() => {})
+      }
     } catch (loadFailure) {
       setUsers([])
       setLoadError(loadFailure?.message || 'Could not load the service team. Check the connection, then try again.')
     } finally {
       setLoadingUsers(false)
     }
-  }, [])
+  }, [localStaffApi, localAuthority])
 
   const adminCount = useMemo(
     () => users.filter((user) => normalizeAppRole(user.role) === 'admin' && ['active', 'suspended'].includes(normalizeStaffStatus(user.status))).length,
     [users]
   )
-  const userLimitStatus = usageSnapshot?.statuses?.users || canCreateUser({ plan: access?.entitlement?.plan || 'Starter', used: users.length, limits: usageLimits })
+  const cloudUserLimitStatus = usageSnapshot?.statuses?.users || canCreateUser({ plan: access?.entitlement?.plan || 'Starter', used: users.length, limits: usageLimits })
+  // One derived value for every consumer on this page. A local Bar's staff
+  // capacity belongs to its own entitlement and local service, so the cloud
+  // plan cap must never block, warn or upsell here.
+  const userLimitStatus = localAuthority
+    ? { ...cloudUserLimitStatus, isBlocked: false, isAbovePlan: false }
+    : cloudUserLimitStatus
   const staffEarlyPrompt = getEarlyUpgradePromptState({
     plan: currentPlan,
     bookingsUsage: usageSnapshot?.usage?.monthlyBookings ?? 0,
@@ -316,7 +371,7 @@ function StaffMembers() {
     usersUsage: usageSnapshot?.usage?.users ?? users.length,
     limits: usageLimits
   })
-  const showStaffEarlyPrompt = !userLimitStatus.isBlocked && staffEarlyPrompt.shouldPrompt
+  const showStaffEarlyPrompt = !localAuthority && !userLimitStatus.isBlocked && staffEarlyPrompt.shouldPrompt
 
   const sortedUsers = useMemo(() => {
     const roleLabel = (user) => {
@@ -364,11 +419,13 @@ function StaffMembers() {
     })
   }, [access?.features, restaurantMode, searchQuery, sortedUsers, statusFilter])
   const hasStaffFilters = Boolean(searchQuery.trim()) || statusFilter !== 'active'
-  const userLimitMessage = userLimitStatus.isAbovePlan
-    ? `This ${propertyLabel} is above the ${usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'} plan limits. Existing records remain available, but new records are restricted until usage is reduced or the plan is upgraded.`
-    : userLimitStatus.isBlocked
-      ? `Staff creation is restricted because this ${propertyLabel} has reached the ${usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'} user limit.`
-      : ''
+  const userLimitMessage = localAuthority
+    ? ''
+    : userLimitStatus.isAbovePlan
+      ? `This ${propertyLabel} is above the ${usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'} plan limits. Existing records remain available, but new records are restricted until usage is reduced or the plan is upgraded.`
+      : userLimitStatus.isBlocked
+        ? `Staff creation is restricted because this ${propertyLabel} has reached the ${usageSnapshot?.plan || access?.entitlement?.plan || 'Starter'} user limit.`
+        : ''
   const rolePreview = useMemo(() => {
     const previousRole = editingUser?.role || (restaurantMode ? 'cashier' : 'receptionist')
     const fromSnapshot = buildCapabilitySnapshot({
@@ -381,19 +438,22 @@ function StaffMembers() {
       features: access?.features || {},
       capabilityOverrides: form.capability_overrides || {}
     })
+    // Same relevance filter as the rest of the page: never preview lodging or
+    // other out-of-scope permissions for a Bar/restaurant team.
+    const relevant = (capability) => !restaurantMode || RESTAURANT_CAPABILITY_KEYS.has(capability)
     const gained = Object.keys(toSnapshot.capabilities || {}).filter((capability) => (
       toSnapshot.capabilities?.[capability] === true && fromSnapshot.capabilities?.[capability] !== true
-    ))
+    )).filter(relevant)
     const lost = Object.keys(fromSnapshot.capabilities || {}).filter((capability) => (
       fromSnapshot.capabilities?.[capability] === true && toSnapshot.capabilities?.[capability] !== true
-    ))
+    )).filter(relevant)
     return {
       fromSnapshot,
       toSnapshot,
       gained,
       lost
     }
-  }, [access?.features, editingUser?.capability_overrides, editingUser?.role, form.capability_overrides, form.role])
+  }, [access?.features, editingUser?.capability_overrides, editingUser?.role, form.capability_overrides, form.role, restaurantMode])
 
   useEffect(() => {
     load()
@@ -520,9 +580,32 @@ function StaffMembers() {
 
     let result
     if (editingId) {
-      result = await window.api.users.update(editingId, buildUserPayload(form, editingUser))
+      if (localAuthority) {
+        if (!localStaffApi) { setLoading(false); setError('Your local Bar staff service is unavailable. Sign in again on this Bar; no cloud staff change was made.'); return }
+        const base = new Set(Array.isArray(editingUser?.capabilities) ? editingUser.capabilities : [])
+        for (const [key, value] of Object.entries(form.capability_overrides || {})) {
+          if (value === true) base.add(key)
+          else if (value === false) base.delete(key)
+        }
+        base.add('pos.view')
+        const localRole = ['manager', 'admin', 'super_admin', 'supervisor'].includes(String(form.role)) ? 'manager' : 'cashier'
+        try {
+          result = await localStaffApi.update({
+            targetStaffId: editingId, expectedVersion: Number(editingUser?.version),
+            displayName: form.name, role: localRole, capabilities: [...base].sort(),
+            reason: 'Updated from the Bar team screen', newPin: form.pin || '',
+            approverPin: form.approverPin || ''
+          })
+        } catch (error) {
+          setLoading(false)
+          setError(error?.message || 'The local staff change could not be saved.')
+          return
+        }
+      } else {
+        result = await window.api.users.update(editingId, buildUserPayload(form, editingUser))
+      }
     } else {
-      const userLimitStatus = canCreateUser({ plan: access?.entitlement?.plan || 'Starter', used: users.length, limits: usageLimits })
+      // Same effective status as the rest of the page (never blocks locally).
       if (userLimitStatus.isBlocked) {
         const plan = access?.entitlement?.plan || 'Starter'
         const nextPlan = plan === 'Starter' ? 'Standard' : 'Pro'
@@ -530,20 +613,43 @@ function StaffMembers() {
         setError(`User limit reached: ${plan} allows up to ${usageLimits.users} staff accounts. Upgrade to ${nextPlan} for ${nextPlan === 'Standard' ? '5' : 'unlimited'} users.`)
         return
       }
-      if (!resetForm.password) {
-        setLoading(false)
-        setError('Password is required for new staff')
-        return
+      if (localAuthority) {
+        if (!localStaffApi) { setLoading(false); setError('Your local Bar staff service is unavailable. Sign in again on this Bar; no cloud staff account was created.'); return }
+        // A local Bar account signs in with staff ID + private PIN; there is
+        // no email password. The visible PIN field is the credential.
+        if (!/^\d{4,12}$/.test(String(form.pin || ''))) {
+          setLoading(false)
+          setError('Set a private staff PIN between 4 and 12 digits.')
+          return
+        }
+        const localRole = ['manager', 'admin', 'super_admin', 'supervisor'].includes(String(form.role)) ? 'manager' : 'cashier'
+        try {
+          result = await localStaffApi.create(window.localStorage, {
+            display_name: form.name,
+            role: localRole,
+            pin: form.pin
+          })
+        } catch (error) {
+          setLoading(false)
+          setError(error?.message || 'The local staff account could not be created.')
+          return
+        }
+      } else {
+        if (!resetForm.password) {
+          setLoading(false)
+          setError('Password is required for new staff')
+          return
+        }
+        if (resetForm.password.length < 6) {
+          setLoading(false)
+          setError('Desktop password must be at least 6 characters.')
+          return
+        }
+        result = await window.api.users.create({
+          ...buildUserPayload(form),
+          password: resetForm.password
+        })
       }
-      if (resetForm.password.length < 6) {
-        setLoading(false)
-        setError('Desktop password must be at least 6 characters.')
-        return
-      }
-      result = await window.api.users.create({
-        ...buildUserPayload(form),
-        password: resetForm.password
-      })
     }
 
     setLoading(false)
@@ -574,6 +680,29 @@ function StaffMembers() {
       return
     }
 
+    if (localAuthority) {
+      if (!localStaffApi) { setResetLoading(false); setResetError('Your local Bar staff service is unavailable. Sign in again on this Bar; no cloud password was touched.'); return }
+      const base = Array.isArray(resetTarget?.capabilities) ? resetTarget.capabilities : []
+      const localRole = ['manager', 'admin', 'super_admin', 'supervisor'].includes(String(resetTarget?.role)) ? 'manager' : 'cashier'
+      try {
+        await localStaffApi.update({
+          targetStaffId: resetTarget?.id, expectedVersion: Number(resetTarget?.version),
+          displayName: resetTarget?.name || '', role: localRole,
+          capabilities: [...new Set([...base, 'pos.view'])].sort(),
+          reason: 'PIN reset from the Bar team screen',
+          newPin: resetForm.password, approverPin: resetForm.approverPin || ''
+        })
+        setResetLoading(false)
+        setResetTarget(null)
+        setResetForm(emptyResetForm)
+        setInviteNotice('Staff PIN updated.')
+        await load()
+      } catch (error) {
+        setResetLoading(false)
+        setResetError(error?.message || 'The local staff PIN could not be reset.')
+      }
+      return
+    }
     const result = await window.api.users.resetPassword(resetTarget?.id, resetForm.password)
     setResetLoading(false)
 
@@ -592,6 +721,7 @@ function StaffMembers() {
     setInviteLoadingId(staffUser.id)
     setInviteNotice('')
     try {
+      if (localAuthority) { setInviteNotice('Local Bar staff sign in with a private Staff PIN — no email invite is needed.'); return }
       const result = await window.api.users.sendInvite(staffUser.id)
       if (result?.success === false) {
         setInviteNotice(result.error || 'Could not send invite or reset link.')
@@ -608,6 +738,10 @@ function StaffMembers() {
   }
 
   const handleDelete = async () => {
+    if (localAuthority) {
+      setDeleteError('Local Bar staff are suspended instead of deleted, so their sales and cash history stay intact. Use Suspend on the staff row.')
+      return
+    }
     setDeleteLoading(true)
     setDeleteError('')
 
@@ -625,6 +759,13 @@ function StaffMembers() {
 
   const handleStatusChange = async (staffUser, status) => {
     const nextStatus = normalizeStaffStatus(status)
+    if (localAuthority) {
+      if (!localStaffApi) { setInviteNotice('Your local Bar staff service is unavailable. Sign in again on this Bar; no cloud status change was made.'); return }
+      setStatusRequest({ staffUser, status: nextStatus })
+      setStatusPin('')
+      setStatusError('')
+      return
+    }
     const result = await window.api.users.update(staffUser.id, { status: nextStatus })
     if (result?.success === false) {
       setInviteNotice(result.error || 'Could not update staff status.')
@@ -632,6 +773,32 @@ function StaffMembers() {
     }
     setInviteNotice(`${staffUser.name} is now ${STAFF_STATUS_LABELS[nextStatus].toLowerCase()}.`)
     await load()
+  }
+
+  const confirmStatusChange = async () => {
+    if (!statusRequest || statusBusy) return
+    if (!/^\d{4,12}$/.test(String(statusPin || ''))) {
+      setStatusError('Enter the approver’s Staff PIN (4–12 digits).')
+      return
+    }
+    setStatusBusy(true)
+    setStatusError('')
+    try {
+      await localStaffApi.changeStatus({
+        targetStaffId: statusRequest.staffUser.id,
+        status: statusRequest.status === 'active' ? 'active' : 'suspended',
+        reason: 'Status changed from the Bar team screen',
+        pin: statusPin
+      })
+      setInviteNotice(`${statusRequest.staffUser.name} is now ${STAFF_STATUS_LABELS[statusRequest.status].toLowerCase()}.`)
+      setStatusRequest(null)
+      setStatusPin('')
+      await load()
+    } catch (error) {
+      setStatusError(error?.message || 'Could not update staff status.')
+    } finally {
+      setStatusBusy(false)
+    }
   }
 
   const setCapabilityOverride = (capability, value) => {
@@ -661,10 +828,10 @@ function StaffMembers() {
                 : `${users.length} staff member${users.length !== 1 ? 's' : ''}`}
           </p>
           <p className="mt-1 text-xs text-slate-400">{starterAccessLite ? 'Invite one additional lodge user with a safe Receptionist or Operations role. Suspend or reactivate access as needed.' : 'Role templates set who can serve, take payment, manage stock, close shifts, and approve exceptions.'}</p>
-          <div className="mt-2">
+          {!localAuthority && <div className="mt-2">
             <UsageLimitIndicator label="Users" used={usageSnapshot?.usage?.users ?? users.length} limit={usageLimits.users} />
-          </div>
-          <p className="mt-2 text-xs text-slate-400">{usageSnapshot?.monthlyResetCopy || MONTHLY_USAGE_RESET_COPY}</p>
+          </div>}
+          {!localAuthority && <p className="mt-2 text-xs text-slate-400">{usageSnapshot?.monthlyResetCopy || MONTHLY_USAGE_RESET_COPY}</p>}
           {userLimitMessage && (
             <p className="mt-2 text-xs text-rose-600">{userLimitMessage}</p>
           )}
@@ -777,7 +944,15 @@ function StaffMembers() {
           const isSelf = staffUser.id === currentUser?.id
           const canManageThisStaff = canManageStaff && (!isLimitedStaffManager || isManagerManagedRole(snapshot.role))
           const isLastAdmin = normalizeAppRole(staffUser.role) === 'admin' && ['active', 'suspended'].includes(normalizeStaffStatus(staffUser.status)) && adminCount <= 1
-          const activitySummary = summarizeActivity(staffUser)
+          const activitySummary = summarizeActivity(staffUser, localAuthority)
+          // A local Bar's real permissions are the ones the local service
+          // issued to this staff row (typically a short list), not the cloud
+          // role template that grants everything including lodging features.
+          const displayedCapabilities = localAuthority && Array.isArray(staffUser.capabilities)
+            ? Object.fromEntries(staffUser.capabilities.map((name) => [name, true]))
+            : snapshot.capabilities
+          const capabilityLabel = (capability) => CAPABILITY_LABELS[capability]
+            || String(capability || '').replaceAll('_', ' ').replaceAll('.', ' · ')
           const hasOverrides = Object.keys(staffUser.capability_overrides || {}).length > 0
           const deleteBlockedReason = isSelf
             ? 'You cannot delete the account you are currently signed in with.'
@@ -807,7 +982,7 @@ function StaffMembers() {
                         {STAFF_STATUS_LABELS[normalizeStaffStatus(staffUser.status)]}
                       </span>
                       <span className="text-xs text-slate-400">
-                        {Object.values(snapshot.capabilities).filter(Boolean).length} active permissions
+                        {Object.values(displayedCapabilities).filter(Boolean).length} active permissions
                       </span>
                     </div>
                   </div>
@@ -827,6 +1002,9 @@ function StaffMembers() {
                     >
                       <Lock size={13} /> Reset Password
                     </button>
+                    {/* A local Bar has no email invite/reset link: staff are
+                        created here and their PIN is reset here. */}
+                    {!localAuthority && (
                     <button
                       onClick={() => handleSendInvite(staffUser)}
                       disabled={inviteLoadingId === staffUser.id}
@@ -834,7 +1012,8 @@ function StaffMembers() {
                     >
                       <Mail size={13} /> {inviteLoadingId === staffUser.id ? 'Sending...' : (staffUser.auth_user_id ? 'Send Reset Link' : 'Send Invite')}
                     </button>
-                    {!starterAccessLite && (
+                    )}
+                    {!starterAccessLite && !localAuthority && (
                       <button
                         onClick={() => openDelete(staffUser)}
                         disabled={Boolean(deleteBlockedReason)}
@@ -930,12 +1109,12 @@ function StaffMembers() {
               <div className="mt-4 border-t border-slate-100 pt-4">
                 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Allowed actions</p>
                 <div className="flex flex-wrap gap-2">
-                  {Object.entries(snapshot.capabilities)
+                  {Object.entries(displayedCapabilities)
                     .filter(([, allowed]) => allowed)
                     .slice(0, 8)
                     .map(([capability]) => (
                       <span key={capability} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded-full">
-                        {CAPABILITY_LABELS[capability]}
+                        {capabilityLabel(capability)}
                       </span>
                     ))}
                 </div>
@@ -980,11 +1159,13 @@ function StaffMembers() {
               <label className="mb-1 block text-sm font-medium text-slate-700">Full Name *</label>
               <input className="input" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
             </div>
-            <div>
+            {/* A local Bar account has no email identity: staff sign in with
+                staff ID + private PIN, so do not show an empty cloud field. */}
+            {!localAuthority && <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">Email *</label>
               <input type="email" className="input" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
-            </div>
-            {!editingId && (
+            </div>}
+            {!editingId && !localAuthority && (
               <div>
                 <label className="mb-1 block text-sm font-medium text-slate-700">{restaurantMode ? 'Staff sign-in password *' : 'Desktop Password *'}</label>
                 <div className="relative">
@@ -1008,7 +1189,7 @@ function StaffMembers() {
             {(restaurantMode || ['supervisor', 'manager', 'admin'].includes(form.role)) && (
               <div>
                 <label className="mb-1 block text-sm font-medium text-slate-700">
-                  {restaurantMode ? 'Staff PIN' : 'Approval PIN'} <span className="font-normal text-slate-400">(4–6 digits)</span>
+                  {restaurantMode ? 'Staff PIN' : 'Approval PIN'} <span className="font-normal text-slate-400">{localAuthority ? '(4–12 digits)' : '(4–6 digits)'}</span>
                 </label>
                 <div className="relative">
                   <input
@@ -1017,8 +1198,8 @@ function StaffMembers() {
                     className="input pr-10"
                     placeholder={editingId ? 'Leave blank to keep existing PIN' : restaurantMode ? 'Set a private numeric staff PIN' : 'Set a numeric PIN (optional)'}
                     value={form.pin}
-                    onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 6) })}
-                    maxLength={6}
+                    onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6) })}
+                    maxLength={localAuthority ? 12 : 6}
                   />
                   <button
                     type="button"
@@ -1033,6 +1214,11 @@ function StaffMembers() {
                 </p>
               </div>
             )}
+            {localAuthority && editingId && <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Approver Staff PIN <span className="font-normal text-slate-400">(4–12 digits)</span></label>
+              <input type="password" inputMode="numeric" className="input" value={form.approverPin || ''} onChange={(e) => setForm({ ...form, approverPin: e.target.value.replace(/\D/g, '').slice(0, 12) })} maxLength={12} placeholder="Owner or manager approving this change" />
+              <p className="mt-1 text-xs text-slate-400">Required on the local Bar to approve a staff change.</p>
+            </div>}
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">{restaurantMode ? 'Service role' : 'Role Template'}</label>
               <select
@@ -1291,7 +1477,7 @@ function StaffMembers() {
         </Modal>
       )}
 
-      <UsageUpgradePrompt
+      {!localAuthority && <UsageUpgradePrompt
         open={showUpgradePrompt}
         onClose={() => setShowUpgradePrompt(false)}
         onUpgrade={() => {
@@ -1309,8 +1495,20 @@ function StaffMembers() {
         recommendation={usageSnapshot?.recommendation}
         lodgeName={access?.entitlement?.lodge_name || settings?.lodge_name || settings?.company_name || ''}
         lodgeId={access?.entitlement?.lodge_id || settings?.lodge_id || ''}
-      />
+      />}
 
+      {statusRequest && <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+          <h3 className="text-lg font-semibold text-slate-800">{statusRequest.status === 'active' ? 'Activate' : 'Suspend'} {statusRequest.staffUser.name}?</h3>
+          <p className="mt-1 text-sm text-slate-600">Enter the approving owner or manager Staff PIN. The local Bar records who approved the change.</p>
+          {statusError && <p className="mt-2 text-sm text-red-600">{statusError}</p>}
+          <input type="password" inputMode="numeric" className="input mt-3" value={statusPin} onChange={(event) => setStatusPin(event.target.value.replace(/\D/g, '').slice(0, 12))} maxLength={12} placeholder="Approver Staff PIN" autoFocus />
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" className="btn btn-ghost" onClick={() => setStatusRequest(null)} disabled={statusBusy}>Cancel</button>
+            <button type="button" className="btn btn-primary" onClick={confirmStatusChange} disabled={statusBusy}>{statusBusy ? 'Saving…' : 'Confirm'}</button>
+          </div>
+        </div>
+      </div>}
       {resetTarget && (
         <Modal
           title={`Reset Password — ${resetTarget.name}`}
@@ -1324,6 +1522,10 @@ function StaffMembers() {
           size="sm"
         >
           <form onSubmit={handleResetPassword} className="space-y-4">
+            {localAuthority && <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Approver Staff PIN</label>
+              <input type="password" inputMode="numeric" className="input" value={resetForm.approverPin || ''} onChange={(event) => setResetForm((current) => ({ ...current, approverPin: event.target.value.replace(/\D/g, '').slice(0, 12) }))} maxLength={12} placeholder="Owner or manager approving this reset" />
+            </div>}
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">New Desktop Password</label>
               <div className="relative">
@@ -1363,7 +1565,7 @@ function StaffMembers() {
               </div>
             </div>
             <p className="text-xs text-slate-500">
-              This changes the staff member&apos;s sign-in password. For linked Supabase Auth users, it also updates their Auth password when Command Central service access is available.
+              This changes this business&apos;s staff password only. A linked shared Supabase sign-in password is not changed.
             </p>
             {resetError && <ErrorNotice className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-600">{resetError}</ErrorNotice>}
             <div className="flex gap-3 pt-2">
@@ -1515,6 +1717,9 @@ function fmtSize(bytes) {
 
 function ActivityLog({ restaurantMode = false }) {
   const access = useAccess()
+  const { settings } = useSettings()
+  const { user } = useAuth()
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
   const canClear = !restaurantMode && canAccessCapability(access, 'sync.manage')
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
@@ -1527,6 +1732,14 @@ function ActivityLog({ restaurantMode = false }) {
     setLoading(true)
     setAuditError('')
     try {
+      if (localAuthority) {
+        // No local staff-access audit query exists yet. Never call cloud IPC
+        // from a local Bar; say plainly what is available instead.
+        setEntries([])
+        setBackupInfo(null)
+        setAuditError('Staff access history is stored in this Bar’s local audit log, but this screen does not read it yet. Use System Health for local status.')
+        return
+      }
       if (restaurantMode) {
         const result = await window.api.users.getAccessAudit()
         if (result?.success === false) throw new Error(result.error || 'Could not load the staff access audit.')
@@ -1551,7 +1764,7 @@ function ActivityLog({ restaurantMode = false }) {
     } finally {
       setLoading(false)
     }
-  }, [restaurantMode])
+  }, [restaurantMode, localAuthority])
 
   useEffect(() => {
     load()
@@ -1760,7 +1973,7 @@ function RolesAndPermissions({ restaurantMode = false }) {
                   <p className="text-sm text-gray-500 mt-1">{roleDescription(role.value, restaurantMode)}</p>
                 </div>
                 <span className={`text-xs px-2 py-1 rounded-full ${roleTone(role.value)}`}>
-                  {Object.values(snapshot.capabilities).filter(Boolean).length} live permissions
+                  {visibleCapabilityEntries(snapshot, restaurantMode).length} live permissions
                 </span>
               </div>
 

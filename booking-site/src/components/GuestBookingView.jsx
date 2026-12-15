@@ -4,10 +4,19 @@ import { CalendarDays, Hotel, Users, Tag, CheckCircle2, Clock, CreditCard } from
 import { rpc } from '../lib/publicApi.js'
 import { useGuestPortal } from './GuestPortalSession.jsx'
 
+/** @typedef {{booking_id: string, booking_reference: string|null, check_in: string|null, check_out: string|null, room_type: string|null, room_number: string|null, status: string|null, total_amount: number|null, amount_paid: number|null, balance: number|null}} GuestBookingExpectedView */
+/** @typedef {{success?: boolean, error?: string, booking?: GuestBookingExpectedView|null}} GuestBookingResponseExpectedView */
+/** @typedef {{message: string}} GuestApiErrorExpectedView */
+
 export default function GuestBookingView() {
-  const { token } = useGuestPortal()
+  // The provider supplies this token after its session-validation RPC succeeds;
+  // session JSON itself is not runtime-validated by the provider.
+  const { token } = /** @type {{token: string}} */ (useGuestPortal())
+  /** @type {[GuestBookingExpectedView|null|undefined, import('react').Dispatch<import('react').SetStateAction<GuestBookingExpectedView|null|undefined>>]} */
   const [booking, setBooking] = useState(null)
+  /** @type {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
   const [loading, setLoading] = useState(true)
+  /** @type {[string|null, import('react').Dispatch<import('react').SetStateAction<string|null>>]} */
   const [error, setError] = useState(null)
 
   useEffect(() => {
@@ -18,11 +27,21 @@ export default function GuestBookingView() {
       try {
         const { data, error: rpcErr } = await rpc('get_guest_portal_booking_details', { p_token: token })
         if (cancelled) return
-        if (rpcErr) { setError(rpcErr.message); return }
-        if (!data || data.success === false) { setError(data?.error || 'Could not load booking.'); return }
-        setBooking(data.booking)
+        if (rpcErr) {
+          // API error JSON is exposed as an expected message view, not validated.
+          setError(/** @type {GuestApiErrorExpectedView} */ (rpcErr).message)
+          return
+        }
+        // The SQL RPC returns this envelope and booking projection. Its JSON
+        // response remains unvalidated at this browser boundary.
+        if (!data || /** @type {GuestBookingResponseExpectedView} */ (data).success === false) {
+          setError((/** @type {GuestBookingResponseExpectedView|null} */ (data))?.error || 'Could not load booking.')
+          return
+        }
+        setBooking(/** @type {GuestBookingResponseExpectedView} */ (data).booking)
       } catch (e) {
-        if (!cancelled) setError(e.message || 'Network error.')
+        // Preserve the existing message fallback for thrown error-like values.
+        if (!cancelled) setError(/** @type {{message?: string|null}} */ (e).message || 'Network error.')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -58,6 +77,7 @@ export default function GuestBookingView() {
     )
   }
 
+  /** @type {Record<string, string>} */
   const statusColors = {
     confirmed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     pending: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -65,7 +85,8 @@ export default function GuestBookingView() {
     completed: 'bg-sky-50 text-sky-700 border-sky-200',
     'in-house': 'bg-indigo-50 text-indigo-700 border-indigo-200'
   }
-  const statusClass = statusColors[booking.status] || 'bg-gray-50 text-gray-700 border-gray-200'
+  // JavaScript property access coerces nullable database status values to keys.
+  const statusClass = statusColors[/** @type {string} */ (booking.status)] || 'bg-gray-50 text-gray-700 border-gray-200'
 
   return (
     <div className="space-y-5">

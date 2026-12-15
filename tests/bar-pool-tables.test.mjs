@@ -75,7 +75,8 @@ test('pool sales offer cash only at the Till and fail closed in the domain', () 
   // Cash-only stays fail-closed, but Card / mobile / split stay visible and
   // disabled (never silently hidden) so operators see why they cannot tap.
   assert.match(till, /const poolBlocked = hasPoolLines && pm\.id !== "cash"/)
-  assert.match(till, /disabled=\{poolBlocked\}/)
+  assert.match(till, /const tenderFenced = poolBlocked \|\| terminalChoiceFrozen/)
+assert.match(till, /disabled=\{tenderFenced\}/)
   assert.match(till, /disabled=\{hasPoolLines\}/)
   assert.doesNotMatch(till, /\.filter\(\(pm\) => !hasPoolLines \|\| pm\.id === "cash"\)/)
   const domain = read('src/main/domains/pos.js')

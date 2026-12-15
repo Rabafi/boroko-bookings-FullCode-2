@@ -19,7 +19,7 @@ import { handleStartupRetry } from './startupRetry.js'
 /** @typedef {{profiles?: unknown, active_lodge_id?: unknown}} StartupProfileRegistryExpectedData */
 /** @typedef {{lodge_mesh_secret?: unknown}} StartupMeshSettingsExpectedData */
 
-import { app, shell, BrowserWindow, ipcMain, Notification, dialog, Menu, nativeImage, screen, safeStorage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, Notification, dialog, Menu, nativeImage, screen, safeStorage, autoUpdater as electronAutoUpdater } from 'electron'
 import { join, dirname, basename, resolve, relative as relativePath, isAbsolute } from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -29,6 +29,8 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import autoUpdaterPkg from 'electron-updater'
 const { autoUpdater } = autoUpdaterPkg
 import * as db from './database.js'
+import { createGatedUpdater } from './releases/gatedUpdater.js'
+import { loadOrCreateInstallationId } from './releases/installationIdentity.js'
 import { accountingExportRowCount } from './accountingExportRowCount.js'
 import { assertCompleteAccountingExport } from './accountingExportCompleteness.js'
 import { showAccountingExportSaveDialog } from './accountingExportSaveDialog.js'
@@ -73,7 +75,8 @@ const TRANSPORT_ENVELOPE_CHANNELS = new Set([
 /** @typedef {{ __rowsTransport: true, rows: unknown[], _source?: unknown, _complete?: unknown, _tender_complete?: unknown, _item_detail_complete?: unknown, _available?: unknown }} IpcRowsTransportEnvelope */
 /** @typedef {{ success: false, error: unknown, code?: unknown }} MainIpcFailure */
 /** @typedef {{ success: true, offline: true, queued: true } | (Record<string, unknown> & { success: unknown, offline: unknown }) | MainIpcFailure} BookingPaymentIpcResult */
-/** @typedef {import('../shared/desktopIpcContracts.js').BookingRefundSuccessResult | MainIpcFailure} BookingRefundIpcResult */
+/** @typedef {import('../shared/desktopIpcContracts.js').BookingRefundIpcResult} BookingRefundIpcResult */
+/** @typedef {import('../shared/desktopIpcContracts.js').BookingRefundGroupIpcResult} BookingRefundGroupIpcResult */
 /** The IPC handler forwards the domain result unchanged, adding a till session only on its existing success branch. @typedef {Awaited<ReturnType<typeof db.createPosOrder>> | (Record<string, unknown> & {till_session: {staffId: string, staffName: unknown, outletId: string|null, shiftId: string|null, mode: 'strict'|'shift', inactivityMinutes: number, lastActivityAt: number, expiresAt: number}}) | MainIpcFailure} PosCreateOrderIpcResult */
 /** @typedef {{ success: true, new_stock: number, offline: true } | { success: true, new_stock: unknown } | MainIpcFailure} InventoryAdjustStockIpcResult */
 /** Hardware settings read from the POS settings store; the existing empty-object fallback is retained and the adapter normalizes this expected view. @typedef {Record<string, unknown> & {escpos_printer_path?: unknown}} InventoryBarcodeLabelHardwareExpectedData */
@@ -146,6 +149,7 @@ import { isCommercialFeatureIncluded } from '../shared/commercialAccess.js'
 import { normalizeDayUseReportRow } from '../shared/dayUseReporting.js'
 import {
   getEmailConfig,
+  normalizeEmailConfigScope,
   saveEmailConfig,
   testEmailConfig,
   sendNotificationEmail,
@@ -159,7 +163,7 @@ import {
   buildSupportTicketEmail,
   buildUpgradeRequestEmail
 } from './emailNotifications.js'
-import { assertCommandCentralTarget, assertMasterAdmin, createActorBoundElevationGate } from './commandCentralAuthorization.js'
+import { assertCommandCentralTarget, assertCommandCentralUserTarget, assertMasterAdmin, createActorBoundElevationGate } from './commandCentralAuthorization.js'
 import { createLocalLock, releaseLocalLock, createTabLock, releaseTabLock } from './domains/mesh/meshLocks.js'
 import {
   connectManualMeshPeer,
@@ -173,6 +177,7 @@ import {
   printBarcodeLabels,
   scanNetworkPrinters,
   sendPaymentTerminalTotal as sendPaymentTerminalToDevice,
+  getTerminalReservationServiceProvider,
   testPosHardwareDevice
 } from './hardware/posHardwareAdapter.js'
 import { getProductDefinition, getRuntimeProductId } from '../shared/productIdentity.js'
@@ -185,6 +190,7 @@ import { WorkspaceHost } from './workspaceHost.js'
 import { createTillOperatorSessionStore, TILL_OPERATOR_SESSION_CODES } from './domains/tillOperatorSession.js'
 import { resolveSharedTillHistoryAccess } from './domains/tillOperatorHistory.js'
 import { calculatePosFinancialTruth, hasRecordedPosTenderEnvelope } from '../shared/posFinancialTruth.js'
+import { buildReportExportRows, escapeSpreadsheetCell, loadCertifiedLocalSalesReport, saveFrozenReportExport, validateReportExportRequest } from '../shared/barLocalPagination.js'
 import { summarizeWasteMovements } from '../shared/wasteSummary.js'
 import {
   getBarTradingBackupAutomationStatus,
@@ -455,6 +461,14 @@ if (!hasSingleInstanceLock) {
 let localWorkspaceRendererReady = false
 let mainWindowVisible = false
 const pendingLocalBarHandoffs = new Set()
+
+// CC24 defense-in-depth: preview binding ids with a test-reset execution
+// already in flight at this IPC boundary. Membership is taken
+// synchronously in the handler's first step, before any await (capability
+// checks included), so a double-submitted IPC call can never race the
+// domain's synchronous binding consumption. The domain consumption in
+// testResetExecution.js remains authoritative for direct domain callers.
+const testResetBindingsInFlight = new Set()
 
 /** A local setup handoff is complete only after its dedicated window is visible. */
 function acknowledgeLocalBarWorkspace(argv = process.argv) {
@@ -3125,6 +3139,9 @@ const PUSH_FUNCTION_SECRET = process.env.PUSH_FUNCTION_SECRET || process.env.BOR
  */
 function notifyLodge(lodgeId, title, body, options = {}) {
   showDesktopNotification({ title, body, sound: true, flash: true })
+  // §2/RS12: push is hosted (non-sync) egress — never attempted while a
+  // local Bar authority is active, even if hosted env values are present.
+  if (!isCloudWorkspaceActive()) return
   if (!EDGE_FN_URL || !lodgeId || !PUSH_FUNCTION_SECRET) return
   fetch(`${EDGE_FN_URL}/send-push`, {
     method: 'POST',
@@ -3184,7 +3201,9 @@ function showDesktopNotification({ title = APP_BRAND_NAME, body = '', sound = tr
 
 // -- Auto-updater setup -------------------------------------------------------
 autoUpdater.autoDownload = false       // let the user review the release before downloading
-autoUpdater.autoInstallOnAppQuit = true // install when user quits naturally
+// Automatic install-on-quit is implemented in the gated updater (same revalidation
+// policy); electron-updater's un-gated handler is disabled by createGatedUpdater.
+autoUpdater.autoInstallOnAppQuit = false
 
 /**
  * State emitted by the existing updater events and update IPC handlers. The
@@ -3242,41 +3261,61 @@ function setUpdateState(patch = {}) {
   return { ...updateState }
 }
 
+// Persisted installation identity for staged-rollout cohorts. Seeded once with
+// the previous derivation (sha256(userData).slice(24)) and persisted; preserved
+// across restarts. NOT a secret.
+let cachedInstallationId = null
 function getDesktopDeviceIdForUpdater() {
+  if (cachedInstallationId) return cachedInstallationId
   try {
     const source = app?.getPath?.('userData') || 'boroko-desktop'
-    return crypto.createHash('sha256').update(String(source)).digest('hex').slice(0, 24)
-  } catch { return 'desktop-unknown' }
+    // legacy identity; replaced by persisted id once loadOrCreateInstallationId runs
+    cachedInstallationId = crypto.createHash('sha256').update(String(source)).digest('hex').slice(0, 24)
+  } catch { cachedInstallationId = 'desktop-unknown' }
+  return cachedInstallationId
 }
 
-async function gateUpdateCheck() {
-  if (!isCloudWorkspaceActive()) {
-    console.log('[Updater] cloud update gate skipped while another business workspace is active')
-    return false
-  }
+function initDesktopDeviceIdForUpdater() {
   try {
-    const res = await db.checkUpdateAvailability(app.getVersion(), getDesktopDeviceIdForUpdater())
-    if (!res?.ok) {
-      throw new Error(res?.error || 'Command Central update gate was unavailable')
-    }
-    if (res?.update_available) {
-      console.log(`[Updater] RPC gate: update to v${res.latest_version} allowed (force=${res.force_update})`)
-      return true
-    }
-    console.log('[Updater] RPC gate: no update offered by Command Central')
-    return false
-  } catch (err) {
-    console.warn('[Updater] RPC gate check failed, allowing fallback:', (/** @type {ErrorMessageReadView | null | undefined} */ (err))?.message)
-    return true // fail-open: if RPC is unreachable, allow normal update flow
-  }
+    const userDataPath = app?.getPath?.('userData') || 'boroko-desktop'
+    const result = loadOrCreateInstallationId({ userDataPath })
+    cachedInstallationId = result.id
+    return result
+  } catch { return { id: getDesktopDeviceIdForUpdater(), persisted: false } }
 }
+
+/** @type {ReturnType<typeof createGatedUpdater>|null} */
+let gatedUpdater = null
 
 /** @param {BrowserWindow} mainWindow Created by createWindow at startup. */
 function setupAutoUpdater(mainWindow) {
   // Only run in production (not dev mode)
   if (is.dev) return
 
+  // Initialize persisted installation identity BEFORE any rollout cohort check.
+  initDesktopDeviceIdForUpdater()
+
+  gatedUpdater = createGatedUpdater({
+    autoUpdater,
+    app,
+    db,
+    productId: BUILD_PRODUCT_ID,
+    isCloudWorkspaceActive,
+    installationId: getDesktopDeviceIdForUpdater(),
+    electronAutoUpdater,
+    logger: console
+  })
+
   autoUpdater.on('update-available', (info) => {
+    // Reject any result that does not exactly match current authorization
+    // BEFORE it can be shown. (Nothing can be shown/downloaded/installed under A's approval if it's B.)
+    const auth = gatedUpdater?.getLastAuthorization?.()
+    if (!auth || !auth.authorized) return
+    try { gatedUpdater?.verifyUpdateInfoMatches(info, auth) } catch (err) {
+      const payload = setUpdateState({ phase: 'error', error: err?.message || 'rejected update result' })
+      mainWindow.webContents.send('update:error', { ...payload, message: payload.error })
+      return
+    }
     const payload = setUpdateState({
       phase: 'available',
       version: info.version,
@@ -3318,15 +3357,10 @@ function setupAutoUpdater(mainWindow) {
   })
 
   autoUpdater.on('update-downloaded', (info) => {
-    const payload = setUpdateState({
-      phase: 'ready',
-      version: info.version,
-      releaseName: info.releaseName || updateState.releaseName,
-      releaseDate: info.releaseDate || updateState.releaseDate,
-      releaseNotes: normalizeReleaseNotes(info.releaseNotes) || updateState.releaseNotes,
-      error: ''
-    })
-    mainWindow.webContents.send('update:ready', payload)
+    // Do NOT forward raw 'ready'. update:ready is emitted by the gated download
+    // path only after artifact checksum verification + post-download revalidation.
+    // (Keep the listener registered so electron-updater state stays consistent.)
+    void info
   })
 
   autoUpdater.on('error', (err) => {
@@ -3341,17 +3375,62 @@ function setupAutoUpdater(mainWindow) {
     })
   })
 
-  // Check on startup (after a short delay so the app feels snappy)
-  setTimeout(async () => {
+  // Gated check; gate outage => defer (NO unrestricted GitHub fallback).
+  const runGatedCheck = async (mainWin, phase) => {
     if (!isCloudWorkspaceActive()) return
-    if (await gateUpdateCheck()) autoUpdater.checkForUpdates()
-  }, 8000)
+    if (!gatedUpdater) return
+    const result = await gatedUpdater.checkForUpdates()
+    if (!result.success && result.code === 'GATE_UNAVAILABLE') {
+      const payload = setUpdateState({ phase: 'error', error: result.error || 'update eligibility could not be checked' })
+      mainWin.webContents.send('update:error', { ...payload, message: payload.error, code: 'GATE_UNAVAILABLE', updateAvailable: false })
+    }
+    return result
+  }
+
+  // Check on startup (after a short delay so the app feels snappy)
+  setTimeout(() => { runGatedCheck(mainWindow, 'startup').catch(() => {}) }, 8000)
 
   // Then re-check every 4 hours (gated through Command Central rollout)
-  setInterval(async () => {
-    if (!isCloudWorkspaceActive()) return
-    if (await gateUpdateCheck()) autoUpdater.checkForUpdates()
-  }, 4 * 60 * 60 * 1000)
+  setInterval(() => { runGatedCheck(mainWindow, 'periodic').catch(() => {}) }, 4 * 60 * 60 * 1000)
+
+  // Automatic install-on-quit uses the SAME gated revalidation + artifact checks.
+  // Attempt a gated install AT MOST ONCE on normal app exit; always finish the
+  // original exit (bounded fallback, no recursive quit loop, no duplicate launch).
+  let quitGuardActive = false
+  let quitInstallHandled = false
+  const QUIT_FALLBACK_MS = 6000
+  app.on('will-quit', (event) => {
+    if (!gatedUpdater || quitGuardActive || quitInstallHandled) return
+    if (gatedUpdater.isInstallAttempted && gatedUpdater.isInstallAttempted()) return // explicit install in progress
+    if (!gatedUpdater.getDownloaded()) return
+    event.preventDefault()
+    quitGuardActive = true
+    let finished = false
+    const finishQuit = () => {
+      if (finished) return
+      finished = true
+      // finish original exit WITHOUT installing on any failure; quitInstallHandled
+      // prevents re-entering; app.quit re-fires will-quit but we return early.
+      app.quit()
+    }
+    const fallback = setTimeout(finishQuit, QUIT_FALLBACK_MS)
+    Promise.resolve(gatedUpdater.installOnQuit())
+      .catch(() => ({ attempted: false, success: false }))
+      .then((result) => {
+        // NOTE: installer, if any, was invoked at most once inside installOnQuit;
+        // success here is handoff, NOT proof installation completed.
+        void result
+      })
+      .finally(() => {
+        clearTimeout(fallback)
+        quitInstallHandled = true
+        // On a gated install attempt, installer owns app teardown on success; on
+        // any failure finish original exit WITHOUT installing. Always bounded.
+        if (!(gatedUpdater && gatedUpdater.isInstallAttempted && gatedUpdater.isInstallAttempted())) finishQuit()
+        else { finished = true; app.quit() }
+        quitGuardActive = false
+      })
+  })
 }
 
 /** @returns {import('electron').BrowserWindow} */
@@ -5001,8 +5080,15 @@ app.whenReady().then(async () => {
     }, 120)
   }
   /** Pause cloud timers before a workspace root is swapped. */
-  const onWorkspacePrepare = () => {
-    try { db.setBackgroundWorkSuspended(true) } catch (error) { console.error('[Workspace] Could not suspend cloud background work:', error) }
+  const onWorkspacePrepare = async () => {
+    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      try {
+        await fs.promises.access(join(currentDir, '../preload/index.mjs'), fs.constants.R_OK)
+      } catch {
+        throw new Error('The desktop bridge build is missing or unreadable. Close the app and run npm run dev:restaurant-bar again.')
+      }
+    }
+    await db.setBackgroundWorkSuspended(true)
   }
   /** Start any application-level services the target workspace needs. */
   /** @param {{target:'chooser'|'cloud'|'local_bar', mode?:'open'|'setup'|'recovery'|undefined}} request */
@@ -5012,11 +5098,7 @@ app.whenReady().then(async () => {
   /** Resume or keep cloud background work suspended, then re-enter the renderer. */
   /** @param {{target:'chooser'|'cloud'|'local_bar', mode?:'open'|'setup'|'recovery'|undefined, generation?:number}} request */
   const onWorkspaceSelected = async ({ target, generation }) => {
-    if (target === 'cloud') {
-      try { db.setBackgroundWorkSuspended(false) } catch (error) { console.error('[Workspace] Could not resume cloud background work:', error) }
-    } else {
-      try { db.setBackgroundWorkSuspended(true) } catch (error) { console.error('[Workspace] Could not suspend cloud background work:', error) }
-    }
+    await db.setBackgroundWorkSuspended(target !== 'cloud')
     if (typeof generation === 'number') reloadWorkspaceRenderer(generation)
   }
   const profileStorage = hostManagedWorkspaces ? createProfileStoragePool({ nativeStorage: safeStorage, basePath: app.getPath('userData'), workerPath: join(currentDir, 'barStorageWorker.js'), electronPath: process.execPath, appPath: app.getAppPath(), packaged: app.isPackaged }) : null
@@ -5096,7 +5178,7 @@ app.whenReady().then(async () => {
     }
     return barLocalRuntime.desktopUpdateStatus()
   }
-  ipcMain.handle('update:install', (_event, request) => {
+  ipcMain.handle('update:install', async (_event, request) => {
     if (!isCloudWorkspaceActive()) {
       // Desktop application delivery in local Bar mode is a signed offline
       // package verified and installed through the local authority. It never
@@ -5106,8 +5188,10 @@ app.whenReady().then(async () => {
       }
       return barLocalRuntime.desktopUpdateInstall(request)
     }
-    autoUpdater.quitAndInstall(false, true) // isSilent=false, isForceRunAfter=true
-    return { success: true }
+    // Gated install: revalidate eligibility + re-verify cached artifact before quitting.
+    if (!gatedUpdater) return { success: false, error: 'updater not ready' }
+    try { return await gatedUpdater.installUpdate() }
+    catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
   })
   ipcMain.handle('update:check', async () => {
     if (is.dev) return { success: true, updateAvailable: false, dev: true }
@@ -5131,18 +5215,24 @@ app.whenReady().then(async () => {
     }
     try {
       setUpdateState({ phase: 'checking', error: '' })
-      const allowed = await gateUpdateCheck()
-      if (!allowed) {
-        return { success: true, updateAvailable: false, gated: true, state: { ...updateState } }
+      if (!gatedUpdater) return { success: false, error: 'updater not ready', updateAvailable: false }
+      const result = await gatedUpdater.checkForUpdates()
+      if (!result.success) {
+        const msg = result.error || 'update eligibility could not be checked'
+        setUpdateState({ phase: 'error', error: msg })
+        return { success: false, error: msg, code: result.code || null, updateAvailable: false, state: { ...updateState } }
       }
-      const result = await autoUpdater.checkForUpdates()
-      const info = result?.updateInfo
-      const latestVersion = info?.version
-      const updateAvailable = latestVersion && latestVersion !== app.getVersion()
+      if (!result.updateAvailable) {
+        setUpdateState({ phase: 'uptodate', error: '' })
+        return { success: true, updateAvailable: false, gated: true, deferred: !!result.deferred, reason: result.reason || null, state: { ...updateState } }
+      }
+      const info = result.updateInfo
+      setUpdateState({ phase: 'available', version: result.version || null, error: '' })
       return {
         success: true,
-        updateAvailable,
-        latestVersion,
+        updateAvailable: true,
+        latestVersion: result.version || info?.version,
+        authorizedVersion: result.authorizedVersion || result.version || null,
         releaseName: info?.releaseName || '',
         releaseDate: info?.releaseDate || '',
         releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
@@ -5172,8 +5262,14 @@ app.whenReady().then(async () => {
     }
     try {
       setUpdateState({ phase: 'downloading', error: '' })
-      await autoUpdater.downloadUpdate()
-      return { success: true }
+      if (!gatedUpdater) return { success: false, error: 'updater not ready' }
+      const result = await gatedUpdater.downloadUpdate()
+      if (!result.success) {
+        setUpdateState({ phase: 'error', error: result.error || 'Download failed.' })
+        return { success: false, error: result.error || 'Download failed.', code: result.code || null }
+      }
+      setUpdateState({ phase: 'ready', version: gatedUpdater.getDownloaded()?.version || null, error: '' })
+      return { success: true, artifact: result.artifact || null }
     } catch (e) {
       setUpdateState({ phase: 'error', error: (/** @type {AutoUpdaterDownloadFailureExpectedView} */ (e)).message || 'Download failed.' })
       return { success: false, error: (/** @type {AutoUpdaterDownloadFailureExpectedView} */ (e)).message || 'Download failed.' }
@@ -5198,8 +5294,20 @@ app.whenReady().then(async () => {
     return
   }
 
-  // Lodge/Hotel builds have no local Bar workspace and boot Restaurant directly.
-  await startCloudWorkspace()
+  // Lodge/Hotel boot the cloud workspace before the main window exists.
+  const cloudStartupWatchdog = setTimeout(() => {
+    console.warn('[BOOT] cloud workspace startup timeout')
+    showStartupProblem('Startup is taking longer than expected. Restart the application if it stays on this screen.')
+  }, 15000)
+  try {
+    await startCloudWorkspace()
+  } catch {
+    if (!persistentMainWindow || persistentMainWindow.isDestroyed()) {
+      showStartupProblem('The application could not start. Restart it once, then contact support if this message returns.')
+    }
+  } finally {
+    clearTimeout(cloudStartupWatchdog)
+  }
 
   /**
    * Boot the Restaurant workspace exactly once, inside the same visible window.
@@ -5239,24 +5347,23 @@ app.whenReady().then(async () => {
   try { console.log('[BOOT] ipc handlers registering'); } catch {}
 
   // -- Auth ------------------------------------------------------------------
-  ipcMain.handle('auth:login', /** @param {import('electron').IpcMainInvokeEvent} _ @param {string} email @param {string} password @param {string | null} [selectedLodgeId] @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'auth:login'>>} */ async (_, email, password, selectedLodgeId = null) => {
+  ipcMain.handle('auth:login', /** @param {import('electron').IpcMainInvokeEvent} _ @param {string} email @param {string} password @param {string | null} [selectedLodgeId] @param {'command_central'|null} [destination] @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'auth:login'>>} */ async (_, email, password, selectedLodgeId = null, destination = null) => {
     try {
       console.log('[AUTH] Login attempt')
-
-      // Master admin check
-      let masterAdmin = null
-      try {
-        masterAdmin = await db.checkMasterAdmin(email, password)
-        console.log('[AUTH] Master admin result:', masterAdmin ? 'FOUND' : 'NOT FOUND')
-      } catch (err) {
-        console.error('[AUTH] Master admin check failed:', (/** @type {AuthLoginCaughtErrorReadView} */ (err)).message)
-        if ((/** @type {AuthLoginCaughtErrorReadView|null|undefined} */ (err))?.code === 'MASTER_ADMIN_LOCKED') {
-          return { ok: false, code: 'master_admin_locked', error: (/** @type {AuthLoginCaughtErrorReadView} */ (err)).message }
-        }
+      const hasBusinessSelectionInput = selectedLodgeId !== null && selectedLodgeId !== undefined
+      if (hasBusinessSelectionInput && (typeof selectedLodgeId !== 'string' || !selectedLodgeId.trim())) {
+        return { ok: false, code: 'invalid_company_selection', error: 'Choose a valid business before signing in.' }
+      }
+      const requestedBusinessId = typeof selectedLodgeId === 'string' ? selectedLodgeId.trim() : null
+      const hasExplicitBusinessSelection = Boolean(requestedBusinessId)
+      if (destination !== null && destination !== 'command_central') {
+        return { ok: false, code: 'invalid_sign_in_destination', error: 'Choose a valid sign-in destination.' }
+      }
+      if (destination === 'command_central' && hasExplicitBusinessSelection) {
+        return { ok: false, code: 'invalid_sign_in_destination', error: 'Choose one sign-in destination at a time.' }
       }
 
-      if (masterAdmin) {
-        console.log('[AUTH] Logging in as MASTER ADMIN')
+      const completeMasterAdminLogin = (masterAdmin) => {
         commandCentralElevation.clear()
         db.clearBackendSession()
         db.setCurrentUser(masterAdmin)
@@ -5273,12 +5380,61 @@ app.whenReady().then(async () => {
         }
       }
 
+      // Master credentials are always checked first (Hotel/Restaurant parity):
+      // a master sign-in presented on the lodge login must reach Command
+      // Central even when a lodge is preselected. Dual accounts (master +
+      // business memberships) still get the explicit destination choice
+      // below; a master-only account opens Command Central directly. A
+      // business session is never silently replaced by a master session.
+      let masterAdmin = null
+      {
+        try {
+          masterAdmin = await db.checkMasterAdmin(email, password)
+          console.log('[AUTH] Master admin result:', masterAdmin ? 'FOUND' : 'NOT FOUND')
+        } catch (err) {
+          console.error('[AUTH] Master admin check failed:', (/** @type {AuthLoginCaughtErrorReadView} */ (err)).message)
+          if ((/** @type {AuthLoginCaughtErrorReadView|null|undefined} */ (err))?.code === 'MASTER_ADMIN_LOCKED') {
+            return { ok: false, code: 'master_admin_locked', error: (/** @type {AuthLoginCaughtErrorReadView} */ (err)).message }
+          }
+        }
+      }
+
+      if (masterAdmin) {
+        console.log('[AUTH] Master administrator authenticated')
+        if (destination !== 'command_central') {
+          // Offer a second destination only when this same credential has also
+          // authenticated a business identity and the server returned scoped
+          // memberships. Selecting a business below performs its own exact
+          // membership login; this master session is never reused for it.
+          try {
+            const businessAccess = await db.getAuthenticatedProductMemberships(email, password)
+            if (businessAccess?.ok && Array.isArray(businessAccess.memberships) && businessAccess.memberships.length > 0) {
+              return {
+                ok: false,
+                code: 'admin_business_selection_required',
+                error: 'Choose which authorized workspace to open.',
+                memberships: businessAccess.memberships
+              }
+            }
+          } catch (error) {
+            console.warn('[AUTH] Business destination verification unavailable:', (/** @type {AuthLoginCaughtErrorReadView} */ (error))?.message)
+          }
+        }
+        return completeMasterAdminLogin(masterAdmin)
+      }
+      if (destination === 'command_central') {
+        return { ok: false, code: 'admin_authentication_required', error: 'This account is not authorized for that destination.' }
+      }
+
       // Regular user login
       console.log('[AUTH] Trying regular user login...')
-      const result = await db.loginUser(email, password, selectedLodgeId)
+      const result = await db.loginUser(email, password, requestedBusinessId)
 
       if (result?.user) {
         console.log('[AUTH] SUCCESS')
+        // Any session change clears Command Central elevation; a business
+        // sign-in must never inherit a previous master's unlocked window.
+        commandCentralElevation.clear()
         db.setCurrentUser(result.user)
         db.runScheduledFinancialValidation('startup').catch(() => {})
         const savedSessionNonce = db.createSessionNonce(result.user, password)
@@ -5344,15 +5500,19 @@ app.whenReady().then(async () => {
     } catch { return null }
   })
 
-  ipcMain.handle('auth:restoreSavedSession', /** @param {import('electron').IpcMainInvokeEvent} _ @param {string} email @param {string} password */ (_, email, password) => {
+  ipcMain.handle('auth:restoreSavedSession', /** @param {import('electron').IpcMainInvokeEvent} _ @param {string} email @param {string} password @param {string | null} [selectedLodgeId] */ (_, email, password, selectedLodgeId = null) => {
     try {
-      const restored = db.restoreSavedTrustedSession(email, password)
+      const requestedBusinessId = typeof selectedLodgeId === 'string' && selectedLodgeId.trim() ? selectedLodgeId.trim() : null
+      const restored = db.restoreSavedTrustedSession(email, password, requestedBusinessId)
       if (restored?.user) db.runScheduledFinancialValidation('startup').catch(() => {})
       return restored
     } catch { return { user: null, nonce: '' } }
   })
 
   ipcMain.handle('auth:restoreCurrentSession', () => {
+    // A restored session is a session change: elevation never carries over
+    // it and must be re-earned with a fresh master-password check.
+    commandCentralElevation.clear()
     try {
       const restored = db.restoreCurrentTrustedSession?.()
       if (restored) db.runScheduledFinancialValidation('startup').catch(() => {})
@@ -5871,6 +6031,9 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('ai:turn', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'ai:turn'>>} */ async (_, payload = {}) => {
+    // §2/RS12: AI providers are non-sync egress — zero attempts while a
+    // local Bar authority is active (same gate as desktop updates).
+    if (!isCloudWorkspaceActive()) return { success: false, error: 'AI assistance is not available in local Bar mode. No network request was made.' }
     try {
       await requireCapability('dashboard.view')
       const message = String(payload?.message || '').trim()
@@ -6234,7 +6397,10 @@ app.whenReady().then(async () => {
 
 
   // -- Master Admin Setup -----------------------------------------------------
-  ipcMain.handle('admin:exists', async () => db.masterAdminExists().catch(() => false))
+  // Versioned bootstrap status: present / available / unknown. A failed or
+  // offline check is `unknown`, never boolean false (which setup treated as
+  // "safe to initialise").
+  ipcMain.handle('admin:exists', async () => db.getMasterAdminBootstrapStatus().catch(() => ({ version: 1, status: 'unknown' })))
   ipcMain.handle('admin:getCommandCentralReauthStatus', async () => {
     const user = requireMasterAdmin()
     const status = commandCentralElevation.status(/** @type {string} */ (user.id))
@@ -6262,9 +6428,18 @@ app.whenReady().then(async () => {
   })
 
   // -- Admin: Company & License Management -----------------------------------
-  ipcMain.handle('admin:getCompanies', async () => {
-    try { requireMasterAdmin(); await requireCapability('command_central.companies.manage'); return await db.getAllCompanies() }
+  ipcMain.handle('admin:getCompanies', async (_, params = null) => {
+    try {
+      requireMasterAdmin(); await requireCapability('command_central.companies.manage');
+      // CC07: paged directory reads when the renderer sends paging params;
+      // the bare-array legacy read stays for portfolio/probe consumers.
+      return params ? await db.getCompaniesPage(params) : await db.getAllCompanies()
+    }
     catch (e) { console.error('[admin:getCompanies]', (/** @type {ErrorMessageReadView|null|undefined} */ (e))?.message || e); throw e }
+  })
+  ipcMain.handle('admin:getCompanyEvidencePack', async (_, lodgeId) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.companies.manage'); return await db.getCompanyEvidencePack(lodgeId) }
+    catch (e) { console.error('[admin:getCompanyEvidencePack]', (/** @type {ErrorMessageReadView|null|undefined} */ (e))?.message || e); throw e }
   })
   ipcMain.handle('admin:getLicenses', async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.licensing.manage'); return await db.getLicenses() }
@@ -6279,9 +6454,23 @@ app.whenReady().then(async () => {
     try {
       const admin = requireFreshCommandCentralReauth()
       await requireCapability('command_central.licensing.manage')
+      assertCommandCentralTarget(payload?.lodge_id)
+      // High-risk operation contract: the renderer mints one stable
+      // operation ID for the frozen assignment intent before the first
+      // write and reuses it on receipt-checked retries. Main must never
+      // fabricate a per-call UUID here — a fresh ID after an ambiguous
+      // timeout would defeat the server operation claim (payload-digest
+      // bound, replay returns the original receipt). Actor identity is
+      // session-bound, never taken from form fields.
+      const operationId = String(payload?.operation_id || '').trim()
+      if (!operationId) throw new Error('A stable operation ID for this assignment review is required. Reopen the assignment and try again.')
+      // Recheck elevation immediately before the write, after the async
+      // capability check: expiry, logout, or an operator switch during
+      // review must refuse without any mutation (and never auto-submit).
+      requireFreshCommandCentralReauth()
       return await db.assignCommercialSubscription({
         ...(payload || {}),
-        operation_id: String(payload?.operation_id || '').trim() || crypto.randomUUID(),
+        operation_id: operationId,
         actor_id: admin.id,
         actor_email: admin.email,
         activated_by: admin.email
@@ -6426,10 +6615,30 @@ app.whenReady().then(async () => {
     } catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('admin:runTestDataReset', async (_, lodgeId, payload) => {
+    // Synchronous latch FIRST: before any await, a second submission for
+    // the same preview binding is rejected without touching the domain.
+    const bindingId = typeof payload?.preview_binding_id === 'string' ? payload.preview_binding_id : ''
+    if (bindingId && testResetBindingsInFlight.has(bindingId)) {
+      return { success: false, error: 'A test reset for this preview is already in progress. No reset was performed.' }
+    }
+    if (bindingId) testResetBindingsInFlight.add(bindingId)
     try {
+      const admin = requireFreshCommandCentralReauth()
+      // Execution carries the same destructive capability and exact-target
+      // checks as the preview; elevation alone is not authorisation.
+      await requireCapability('command_central.destructive.manage')
+      assertCommandCentralTarget(lodgeId)
       requireFreshCommandCentralReauth()
-      return await db.runTestDataReset(lodgeId, payload || {})
+      // Trusted actor/elevation injection: renderer-supplied identity
+      // fields are overwritten, never trusted.
+      return await db.runTestDataReset(lodgeId, {
+        ...(payload || {}),
+        actor_id: admin.id,
+        actor_email: admin.email,
+        fresh_auth_at: new Date().toISOString()
+      })
     } catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+    finally { if (bindingId) testResetBindingsInFlight.delete(bindingId) }
   })
   ipcMain.handle('admin:getTestDataResetAudit', async (_, lodgeId, limit) => {
     try {
@@ -6473,11 +6682,20 @@ app.whenReady().then(async () => {
     } catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('admin:updateSupportTicket', async (_, id, updates) => {
-    try { requireFreshCommandCentralReauth(); return await db.updateSupportTicket(id, updates) }
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage'); return await db.updateSupportTicket(id, updates) }
     catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('admin:addSupportTicketMessage', async (_, id, payload) => {
-    try { requireFreshCommandCentralReauth(); return await db.addSupportTicketMessage(id, payload || {}) }
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage'); return await db.addSupportTicketMessage(id, payload || {}) }
+    catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
+  // CC10: archive/restore are audited status transitions (never deletes).
+  ipcMain.handle('admin:archiveSupportTicket', async (_, id, reason) => {
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage'); return await db.archiveSupportTicket(id, reason) }
+    catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
+  ipcMain.handle('admin:restoreSupportTicket', async (_, id, reason) => {
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage'); return await db.restoreSupportTicket(id, reason) }
     catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('admin:deleteSupportTicket', async (_, id) => {
@@ -6515,13 +6733,14 @@ app.whenReady().then(async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getNotifications(filters || {}) }
     catch (error) { throw new Error(/** @type {string} */ ((/** @type {ErrorMessageReadView} */ (error))?.message) || 'Unable to load Command Central notifications') }
   })
+  // CC16: unread-count failures are explicit errors, never a displayed zero.
   ipcMain.handle('admin:getUnreadCount', async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getUnreadCount() }
-    catch { return 0 }
+    catch (error) { throw new Error(/** @type {string} */ ((/** @type {ErrorMessageReadView} */ (error))?.message) || 'Unable to load the unread notification count') }
   })
   ipcMain.handle('admin:markNotificationsRead', /** @param {unknown} _ @param {unknown} ids @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'admin:markNotificationsRead'>>} */ async (_, ids) => {
-    try { requireMasterAdmin(); await requireCapability('command_central.view'); return { count: await db.markNotificationsRead(ids) } }
-    catch { return { count: 0 } }
+    try { requireMasterAdmin(); await requireCapability('command_central.view'); return { ok: true, count: await db.markNotificationsRead(ids) } }
+    catch (e) { return { ok: false, count: 0, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('admin:cleanupNotifications', /** @param {unknown} _ @param {unknown} days @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'admin:cleanupNotifications'>>} */ async (_, days) => {
     try { requireFreshCommandCentralReauth(); return { ok: true, count: await db.cleanupNotifications(days) } }
@@ -6551,17 +6770,40 @@ app.whenReady().then(async () => {
     try { requireFreshCommandCentralReauth(); return await db.evaluateRule(ruleKey) }
     catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
+  // CC16: read-only preview needs only the view capability (no elevation,
+  // no writes) — it must never dispatch.
+  ipcMain.handle('admin:previewEvaluateRule', async (_, ruleKey) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.previewEvaluateRule(ruleKey) }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
   ipcMain.handle('admin:evaluateAllRules', async () => {
     try { requireFreshCommandCentralReauth(); return await db.evaluateAllRules() }
     catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message, results: [] } }
   })
+  ipcMain.handle('admin:getDiagnosticCounts', async (_, lodgeId) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getDiagnosticCounts(lodgeId || null) }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
+  // CC06: persisted Today work-item states (actor bound here, never by renderer).
+  ipcMain.handle('admin:getWorkItemStates', async (_, companyId) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getWorkItemStates(companyId || null) }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message, states: [] } }
+  })
+  ipcMain.handle('admin:setWorkItemState', async (_, payload) => {
+    try {
+      const admin = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.support.manage')
+      return await db.setWorkItemState(payload || {}, admin.email || null)
+    }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
   ipcMain.handle('admin:getNotificationEvents', async (_, opts) => {
     try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getNotificationEvents(opts || {}) }
-    catch { return [] }
+    catch (error) { throw new Error(/** @type {string} */ ((/** @type {ErrorMessageReadView} */ (error))?.message) || 'Unable to load notification events') }
   })
   ipcMain.handle('admin:getNotificationEventSummary', async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getNotificationEventSummary() }
-    catch { return { total_events: 0, undispatched: 0, active_rules: 0, events_by_rule_7d: {} } }
+    catch (error) { throw new Error(/** @type {string} */ ((/** @type {ErrorMessageReadView} */ (error))?.message) || 'Unable to load the notification event summary') }
   })
   ipcMain.handle('admin:markEventsDispatched', async (_, eventIds) => {
     try { requireFreshCommandCentralReauth(); return await db.markEventsDispatched(eventIds) }
@@ -6590,9 +6832,16 @@ app.whenReady().then(async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.billing.manage'); return await db.getRevenueByMethod(days) }
     catch (error) { return { ok: false, error: (/** @type {ErrorMessageReadView|null|undefined} */ (error))?.message || 'Unable to load customer booking payment methods', methods: [] } }
   })
+  ipcMain.handle('admin:getGroupedFinancialAggregates', async (_, days) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.billing.manage'); return await db.getGroupedFinancialAggregates(days) }
+    catch (error) { return { ok: false, error: (/** @type {ErrorMessageReadView|null|undefined} */ (error))?.message || 'Unable to load grouped financial aggregates', recurring: [], billed: [], received: [], outstanding: [] } }
+  })
   ipcMain.handle('admin:generateCommercialInvoice', async (_, payload) => {
     try {
       const admin = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.billing.manage')
+      assertCommandCentralTarget(payload?.lodge_id)
+      requireFreshCommandCentralReauth()
       return await db.generateCommercialInvoice({ ...payload, actor_id: admin.id, actor_email: admin.email })
     } catch (error) {
       return { success: false, error: (/** @type {ErrorMessageReadView|null|undefined} */ (error))?.message || 'Unable to generate commercial invoice' }
@@ -6601,6 +6850,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('admin:recordCommercialPayment', async (_, payload) => {
     try {
       const admin = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.billing.manage')
+      requireFreshCommandCentralReauth()
       return await db.recordCommercialPayment({ ...payload, actor_id: admin.id, actor_email: admin.email })
     } catch (error) {
       return { success: false, error: (/** @type {ErrorMessageReadView|null|undefined} */ (error))?.message || 'Unable to record commercial payment' }
@@ -6635,7 +6886,7 @@ app.whenReady().then(async () => {
   // -- Global Search -------------------------------------------------------
   ipcMain.handle('admin:globalSearch', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'admin:globalSearch'>>} */ async (_, query, limit) => {
     try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.globalSearch(query, limit) }
-    catch { return { ok: true, results: [] } }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message || 'Search unavailable', results: [] } }
   })
 
   // -- Bulk Actions --------------------------------------------------------
@@ -6654,7 +6905,16 @@ app.whenReady().then(async () => {
 
   // -- Deep Fleet Health + App Update Control ------------------------------
   ipcMain.handle('admin:pushUpdateNotification', async (_, version, message, force) => {
-    try { requireFreshCommandCentralReauth(); return await db.pushUpdateNotification(version, message, force) }
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.releases.manage'); return await db.pushUpdateNotification(version, message, force) }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
+  // CC19: scoped device push — actor identity is bound here, never from the renderer.
+  ipcMain.handle('admin:pushUpdateToDevices', async (_, payload) => {
+    try {
+      const admin = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.releases.manage')
+      return await db.pushUpdateToDevices(payload || {}, admin.email || null)
+    }
     catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('admin:getSyncQueueStatus', async () => {
@@ -6663,16 +6923,71 @@ app.whenReady().then(async () => {
   })
 
   // -- Release Rollout Control --------------------------------------------
+  /** Strip renderer-supplied actor/status overrides; actor always comes from authenticated session. @param {unknown} release */
+  function sanitizeReleaseInput(release) {
+    const safe = { .../** @type {Record<string, unknown>} */ (release && typeof release === 'object' ? release : {}) }
+    delete safe.actor; delete safe.actor_id; delete safe.actor_user_id; delete safe.approved_by; delete safe.actor_kind
+    // manual create is always a draft; never allow renderer to set status/rollout
+    delete safe.status; delete safe.rollout_pct
+    return safe
+  }
+  /** @param {unknown} e */
+  function isReauthError(e) {
+    const m = /** @type {any} */ (e)?.message || String(e)
+    return /Re-authenticate|Not authenticated|master administrator|requires a master admin/i.test(m)
+  }
   ipcMain.handle('admin:createRelease', async (_, release) => {
-    try { requireFreshCommandCentralReauth(); return await db.createRelease(release) }
-    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+    try {
+      const user = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.releases.manage')
+      // actor derived from authenticated main-process session, never renderer-supplied
+      return await db.createRelease(sanitizeReleaseInput(release), user?.id ? String(user.id) : null)
+    }
+    catch (e) { return { ok: false, error: /** @type {ErrorMessageReadView} */ (e).message, code: /** @type {any} */ (e)?.code ?? null, reauthRequired: isReauthError(e) } }
   })
   // Existing database and permission failures expose Error.message; these views preserve the
   // current property reads without validating the caught runtime value.
   /** @typedef {{message?: unknown}} AdminThrownErrorExpectedData */
   ipcMain.handle('admin:updateRelease', async (_, version, updates) => {
-    try { requireFreshCommandCentralReauth(); return await db.updateRelease(version, updates) }
-    catch (e) { return { ok: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
+    try {
+      const user = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.releases.manage')
+      // strip any renderer-supplied actor fields
+      const { actor, actor_id, actor_user_id, approved_by, ...safeUpdates } = /** @type {Record<string, unknown>} */ (updates || {})
+      void actor; void actor_id; void actor_user_id; void approved_by
+      return await db.updateRelease(version, safeUpdates, user?.id ? String(user.id) : null)
+    }
+    catch (e) { return { ok: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message, code: /** @type {any} */ (e)?.code ?? null, reauthRequired: isReauthError(e) } }
+  })
+  ipcMain.handle('admin:applyReleaseAction', async (_, params) => {
+    try {
+      const user = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.releases.manage')
+      const safe = { .../** @type {Record<string, unknown>} */ (params || {}) }
+      delete safe.actor; delete safe.actor_id; delete safe.actor_user_id; delete safe.approved_by; delete safe.actor_kind
+      return await db.applyReleaseAction(safe, user?.id ? String(user.id) : null)
+    }
+    catch (e) { return { ok: false, error: /** @type {AdminThrownErrorExpectedData} */ (e)?.message || String(e), code: /** @type {any} */ (e)?.code ?? null, reauthRequired: isReauthError(e) } }
+  })
+  ipcMain.handle('admin:checkForReleases', async (_, productId, options) => {
+    try {
+      const user = requireFreshCommandCentralReauth()
+      await requireCapability('command_central.releases.manage')
+      const safeOptions = { .../** @type {Record<string, unknown>} */ (options || {}) }
+      delete safeOptions.actor; delete safeOptions.actor_id; delete safeOptions.actor_user_id
+      // exact tag or version lookup for older releases / manual recovery (tagOrVersion); discovery only registers + verifies drafts; it can never approve/start/force
+      const tagOrVersion = typeof safeOptions.tagOrVersion === 'string' ? safeOptions.tagOrVersion.slice(0, 256) : undefined
+      return await db.checkForReleases(productId || BUILD_PRODUCT_ID, { ...safeOptions, tagOrVersion }, { actorId: user?.id ? String(user.id) : 'command-central' })
+    }
+    catch (e) { return { ok: false, error: /** @type {AdminThrownErrorExpectedData} */ (e)?.message || String(e), code: /** @type {any} */ (e)?.code ?? null, reauthRequired: isReauthError(e), results: [] } }
+  })
+  ipcMain.handle('admin:getReleaseDiscoveryState', async (_, productId) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getReleaseDiscoveryState(productId || null) }
+    catch (e) { return { ok: false, error: /** @type {AdminThrownErrorExpectedData} */ (e)?.message || String(e), rows: [] } }
+  })
+  ipcMain.handle('admin:getReleaseAudit', async (_, productId, version, limit) => {
+    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getReleaseAudit(productId || BUILD_PRODUCT_ID, version || null, typeof limit === 'number' ? limit : 100) }
+    catch (e) { return { ok: false, error: /** @type {AdminThrownErrorExpectedData} */ (e)?.message || String(e), rows: [] } }
   })
   ipcMain.handle('admin:checkUpdateAvailability', async (_, currentVersion, deviceId) => {
     try { requireMasterAdmin(); await requireCapability('command_central.releases.manage'); return await db.checkUpdateAvailability(currentVersion, deviceId) }
@@ -6781,16 +7096,19 @@ app.whenReady().then(async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.security.manage'); assertCommandCentralTarget(lodgeId); return await db.getCompanyUsers(lodgeId) }
     catch (error) { throw new (/** @type {ErrorConstructorWithRuntimeMessage} */ (Error))(/** @type {AdminThrownErrorExpectedData|null|undefined} */ (error)?.message || 'Unable to load company users') }
   })
+  // CC09: credential actions require the security capability on top of the
+  // fresh elevation, plus explicit lodge + user targets validated in Main
+  // before any domain call; the domain re-resolves the target at execution.
   ipcMain.handle('admin:resetCompanyUserPassword', async (_, lodgeId, userId, password) => {
-    try { requireFreshCommandCentralReauth(); return await db.resetCompanyUserPassword(lodgeId, userId, password) }
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.security.manage'); return await db.resetCompanyUserPassword(assertCommandCentralTarget(lodgeId), assertCommandCentralUserTarget(userId), password) }
     catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
   })
   ipcMain.handle('admin:resetCompanyUserPin', async (_, lodgeId, userId, pin) => {
-    try { requireFreshCommandCentralReauth(); return await db.resetCompanyUserPin(lodgeId, userId, pin) }
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.security.manage'); return await db.resetCompanyUserPin(assertCommandCentralTarget(lodgeId), assertCommandCentralUserTarget(userId), pin) }
     catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
   })
   ipcMain.handle('admin:updateCompanyUserPwaAccess', async (_, lodgeId, userId, payload) => {
-    try { requireFreshCommandCentralReauth(); return await db.updateCompanyUserPwaAccess(lodgeId, userId, payload || {}) }
+    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.security.manage'); return await db.updateCompanyUserPwaAccess(assertCommandCentralTarget(lodgeId), assertCommandCentralUserTarget(userId), payload || {}) }
     catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
   })
   ipcMain.handle('admin:sendInvoiceEmail', async (_, payload) => {
@@ -6833,7 +7151,12 @@ app.whenReady().then(async () => {
       /** @type {AdminExportColumnExpectedData[]} */
       const cols = columns || (rows.length ? Object.keys(rows[0]).map(k => ({ key: k, header: k })) : [])
       const headers = cols.map(c => c.header)
-      const data = rows.map(row => cols.map(c => row[c.key] ?? ''))
+      // CC23 defence in depth: formula-leading text cells are written as
+      // text (apostrophe prefix), never as spreadsheet formulas. The
+      // renderer escapes too; main is the enforcement point for all callers.
+      const escapeCell = (/** @type {unknown} */ value) =>
+        typeof value === 'string' && /^\s*[=+\-@\t\r|]/.test(value) ? `'${value}` : value
+      const data = rows.map(row => cols.map(c => escapeCell(row[c.key] ?? '')))
       const ws = XLSX.utils.aoa_to_sheet([headers, ...data])
       if (cols.length) ws['!cols'] = cols.map(c => ({ wch: c.width || Math.max(12, (c.header || '').length + 4) }))
       XLSX.utils.book_append_sheet(wb, ws, sheetName || title.slice(0, 31))
@@ -6997,7 +7320,7 @@ app.whenReady().then(async () => {
       throw new Error(/* Expected-data view for the existing Error(message) argument; Error keeps its existing runtime coercion, and this does not validate the caught value. */ /** @type {string} */ ((/** @type {ErrorMessageReadView|null|undefined} */ (e))?.message) || 'Failed to load critical error history')
     }
   })
-  ipcMain.handle('reports:clearCriticalErrors', async () => {
+  ipcMain.handle('reports:clearCriticalErrors', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'reports:clearCriticalErrors'>>} */ async () => {
     try {
       await requireCapability('system.health')
       return db.clearCriticalErrorLog()
@@ -7078,29 +7401,59 @@ app.whenReady().then(async () => {
   })
 
   // -- Email Notifications ---------------------------------------------------
-  ipcMain.handle('email:getConfig', async () => {
+  // CC17: central (Command Central) and lodge configurations are separate
+  // stores with separate authorization boundaries. scope='central' reads/
+  // writes email-config-central.json and requires a master-admin session
+  // on top of the capability+role gates; the default lodge scope keeps
+  // the legacy email-config.json behavior for lodge Settings and all
+  // lodge operational senders. Central reads fall back to the legacy
+  // shared file only until the first central save (see emailNotifications).
+  // The renderer never receives a credential: reads return '' or the
+  // unchanged sentinel only.
+  ipcMain.handle('email:getConfig', async (_, scope) => {
+    const configScope = normalizeEmailConfigScope(scope)
+    if (configScope === 'central') requireMasterAdmin()
     await requireCapability('settings.manage_general')
-    const config = getEmailConfig()
+    const config = getEmailConfig(configScope)
     if (!config) return null
     // Mask password before sending to renderer
     return { ...config, pass: config.pass ? '********' : '' }
   })
-  ipcMain.handle('email:saveConfig', async (_, config) => {
-    requireRole('admin', 'super_admin')
-    // If pass is masked (user didn't change it), keep existing password
-    if (config.pass === '********') {
-      const existing = getEmailConfig()
+  /**
+   * Resolve the explicit secret state for save/test. 'unchanged' (or the
+   * legacy sentinel alone, for older lodge settings callers) keeps the
+   * stored secret; 'clear' removes it; 'replace' requires a new password.
+   * @param {Record<string, unknown>} config @returns {string|null} refusal message, or null when resolved
+   */
+  function resolveEmailSecretForWrite(config, scope = 'lodge') {
+    const state = config.secretState
+    if (state === 'clear') { config.pass = ''; return null }
+    if (state === 'unchanged' || config.pass === '********') {
+      const existing = getEmailConfig(scope)
       config.pass = existing?.pass || ''
+      return null
     }
-    return saveEmailConfig(config)
+    if (state === 'replace' && !String(config.pass || '')) {
+      return 'Enter the new password to replace the saved one, or keep the saved password unchanged.'
+    }
+    return null
+  }
+  ipcMain.handle('email:saveConfig', async (_, config, scope) => {
+    const configScope = normalizeEmailConfigScope(scope)
+    if (configScope === 'central') requireMasterAdmin()
+    requireRole('admin', 'super_admin')
+    await requireCapability('settings.manage_general')
+    const refusal = resolveEmailSecretForWrite(config, configScope)
+    if (refusal) return { success: false, error: refusal }
+    return saveEmailConfig(config, configScope)
   })
-  ipcMain.handle('email:test', async (_, config) => {
+  ipcMain.handle('email:test', async (_, config, scope) => {
+    const configScope = normalizeEmailConfigScope(scope)
+    if (configScope === 'central') requireMasterAdmin()
     requireRole('admin', 'super_admin')
-    // Unmask pass if needed
-    if (config.pass === '********') {
-      const existing = getEmailConfig()
-      config.pass = existing?.pass || ''
-    }
+    await requireCapability('settings.manage_general')
+    const refusal = resolveEmailSecretForWrite(config, configScope)
+    if (refusal) return { success: false, error: refusal }
     return testEmailConfig(config)
   })
   ipcMain.handle('email:sendLicense', async (_, payload) => {
@@ -7620,7 +7973,7 @@ app.whenReady().then(async () => {
       return { success: false, error: (/** @type {ErrorMessageReadView} */ (e)).message }
     }
   })
-  ipcMain.handle('bookings:refundGroup', async (_, groupId, payload) => {
+  ipcMain.handle('bookings:refundGroup', /** @returns {Promise<BookingRefundGroupIpcResult>} */ async (_, groupId, payload) => {
     try {
       await requireCapability('payments.refund')
       return await db.refundGroupInvoice(groupId, payload)
@@ -8846,6 +9199,127 @@ app.whenReady().then(async () => {
   })
 
   // -- Full Data Export -------------------------------------------------------
+  // Generic local workbook writer: the renderer supplies rows it already read
+  // from the local authority, and the operator chooses the file. No cloud data.
+  ipcMain.handle('data:writeWorkbook', /** @param {import('electron').IpcMainInvokeEvent} _ @param {{fileName?: string, sheetName?: string, rows?: unknown[]}} [request] */ async (_, request = {}) => {
+    try {
+      const rows = Array.isArray(request?.rows) ? request.rows : []
+      if (rows.length === 0 || rows.length > 100_000) throw new Error('There is nothing to export.')
+      if (rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) throw new Error('The export rows are invalid.')
+      const fileName = typeof request?.fileName === 'string' && /^[A-Za-z0-9._-]{1,120}\.xlsx$/.test(request.fileName) ? request.fileName : 'export.xlsx'
+      const sheetName = (typeof request?.sheetName === 'string' ? request.sheetName : 'Export').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Export'
+      const selection = await dialog.showSaveDialog({ defaultPath: fileName, filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] })
+      if (selection.canceled || !selection.filePath) return { success: false, canceled: true }
+      const workbook = XLSX.utils.book_new()
+      // Writer-side formula guard: formula-leading text cells are written as
+      // text for every caller of this generic writer, not just Reports.
+      const safeRows = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, escapeSpreadsheetCell(value)])))
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(safeRows), sheetName)
+      XLSX.writeFile(workbook, selection.filePath)
+      return { success: true, filePath: selection.filePath }
+    } catch (exportError) {
+      return { success: false, error: (/** @type {ErrorMessageReadView} */ (exportError)).message }
+    }
+  })
+
+  // Trusted local sales-report export: the renderer only approves a
+  // selection (scope + snapshot + ids + count). Main checks the signed-in
+  // local session's report-read (pos.reports) and export.manage
+  // capabilities, rebuilds the exact rows from a fresh certified read,
+  // refuses stale snapshots, and writes only after the save picker.
+  ipcMain.handle('data:writeSalesReportExport', async (event, /** @type {unknown} */ request = {}) => {
+    try {
+      /** @typedef {{authority_mode?: unknown, session_active?: unknown, session?: {business_id?: unknown, outlet_id?: unknown, device_id?: unknown, staff?: {id?: unknown, role?: unknown, capabilities?: unknown}}|null}} LocalBarStatusForSalesExport */
+      const statusOf = () => /** @type {LocalBarStatusForSalesExport|null} */ (barLocalRuntime?.status() ?? null)
+      const boundaryOf = (/** @type {LocalBarStatusForSalesExport|null} */ status) => ({
+        capabilities: Array.isArray(status?.session?.staff?.capabilities)
+          ? /** @type {string[]} */ (status.session.staff.capabilities)
+          : [],
+        scope: {
+          business_id: String(status?.session?.business_id || ''),
+          outlet_id: String(status?.session?.outlet_id || ''),
+          device_id: String(status?.session?.device_id || ''),
+          actor_staff_id: String(status?.session?.staff?.id || ''),
+          role: String(status?.session?.staff?.role || ''),
+        },
+      })
+      const sameExportScope = (/** @type {Record<string, string>} */ left, /** @type {Record<string, string>} */ right) =>
+        ['business_id', 'outlet_id', 'device_id', 'actor_staff_id'].every((field) => left[field] === right[field])
+        && (!left.role || !right.role || left.role === right.role)
+      const initialStatus = statusOf()
+      if (!barLocalRuntime || initialStatus?.authority_mode !== 'bar_local' || initialStatus?.session_active !== true || !initialStatus?.session) {
+        throw new Error('Sign in to the local Bar before exporting its sales report.')
+      }
+      const boundary = boundaryOf(initialStatus)
+      const validated = validateReportExportRequest(request, boundary)
+      const model = await loadCertifiedLocalSalesReport(
+        (name, filters) => barLocalRuntime.query(name, filters),
+        { from: validated.from, to: validated.to },
+      )
+      if (!sameExportScope(boundary.scope, /** @type {Record<string, string>} */ (model.scope))) {
+        throw new Error('The signed-in Bar, outlet or operator changed. Nothing was exported — refresh the report under the current sign-in.')
+      }
+      if (model.snapshot_watermark !== validated.snapshot_watermark) {
+        return { success: false, stale: true, error: 'This report snapshot is stale — sales changed since it was loaded. Nothing was exported; refresh the report and export again.' }
+      }
+      const modelIds = model.rows.map((row) => String(row.id))
+      const modelIdSet = new Set(modelIds)
+      const selectedIds = new Set(validated.ids)
+      if (validated.ids.some((id) => !modelIdSet.has(id))
+        || (!validated.subset && selectedIds.size !== modelIdSet.size)) {
+        throw new Error('The approved selection does not match the current certified report. Nothing was exported — refresh the report and export again.')
+      }
+      const sourceRows = validated.subset ? model.rows.filter((row) => selectedIds.has(String(row.id))) : model.rows
+      const exportRows = buildReportExportRows(sourceRows)
+      const columns = ['Receipt', 'ReceiptId', 'Date', 'Table', 'Payment', 'Total', 'Tip', 'Status']
+      const revalidate = async () => {
+        const now = statusOf()
+        if (now?.authority_mode !== 'bar_local' || now?.session_active !== true || !now?.session) return false
+        const currentBoundary = boundaryOf(now)
+        return currentBoundary.capabilities.includes('pos.reports')
+          && currentBoundary.capabilities.includes('export.manage')
+          && sameExportScope(boundary.scope, currentBoundary.scope)
+      }
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const saved = await saveFrozenReportExport({
+        pickSaveDialog: async () => showSaveDialogForWindow(win, {
+          title: validated.format === 'pdf' ? 'Export sales report to PDF' : 'Export sales report to Excel',
+          defaultPath: `sales-history-${validated.from}-to-${validated.to}.${validated.format === 'pdf' ? 'pdf' : 'xlsx'}`,
+          filters: [{ name: validated.format === 'pdf' ? 'PDF Files' : 'Excel workbook', extensions: [validated.format === 'pdf' ? 'pdf' : 'xlsx'] }],
+        }),
+        revalidate,
+        writeExport: async (filePath) => {
+          if (validated.format === 'pdf') {
+            const title = validated.subset ? 'Sales history (subset)' : 'Sales history'
+            const headers = columns.map((c) => `<th style="padding:8px 12px;border-bottom:2px solid #333;text-align:left;font-size:11px;color:#666;">${escapeHtml(c)}</th>`).join('')
+            const bodyRows = exportRows.map((row) => `<tr>${columns.map((c) => `<td style="padding:6px 12px;border-bottom:1px solid #eee;font-size:12px;">${escapeHtml(String(row[c] ?? ''))}</td>`).join('')}</tr>`).join('')
+            const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;padding:40px;color:#111;}h1{font-size:18px;margin-bottom:4px;}p.sub{font-size:12px;color:#888;margin-top:0;}table{width:100%;border-collapse:collapse;margin-top:16px;}th,td{white-space:nowrap;}</style></head><body><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(validated.label)} Generated ${escapeHtml(new Date().toLocaleString())}</p><table><thead><tr>${headers}</tr></thead><tbody>${bodyRows}</tbody></table></body></html>`
+            const printWin = new BrowserWindow({ show: false, webPreferences: { offscreen: true } })
+            try {
+              await printWin.loadURL(`data:text/html,${encodeURIComponent(html)}`)
+              const pdfData = await printWin.webContents.printToPDF({ printBackground: true, pageSize: 'A4' })
+              fs.writeFileSync(filePath, pdfData)
+            } finally {
+              if (!printWin.isDestroyed()) printWin.destroy()
+            }
+          } else {
+            const dataRows = exportRows.map((row) => columns.map((c) => escapeSpreadsheetCell(row[c] ?? '')))
+            const sheetRows = validated.subset ? [[validated.label], [], columns, ...dataRows] : [columns, ...dataRows]
+            const ws = XLSX.utils.aoa_to_sheet(sheetRows)
+            ws['!cols'] = columns.map((c) => ({ wch: Math.max(12, c.length + 4) }))
+            const workbook = XLSX.utils.book_new()
+            XLSX.utils.book_append_sheet(workbook, ws, validated.subset ? 'Sales (subset)' : 'Sales')
+            fs.writeFileSync(filePath, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }))
+          }
+        },
+      })
+      if (!saved.success) return { ...saved, subset: validated.subset, certified: validated.certified }
+      return { ...saved, subset: validated.subset, certified: validated.certified, snapshot_watermark: validated.snapshot_watermark, count: exportRows.length, label: validated.label }
+    } catch (exportError) {
+      return { success: false, error: (/** @type {ErrorMessageReadView} */ (exportError)).message }
+    }
+  })
+
   ipcMain.handle('data:exportAll', /** @param {import('electron').IpcMainInvokeEvent} event @param {FullExportOptionsExpectedData} [options] */ async (event, options = {}) => {
     await requireCapability('data.export')
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -10123,7 +10597,7 @@ app.whenReady().then(async () => {
       throw new Error((/** @type {IpcCaughtErrorExpectedView} */ (e))?.message || 'Failed to load POS void history')
     }
   })
-  ipcMain.handle('pos:discardLocalVoidRecord', async (_, overrideId, options = {}) => {
+  ipcMain.handle('pos:discardLocalVoidRecord', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'pos:discardLocalVoidRecord'>>} */ async (_, overrideId, options = {}) => {
     try {
       await requireCapability('sync.manage')
       return await db.discardLocalPosVoidRecord(overrideId, { reason: options?.reason || '' })
@@ -10926,8 +11400,24 @@ app.whenReady().then(async () => {
     catch (e) { return { success: false, code: 'ipc_transport_error', provenance: 'ipc-transport-error', outcome: 'unknown', error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
   })
   ipcMain.handle('pos:getTablesWithStatus', async (_, outletId) => {
-    try { await requireCapability('pos.view'); await requireCommercialFeature('tables'); return await db.getPosTablesWithStatus(outletId || null) }
-    catch { return [] }
+    try {
+      await requireCapability('pos.view'); await requireCommercialFeature('tables');
+      const outletFilter = db.getUserPosOutletFilter()
+      const requested = outletId ? String(outletId) : null
+      if (outletFilter !== null && (outletFilter.length === 0 || (requested && !outletFilter.includes(requested)))) {
+        throw new Error('Outlet access denied or selection required.')
+      }
+      if (outletFilter !== null && !requested) {
+        const results = await Promise.all([...new Set(outletFilter)].map((id) => db.getPosTablesWithStatus(id)))
+        const tables = new Map()
+        for (const table of results.flat()) {
+          if (!tables.has(table.id) || (!tables.get(table.id)?.tab && table.tab)) tables.set(table.id, table)
+        }
+        return [...tables.values()]
+      }
+      return await db.getPosTablesWithStatus(requested)
+    }
+    catch (e) { throw (e instanceof Error ? e : new Error('Floor data could not be loaded.')) }
   })
   ipcMain.handle('pos:getActiveTableTab', async (_, tableName, outletId) => {
     try { await requireCapability('pos.view'); await requireCommercialFeature('tables'); return await db.getActivePosTableTab(tableName, outletId || null) }
@@ -10982,9 +11472,22 @@ app.whenReady().then(async () => {
     catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
   ipcMain.handle('pos:getTickets', async (_, filters) => {
-    try { await requireCapability('pos.view'); await requireCommercialFeature('kitchen_tickets'); return await db.getPosTickets(filters || {}) }
-    catch {
-      throw new Error('Prep tickets could not be loaded. Retry the read; if it continues, ask an owner to check POS and kitchen access or the service connection.')
+    try {
+      await requireCapability('pos.view'); await requireCommercialFeature('kitchen_tickets');
+      const outletFilter = db.getUserPosOutletFilter()
+      const f = filters || {}
+      const requested = f.outlet || f.outletId || f.outlet_id ? String(f.outlet || f.outletId || f.outlet_id) : null
+      if (outletFilter !== null && (outletFilter.length === 0 || (requested && !outletFilter.includes(requested)))) {
+        throw new Error('Outlet access denied or selection required.')
+      }
+      if (outletFilter !== null && !requested) {
+        const results = await Promise.all([...new Set(outletFilter)].map((outlet) => db.getPosTickets({ ...f, outlet })))
+        return results.flat().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      }
+      return await db.getPosTickets(f)
+    }
+    catch (e) {
+      throw (e instanceof Error ? e : new Error('Prep tickets could not be loaded. Retry the read; if it continues, ask an owner to check POS and kitchen access or the service connection.'))
     }
   })
   ipcMain.handle('pos:updateTicketStatus', async (_, id, status) => {
@@ -11059,14 +11562,19 @@ app.whenReady().then(async () => {
     try { await requireCapability('system.health'); return await db.getPosHardwareSettings() }
     catch { return {} }
   })
-  ipcMain.handle('pos:saveHardwareSettings', async (_, data) => {
+  ipcMain.handle('pos:saveHardwareSettings', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'pos:saveHardwareSettings'>>} */ async (_, data) => {
     try { await requireCapability('settings.manage_general'); return await db.savePosHardwareSettings(data || {}) }
     catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
-  ipcMain.handle('pos:testHardware', async (_, kind) => {
+  ipcMain.handle('pos:testHardware', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'pos:testHardware'>>} */ async (_, kind, settingsOverride) => {
     try {
       await requireCapability('settings.manage_general')
-      const settings = await db.getPosHardwareSettings()
+      // A local Bar keeps its device preferences in its own database; the
+      // caller passes the settings it just read so a test never exercises a
+      // different store than the screen shows. Non-object input is ignored.
+      const settings = settingsOverride && typeof settingsOverride === 'object' && !Array.isArray(settingsOverride)
+        ? settingsOverride
+        : await db.getPosHardwareSettings()
       const business = await getReceiptBusinessSettings()
       const result = await testPosHardwareDevice(kind || 'receipt', settings, business)
       /** Adapter result variants expose these values to the audit call; this view does not validate the result. */
@@ -11801,7 +12309,7 @@ app.whenReady().then(async () => {
       throw new Error('The customer display could not be loaded. Refresh it; if the problem continues, ask an owner to check POS access or the service connection.')
     }
   })
-  ipcMain.handle('pos:openDisplay', async (_, kind, options) => {
+  ipcMain.handle('pos:openDisplay', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'pos:openDisplay'>>} */ async (_, kind, options) => {
     try {
       await requireCapability('pos.view')
       return openPosDisplayWindow(kind || 'customer', options || {})
@@ -11809,7 +12317,7 @@ app.whenReady().then(async () => {
       return { success: false, error: (/** @type {CaughtErrorMessageReadView | null | undefined} */ (e))?.message || 'Could not open POS display.' }
     }
   })
-  ipcMain.handle('pos:openCashDrawer', async (_, data = {}) => {
+  ipcMain.handle('pos:openCashDrawer', async (_, data = {}, settingsOverride) => {
     try {
       // Sale-triggered opening is part of an already-authorized POS sale.
       // Manual/no-sale opening is a controlled cash action and needs cash-up
@@ -11819,7 +12327,11 @@ app.whenReady().then(async () => {
         await requireCapability('pos.cashup')
         if (!String(data?.reason || '').trim()) throw new Error('A reason is required to open the cash drawer without a sale.')
       }
-      const settings = await db.getPosHardwareSettings()
+      // Same rule as the hardware test: a local caller supplies the device
+      // settings it read from the Bar database. Non-object input is ignored.
+      const settings = settingsOverride && typeof settingsOverride === 'object' && !Array.isArray(settingsOverride)
+        ? settingsOverride
+        : await db.getPosHardwareSettings()
       const result = await openCashDrawer(settings)
       await db.recordPosHardwareEvent?.('cash_drawer_open', {
         success: result.success === true,
@@ -11852,10 +12364,18 @@ app.whenReady().then(async () => {
       return { success: false, error: (/** @type {CaughtErrorMessageReadView | null | undefined} */ (e))?.message || 'Network printer scan failed.' }
     }
   })
-  ipcMain.handle('pos:sendPaymentTerminalTotal', async (_, data) => {
+  ipcMain.handle('pos:sendPaymentTerminalTotal', async (_, data, settingsOverride) => {
     try {
       await requireCapability('pos.view')
-      const settings = await db.getPosHardwareSettings()
+      if (BUILD_PRODUCT_ID === 'hospitality-pos' && !isCloudWorkspaceActive() && !getTerminalReservationServiceProvider()) {
+        return { success: false, approved: false, unresolved: false, not_charged_service_unavailable: true,
+          error: 'Automatic card payment is unavailable until this till can reserve payments with the local Bar service. No charge was sent.' }
+      }
+      // A local Bar supplies the card-terminal settings it read from its own
+      // database. Non-object input is ignored and the saved settings are used.
+      const settings = settingsOverride && typeof settingsOverride === 'object' && !Array.isArray(settingsOverride)
+        ? settingsOverride
+        : await db.getPosHardwareSettings()
       const business = await getReceiptBusinessSettings()
       const result = await sendPaymentTerminalToDevice(settings, {
         ...(data || {}),
@@ -13244,11 +13764,11 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('sync:getStatus', /** @returns {Promise<import('../shared/desktopIpcContracts.js').SyncStatusSnapshot>} */ async () => {
     try { return await Promise.resolve(db.getSyncStatus()) }
-    catch { return { pending: 0, failed: 0, isOnline: false } }
+    catch { return { pending: 0, failed: 0, isOnline: false, _available: false } }
   })
   ipcMain.handle('sync:getDetails', /** @returns {Promise<import('../shared/desktopIpcContracts.js').SyncDetailsResult>} */ async () => {
     try { await requireCapability('system.health'); return await db.getSyncDetails() }
-    catch { return { pending: [], failed: [] } }
+    catch { return { pending: [], failed: [], _available: false } }
   })
   ipcMain.handle('sync:getOfflineMode', /** @returns {Promise<import('../shared/desktopIpcContracts.js').SyncOfflineModeResult>} */ async () => {
     try { await requireCapability('system.health'); return db.getOfflineModeState() }
@@ -13295,7 +13815,7 @@ app.whenReady().then(async () => {
       return db.clearSyncFailed(queueIds)
     } catch (e) { return { success: false, error: (/** @type {CaughtErrorExpectedData} */ (e)).message } }
   })
-  ipcMain.handle('sync:runNow', async () => {
+  ipcMain.handle('sync:runNow', /** @returns {Promise<import('../shared/desktopIpcContracts.js').DesktopIpcResult<'sync:runNow'>>} */ async () => {
     try {
       await requireCapability('sync.manage')
       return await db.runSyncNow()
@@ -13325,7 +13845,7 @@ app.whenReady().then(async () => {
     try { return await db.getTrialStatus(lodgeId, { forceFresh: options?.forceFresh === true }) }
     catch { return null }
   })
-  ipcMain.handle('usage:getSnapshot', async (_, options) => {
+  ipcMain.handle('usage:getSnapshot', /** @returns {Promise<import('../shared/desktopIpcContracts.js').UsageSnapshotResult>} */ async (_, options) => {
     try {
       return await db.getUsageLimitSnapshot(options || {})
     } catch (error) {

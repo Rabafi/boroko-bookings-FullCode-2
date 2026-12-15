@@ -16,7 +16,8 @@ export {
 
 export {
   initDatabase,
-  checkOnline
+  checkOnline,
+  setBackgroundWorkSuspended
 } from './domains/infrastructure.js'
 export {
   getProfiles,
@@ -50,6 +51,10 @@ export {
   changeOwnStaffPin,
   getStaffAccessAudit,
   getAuthStatus,
+  getAuthRuntimeStatus,
+  getAuthRequestContext,
+  reportAuthRequestFailure,
+  getAuthenticatedProductMemberships,
   deleteUser
 } from './domains/auth.js'
 export {
@@ -228,6 +233,7 @@ export {
   updateGroupInvoicePayment,
   refundGroupInvoice,
   getBookingPayments,
+  getEventInvoicePayments,
   refundBooking,
   createEventBooking,
   getBookingCharges,
@@ -609,6 +615,8 @@ export {
   addEventLineItem,
   voidEventLineItem,
   updateEventPayment,
+  getPendingEventPaymentIntent,
+  recordEventInvoicePayment,
   checkEventResourceAvailability,
   getVenuePackages,
   createVenuePackage,
@@ -616,6 +624,7 @@ export {
   deleteVenuePackage,
   applyVenuePackageToEvent
 } from './domains/events.js'
+export { voidDuplicateEventPayment } from './domains/eventPaymentCorrection.js'
 export {
   getDayUseEntries,
   getDayUseEntryById,
@@ -625,6 +634,7 @@ export {
   updateDayUseEntryStatus,
   settleDayUseEntryBalance
 } from './domains/dayUseEntries.js'
+export { resolveDayUseBookingCharge, getDayUseBillingStatus } from './domains/dayUseBillingRecovery.js'
 export {
   getDayUseConfig,
   saveDayUseConfig
@@ -635,13 +645,21 @@ export {
   addPoolDayUse,
   deletePoolDayUse,
   getPoolDayUseSummary,
-  updatePoolDayUseStatus
+  updatePoolDayUseStatus,
+  markDayUseBookingCharge,
+  confirmQueuedDayUseCharge,
+  updatePoolDayUsePaymentMethod,
+  getPendingDayUseCharges
 } from './domains/pool.js'
 export {
   checkMasterAdmin,
   masterAdminExists,
+  getMasterAdminBootstrapStatus,
   createMasterAdmin,
   getAllCompanies,
+  getCompaniesPage,
+  getCompanyEvidencePack,
+  buildCompanyEvidencePack,
   updateCompany,
   archiveCompany,
   restoreCompany,
@@ -684,6 +702,8 @@ export {
   addLodgeSupportTicketMessage,
   updateSupportTicket,
   addSupportTicketMessage,
+  archiveSupportTicket,
+  restoreSupportTicket,
   deleteSupportTicket,
   getActivityLogs,
   getAuditSummary,
@@ -714,7 +734,8 @@ export {
 } from './domains/accounting.js'
 export {
   getCollectionsQueue,
-  getRevenueByMethod
+  getRevenueByMethod,
+  getGroupedFinancialAggregates
 } from './domains/accounting.js'
 export {
   generateCommercialInvoice,
@@ -727,7 +748,11 @@ export {
   getNotificationRules,
   upsertNotificationRule,
   evaluateRule,
+  previewEvaluateRule,
   evaluateAllRules,
+  getDiagnosticCounts,
+  getWorkItemStates,
+  setWorkItemState,
   getNotificationEvents,
   getNotificationEventSummary,
   markEventsDispatched
@@ -739,12 +764,18 @@ export {
   bulkDelete,
   bulkNotify,
   pushUpdateNotification,
+  pushUpdateToDevices,
   getSyncQueueStatus,
   createRelease,
   updateRelease,
   checkUpdateAvailability,
   getReleases,
-  getSurfaceIntelligence
+  getSurfaceIntelligence,
+  checkReleaseAuthorization,
+  checkForReleases,
+  applyReleaseAction,
+  getReleaseDiscoveryState,
+  getReleaseAudit
 } from './domains/taskcenter.js'
 export {
   getFinancialAuditLog,

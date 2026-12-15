@@ -656,6 +656,7 @@ export default function POS() {
   // Keep their full payloads unknown; `value || []` is not array validation.
   const [openTabs, setOpenTabs] = useState(/** @type {PosTableTabView[]} */ ([]))
   const [tickets, setTickets] = useState(/** @type {PosPrepTicketExpectedView[]} */ ([]))
+  const [ticketReadError, setTicketReadError] = useState(false)
   const [currentShift, setCurrentShift] = useState(/** @type {import('../types/desktop-api.js').DesktopPosCurrentShiftReadView|null} */ (null))
   const [shiftFloat, setShiftFloat] = useState('')
   const [shiftCloseCash, setShiftCloseCash] = useState('')
@@ -1135,7 +1136,7 @@ export default function POS() {
     const rushTab = tab === 'terminal' || tab === 'tickets'
     const [tabs, ticketRows, shift, hardware, staffRows, modifierRows, promotionRows, floorRows, auditRows, recipeRows, customerRows, stationRows] = await Promise.all([
       window.api.pos.getTabs?.().catch(() => []),
-      window.api.pos.getTickets?.({ station: 'all' }).catch(() => []),
+      Promise.resolve(window.api.pos.getTickets?.({ station: 'all' })).catch(() => null),
       window.api.pos.getCurrentShift?.(selectedOutlet?.id || null, selectedPosStaff?.id || currentUser?.id || null).catch(() => null),
       window.api.pos.getHardwareSettings?.().catch(() => null),
       window.api.pos.getStaff?.().catch(() => []),
@@ -1155,7 +1156,8 @@ export default function POS() {
     // Main combines live tab rows with pending local rows. This expected view
     // preserves the existing fallback/filter and does not validate IPC/cache data.
     setOpenTabs((/** @type {PosTableTabView[]} */ (tabs || [])).filter((row) => ACTIVE_TABLE_STATUSES.has(String(row.status || 'open').toLowerCase())))
-    setTickets(/** @type {PosPrepTicketExpectedView[]} */ (ticketRows || []))
+    setTicketReadError(!Array.isArray(ticketRows))
+    setTickets(/** @type {PosPrepTicketExpectedView[]} */ (Array.isArray(ticketRows) ? ticketRows : []))
     setCurrentShift(shift || null)
     // Main returns the concrete settings record on success and `{}` on its
     // caught capability/read failure. `hardware || null` remains the original
@@ -2973,11 +2975,11 @@ export default function POS() {
       </div>
     )
   }
+  const lodgeOutletQuery = selectedOutlet?.id ? `?outlet=${encodeURIComponent(selectedOutlet.id)}` : ''
   return (
-    <div className={tab === 'terminal'
+    <div className={`${tab === 'terminal'
       ? 'mx-auto flex h-[calc(100vh-2rem)] max-w-none flex-col gap-2 overflow-hidden'
-      : 'mx-auto flex max-w-none flex-col gap-2'
-    }>
+      : 'mx-auto flex max-w-none flex-col gap-2'}${lodgeMode ? ' lodge-till' : ''}`}>
       <div className="bb-card flex shrink-0 flex-col gap-2 p-2">
         <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -3022,11 +3024,13 @@ export default function POS() {
             <div className="bb-card flex gap-1 p-0.5">
               {[
                 ['terminal', 'Terminal'],
-                ...(canManageMenu && !lodgeMode ? [['menu', 'Menu Items']] : []),
-                ...(canManageMenu ? [['history', 'History']] : []),
-                ...(canCloseCashup ? [['cashup', 'Cash-Up']] : []),
-                ['tickets', 'Tickets'],
-                ...(canManageMenu ? [['setup', 'Setup']] : [])
+                ...(lodgeMode ? [] : [
+                  ...(canManageMenu ? [['menu', 'Menu Items']] : []),
+                  ...(canManageMenu ? [['history', 'History']] : []),
+                  ...(canCloseCashup ? [['cashup', 'Cash-Up']] : []),
+                  ['tickets', 'Tickets'],
+                  ...(canManageMenu ? [['setup', 'Setup']] : [])
+                ])
               ].map(([v, l]) => (
                 <button
                   key={v}
@@ -3043,10 +3047,28 @@ export default function POS() {
                 </button>
               ))}
             </div>
-            {lodgeMode && canManageMenu && (
-              <button type="button" onClick={() => navigate('/food-beverage/menu')} className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">
-                Food &amp; Beverage setup
-              </button>
+            {lodgeMode && (
+              <div className="flex flex-wrap items-center gap-2" aria-label="Food and beverage destinations">
+                <button type="button" onClick={() => navigate(`/food-beverage/today${lodgeOutletQuery}`)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  F&amp;B home
+                </button>
+                <button type="button" onClick={() => navigate(`/food-beverage/floor${lodgeOutletQuery}`)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  Tables &amp; open bills
+                </button>
+                <button type="button" onClick={() => navigate(`/food-beverage/kitchen${lodgeOutletQuery}`)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  Kitchen tickets
+                </button>
+                {canManageMenu && (
+                  <button type="button" onClick={() => navigate(`/food-beverage/menu${lodgeOutletQuery}`)} className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">
+                    Menu setup
+                  </button>
+                )}
+                {canCloseCashup && (
+                  <button type="button" onClick={() => navigate(`/food-beverage/close${lodgeOutletQuery}`)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    Cash-up &amp; sales
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -4768,7 +4790,8 @@ export default function POS() {
                     </div>
                   </div>
                 ))}
-                {tickets.filter((ticket) => ticket.station === station && ticket.status !== 'served' && ticket.status !== 'cancelled').length === 0 && (
+                {ticketReadError && <p role="alert" className="text-sm text-red-700">Kitchen tickets could not be loaded. Refresh to retry.</p>}
+                {!ticketReadError && tickets.filter((ticket) => ticket.station === station && ticket.status !== 'served' && ticket.status !== 'cancelled').length === 0 && (
                   <div className="bb-empty-state min-h-[180px]"><p className="text-sm text-slate-500">No open {station} tickets.</p></div>
                 )}
               </div>
@@ -4781,8 +4804,13 @@ export default function POS() {
         <>
         {(restaurantMode || lodgeMode) && (
           <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-            <p className="font-semibold">POS setup is for device configuration.</p>
-            <p className="mt-1">Use the {lodgeMode ? 'Food & Beverage and Inventory workspaces' : 'restaurant workspaces in the sidebar'} for menu, stock, team, cash, control, and service operations.</p>
+            <p className="font-semibold">POS setup is for this device.</p>
+            <p className="mt-1">{lodgeMode
+              ? 'Printers, displays, and the cash drawer are configured here. Menu, recipes, stock, tables, kitchen tickets, cash-up, and sale history live in Food & Beverage.'
+              : 'Use the restaurant workspaces in the sidebar for menu, stock, team, cash, control, and service operations.'}</p>
+            {lodgeMode && (
+              <button type="button" onClick={() => navigate(`/food-beverage/today${lodgeOutletQuery}`)} className="mt-2 bb-btn-outline min-h-[36px] px-3 text-xs">Open Food &amp; Beverage</button>
+            )}
           </div>
         )}
         <div className="mb-4 flex flex-wrap gap-2">

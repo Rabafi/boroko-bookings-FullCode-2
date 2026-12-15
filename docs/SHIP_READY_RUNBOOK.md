@@ -72,6 +72,10 @@ When releasing `hospitality-pos` in Bar operating mode:
 
 Tsa Bonno LodgingOS is the renamed existing customer application. Its compatibility Windows identity `com.boroko.bookings`, stored-data identity `boroko-bookings`, and update feed `Rabafi/boroko-bookings-releases` are fixed until a tested bridge migration explicitly replaces them. Do not change those values in an ordinary release: LodgingOS updates must install over the existing customer application. Customer-facing installer, shortcut, and uninstall labels use the Tsa Bonno LodgingOS name.
 
+Before making a LodgingOS release available, install the exact candidate over the previous version on a disposable Windows profile, open it from the installed shortcut, and confirm it reaches sign-in or restores the saved session. Close and reopen it once more. Record the installer SHA-256 and startup result with the release evidence. This exercises the backend configuration embedded in the packaged app.
+
+Verify the rendered saved-property chooser with an existing property. Select **Use Property** and check the layout and controls on the login screen. Isolated build snapshots must include the root `postcss.config.js` and `tailwind.config.js` files.
+
 Each standalone product must use both its own Windows application ID and its own public GitHub Releases feed:
 
 - Hotel: `com.boroko.hotel` / `Rabafi/boroko-hotel-releases`
@@ -97,6 +101,17 @@ For customer-credit/reschedule releases, manually verify from the packaged deskt
 - lower-priced reschedule overpayment handling;
 - disconnected receipt/reschedule queueing and exact-once replay after reconnection;
 - reporting classification: receipt is cash in, allocation is non-cash, unused credit is a liability.
+
+### Command Central release automation gate (added 2026-12-04)
+
+For the three cloud Windows products + Command Central release control, see `docs/COMMAND_CENTRAL_RELEASE_AUTOMATION_RUNBOOK.md`. Before release:
+
+- Apply `20261204100000_command_central_release_automation.sql` (after `20260721153000`); verify migration parity + grants/RLS; verify `app_releases` default `draft`, `app_release_products` seeds, service-role-only privileged RPCs; confirm **original table was `rolling_out@0` — now `draft`**.
+- Run `npm run test:release-architecture`, `npm run test:release-behavior`, new `tests/release-automation*.test.mjs`, `tests/release-gated-updater.test.mjs`, `tests/release-discovery-service.test.mjs`, disposable `tests/release-automation-disposable-postgres.ps1`, `npm run build`.
+- Discovery only registers + verifies drafts; never force/start; scheduler `.github/workflows/release-discovery.yml` + `npm run release:discovery`; service-role creds CI-only; activation requires master admin + `command_central.releases.manage` + fresh reauth; audit + mutation same transaction; verified artifacts bound; paused/retired stops new offers; no GitHub-latest/gate-outage fallback; gated updater revalidates before download+install incl cached.
+- **Compatibility boundary:** already-installed legacy binaries can't be protected by DB migration alone; safe bridge + enablement order in the runbook; ship signed client first; keep legacy `app_check_product_update_availability`.
+- **`test:release-behavior` pre-existing failure** on `create_pos_order_v3` source regex is unrelated to this work and not loosened; POS unchanged. (`npm test` + `tests/preload-api-equivalence` pre-existing failures noted in PROJECT_STATE.)
+- **Production status (2026-12-04):** the release automation migration is applied and its schema and grants were verified. Schedule activation, GitHub publication, signed artifact verification on a real Windows install, and customer rollout remain separate. Reassess Bar manual impact and verify packaged guides before shipping `hospitality-pos`.
 
 ## Legacy POS gate
 

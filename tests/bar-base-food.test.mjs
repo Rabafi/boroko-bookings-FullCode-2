@@ -196,7 +196,8 @@ test('Till cards show a matching icon and tone per Bar category', () => {  const
   // The Till resolves Bar visuals first and keeps the restaurant chain.
   const terminal = read('src/renderer/src/components/hospitality-pos/HposTerminal.jsx')
   assert.match(terminal, /BAR_CATEGORY_VISUALS/)
-  assert.match(terminal, /BAR_CATEGORY_ICON_COMPONENTS\[barVisual\.icon\]/)
+  assert.match(terminal, /const barVisualIcon = barVisual\?\.icon;/)
+  assert.match(terminal, /\(BAR_CATEGORY_ICON_COMPONENTS\)\[.*\(barVisualIcon\)\]/)
   assert.match(terminal, /barVisual\?\.tone/)
   assert.match(terminal, /normalizedCategory\.includes\("drink"\)/)
 })

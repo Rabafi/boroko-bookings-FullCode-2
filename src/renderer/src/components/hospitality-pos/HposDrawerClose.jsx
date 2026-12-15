@@ -1,10 +1,14 @@
 // @ts-check
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, RefreshCw, ShieldCheck, WalletCards, XCircle } from 'lucide-react'
 import { useAuth, useSettings } from '../../app-context'
 import { HposButton, HposNotice } from './HposUi'
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { clearDrawerSubmissionRound, getDrawerSubmissionRound } from '../../utils/drawerPeriodSubmission'
+import { createLocalHposDrawerApi } from './bar-local/hposDrawerApi'
+import { createLocalHposOpenChecksApi } from './bar-local/hposOpenChecksApi'
+import { deriveDrawerCloseBlockers } from './bar-local/drawerCloseBlockers'
+import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js'
 
 const money = (value, currency) => `${currency} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
@@ -23,9 +27,14 @@ const MOVEMENT_LABELS = {
 export default function HposDrawerClose({ outletId }) {
   const { user } = useAuth()
   const { settings } = useSettings()
-  const currency = settings?.currency || 'P'
+  const currency = settings?.currency || ''
   const lodgeId = settings?.lodge_id || user?.lodge_id || ''
+  const isLocalBar = user?.localAuthority === true || user?.authority_mode === 'bar_local'
+  const localScopeKey = [lodgeId, outletId, user?.id || '', settings?.device_id || ''].join('|')
+  const currentLocalScopeKey = useRef(localScopeKey)
+  currentLocalScopeKey.current = localScopeKey
   const [state, setState] = useState(null)
+  const [stateScopeKey, setStateScopeKey] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -36,17 +45,27 @@ export default function HposDrawerClose({ outletId }) {
   const [reviewNotes, setReviewNotes] = useState('')
   const [managerPin, setManagerPin] = useState('')
   const [reviewDecision, setReviewDecision] = useState(null)
+  // Before-close evaluation (R09): verified reads only. A section that
+  // failed or has not loaded for this scope stays 'unknown' — never a
+  // verified zero. The server re-checks the same blockers at submit.
+  const [closeChecks, setCloseChecks] = useState({ openTabState: 'unknown', openTabCount: 0, openShiftState: 'unknown', openShiftCount: 0 })
+  const [closeChecksScopeKey, setCloseChecksScopeKey] = useState('')
 
   const refresh = useCallback(async () => {
     if (!outletId) { setState(null); setLoading(false); return }
+    const requestedScopeKey = localScopeKey
     setLoading(true)
     setError('')
     try {
-      const result = await window.api?.pos?.getDrawerPeriodState?.(outletId)
+      const result = isLocalBar
+        ? await createLocalHposDrawerApi(window.api.barLocal, { businessId: lodgeId, outletId, actorId: user?.id, deviceId: settings?.device_id }).read()
+        : await window.api?.pos?.getDrawerPeriodState?.(outletId)
+      if (currentLocalScopeKey.current !== requestedScopeKey) return
       if (!result?.success) throw new Error(result?.error || 'Could not load the drawer period.')
       setState(result)
+      setStateScopeKey(requestedScopeKey)
       const period = result?.period || null
-      if (period && ['approved'].includes(period.status)) {
+      if (!isLocalBar && period && ['approved'].includes(period.status)) {
         clearDrawerSubmissionRound({ lodgeId, periodId: period.id })
       }
       if (!period || period.status === 'rejected') {
@@ -55,51 +74,121 @@ export default function HposDrawerClose({ outletId }) {
         setNotes(rejected ? '' : notes)
         if (rejected) setNotice(`Cash-up returned for correction.${period.review_notes ? ` Manager note: ${period.review_notes}` : ''} Count again and resubmit.`)
       }
+      if (isLocalBar) {
+        // Verified before-close reads for this outlet. Each section settles
+        // independently; a failed read is 'failed', never a verified zero.
+        const bridge = window.api.barLocal
+        const tabsRead = createLocalHposOpenChecksApi(bridge, {
+          businessId: lodgeId, outletId, actorStaffId: user?.id,
+        }).listActiveTabs().then((rows) => ({ state: 'verified', count: rows.length }))
+        const shiftsRead = (async () => {
+          const verifyPage = (page, queryName) => {
+            if (!page || page.complete !== true || !Array.isArray(page.unavailable) || page.unavailable.length
+              || page.scope?.business_id !== lodgeId || page.scope?.outlet_id !== outletId) {
+              throw new Error(`The ${queryName} read is incomplete or outside this outlet.`)
+            }
+            return page
+          }
+          const others = await loadCompleteBarList(
+            (name, filters) => bridge.query(name, filters).then((page) => verifyPage(page, 'open Till shifts')),
+            'drawer.open_shifts', { outlet_id: outletId },
+          )
+          const ownPage = verifyPage(await bridge.query('shift.current', {}), 'current Till shift')
+          const own = ownPage.data?.status === 'open' && ownPage.scope?.outlet_id === outletId ? 1 : 0
+          return { state: 'verified', count: others.length + own }
+        })()
+        const [tabsOutcome, shiftsOutcome] = await Promise.allSettled([tabsRead, shiftsRead])
+        if (currentLocalScopeKey.current !== requestedScopeKey) return
+        setCloseChecks({
+          openTabState: tabsOutcome.status === 'fulfilled' ? 'verified' : 'failed',
+          openTabCount: tabsOutcome.status === 'fulfilled' ? tabsOutcome.value.count : 0,
+          openShiftState: shiftsOutcome.status === 'fulfilled' ? 'verified' : 'failed',
+          openShiftCount: shiftsOutcome.status === 'fulfilled' ? shiftsOutcome.value.count : 0,
+        })
+        setCloseChecksScopeKey(requestedScopeKey)
+      }
     } catch (loadError) {
-      setError(loadError?.message || 'Could not load the drawer period. Refresh and try again.')
+      if (currentLocalScopeKey.current === requestedScopeKey) {
+        setState(null)
+        setStateScopeKey('')
+        setCloseChecksScopeKey('')
+        setError(loadError?.message || 'Could not load the drawer period. Refresh and try again.')
+      }
     } finally {
-      setLoading(false)
+      if (currentLocalScopeKey.current === requestedScopeKey) setLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [outletId, lodgeId])
+  }, [outletId, lodgeId, user?.id, settings?.device_id, localScopeKey, isLocalBar])
 
   useEffect(() => { refresh() }, [refresh])
 
-  const period = state?.period || null
-  const expected = state?.expected || null
-  const movements = Array.isArray(state?.movements) ? state.movements : []
-  const counts = Array.isArray(state?.counts) ? state.counts : []
+  const scopedState = isLocalBar && stateScopeKey !== localScopeKey ? null : state
+  const period = scopedState?.period || null
+  const expected = scopedState?.expected || null
+  const movements = Array.isArray(scopedState?.movements) ? scopedState.movements : []
+  const counts = Array.isArray(scopedState?.counts) ? scopedState.counts : []
+  const localPendingActions = isLocalBar && Array.isArray(scopedState?.pendingActions) ? scopedState.pendingActions : []
+  const closeChecksCurrent = !isLocalBar || closeChecksScopeKey === localScopeKey
+  const closeEvaluation = deriveDrawerCloseBlockers({
+    savedActionPending: localPendingActions.length > 0,
+    openTabState: closeChecksCurrent ? closeChecks.openTabState : 'unknown',
+    openTabCount: closeChecksCurrent ? closeChecks.openTabCount : 0,
+    openShiftState: closeChecksCurrent ? closeChecks.openShiftState : 'unknown',
+    openShiftCount: closeChecksCurrent ? closeChecks.openShiftCount : 0,
+  })
+  const closeBlocker = closeEvaluation.first
+  const recounting = period?.status === 'rejected'
 
   const submit = async () => {
     if (!period || saving) return
+    if (isLocalBar && (stateScopeKey !== localScopeKey || currentLocalScopeKey.current !== localScopeKey)) {
+      setError('The signed-in Bar, outlet or operator changed. No drawer count was sent; refresh the current outlet.')
+      return
+    }
+    if (isLocalBar && localPendingActions.length) {
+      setError('Recover the saved shared-drawer action below before entering another count.')
+      return
+    }
+    if (isLocalBar && closeBlocker) {
+      // Draft stays untouched; the server re-checks the same blockers.
+      setError(closeBlocker.repair)
+      return
+    }
     const count = Number(counted)
     if (counted === '' || !Number.isFinite(count) || count < 0) { setError('Count the drawer and enter what is in it.'); return }
     setSaving(true)
     setError('')
     setNotice('')
     try {
-      const submissionPayload = { period_id: period.id, counted_cash: count, notes: notes.trim() || null, actor_id: user?.id || null }
-      const round = getDrawerSubmissionRound({
-        lodgeId, periodId: period.id, actorId: user?.id,
-        payload: submissionPayload, serverStatus: period.status,
-      })
-      if (round.conflict || !round.durable || !round.round) throw new Error(round.error || 'The count was not durably saved. The server call was not sent.')
-      const result = await window.api?.pos?.submitDrawerPeriodCashup?.({
-        ...(round.round.payload || submissionPayload),
-        pin: pin.trim() || null,
-        idempotency_key: round.round.idempotencyKey,
-      })
-      if (!result?.success) throw new Error(result?.error || 'Could not submit the drawer cash-up.')
-      clearDrawerSubmissionRound({ lodgeId, periodId: period.id })
+      let result
+      if (isLocalBar) {
+        result = await createLocalHposDrawerApi(window.api.barLocal, { businessId: lodgeId, outletId, actorId: user?.id, deviceId: settings?.device_id })
+          .submitCount({ periodId: period.id, countedCash: counted, notes: notes.trim() || null })
+      } else {
+        const submissionPayload = { period_id: period.id, counted_cash: count, notes: notes.trim() || null, actor_id: user?.id || null }
+        const round = getDrawerSubmissionRound({
+          lodgeId, periodId: period.id, actorId: user?.id,
+          payload: submissionPayload, serverStatus: period.status,
+        })
+        if (round.conflict || !round.durable || !round.round) throw new Error(round.error || 'The count was not durably saved. The server call was not sent.')
+        result = await window.api?.pos?.submitDrawerPeriodCashup?.({
+          ...(round.round.payload || submissionPayload),
+          pin: pin.trim() || null,
+          idempotency_key: round.round.idempotencyKey,
+        })
+        if (!result?.success) throw new Error(result?.error || 'Could not submit the drawer cash-up.')
+        clearDrawerSubmissionRound({ lodgeId, periodId: period.id })
+      }
       setCounted('')
       setNotes('')
       setPin('')
-      setNotice(result?.offline
+      setNotice(isLocalBar ? 'The physical count was submitted to the local Bar authority for manager review.' : result?.offline
         ? 'Count saved on this device and queued. Review stays provisional until sync.'
         : 'Count submitted. Review it below against the server total.')
       await refresh()
     } catch (submitError) {
       setError(submitError?.message || 'Could not submit the drawer cash-up.')
+      if (isLocalBar) await refresh()
     } finally {
       setSaving(false)
     }
@@ -107,18 +196,35 @@ export default function HposDrawerClose({ outletId }) {
 
   const review = async () => {
     if (!period || !reviewDecision || saving) return
+    if (isLocalBar && (stateScopeKey !== localScopeKey || currentLocalScopeKey.current !== localScopeKey)) {
+      setError('The signed-in Bar, outlet or operator changed. No drawer decision was sent; refresh the current outlet.')
+      return
+    }
+    if (isLocalBar && localPendingActions.length) {
+      setError('Recover the saved shared-drawer action below before approving or returning this count.')
+      return
+    }
     if (!managerPin.trim()) { setError('Enter the reviewing manager PIN.'); return }
     if (reviewDecision === 'reject' && !reviewNotes.trim()) { setError('Enter a correction note before returning this cash-up.'); return }
     setSaving(true)
     setError('')
     try {
-      const result = await window.api?.pos?.reviewDrawerPeriodCashup?.({
-        period_id: period.id,
-        decision: reviewDecision,
-        notes: reviewNotes.trim() || null,
-        manager_pin: managerPin.trim(),
-      })
-      if (!result?.success) throw new Error(result?.error || 'Cash-up review could not be saved.')
+      if (isLocalBar) {
+        await createLocalHposDrawerApi(window.api.barLocal, { businessId: lodgeId, outletId, actorId: user?.id, deviceId: settings?.device_id }).reviewCount({
+          periodId: period.id,
+          decision: reviewDecision === 'approve' ? 'approve' : 'reject',
+          notes: reviewNotes.trim() || null,
+          pin: managerPin.trim()
+        })
+      } else {
+        const result = await window.api?.pos?.reviewDrawerPeriodCashup?.({
+          period_id: period.id,
+          decision: reviewDecision,
+          notes: reviewNotes.trim() || null,
+          manager_pin: managerPin.trim(),
+        })
+        if (!result?.success) throw new Error(result?.error || 'Cash-up review could not be saved.')
+      }
       setNotice(reviewDecision === 'approve' ? 'Drawer period approved and closed.' : 'Cash-up returned for a fresh count.')
       setReviewDecision(null)
       setReviewNotes('')
@@ -126,6 +232,32 @@ export default function HposDrawerClose({ outletId }) {
       await refresh()
     } catch (reviewError) {
       setError(reviewError?.message || 'Cash-up review could not be saved.')
+      if (isLocalBar) await refresh()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const recoverLocalDrawerAction = async (key) => {
+    if (!isLocalBar || saving) return
+    if (stateScopeKey !== localScopeKey || currentLocalScopeKey.current !== localScopeKey) {
+      setError('The signed-in Bar, outlet or operator changed. No saved drawer action was retried; refresh this outlet.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await createLocalHposDrawerApi(window.api.barLocal, { businessId: lodgeId, outletId, actorId: user?.id, deviceId: settings?.device_id }).recoverSavedAction({
+        key,
+        pin: managerPin.trim() || null
+      })
+      setManagerPin('')
+      setNotice('The original shared-drawer operation was confirmed. No new drawer action was created.')
+      await refresh()
+    } catch (recoveryError) {
+      setError(recoveryError?.message || 'The saved drawer outcome is still unresolved. Keep its original action and retry it only after checking the local service.')
+      await refresh()
     } finally {
       setSaving(false)
     }
@@ -141,12 +273,24 @@ export default function HposDrawerClose({ outletId }) {
       <div>
         <p className="hpos-eyebrow">Shared drawer</p>
         <h2>{period ? `Drawer · ${period.business_date || 'today'}` : 'Drawer not opened'}</h2>
-        <p>One blind count for the whole drawer. Expected cash is derived by the server and appears only at review.</p>
+        <p>One blind count for the whole drawer. Expected cash is derived by the server and appears only at review. This final closing count is different from a handover observation: a handover count only observes the cash when an operator changes over — it never closes the drawer.</p>
       </div>
       {error && <ErrorNotice>{error}</ErrorNotice>}
       {notice && <HposNotice>{notice}</HposNotice>}
+      {localPendingActions.length > 0 && <div className="hpos-cashup-review-note" role="status">
+        <strong>Saved shared-drawer action needs recovery</strong>
+        <p>Use the original saved operation below. It will not start a second count, movement, or review.</p>
+        {localPendingActions.map((action) => <div key={action.key} className="hpos-cashup-review-actions">
+          <span>{action.command} · {action.operation_id}</span>
+          {['drawer.period.movement', 'drawer.period.count', 'drawer.period.review', 'drawer.period.handover'].includes(action.command)
+            && <label className="hpos-cashup-review-pin"><span>Staff or manager PIN if approval was not saved</span><input type="password" inputMode="numeric" autoComplete="off" value={managerPin} onChange={(event) => setManagerPin(event.target.value.replace(/\D/g, '').slice(0, 12))} disabled={saving} /></label>}
+          <HposButton tone="primary" onClick={() => void recoverLocalDrawerAction(action.key)} disabled={saving || loading}>Recover exact saved action</HposButton>
+        </div>)}
+      </div>}
       {loading ? (
         <div className="hpos-service-loading"><RefreshCw className="is-spinning" size={22} /><span>Loading the drawer…</span></div>
+      ) : !scopedState?.success ? (
+        <HposNotice tone="warning">Drawer state is unavailable. No “no period” or balanced status is assumed. Refresh after the service connection is restored.</HposNotice>
       ) : !period ? (
         <p style={{ color: '#7f6e76', fontSize: '13px' }}>Open the drawer period from the shared terminal first — count the starting change once.</p>
       ) : (
@@ -167,10 +311,13 @@ export default function HposDrawerClose({ outletId }) {
             </div>
             {(period.status === 'open' || period.status === 'rejected') && (
               <>
-                <label className="hpos-my-cashup-count"><span>Physical cash counted (blind — expected stays hidden)</span><input type="number" min="0" step="0.01" value={counted} onChange={(event) => setCounted(event.target.value)} disabled={saving} placeholder="0.00" /><small>Type the counted cash here — the note box below adds words only and never counts.</small></label>
+                {isLocalBar && closeBlocker && <HposNotice tone="warning"><strong>Before this drawer can close:</strong> {closeBlocker.count != null ? `${closeBlocker.count} ` : ''}{closeBlocker.repair} Your count draft is kept. {closeBlocker.repairHash && <HposButton onClick={() => { window.location.hash = closeBlocker.repairHash }}>{closeBlocker.kind === 'open-tabs' ? 'Review open tabs' : 'Go to Staff shift close'}</HposButton>}</HposNotice>}
+                {isLocalBar && !closeBlocker && closeEvaluation.unverifiedSections.length > 0 && <HposNotice tone="warning">Open {closeEvaluation.unverifiedSections.join(' and ')} could not be verified yet, so no all-clear is shown. The local server re-checks these before closing — refresh if this persists.</HposNotice>}
+                {recounting && <p className="hpos-cashup-review-note">This count was returned for correction{period.review_notes ? ` (“${period.review_notes}”)` : ''}. Count the physical cash again: the recount is checked against the original drawer boundary, and every earlier attempt stays preserved in the period history.</p>}
+                <label className="hpos-my-cashup-count"><span>{recounting ? 'Physical cash counted again (recount — blind, expected stays hidden)' : 'Physical cash counted (blind — expected stays hidden)'}</span><input type="number" min="0" step="0.01" value={counted} onChange={(event) => setCounted(event.target.value)} disabled={saving} placeholder="0.00" /><small>Type the counted cash here — the note box below adds words only and never counts.</small></label>
                 <label className="hpos-my-cashup-notes"><span>Count note (optional)</span><textarea rows="2" value={notes} onChange={(event) => setNotes(event.target.value)} disabled={saving} /></label>
-                <label className="hpos-cashup-review-pin"><span><ShieldCheck size={17} /> Staff PIN (when counting for an operator)</span><input type="password" inputMode="numeric" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} disabled={saving} placeholder="Optional" /></label>
-                <footer className="hpos-cashup-review-actions"><HposButton icon={RefreshCw} onClick={refresh} disabled={loading || saving}>Refresh</HposButton><HposButton tone="primary" icon={CheckCircle2} onClick={submit} disabled={saving}>{saving ? 'Submitting…' : 'Submit count for review'}</HposButton></footer>
+                {!isLocalBar && <label className="hpos-cashup-review-pin"><span><ShieldCheck size={17} /> Staff PIN (when counting for an operator)</span><input type="password" inputMode="numeric" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} disabled={saving} placeholder="Optional" /></label>}
+                <footer className="hpos-cashup-review-actions"><HposButton icon={RefreshCw} onClick={refresh} disabled={loading || saving}>Refresh</HposButton><HposButton tone="primary" icon={CheckCircle2} onClick={submit} disabled={saving || localPendingActions.length > 0 || (isLocalBar && Boolean(closeBlocker)) || (isLocalBar && stateScopeKey !== localScopeKey)}>{saving ? 'Submitting…' : recounting ? 'Submit recount for review' : 'Submit count for review'}</HposButton></footer>
               </>
             )}
             {period.status === 'submitted' && (
@@ -192,14 +339,14 @@ export default function HposDrawerClose({ outletId }) {
                 )}
                 {!reviewDecision ? (
                   <footer className="hpos-cashup-review-actions">
-                    <HposButton icon={XCircle} onClick={() => { setReviewDecision('reject'); setError(''); }} disabled={saving}>Return for correction</HposButton>
-                    <HposButton tone="primary" icon={CheckCircle2} onClick={() => { setReviewDecision('approve'); setError('') }} disabled={saving || !expected || expected.success === false}>Approve & close</HposButton>
+                    <HposButton icon={XCircle} onClick={() => { setReviewDecision('reject'); setError(''); }} disabled={saving || localPendingActions.length > 0 || (isLocalBar && stateScopeKey !== localScopeKey)}>Return for correction</HposButton>
+                    <HposButton tone="primary" icon={CheckCircle2} onClick={() => { setReviewDecision('approve'); setError('') }} disabled={saving || !expected || expected.success === false || localPendingActions.length > 0 || (isLocalBar && stateScopeKey !== localScopeKey)}>Approve & close</HposButton>
                   </footer>
                 ) : (
                   <>
                     <label className="hpos-my-cashup-notes"><span>{reviewDecision === 'reject' ? 'Correction note (required)' : 'Approval note (optional)'}</span><textarea rows="3" value={reviewNotes} onChange={(event) => setReviewNotes(event.target.value)} disabled={saving} /></label>
                     <label className="hpos-cashup-review-pin"><span><ShieldCheck size={17} /> Manager PIN</span><input type="password" inputMode="numeric" value={managerPin} onChange={(event) => setManagerPin(event.target.value.replace(/\D/g, '').slice(0, 6))} disabled={saving} /></label>
-                    <footer className="hpos-cashup-review-actions"><HposButton onClick={() => setReviewDecision(null)} disabled={saving}>Cancel</HposButton><HposButton tone="primary" icon={reviewDecision === 'reject' ? XCircle : CheckCircle2} onClick={review} disabled={saving}>{saving ? 'Saving…' : reviewDecision === 'reject' ? 'Return for correction' : 'Approve & close'}</HposButton></footer>
+                    <footer className="hpos-cashup-review-actions"><HposButton onClick={() => setReviewDecision(null)} disabled={saving}>Cancel</HposButton><HposButton tone="primary" icon={reviewDecision === 'reject' ? XCircle : CheckCircle2} onClick={review} disabled={saving || (isLocalBar && stateScopeKey !== localScopeKey)}>{saving ? 'Saving…' : reviewDecision === 'reject' ? 'Return for correction' : 'Approve & close'}</HposButton></footer>
                   </>
                 )}
               </>

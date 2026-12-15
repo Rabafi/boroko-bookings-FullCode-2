@@ -301,13 +301,13 @@ export type DesktopUpdateDownloadReadResult =
 
 export interface DesktopApi {
   auth: {
-    login(email: string, password: string, selectedLodgeId?: string | null): Promise<DesktopIpcResult<'auth:login'>>;
+    login(email: string, password: string, selectedLodgeId?: string | null, destination?: 'command_central' | null): Promise<DesktopIpcResult<'auth:login'>>;
     getStatus(email: string): Promise<unknown>;
     healthCheck(email: string): Promise<unknown>;
     sendPasswordReset(email: string): Promise<unknown>;
     restoreSession(nonce: string): Promise<unknown>;
     restoreCurrentSession(): Promise<unknown>;
-    restoreSavedSession(email: string, password: string): Promise<unknown>;
+    restoreSavedSession(email: string, password: string, selectedLodgeId?: string | null): Promise<unknown>;
     validateSession(): Promise<unknown>;
     logout(): Promise<DesktopIpcResult<'auth:logout'>>;
   };
@@ -668,6 +668,117 @@ export interface DesktopApi {
   outlets: {
     getAll(): Promise<unknown>;
   };
+  /** Authenticated Bar-local PostgreSQL bridge for the original local Sell route. */
+  barLocal: {
+    query(name: string, filters?: Record<string, unknown>): Promise<unknown>;
+    command(request: unknown): Promise<unknown>;
+    getOpenIntents(): Promise<unknown>;
+    getOperation(operationId: string): Promise<unknown>;
+    staffRoster(): Promise<Array<{ id: string; display_name: string; role: string; locked: boolean }>>;
+    openDisplay(kind: string, options?: { displayId?: string; fullScreen?: boolean }): Promise<unknown>;
+    toggleFullScreen(options?: { stateOnly?: boolean }): Promise<{ success: boolean; fullScreen?: boolean; error?: string }>;
+    retryOperation(operationId: string): Promise<unknown>;
+    requestApprovalForCommand(request: unknown): Promise<unknown>;
+    getControlRecovery(key: string): Promise<unknown>;
+    listDrawerRecovery(): Promise<unknown>;
+    listDrawerHandoverRecovery(): Promise<unknown>;
+    setControlRecovery(request: unknown): Promise<unknown>;
+    clearControlRecovery(request: unknown): Promise<unknown>;
+    readHposMenu(kind: string): Promise<unknown>;
+    getCatalogueSnapshot(options?: unknown): Promise<unknown>;
+    refreshReadiness(): Promise<unknown>;
+    getStatus(): Promise<unknown>;
+    login(request: { email?: string; password?: string; display_name?: string; staff_id?: string; pin?: string; outlet_id?: string }): Promise<unknown>;
+    consumePostSetupNotice(): Promise<unknown>;
+    activateTillOperator(request: { staff_id: string; pin: string; outlet_id: string }): Promise<unknown>;
+    deactivateTillOperator(): Promise<unknown>;
+    changeOwnerEmail(request: { new_email: string; current_password: string }): Promise<unknown>;
+    receiptOutput(request: { mode: 'print' | 'pdf' | 'email'; saleId: string; to?: string }): Promise<unknown>;
+    getChooserEntry(): Promise<unknown>;
+    selectLocalBarWorkspace(): Promise<unknown>;
+    selectCloudWorkspace(): Promise<unknown>;
+    showWorkspaceChooser(): Promise<unknown>;
+    openLocalBarWorkspace(request: unknown): Promise<unknown>;
+    logout(): Promise<unknown>;
+    reconnectServer(request: unknown): Promise<unknown>;
+    trainingBegin(request: unknown): Promise<unknown>;
+    trainingReset(request: unknown): Promise<unknown>;
+    trainingLaunch(): Promise<unknown>;
+    entitlementChangedPing(): Promise<unknown>;
+    onEntitlementChanged(callback: (payload: unknown) => void): () => void;
+    catalogueExport(request: unknown): Promise<unknown>;
+    catalogueImportStatus(): Promise<unknown>;
+    catalogueImportPreview(): Promise<unknown>;
+    catalogueImportApply(request: unknown): Promise<unknown>;
+    adminEntitlement(): Promise<unknown>;
+    adminImportGrant(): Promise<unknown>;
+    receiptEmailStatus(): Promise<unknown>;
+    receiptEmailConfigStatus(): Promise<unknown>;
+    saveReceiptEmailConfig(request: unknown): Promise<unknown>;
+    cloudRecoverySignIn(request: unknown): Promise<unknown>;
+    cloudRecoverySignUp(request: unknown): Promise<unknown>;
+    cloudRecoveryVerifyOtp(request: unknown): Promise<unknown>;
+    cloudRecoveryResendVerification(request: unknown): Promise<unknown>;
+    cloudRecoverySessionStatus(): Promise<unknown>;
+    cloudRecoveryListOwnedBars(): Promise<unknown>;
+    cloudRecoveryListRestorePoints(scope: unknown): Promise<unknown>;
+    cloudRecoveryPrepareReplacement(request: unknown): Promise<unknown>;
+    cloudRecoveryPreparedReplacementStatus(): Promise<unknown>;
+    cloudRecoveryDiscardPreparedReplacement(): Promise<unknown>;
+    cloudRecoverySignOut(): Promise<unknown>;
+    cloudRecoveryCheckpointSessionStatus(): Promise<unknown>;
+    cloudRecoveryEnableCheckpointSession(): Promise<unknown>;
+    cloudRecoveryDisableCheckpointSession(): Promise<unknown>;
+    cloudRecoveryLoadEscrowedKey(): Promise<unknown>;
+    licenseStatus(): Promise<unknown>;
+    forcePromoteStandby(request: { password: string; reason: string; confirm: string }): Promise<unknown>;
+    refreshEntitlement(): Promise<unknown>;
+    getEntitlementDeliveryStatus(): Promise<unknown>;
+    failoverStatus(): Promise<unknown>;
+    serverSetupPreflight(): Promise<unknown>;
+    serverSetupStatus(): Promise<unknown>;
+    serverSetupBegin(request: unknown): Promise<unknown>;
+    serverSetupUpdateOwnerEmail(request: unknown): Promise<unknown>;
+    serverSetupResume(request: unknown): Promise<unknown>;
+    serverSetupCancel(): Promise<unknown>;
+    serverSetupChooseRecoveryKit(): Promise<unknown>;
+    serverSetupCreateTillFreshnessChallenge(request: unknown): Promise<unknown>;
+    prepareReplacementReconciliation(request: unknown): Promise<unknown>;
+    activateReplacementCandidate(request: unknown): Promise<unknown>;
+    serverSetupStartReplacementImport(request: unknown): Promise<unknown>;
+    serverSetupImportReplacementJournal(request: unknown): Promise<unknown>;
+    serverSetupReplayReplacementOperation(request: unknown): Promise<unknown>;
+    serverSetupReplacementImportStatus(): Promise<unknown>;
+    serverSetupResetFailedReplacementImport(): Promise<unknown>;
+    adminChooseRecoveryDestination(): Promise<unknown>;
+    adminCopyRecoverySet(request: unknown): Promise<unknown>;
+    adminCreateRecoveryBase(request: unknown): Promise<unknown>;
+    adminExportDeviceJournal(request: unknown): Promise<unknown>;
+    adminExportRecoveryKeys(request: unknown): Promise<unknown>;
+    adminCheckRecoveryKeys(request: unknown): Promise<unknown>;
+    adminExportRecoveryOperations(request: unknown): Promise<unknown>;
+    adminRecoveryJob(jobId: string): Promise<unknown>;
+    adminRestoreDrill(request: unknown): Promise<unknown>;
+    adminVerifyRecoveryPoint(request: unknown): Promise<unknown>;
+    adminRecoveryStatus(): Promise<unknown>;
+    adminBackups(): Promise<unknown>;
+    adminReplicationStatus(): Promise<unknown>;
+    standbyEnroll(request: {
+      primary_host: string;
+      primary_port: number;
+      standby_data_dir: string;
+      confirm: boolean;
+    }): Promise<{ ok?: boolean; error?: string; message?: string; code?: string; blocker?: string; [key: string]: unknown }>;
+    adminCloudRecoveryStatus(): Promise<unknown>;
+    adminCloudRecoveryStatusSavedSession(): Promise<unknown>;
+    adminCloudRecoveryLinkSavedSession(): Promise<unknown>;
+    adminCloudRecoveryRevokeSavedSession(): Promise<unknown>;
+    adminCloudRecoveryUploadSavedSession(requestId: string): Promise<unknown>;
+    adminCloudSyncStatus(): Promise<unknown>;
+    adminCloudSyncConfig(request: unknown): Promise<unknown>;
+    adminCloudSyncRun(request?: unknown): Promise<unknown>;
+    databaseRecoveryStatus(): Promise<{ phase?: string; service_reachable?: boolean; database?: unknown; disk?: unknown; checked_at?: string }>;
+  };
   pos: {
     /** Successful cache/RPC rows stay unknown; failures use the main UnavailablePosRead envelope. */
     getMenuItems(): Promise<unknown>;
@@ -767,9 +878,9 @@ export interface DesktopApi {
     getUnconfirmedPosUsage(): Promise<unknown>;
     getHardwareSettings(): Promise<PosHardwareSettingsResult>;
     saveHardwareSettings(data: unknown): Promise<unknown>;
-    testHardware(kind: unknown): Promise<unknown>;
+    testHardware(kind: unknown, settings?: unknown): Promise<unknown>;
     verifyBarcodeScanner(data: unknown): Promise<BarcodeScannerVerificationResult>;
-    openCashDrawer(data: unknown): Promise<unknown>;
+    openCashDrawer(data: unknown, settings?: unknown): Promise<unknown>;
     getStaff(): Promise<unknown>;
     selectStaffWithPin(data: unknown): Promise<unknown>;
     verifyManagerPin(data: unknown): Promise<unknown>;
@@ -784,7 +895,7 @@ export interface DesktopApi {
     openDisplay(kind: unknown, options: unknown): Promise<unknown>;
     listDisplays(): Promise<unknown>;
     scanNetworkPrinters(): Promise<unknown>;
-    sendPaymentTerminalTotal(data: unknown): Promise<unknown>;
+    sendPaymentTerminalTotal(data: unknown, settings?: unknown): Promise<unknown>;
     getAuditLog(limit: number): Promise<unknown>;
     getActiveBookingForRoom(roomId: string): Promise<unknown>;
     getActiveEvents(): Promise<unknown>;
@@ -959,7 +1070,8 @@ export interface DesktopApi {
     reauthenticateCommandCentral(password: string): Promise<unknown>;
     exists(): Promise<unknown>;
     setup(name: string, email: string, password: string): Promise<unknown>;
-    getCompanies(): Promise<unknown>;
+    getCompanies(params?: { page?: number; pageSize?: number; search?: string; deleted?: boolean; sort?: string; direction?: 'asc' | 'desc' } | null): Promise<unknown>;
+    getCompanyEvidencePack(lodgeId: string): Promise<unknown>;
     getLicenses(): Promise<unknown>;
     createLicense(data: unknown): Promise<unknown>;
     issueSubscriptionContract(payload: unknown): Promise<unknown>;
@@ -987,6 +1099,8 @@ export interface DesktopApi {
     createSupportTicket(data: unknown): Promise<unknown>;
     updateSupportTicket(id: string, updates: unknown): Promise<unknown>;
     addSupportTicketMessage(id: string, payload: unknown): Promise<unknown>;
+    archiveSupportTicket(id: string, reason: string): Promise<unknown>;
+    restoreSupportTicket(id: string, reason: string): Promise<unknown>;
     deleteSupportTicket(id: string): Promise<unknown>;
     getActivityLogs(filters: unknown): Promise<unknown>;
     getAuditSummary(filters: unknown): Promise<unknown>;
@@ -1036,7 +1150,11 @@ export interface DesktopApi {
     getNotificationRules(): Promise<unknown>;
     upsertNotificationRule(rule: unknown): Promise<unknown>;
     evaluateRule(ruleKey: string): Promise<unknown>;
+    previewEvaluateRule(ruleKey: string): Promise<unknown>;
     evaluateAllRules(): Promise<unknown>;
+    getDiagnosticCounts(lodgeId?: string | null): Promise<unknown>;
+    getWorkItemStates(companyId?: string | null): Promise<unknown>;
+    setWorkItemState(payload: unknown): Promise<unknown>;
     getNotificationEvents(opts: unknown): Promise<unknown>;
     getNotificationEventSummary(): Promise<unknown>;
     markEventsDispatched(eventIds: unknown): Promise<unknown>;
@@ -1045,6 +1163,7 @@ export interface DesktopApi {
     getLodgeFinancialSummary(): Promise<unknown>;
     getCollectionsQueue(): Promise<unknown>;
     getRevenueByMethod(days: number): Promise<unknown>;
+    getGroupedFinancialAggregates(days: number): Promise<unknown>;
     generateCommercialInvoice(payload: unknown): Promise<unknown>;
     recordCommercialPayment(payload: unknown): Promise<unknown>;
     getCommercialInvoices(filters: unknown): Promise<unknown>;
@@ -1055,12 +1174,17 @@ export interface DesktopApi {
     bulkDelete(entityType: unknown, entityIds: unknown): Promise<unknown>;
     bulkNotify(entityType: unknown, entityIds: unknown, message: string): Promise<unknown>;
     pushUpdateNotification(version: string, message: string, force: boolean): Promise<unknown>;
+    pushUpdateToDevices(payload: unknown): Promise<unknown>;
     getSyncQueueStatus(): Promise<unknown>;
     createRelease(release: unknown): Promise<unknown>;
     updateRelease(version: number, updates: unknown): Promise<unknown>;
     checkUpdateAvailability(currentVersion: unknown, deviceId: string): Promise<unknown>;
     getReleases(productId: string): Promise<unknown>;
     getSurfaceIntelligence(): Promise<unknown>;
+    applyReleaseAction(params: unknown): Promise<unknown>;
+    checkForReleases(productId: string, options?: unknown): Promise<unknown>;
+    getReleaseDiscoveryState(productId?: string): Promise<unknown>;
+    getReleaseAudit(productId: string, version?: string, limit?: number): Promise<unknown>;
   };
   conference: {
     getAll(start?: unknown, end?: unknown): Promise<unknown>;
@@ -1142,6 +1266,8 @@ export interface DesktopApi {
   };
   data: {
     exportAll(options: unknown): Promise<unknown>;
+    writeWorkbook(request: unknown): Promise<unknown>;
+    writeSalesReportExport(request: unknown): Promise<unknown>;
     onExportProgress(cb: (value: unknown) => unknown): () => unknown;
   };
   dayuse: {
@@ -1156,9 +1282,9 @@ export interface DesktopApi {
     saveConfig(data: unknown): Promise<unknown>;
   };
   email: {
-    getConfig(): Promise<unknown>;
-    saveConfig(config: unknown): Promise<unknown>;
-    test(config: unknown): Promise<unknown>;
+    getConfig(scope?: string): Promise<unknown>;
+    saveConfig(config: unknown, scope?: string): Promise<unknown>;
+    test(config: unknown, scope?: string): Promise<unknown>;
     sendLicense(payload: unknown): Promise<unknown>;
   };
   hotel: {

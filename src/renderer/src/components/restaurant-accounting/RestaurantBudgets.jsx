@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Copy, RefreshCw, Save } from 'lucide-react'
-import { useAccess } from '../../app-context'
+import { useAccess, useAuth } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
-import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, unwrap } from './RestaurantAccountingUi'
+import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, unwrap, useLocalAccountingScope } from './RestaurantAccountingUi'
 import { normalizeBudgetResponse } from './budgetResponse'
+import { createBarLocalBudgetsApi } from './barLocalBudgetsApi.js'
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const emptyData = { matrix: [], templates: [], version_id: null, version_status: null, complete: false }
 
-export default function RestaurantBudgets() {
+function HostedRestaurantBudgets() {
   const access = useAccess()
+  const local = useLocalAccountingScope()
+  const localReadiness = local.isLocalBar ? (local.localScopeVerified ? { error: 'Budgets are not yet available on a local Bar. No cloud accounting request was made.' } : (local.localScopeError ? { error: local.localScopeError } : null)) : undefined
   const canManage = canAccessCapability(access, 'accounting.manage')
   const [year, setYear] = useState(new Date().getFullYear())
   const [data, setData] = useState(emptyData)
@@ -27,6 +30,7 @@ export default function RestaurantBudgets() {
     setError('')
     setBudgetDataValid(false)
     try {
+      if (local.isLocalBar) throw new Error(local.localScopeError || 'Budgets are not yet available on a local Bar. No cloud accounting request was made.')
       const response = unwrap(await accountingInvoke('getBudgets', Number(year)))
       const normalized = normalizeBudgetResponse(response)
       setData(normalized.data)
@@ -44,7 +48,7 @@ export default function RestaurantBudgets() {
     } finally {
       setLoading(false)
     }
-  }, [year])
+  }, [year, local.isLocalBar, local.localScopeError])
 
   useEffect(() => { load() }, [load])
 
@@ -130,6 +134,7 @@ export default function RestaurantBudgets() {
   const yearValid = Number.isInteger(year) && year >= 2000 && year <= 2100
 
   return <AccountingPage
+    localReadiness={localReadiness}
     title="Budgets"
     description="Maintain a complete monthly revenue and expense matrix. Every account is lodge-validated and each save is atomic and retry-safe."
     actions={<>
@@ -170,4 +175,107 @@ export default function RestaurantBudgets() {
       </div>}
     </div>}
   </AccountingPage>
+}
+
+// Local Bar budgets (F20): scoped local adapter only — no hosted request.
+function LocalBarBudgets() {
+  const access = useAccess()
+  const local = useLocalAccountingScope()
+  const canManage = canAccessCapability(access, 'accounting.manage')
+  const localApi = useMemo(() => {
+    if (!local.localScopeVerified) return null
+    try { return createBarLocalBudgetsApi(window.api.barLocal, local.localScope) } catch { return null }
+  }, [local.localScopeVerified, local.localScopeKey])
+  const [budgets, setBudgets] = useState([])
+  const [accounts, setAccounts] = useState([])
+  const [detail, setDetail] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [form, setForm] = useState({ name: '', periodStart: `${new Date().getFullYear()}-01-01`, periodEnd: `${new Date().getFullYear()}-12-31`, lines: [{ account_code: '', amount: '' }] })
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('')
+    try {
+      local.requireLocalScope()
+      if (!localApi) throw new Error('Local budget adapters are unavailable. Sign in again to this Bar; no cloud accounting request was made.')
+      const loaded = await localApi.load()
+      setBudgets(loaded.budgets); setAccounts(loaded.accounts)
+    } catch (loadError) { setError(loadError.message) } finally { setLoading(false) }
+  }, [localApi, local.localScopeKey])
+  useEffect(() => { load() }, [load])
+
+  const openBudget = async (budgetId) => {
+    setBusy(`open:${budgetId}`); setError('')
+    try { setDetail(await localApi.loadBudget(budgetId)) } catch (openError) { setError(openError.message) } finally { setBusy('') }
+  }
+  const openForEditOrCopy = async (budget, mode) => {
+    setBusy(`${mode}:${budget.id}`); setError('')
+    try {
+      const loaded = await localApi.loadBudget(budget.id)
+      setDetail(loaded)
+      setForm({
+        name: mode === 'copy' ? `${loaded.name} copy` : loaded.name,
+        periodStart: loaded.period_start, periodEnd: loaded.period_end,
+        lines: loaded.lines.map((line) => ({ account_code: line.account_code, amount: String(line.amount) })),
+        budget_id: mode === 'edit' ? loaded.id : null,
+        expected_version: mode === 'edit' ? loaded.version : null
+      })
+      setNotice(mode === 'copy'
+        ? 'Copying creates a NEW budget draft from these lines. The original budget is unchanged; adjust the name/period before saving.'
+        : 'Editing the selected version. Saving checks the version so a concurrent edit cannot be overwritten.')
+    } catch (openError) { setError(openError.message) } finally { setBusy('') }
+  }
+  const save = async (event) => {
+    event.preventDefault(); setBusy('save'); setError('')
+    try {
+      const payload = {
+        name: form.name.trim(), period_start: form.periodStart, period_end: form.periodEnd,
+        lines: form.lines.filter((line) => line.account_code && line.amount !== '').map((line) => ({ account_code: line.account_code, amount: line.amount })),
+        ...(form.budget_id ? { budget_id: form.budget_id, expected_version: form.expected_version } : {})
+      }
+      const result = await localApi.submit(payload, form.budget_id ? `budget-edit:${form.budget_id}` : `budget:${form.name.trim().toLowerCase().replace(/[^a-z0-9:_-]+/g, '-')}:${form.periodStart}`)
+      if (result?.outcome !== 'committed_local') throw new Error(result?.error?.message || 'The local budget result is unresolved. Retry the same saved budget before continuing.')
+      setNotice('Budget saved to this Bar.'); await load()
+    } catch (saveError) { setError(saveError.message) } finally { setBusy('') }
+  }
+  const setLine = (index, key, value) => setForm((current) => ({ ...current, lines: current.lines.map((line, i) => i === index ? { ...line, [key]: value } : line) }))
+
+  return <AccountingPage title="Budgets" description="Local Bar budgets with actuals from posted journals in this outlet." localReadiness={local.localReadiness} actions={<AccountingButton tone="secondary" onClick={load}><RefreshCw size={15} />Refresh</AccountingButton>}>
+    <AccountingNotice>Budgets are stored on this Bar only. No hosted Accounting request is made.</AccountingNotice>
+    {error && <AccountingNotice type="error">{error}</AccountingNotice>}
+    {notice && <AccountingNotice type="success">{notice}</AccountingNotice>}
+    {loading ? <AccountingLoading /> : <div className="space-y-4">
+      <AccountingPanel title="Budgets">
+        {budgets.length === 0 ? <EmptyState title="No budgets yet" /> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th>Name</th><th>Period</th><th>Active</th><th>Version</th><th /></tr></thead><tbody>{budgets.map((budget) => <tr key={budget.id} className="border-b border-slate-100"><td className="py-2"><b>{budget.name}</b></td><td>{budget.period_start} – {budget.period_end}</td><td>{budget.active ? 'Yes' : 'No'}</td><td>v{budget.version}</td><td className="text-right"><AccountingButton tone="secondary" busy={busy === `open:${budget.id}`} onClick={() => openBudget(budget.id)}>Actuals</AccountingButton>{canManage && <><AccountingButton tone="secondary" busy={busy === `edit:${budget.id}`} onClick={() => void openForEditOrCopy(budget, 'edit')}>Edit</AccountingButton><AccountingButton tone="secondary" busy={busy === `copy:${budget.id}`} onClick={() => void openForEditOrCopy(budget, 'copy')}>Copy</AccountingButton></>}</td></tr>)}</tbody></table></div>}
+      </AccountingPanel>
+      {detail && <AccountingPanel title={`${detail.name} — actuals`} description={`${detail.period_start} – ${detail.period_end}`}>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th>Account</th><th className="text-right">Budget</th><th className="text-right">Actual</th><th className="text-right">Variance</th></tr></thead><tbody>{detail.lines.map((line) => <tr key={line.account_code} className="border-b border-slate-100"><td className="py-2">{line.account_code} — {line.account_name}</td><td className="text-right">{money(Number(line.amount))}</td><td className="text-right">{money(Number(line.actual_amount))}</td><td className="text-right">{money(Number(line.variance))}</td></tr>)}</tbody></table></div>
+      </AccountingPanel>}
+      {canManage && <AccountingPanel title={form.budget_id ? 'Edit budget' : 'Save budget'}>
+        <form className="space-y-3" onSubmit={save}>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className={labelClass}>Name<input required className={inputClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+            <label className={labelClass}>Period start<input required type="date" className={inputClass} value={form.periodStart} onChange={(e) => setForm({ ...form, periodStart: e.target.value })} /></label>
+            <label className={labelClass}>Period end<input required type="date" className={inputClass} value={form.periodEnd} onChange={(e) => setForm({ ...form, periodEnd: e.target.value })} /></label>
+          </div>
+          <div className="grid gap-2">{form.lines.map((line, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_12rem_auto]">
+            <select required className={inputClass} value={line.account_code} onChange={(e) => setLine(index, 'account_code', e.target.value)}><option value="">Select account</option>{accounts.filter((a) => a.active).map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}</select>
+            <input required type="number" min="0" step="0.01" className={inputClass} value={line.amount} onChange={(e) => setLine(index, 'amount', e.target.value)} placeholder="Amount" />
+            {form.lines.length > 1 && <AccountingButton type="button" tone="secondary" onClick={() => setForm({ ...form, lines: form.lines.filter((_, i) => i !== index) })}>Remove</AccountingButton>}
+          </div>)}</div>
+          <div className="flex gap-2">
+            <AccountingButton type="button" tone="secondary" onClick={() => setForm({ ...form, lines: [...form.lines, { account_code: '', amount: '' }] })}>Add line</AccountingButton>
+            <AccountingButton busy={busy === 'save'} type="submit"><Save size={15} />Save budget</AccountingButton>
+          </div>
+        </form>
+      </AccountingPanel>}
+    </div>}
+  </AccountingPage>
+}
+
+export default function RestaurantBudgets() {
+  const { user } = useAuth()
+  return user?.localAuthority===true?<LocalBarBudgets/>:<HostedRestaurantBudgets/>
 }

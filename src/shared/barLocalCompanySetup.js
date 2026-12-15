@@ -30,6 +30,11 @@ export function isLocalBarSetupRequest(settings) {
     const root = /** @type {Record<string, unknown>} */ (settings)
     let profile = root.operating_profile
     if (typeof profile === 'string') {
+      const profileAlias = profile.trim().toLowerCase().replace(/[\s-]+/g, '_')
+      // Older membership/settings rows sometimes stored the classification
+      // directly in operating_profile instead of a JSON object. Preserve that
+      // explicit Bar-only signal before attempting to parse newer JSON rows.
+      if (['bar_only', 'bar_pos', 'bar'].includes(profileAlias)) return true
       try { profile = JSON.parse(profile) } catch { profile = null }
     }
     const nested = profile && typeof profile === 'object' && !Array.isArray(profile)

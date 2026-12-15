@@ -12,17 +12,38 @@ import MobileBoundaryNotice from '../components/MobileBoundaryNotice'
 import { useToast } from '../App'
 import { isBarHospitalityMode } from '../lib/productShell'
 
+/**
+ * Expected consumer views from the selected PWA API sources and report RPCs.
+ * These views describe rows used below; cached JSON and RPC row fields are not
+ * runtime-validated by this page.
+ * @typedef {{method: string, amount: number}} BarTenderView
+ * @typedef {{as_of?: string|null, complete: boolean, net_sales: number, sale_count: number, open_count: number, returns_total: number, by_payment?: BarTenderView[]}} BarMoneySnapshotView
+ * @typedef {{status: string|null}} MoneyQuotationView
+ * @typedef {{booking_id: string, customer_name: string, invoice_number: string|null, check_in: string|null, balance_due: number}} MoneyInvoiceView
+ * @typedef {{amount: number|null, category: string|null}} MoneyExpenseView
+ * @typedef {{id: string, invoice_number: string|null, created_at: string|null, refund_amount: number}} MoneyRefundView
+ * @typedef {{customer_id: string, customer_name: string|null, customer_email: string|null, balance: number}} MoneyCustomerCreditView
+ * @typedef {{gross_collected: number|null, refunds_issued: number|null, expenses_total: number|null, outstanding_total: number|null, net_collected: number|null, pos_revenue: number|null}} MoneyNightAuditView
+ * @typedef {{quotations: MoneyQuotationView[], invoices: MoneyInvoiceView[], expenses: MoneyExpenseView[], refunds: MoneyRefundView[], audit: MoneyNightAuditView|null, customerCredits: MoneyCustomerCreditView[]}} MoneySnapshotView
+ * @typedef {{error: Error}} MoneyExpenseFailure
+ * @typedef {(MoneyExpenseView[] & {error?: Error})|MoneyExpenseFailure} MoneyExpenseResult
+ * @typedef {'shift'|'refunds'|'expenses'|'balances'|'customerCredit'} MoneySheet
+ */
+
+/** @param {{lodgeId: string}} props */
 function BarMoney({ lodgeId }) {
-  const [snapshot, setSnapshot] = useState(null)
+  const [snapshot, setSnapshot] = useState(/** @type {BarMoneySnapshotView|null} */ (null))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [updatedAt, setUpdatedAt] = useState(null)
+  const [updatedAt, setUpdatedAt] = useState(/** @type {string|null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const result = await getManagerPosSnapshot(lodgeId, { forceFresh: true })
+      // The API returns the server-confirmed snapshot view; its raw RPC/cache
+      // fields are not runtime-validated here.
+      const result = /** @type {BarMoneySnapshotView} */ (await getManagerPosSnapshot(lodgeId, { forceFresh: true }))
       setSnapshot(result)
       setUpdatedAt(result?.as_of || new Date().toISOString())
     } catch (loadError) {
@@ -49,6 +70,7 @@ function BarMoney({ lodgeId }) {
   </div>
 }
 
+/** @param {{to: string, title: string, value: string|number, sub: string, icon: import('lucide-react').LucideIcon}} props */
 function RouteLink({ to, title, value, sub, icon: Icon }) {
   return (
     <Link to={to} className="bg-gray-800 rounded-2xl p-3 flex items-center gap-3 active:scale-[0.98] transition-transform">
@@ -65,6 +87,7 @@ function RouteLink({ to, title, value, sub, icon: Icon }) {
   )
 }
 
+/** @param {{title: string, onClose: () => void, children: import('react').ReactNode}} props */
 function Sheet({ title, onClose, children }) {
   return (
     <div className="fixed inset-0 z-[70] flex items-end bg-black/60" onClick={onClose}>
@@ -82,28 +105,30 @@ function Sheet({ title, onClose, children }) {
 
 export default function Money() {
   const { user } = useAuth()
-  if (isBarHospitalityMode(user?.hospitality_mode)) return <BarMoney lodgeId={user?.lodge_id} />
+  if (isBarHospitalityMode(user?.hospitality_mode)) return <BarMoney lodgeId={/** @type {string} */ (user?.lodge_id)} />
   return <LodgingMoney />
 }
 
 function LodgingMoney() {
-  const { user } = useAuth()
+  // The App's authenticated route renders this page only with a session user;
+  // the assertion preserves the existing direct property reads below.
+  const user = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (useAuth().user)
   const { showToast } = useToast()
   const [searchParams] = useSearchParams()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
-  const [sheet, setSheet] = useState(null)
-  const balancesRef = useRef(null)
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
+  const [sheet, setSheet] = useState(/** @type {MoneySheet|null} */ (null))
+  const balancesRef = useRef(/** @type {HTMLDivElement|null} */ (null))
   const handledFocusRef = useRef('')
-  const [snapshot, setSnapshot] = useState({
+  const [snapshot, setSnapshot] = useState(/** @type {MoneySnapshotView} */ ({
     quotations: [],
     invoices: [],
     expenses: [],
     refunds: [],
     audit: null,
     customerCredits: []
-  })
+  }))
 
   useEffect(() => {
     let cancelled = false
@@ -113,24 +138,39 @@ function LodgingMoney() {
       const today = businessDate()
       const monthStart = `${today.slice(0, 7)}-01`
       try {
-        const [quotations, invoices, expenses, refunds, audit, customerCredits] = await Promise.all([
+        const [quotationResult, invoiceResult, expenseResult, refundResult, auditResult, creditResult] = await Promise.all([
           listQuotations(user.lodge_id).catch(() => []),
           listInvoices(user.lodge_id, { forceFresh: true }),
-          listExpenses(user.lodge_id, monthStart, today, { forceFresh: true }).catch((error) => ({ error })),
+          // listExpenses always reads from the server and accepts three args;
+          // its historical fourth options object was ignored by the producer.
+          listExpenses(user.lodge_id, monthStart, today).catch((error) => ({ error })),
           getRefundHistory(user.lodge_id, 6).catch(() => []),
           getNightAudit(user.lodge_id, today).catch(() => null),
           getCustomerCreditSummaryPwa(user.lodge_id).catch(() => [])
         ])
         if (cancelled) return
-        const expenseReadError = expenses?.error
-        setSnapshot({ quotations, invoices, expenses: expenseReadError ? [] : expenses, refunds, audit, customerCredits })
+        const quotations = /** @type {MoneyQuotationView[]} */ (quotationResult)
+        const invoices = /** @type {MoneyInvoiceView[]} */ (invoiceResult)
+        const expensesResult = /** @type {MoneyExpenseResult} */ (expenseResult)
+        const refunds = /** @type {MoneyRefundView[]} */ (refundResult)
+        const audit = /** @type {MoneyNightAuditView|null} */ (auditResult)
+        const customerCredits = /** @type {MoneyCustomerCreditView[]} */ (creditResult)
+        const expenseReadError = expensesResult.error
+        setSnapshot({
+          quotations,
+          invoices,
+          expenses: expenseReadError ? [] : /** @type {MoneyExpenseView[]} */ (expensesResult),
+          refunds,
+          audit,
+          customerCredits
+        })
         if (expenseReadError) setLoadError(expenseReadError.message || 'Expenses could not be loaded from the server; no estimate was included.')
         const expenseCacheKey = `expenses:${monthStart}:${today}`
-        const cacheTimes = [
-          readCacheEntry(user.lodge_id, 'invoice_summary_v2', null)?.updatedAt,
-          readCacheEntry(user.lodge_id, expenseCacheKey, null)?.updatedAt,
-          readCacheEntry(user.lodge_id, 'quotations', null)?.updatedAt
-        ].filter(Boolean).sort().at(-1) || null
+        const cacheTimes = /** @type {string[]} */ ([
+          /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'invoice_summary_v2', null))?.updatedAt,
+          /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, expenseCacheKey, null))?.updatedAt,
+          /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'quotations', null))?.updatedAt
+        ].filter(Boolean)).sort().at(-1) || null
         setLastUpdated(cacheTimes)
       } catch (error) {
         if (!cancelled) {
@@ -210,22 +250,34 @@ function LodgingMoney() {
                 setLoading(true)
                 const today = businessDate()
                 const monthStart = `${today.slice(0, 7)}-01`
-                const [quotations, invoices, expenses, refunds, audit] = await Promise.all([
+                const [quotationResult, invoiceResult, expenseResult, refundResult, auditResult] = await Promise.all([
                   listQuotations(user.lodge_id).catch(() => []),
                   listInvoices(user.lodge_id, { forceFresh: true }),
-                  listExpenses(user.lodge_id, monthStart, today, { forceFresh: true }).catch((error) => ({ error })),
+                  listExpenses(user.lodge_id, monthStart, today).catch((error) => ({ error })),
                   getRefundHistory(user.lodge_id, 6).catch(() => []),
                   getNightAudit(user.lodge_id, today).catch(() => null)
                 ])
-                const expenseReadError = expenses?.error
-                setSnapshot((current) => ({ ...current, quotations, invoices, expenses: expenseReadError ? [] : expenses, refunds, audit }))
+                const quotations = /** @type {MoneyQuotationView[]} */ (quotationResult)
+                const invoices = /** @type {MoneyInvoiceView[]} */ (invoiceResult)
+                const expensesResult = /** @type {MoneyExpenseResult} */ (expenseResult)
+                const refunds = /** @type {MoneyRefundView[]} */ (refundResult)
+                const audit = /** @type {MoneyNightAuditView|null} */ (auditResult)
+                const expenseReadError = expensesResult.error
+                setSnapshot((current) => ({
+                  ...current,
+                  quotations,
+                  invoices,
+                  expenses: expenseReadError ? [] : /** @type {MoneyExpenseView[]} */ (expensesResult),
+                  refunds,
+                  audit
+                }))
                 if (expenseReadError) setLoadError(expenseReadError.message || 'Expenses could not be loaded from the server; no estimate was included.')
                 const expenseCacheKey = `expenses:${monthStart}:${today}`
-                const cacheTimes = [
-                  readCacheEntry(user.lodge_id, 'invoice_summary_v2', null)?.updatedAt,
-                  readCacheEntry(user.lodge_id, expenseCacheKey, null)?.updatedAt,
-                  readCacheEntry(user.lodge_id, 'quotations', null)?.updatedAt
-                ].filter(Boolean).sort().at(-1) || null
+                const cacheTimes = /** @type {string[]} */ ([
+                  /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'invoice_summary_v2', null))?.updatedAt,
+                  /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, expenseCacheKey, null))?.updatedAt,
+                  /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'quotations', null))?.updatedAt
+                ].filter(Boolean)).sort().at(-1) || null
                 setLastUpdated(cacheTimes)
                 setLoadError('')
                 showToast({ title: 'Money view refreshed', tone: 'success' })
@@ -350,7 +402,7 @@ function LodgingMoney() {
         <Sheet title="Expense Categories" onClose={() => setSheet(null)}>
           <div className="space-y-2">
             {(() => {
-              const grouped = new Map()
+              const grouped = /** @type {Map<string, number>} */ (new Map())
               snapshot.expenses.forEach((expense) => {
                 const key = expense.category || 'Other'
                 grouped.set(key, (grouped.get(key) || 0) + Number(expense.amount || 0))

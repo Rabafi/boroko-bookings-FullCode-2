@@ -1,6 +1,15 @@
 // @ts-check
 import fs from 'fs';
 import net from 'net';
+import {
+  appendTerminalDispatch,
+  claimTerminalDispatch,
+  hasTerminalDispatchElectronApp,
+  normalizeTerminalReservation,
+  recoverTerminalDispatches,
+  terminalDispatchJournalPath,
+  transitionTerminalDispatch
+} from './terminalDispatchJournal.js';
 
 /**
  * Input views at the hardware boundary describe fields read by this adapter.
@@ -568,8 +577,236 @@ export async function testPosHardwareDevice(kind = 'receipt', settings = {}, bus
   };
 }
 
+// §1.1 terminal reply classifier — VERSION terminal-classifier/v2.
+// Duplicated VERBATIM in the Modern adapter (src/main/hardware/posHardwareAdapter.js)
+// and the Legacy adapter (legacy-pos/src/main/hardware/posHardwareAdapter.js):
+// Legacy POS is a separately packaged Electron 22 application whose builder
+// ships only legacy-pos/out/**, so it cannot import a module from the Modern
+// tree. Keep both copies identical and bump TERMINAL_CLASSIFIER_VERSION in
+// both together. A final approval or final no-charge requires ALL of: the
+// same request id echoed, the exact minor-unit amount, a currency match and
+// a documented provider signal with no contradictory fields.
+export const TERMINAL_CLASSIFIER_VERSION = 'terminal-classifier/v2'
+
+/** @param {unknown} value @returns {bigint | null} */
+function parseTerminalMinorUnits(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'object') return null
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value).trim())
+  if (!match) return null
+  return BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0'))
+}
+
+/**
+ * @param {Record<string, unknown>} answer
+ * @param {{requestId: unknown, amount: unknown, currency: unknown}} expected
+ * @returns {{outcome: string, reason: string, pending: boolean, approvalCode: unknown, providerReference: unknown}}
+ */
+function classifyTerminalReply(answer, expected) {
+  const reply = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer : {}
+  const approvalCode = reply.approval_code || reply.approvalCode || reply.auth_code || reply.authCode
+    || reply.authorization_code || reply.authorizationCode || null
+  const providerReference = reply.reference || reply.transaction_id || reply.transactionId
+    || reply.rrn || reply.stan || reply.retrieval_reference_number || null
+  const providerEvidence = approvalCode || providerReference || null
+  const booleanFlags = [reply.approved, reply.authorized, reply.authorised].filter((value) => value === true || value === false)
+  const hasApprovalBoolean = booleanFlags.includes(true)
+  const hasFailureBoolean = booleanFlags.includes(false)
+  const statusValues = [reply.status, reply.state]
+    .filter((value) => value !== null && value !== undefined && String(value).trim() !== '')
+    .map((value) => String(value).trim().toLowerCase())
+  const approvalStatuses = ['approved', 'authorized', 'authorised']
+  const noChargeStatuses = ['declined', 'deny', 'denied', 'rejected', 'cancelled', 'canceled', 'reversed']
+  const pendingStatuses = ['pending', 'processing', 'unknown']
+  const genericFailureStatuses = ['failed', 'failure', 'error']
+  const hasApprovalStatus = statusValues.some((value) => approvalStatuses.includes(value))
+  const hasNoChargeStatus = statusValues.some((value) => noChargeStatuses.includes(value))
+  const pending = statusValues.some((value) => pendingStatuses.includes(value))
+  const hasGenericFailureStatus = statusValues.some((value) => genericFailureStatuses.includes(value))
+  const responseCode = String(reply.response_code ?? reply.responseCode ?? reply.result_code ?? '').trim()
+  const visaApproval = responseCode === '00' && Boolean(approvalCode)
+  const hasNonApprovalResponseCode = responseCode !== '' && responseCode !== '00'
+  const approvalClaimed = hasApprovalBoolean || hasApprovalStatus || visaApproval
+  const contradictory = pending
+    || (hasApprovalBoolean && hasFailureBoolean)
+    || (hasApprovalStatus && hasNoChargeStatus)
+    || (hasApprovalStatus && hasGenericFailureStatus)
+    || (approvalClaimed && (hasNoChargeStatus || hasGenericFailureStatus || hasFailureBoolean))
+    || (hasNoChargeStatus && (hasApprovalBoolean || hasApprovalStatus || visaApproval || Boolean(approvalCode)))
+    || (approvalClaimed && hasNonApprovalResponseCode)
+  const echoValues = [reply.request_id, reply.requestId]
+    .filter((value) => value !== null && value !== undefined && String(value) !== '')
+    .map((value) => String(value))
+  const requestEchoMatches = echoValues.length > 0 && echoValues.every((value) => value === String(expected.requestId))
+  const requestEchoConflicts = new Set(echoValues).size > 1
+  const expectedMinor = parseTerminalMinorUnits(expected.amount)
+  const amountFields = [reply.amount, reply.total]
+    .filter((value) => value !== null && value !== undefined && String(value).trim() !== '')
+  const amountMatches = amountFields.length > 0 && expectedMinor !== null
+    && amountFields.every((value) => parseTerminalMinorUnits(value) === expectedMinor)
+  const answerCurrency = reply.currency === null || reply.currency === undefined ? '' : String(reply.currency).trim().toUpperCase()
+  const currencyMatches = answerCurrency !== '' && answerCurrency === String(expected.currency || 'BWP').trim().toUpperCase()
+  const correlated = requestEchoMatches && !requestEchoConflicts && amountMatches && currencyMatches
+  if (!contradictory && correlated && approvalClaimed && providerEvidence) {
+    return { outcome: 'approved', reason: 'approved', pending, approvalCode, providerReference }
+  }
+  if (!contradictory && correlated && hasNoChargeStatus && !approvalClaimed && !approvalCode) {
+    return { outcome: 'declined', reason: 'declined', pending, approvalCode, providerReference }
+  }
+  let reason = 'no-approval'
+  if (contradictory || requestEchoConflicts) reason = 'contradictory'
+  else if (!requestEchoMatches) reason = 'request-echo'
+  else if (!amountMatches) reason = 'amount'
+  else if (!currencyMatches) reason = 'currency'
+  else if (approvalClaimed && !providerEvidence) reason = 'evidence'
+  else if (hasFailureBoolean || hasGenericFailureStatus) reason = 'generic-failure'
+  return { outcome: 'unresolved', reason, pending, approvalCode, providerReference }
+}
+
 /** @param {HardwareSettingsExpectedData} [settings] @param {Record<string, unknown>} [data] */
 export async function sendPaymentTerminalTotal(settings = {}, data = {}) {
+  // Trusted reservation gate (mirror of the Modern Main journal v2): a
+  // qualified Legacy dispatch claims its request_id in the fsync-flushed
+  // journal BEFORE the bridge call; concurrent duplicates reach the
+  // provider exactly once, failed persistence refuses dispatch (terminal
+  // NOT charged), and a failed final-evidence append downgrades the
+  // reported outcome to unresolved. Classifier logic in the Inner
+  // function below is unchanged. Production (Electron Main) dispatches
+  // must carry a reservation tuple; plain-node classifier harness calls
+  // without one keep the direct path.
+  const isTest = data?.test === true;
+  const preNormalized = normalizePosHardwareSettings(settings);
+  const willDispatch = !isTest
+    && preNormalized.payment_terminal_mode !== 'manual'
+    && Boolean(preNormalized.payment_terminal_provider)
+    && Boolean(preNormalized.payment_terminal_bridge_url);
+  if (!willDispatch) return sendPaymentTerminalTotalInner(settings, data);
+  // §1 completion gate: Legacy has no 0267 reservation provider wired in
+  // its Main process, so automatic dispatch cannot perform the authoritative
+  // reserve/mark_sent protocol here. Production (Electron) automatic card
+  // dispatch is therefore unavailable on Legacy until that wiring lands;
+  // the journal-only path below remains the plain-node classifier harness
+  // surface only. Manual card recording stays available in the till flow.
+  if (hasTerminalDispatchElectronApp()) {
+    return {
+      success: false,
+      approved: false,
+      unresolved: false,
+      not_charged_reservation_required: true,
+      error: 'Automatic card payment is unavailable in this Legacy till build until trusted reservation wiring is installed, so the terminal was NOT charged. Record the card payment manually after confirming it on the terminal, or use the updated till app for automatic card payments.'
+    };
+  }
+  const reservation = normalizeTerminalReservation(data);
+  if (!reservation && hasTerminalDispatchElectronApp()) {
+    return {
+      success: false,
+      approved: false,
+      unresolved: false,
+      not_charged_reservation_required: true,
+      error: 'A trusted card reservation (request reference bound to this checkout and tender) is required before charging, so the terminal was NOT charged. Reopen the payment screen and send the total again.'
+    };
+  }
+  if (reservation) {
+    recoverTerminalDispatches();
+    const claim = claimTerminalDispatch(reservation);
+    if (!claim.ok) {
+      if (claim.reason === 'already_approved') {
+        return {
+          success: true,
+          approved: true,
+          verified: true,
+          recovered: true,
+          duplicate_suppressed: true,
+          approval_code: claim.existing?.approval_code || null,
+          reference: claim.existing?.provider_reference || null,
+          message: 'Card machine already approved this exact request. Complete that sale; do not charge again.',
+          recovered_attempt: claim.existing
+        };
+      }
+      if (claim.reason === 'journal_unavailable') {
+        return {
+          success: false,
+          approved: false,
+          unresolved: false,
+          not_charged_journal: true,
+          error: claim.error || 'The card dispatch could not be recorded safely on this computer, so the terminal was NOT charged. Free device storage and retry.'
+        };
+      }
+      const alreadyNoCharge = claim.reason === 'already_resolved_declined' || claim.reason === 'already_resolved_no_charge';
+      return {
+        success: false,
+        approved: false,
+        declined: alreadyNoCharge,
+        pending: false,
+        unresolved: !alreadyNoCharge,
+        duplicate_suppressed: true,
+        recovered_attempt: claim.existing,
+        error: claim.error || 'This card request was already attempted. It was NOT dispatched again.'
+      };
+    }
+    const journalRequestId = reservation.request_id;
+    const result = await sendPaymentTerminalTotalInner(settings, { ...data, request_id: journalRequestId });
+    const finalState = result?.approved ? 'approved' : result?.declined ? 'declined' : 'unresolved';
+    const recorded = transitionTerminalDispatch(journalRequestId, {
+      state: finalState,
+      approval_code: result?.approval_code || null,
+      provider_reference: result?.reference || null
+    });
+    if (!recorded) {
+      return {
+        ...result,
+        success: false,
+        approved: false,
+        declined: false,
+        unresolved: true,
+        journal_finalize_failed: true,
+        error: `The card machine outcome could not be recorded safely on this computer${result?.approval_code || result?.reference ? ` (approval/reference: ${result?.approval_code || result?.reference})` : ''}, so it must NOT be treated as settled. Do NOT complete this sale by another tender and do NOT charge again — check the terminal for this amount and ask a manager to reconcile this request.`
+      };
+    }
+    return result;
+  }
+  // Non-qualified path: journal only when a journal file is configured
+  // (production Electron always resolves one and is gated above); the
+  // plain-node classifier harness has no journal and dispatches directly.
+  if (!terminalDispatchJournalPath()) return sendPaymentTerminalTotalInner(settings, data);
+  const journalRequestId = String(data?.request_id || data?.id || '') || cryptoRandomId();
+  const journalBase = {
+    request_id: journalRequestId,
+    amount: normalizeMoney(data?.amount),
+    currency: String(data?.currency || 'BWP'),
+    reference: String(data?.reference || `POS-${Date.now()}`)
+  };
+  if (!appendTerminalDispatch({ ...journalBase, state: 'sent', at: new Date().toISOString() })) {
+    return {
+      success: false,
+      approved: false,
+      unresolved: false,
+      not_charged_journal: true,
+      error: 'The card dispatch could not be recorded safely on this computer, so the terminal was NOT charged. Free device storage and retry.'
+    };
+  }
+  const result = await sendPaymentTerminalTotalInner(settings, { ...data, request_id: journalRequestId });
+  const finalRecorded = appendTerminalDispatch({
+    ...journalBase,
+    state: result?.approved ? 'approved' : result?.declined ? 'declined' : 'unresolved',
+    approval_code: result?.approval_code || null,
+    provider_reference: result?.reference || null,
+    at: new Date().toISOString()
+  });
+  if (!finalRecorded) {
+    return {
+      ...result,
+      success: false,
+      approved: false,
+      declined: false,
+      unresolved: true,
+      journal_finalize_failed: true,
+      error: 'The card machine outcome could not be recorded safely on this computer, so it must NOT be treated as settled. Do NOT complete this sale by another tender and do NOT charge again — check the terminal for this amount and ask a manager to reconcile this request.'
+    };
+  }
+  return result;
+}
+
+async function sendPaymentTerminalTotalInner(settings = {}, data = {}) {
   const normalized = normalizePosHardwareSettings(settings);
   const mode = normalized.payment_terminal_mode;
   const amount = normalizeMoney(data.amount);
@@ -612,31 +849,73 @@ export async function sendPaymentTerminalTotal(settings = {}, data = {}) {
     // below without claiming the response was validated.
     let body = /** @type {PaymentTerminalBridgeReplyExpectedView} */ ({});
     try { body = /** @type {PaymentTerminalBridgeReplyExpectedView} */ (text ? JSON.parse(text) : {}); } catch { body = { raw: text }; }
+    // Bridges differ (parity with Modern — F06): some answer at the top
+    // level, others wrap the terminal answer in data/result. Prefer the
+    // nested decision while keeping outer error/status fields readable.
+    // Classification below reads `answer`; the raw envelope stays in
+    // `terminal` for diagnostics.
+    const nested = body && typeof body === 'object'
+      ? (body.data && typeof body.data === 'object' && !Array.isArray(body.data)
+        ? body.data
+        : body.result && typeof body.result === 'object' && !Array.isArray(body.result) ? body.result : null)
+      : null;
+    const answer = nested ? { ...body, ...nested } : body;
     if (!response.ok) {
-      return { success: false, error: body.error || body.message || `Terminal bridge returned ${response.status}.` };
+      return { success: false, approved: false, unresolved: true, error: answer.error || answer.message || `Terminal bridge returned ${response.status}.`, terminal: body };
     }
-    const approved = body.approved === true || body.success === true || String(body.status || '').toLowerCase() === 'approved';
-    if (!approved) {
+    const classified = classifyTerminalReply(answer, {
+      requestId: payload.request_id,
+      amount: payload.amount,
+      currency: payload.currency || 'BWP'
+    });
+    // §1.1: only the shared classifier may release a final outcome. It
+    // requires the echoed request id, exact amount and currency together
+    // with a documented, non-contradictory provider signal; everything else
+    // (missing/mismatched echo, generic approved:false, pending, unknown)
+    // stays unresolved and is never labelled declined.
+    if (classified.outcome === 'approved') {
       return {
-        success: false,
-        declined: true,
-        error: body.error || body.message || body.status || 'Payment was not approved by the terminal.',
+        success: true,
+        approved: true,
+        message: answer.message || 'Payment approved by terminal.',
+        approval_code: classified.approvalCode,
+        reference: classified.providerReference,
         terminal: body
       };
     }
+    if (classified.outcome === 'declined') {
+      return {
+        success: false,
+        approved: false,
+        declined: true,
+        pending: false,
+        unresolved: false,
+        error: answer.error || answer.message || answer.status || 'Payment was not approved by the terminal.',
+        terminal: body
+      };
+    }
+    let unresolvedError = answer.error || answer.message || answer.status || 'The terminal reply contains no explicit approval. Check the terminal for this amount before charging again.';
+    if (classified.reason === 'evidence') unresolvedError = 'The terminal replied without usable provider evidence (approval code or transaction reference). Check the terminal for this amount before charging again; do not mark this tender paid.';
+    else if (classified.reason === 'request-echo') unresolvedError = 'The terminal evidence is bound to a different request. Check the terminal before charging again; do not mark this tender paid.';
+    else if (classified.reason === 'amount') unresolvedError = 'The terminal evidence amount does not match the amount sent. Check the terminal before charging again; do not mark this tender paid.';
+    else if (classified.reason === 'currency') unresolvedError = 'The terminal evidence currency does not match the amount sent. Check the terminal before charging again; do not mark this tender paid.';
+    else if (classified.reason === 'contradictory') unresolvedError = answer.error || answer.message || 'The terminal reply is contradictory or incomplete. Check the terminal for this amount before charging again; do not mark this tender paid.';
     return {
-      success: true,
-      approved: true,
-      message: body.message || 'Payment approved by terminal.',
-      approval_code: body.approval_code || body.approvalCode || body.auth_code || null,
-      reference: body.reference || body.transaction_id || body.transactionId || payload.reference,
+      success: false,
+      approved: false,
+      declined: false,
+      pending: classified.pending,
+      unresolved: true,
+      error: unresolvedError,
       terminal: body
     };
   } catch (error) {
     return {
       success: false,
+      approved: false,
+      unresolved: true,
       error: (/** @type {{name?: unknown; message?: unknown} | null | undefined} */ (error))?.name === 'AbortError'
-        ? 'Timed out waiting for the payment terminal.'
+        ? 'Timed out waiting for the payment terminal. Check the terminal for this amount before charging again.'
         : (/** @type {{message?: unknown} | null | undefined} */ (error))?.message || 'Could not reach payment terminal bridge.'
     };
   } finally {

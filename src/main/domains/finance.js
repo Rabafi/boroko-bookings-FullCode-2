@@ -14,6 +14,7 @@ import { normalizePlanName } from './subscriptionState.js'
 import {
   requireAdmin
 } from './infrastructure.js'
+import { assertReadScopeCurrent, captureReadScope } from './readScope.js'
 
 export {
 } from './infrastructure.js'
@@ -390,16 +391,29 @@ export async function getFinancialReconciliation() {
     return buildFinancialVerificationUnavailable(new Error('Reconciliation requires an online server result. Connect and run it again.'), 'reconciliation');
   }
 
+  const scope = captureReadScope();
+  const scopeChangedResult = () => {
+    try {
+      assertReadScopeCurrent(scope);
+      return null;
+    } catch (scopeError) {
+      return buildFinancialVerificationUnavailable(scopeError, 'reconciliation');
+    }
+  };
   try {
     const { data, error } = await state.supabase.rpc('get_financial_reconciliation_v1', {
-      p_lodge_id: state.lodgeId
+      p_lodge_id: scope.lodgeId
     });
+    const changed = scopeChangedResult();
+    if (changed) return changed;
     if (error) {
       recordCriticalError('financial.reconciliation.rpc', error, { lodge_id: state.lodgeId }, { level: 'warn', limit: 120 });
       return buildFinancialVerificationUnavailable(error, 'reconciliation');
     }
     return normalizeFinancialReconciliation(data, state.lodgeId);
   } catch (error) {
+    const changed = scopeChangedResult();
+    if (changed) return changed;
     recordCriticalError('financial.reconciliation.rpc', error, { lodge_id: state.lodgeId }, { level: 'warn', limit: 120 });
     return buildFinancialVerificationUnavailable(error, 'reconciliation');
   }
@@ -408,16 +422,29 @@ async function prepareFinancialValidationReport() {
   if (!state.lodgeId || !state.isOnline || !state.supabase) {
     return buildFinancialVerificationUnavailable(new Error('Financial validation requires an online server report and an authorized lodge account.'), 'reconciliation');
   }
+  const scope = captureReadScope();
+  const scopeChangedResult = () => {
+    try {
+      assertReadScopeCurrent(scope);
+      return null;
+    } catch (scopeError) {
+      return buildFinancialVerificationUnavailable(scopeError, 'reconciliation');
+    }
+  };
   try {
     const { data, error } = await state.supabase.rpc('prepare_financial_validation_report_v1', {
-      p_lodge_id: state.lodgeId
+      p_lodge_id: scope.lodgeId
     });
+    const changed = scopeChangedResult();
+    if (changed) return changed;
     if (error) {
       recordCriticalError('financial.validation.report.rpc', error, { lodge_id: state.lodgeId }, { level: 'warn', limit: 120 });
       return buildFinancialVerificationUnavailable(error, 'reconciliation');
     }
     return normalizeFinancialReconciliation(data, state.lodgeId);
   } catch (error) {
+    const changed = scopeChangedResult();
+    if (changed) return changed;
     recordCriticalError('financial.validation.report.rpc', error, { lodge_id: state.lodgeId }, { level: 'warn', limit: 120 });
     return buildFinancialVerificationUnavailable(error, 'reconciliation');
   }
@@ -839,6 +866,9 @@ export async function getFinancialValidationRuns(limit = 30) {
 }
 export async function runScheduledFinancialValidation(triggerSource = 'scheduled') {
   if (!state.currentUser || !state.lodgeId) return { success: false, skipped: true, reason: 'Not signed in' };
+  if (!state.backendSession?.token || state.currentUser?.isMasterAdmin) {
+    return { success: false, skipped: true, reason: 'Waiting for a business staff session before scheduled financial validation.' };
+  }
   const todayKey = getLocalDateKey(new Date(), LOCAL_TIME_ZONE);
   const existingRuns = readAuxiliaryLog(FINANCIAL_VALIDATION_RUNS_FILE);
   const alreadyRanToday = existingRuns.some((row) => row?.lodge_id === state.lodgeId && row?.date_key === todayKey);

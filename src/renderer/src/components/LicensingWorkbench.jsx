@@ -1,5 +1,5 @@
 // @ts-check
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -24,6 +24,8 @@ import { getCommercialAddon, getCommercialAddonOffers, getCommercialOffers, isCo
 import { formatCommercialMoney } from '../../../shared/commercialPackages'
 import { getProductFamilyLabel, resolveProductFamily } from '../../../shared/productIdentity'
 import { ErrorNotice } from './shared/ErrorNotice'
+import { createSubmitGuard, resolveLicensingAssignmentIntent } from '../utils/licensingAssignmentIntent'
+import { buildAccessDecisionChain } from '../utils/commandCentralCards'
 
 const PLAN_FLAGS = {
   Starter: {
@@ -328,6 +330,12 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
   })
   const [saving, setSaving] = useState(false)
   const [assignmentOperationId, setAssignmentOperationId] = useState(() => crypto.randomUUID())
+  const assignmentSubmitGuardRef = useRef(createSubmitGuard())
+  const assignmentIntentRef = useRef(null)
+  // CC12: remediation gets the same synchronous guard + stable operation
+  // identity discipline as the assignment submit path.
+  const remediationSubmitGuardRef = useRef(createSubmitGuard())
+  const remediationOperationRef = useRef(crypto.randomUUID())
   const [filter, setFilter] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -344,6 +352,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
       }))
       setFilter(prefill.lodge_name || '')
       setAssignmentOperationId(crypto.randomUUID())
+      assignmentIntentRef.current = null
       clearPrefill()
     }
   }, [prefill, clearPrefill])
@@ -386,6 +395,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
     setError('')
     setNotice(existingLicense ? 'This client already has an active assignment — its enabled add-ons are preselected below.' : '')
     setAssignmentOperationId(crypto.randomUUID())
+    assignmentIntentRef.current = null
     setForm({
       lodge_id: company?.lodge_id || '',
       lodge_name: company?.lodge_name || '',
@@ -414,6 +424,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
     setError('')
     setNotice(clearStaleExpiry ? 'This active assignment had an expired hard expiry date. Saving will clear that stale expiry and keep billing on the next due date.' : '')
     setAssignmentOperationId(crypto.randomUUID())
+    assignmentIntentRef.current = null
     setForm({
       lodge_id: license.lodge_id || '',
       lodge_name: license.lodge_name || company?.lodge_name || '',
@@ -435,6 +446,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
 
   const submit = async (event) => {
     event.preventDefault()
+    if (!assignmentSubmitGuardRef.current.tryStart()) return
     setError('')
     setNotice('')
     setSaving(true)
@@ -446,8 +458,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
         if (String(editingLicense.id || '').startsWith('entitlement:')) {
           throw new Error('This assignment was recovered from entitlement data but no editable license row was returned. Refresh licenses, then open Supabase if this still appears.')
         }
-        const result = await window.api.admin.assignCommercialSubscription({
-          operation_id: operationId,
+        const payload = {
           license_id: editingLicense.id,
           lodge_id: form.lodge_id,
           lodge_name: form.lodge_name,
@@ -462,6 +473,13 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
           next_due_date: form.next_due_date || null,
           notes: form.notes || null,
           activation_reason: form.notes
+        }
+        const resolved = resolveLicensingAssignmentIntent({ existingIntent: assignmentIntentRef.current, operationId, payload })
+        if (!resolved.ok) { setError(resolved.error); return }
+        assignmentIntentRef.current = resolved.intent
+        const result = await window.api.admin.assignCommercialSubscription({
+          ...resolved.intent.payload,
+          operation_id: resolved.intent.operationId
         })
         if (!result?.success) throw new Error(result?.error || 'Could not update license assignment')
         if (result?.status === 'pending_remediation' || result?.pending_remediation === true) {
@@ -472,9 +490,13 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
             const users = await window.api.admin.getCompanyUsers(form.lodge_id).catch(() => [])
             setRemediationUsers((users || []).filter((user) => String(user.status || 'active').toLowerCase() === 'active'))
             setKeepUserIds([])
+            remediationOperationRef.current = crypto.randomUUID()
             setPendingUserRemediation({ ...userBlocker, targetPackageKey: form.commercial_package_key })
           }
+          // Server completed this operation as pending_remediation; rotate so
+          // the post-remediation save re-evaluates instead of replaying it.
           setAssignmentOperationId(crypto.randomUUID())
+          assignmentIntentRef.current = null
           return
         }
         doneMessage = 'License assignment updated.'
@@ -485,8 +507,7 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
           startEdit(existing)
           throw new Error('This lodge already has an active assignment. I opened the existing license for editing instead.')
         }
-        const result = await window.api.admin.assignCommercialSubscription({
-            operation_id: operationId,
+        const payload = {
             lodge_id: form.lodge_id,
             lodge_name: form.lodge_name,
             business_type: form.business_type,
@@ -501,6 +522,13 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
             next_due_date: form.next_due_date || null,
             notes: form.notes || null,
             activation_reason: form.notes
+        }
+        const resolved = resolveLicensingAssignmentIntent({ existingIntent: assignmentIntentRef.current, operationId, payload })
+        if (!resolved.ok) { setError(resolved.error); return }
+        assignmentIntentRef.current = resolved.intent
+        const result = await window.api.admin.assignCommercialSubscription({
+            ...resolved.intent.payload,
+            operation_id: resolved.intent.operationId
         })
         if (!result?.success) throw new Error(result?.error || 'Could not generate license')
         if (result?.status === 'pending_remediation' || result?.pending_remediation === true) {
@@ -511,9 +539,11 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
             const users = await window.api.admin.getCompanyUsers(form.lodge_id).catch(() => [])
             setRemediationUsers((users || []).filter((user) => String(user.status || 'active').toLowerCase() === 'active'))
             setKeepUserIds([])
+            remediationOperationRef.current = crypto.randomUUID()
             setPendingUserRemediation({ ...userBlocker, targetPackageKey: form.commercial_package_key })
           }
           setAssignmentOperationId(crypto.randomUUID())
+          assignmentIntentRef.current = null
           return
         }
         const issuedKey = result?.license?.license_key || result?.license_key
@@ -527,8 +557,12 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
       if (doneMessage) setNotice(doneMessage)
       await onRefresh()
     } catch (err) {
-      setError(err?.message || 'Could not save license assignment')
+      const baseMessage = err?.message || 'Could not save license assignment'
+      setError(assignmentIntentRef.current
+        ? `${baseMessage} Retry with the same assignment details to reconcile the previous attempt, or reopen the assignment for a fresh review.`
+        : baseMessage)
     } finally {
+      assignmentSubmitGuardRef.current.finish()
       setSaving(false)
     }
   }
@@ -537,6 +571,9 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
     const required = Number(pendingUserRemediation?.limit || 0)
     if (keepUserIds.length !== required) return setError(`Select exactly ${required} active account(s) to retain.`)
     if (String(form.notes || '').trim().length < 8) return setError('Keep the assignment reason at 8 characters or longer before applying remediation.')
+    // Synchronous guard flips before the first await: double-clicks in the
+    // same tick cannot dispatch twice (React state alone is not synchronous).
+    if (!remediationSubmitGuardRef.current.tryStart()) return
     setRemediating(true)
     setError('')
     try {
@@ -545,16 +582,22 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
         product_id: form.product_id,
         target_package_key: pendingUserRemediation.targetPackageKey,
         keep_user_ids: keepUserIds,
-        reason: form.notes.trim()
+        reason: form.notes.trim(),
+        // Stable per-review operation ID: an ambiguous failure retries the
+        // same claim instead of minting a fresh dispatch; rotated only on
+        // confirmed success or a fresh remediation review.
+        operation_id: remediationOperationRef.current
       })
       if (!result?.success) throw new Error(result?.error || 'Could not apply user remediation')
       setPendingUserRemediation(null)
       setRemediationUsers([])
       setKeepUserIds([])
       setAssignmentOperationId(crypto.randomUUID())
+      remediationOperationRef.current = crypto.randomUUID()
+      assignmentIntentRef.current = null
       setNotice(`${result.suspended_users || 0} overflow account(s) were suspended, not deleted, and their sessions were revoked. Save the assignment again to activate the selected package.`)
     } catch (err) { setError(err?.message || 'Could not apply user remediation') }
-    finally { setRemediating(false) }
+    finally { remediationSubmitGuardRef.current.finish(); setRemediating(false) }
   }
 
   return (
@@ -1256,6 +1299,20 @@ function OverrideDesk({ companies, licenses }) {
       {error && <ErrorNotice className="mt-3 rounded-xl border border-red-800 bg-red-950/30 px-3 py-2 text-sm text-red-300">{error}</ErrorNotice>}
       {notice && <p className="mt-3 rounded-xl border border-green-800 bg-green-950/30 px-3 py-2 text-sm text-green-300">{notice}</p>}
     </section>
+
+    {selectedLodge && selectedProduct && (() => {
+      const chain = buildAccessDecisionChain({ companyId: selectedLodge, productId: selectedProduct, license: activeLicense, overrides, now: Date.now() })
+      const stateLabel = { satisfied: 'Confirmed', missing: 'Missing', unknown: 'Not loaded', blocked: 'Blocked', info: 'Info' }
+      const stateClass = { satisfied: 'text-emerald-300', missing: 'text-amber-300', unknown: 'text-gray-400', blocked: 'text-red-300', info: 'text-gray-400' }
+      return <section className="rounded-2xl border border-gray-700 bg-gray-800 p-5" data-testid="access-decision-chain">
+        <div className="flex items-center gap-2"><ShieldCheck size={18} className="text-emerald-300" /><h3 className="text-lg font-semibold text-white">Why access is (or is not) effective</h3></div>
+        <p className="mt-1 text-sm text-gray-400">Evidence chain for {company?.lodge_name || company?.company_name || selectedLodge} · {getProductFamilyLabel(selectedProduct)}. “Not loaded” is never read as granted, and user remediation (overflow suspensions) is separate — it never changes entitlement or the owner switch. Command Central cannot flip the local owner switch remotely.</p>
+        <p className="mt-2 text-sm font-semibold text-white">Effective access: {chain.summary.effectiveAccess}{chain.summary.nextAction ? ` — ${chain.summary.nextAction}` : ''}</p>
+        <ol className="mt-3 space-y-2">{chain.steps.map((step) => (
+          <li key={step.key} className="flex items-start justify-between gap-3 text-sm"><span className="text-gray-300"><b className="text-white">{step.label}:</b> {step.detail}</span><span className={`shrink-0 font-semibold ${stateClass[step.state]}`}>{stateLabel[step.state]}</span></li>
+        ))}</ol>
+      </section>
+    })()}
 
     {selectedLodge && selectedProduct === 'lodge-camp' && <section className="rounded-2xl border border-gray-700 bg-gray-800 p-5">
       <div className="flex items-center gap-2"><Users size={18} className="text-blue-300" /><h3 className="text-lg font-semibold text-white">Numeric Allowances</h3></div>

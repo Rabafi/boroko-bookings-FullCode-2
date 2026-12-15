@@ -29,12 +29,22 @@ const TONE = {
   rose: 'text-rose-300'
 }
 
+/** @typedef {{key: string, label: string, value: number|null, format: 'money'|'number'|'percent', trend?: number|null, tone: string}} PerformanceMetricView */
+/** @typedef {{id: string, title: string, sub?: string|null, created_at: string|number|null, source?: unknown, amount?: unknown}} PerformanceActivityView */
+/** @typedef {Record<string, unknown> & {financial_truth?: string, source?: string}} PerformanceReportsView */
+/** @typedef {Record<string, unknown> & {complete?: boolean, as_of?: string|null}} PerformancePosView */
+/** @typedef {{transactions?: unknown}} PerformancePosTransactionsView */
+/** @typedef {Record<string, unknown> & {reports?: PerformanceReportsView|null, dashboard?: Record<string, unknown>|null, activity?: unknown, bookings?: unknown, expenses?: unknown, inventory?: unknown, maintenance?: unknown, quotations?: unknown, conference?: unknown, dayUse?: unknown, staff?: unknown, pos?: PerformancePosView|null, posTransactions?: PerformancePosTransactionsView|null}} PerformanceSnapshotExpectedView */
+/** @typedef {{key: string, value?: unknown, error?: string}} PerformanceTaskResult */
+
+/** @param {unknown} source */
 function sourceLabel(source) {
   return String(source || 'activity')
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
+/** @param {{metric: PerformanceMetricView}} props */
 function PerformanceCard({ metric }) {
   const TrendIcon = metric.trend === null || metric.trend === undefined ? null : metric.trend >= 0 ? TrendingUp : TrendingDown
   const trendTone = metric.trend === null || metric.trend === undefined ? 'text-gray-500' : metric.trend >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -42,7 +52,7 @@ function PerformanceCard({ metric }) {
     <div className="rounded-2xl bg-gray-800 p-3">
       <p className="text-[11px] text-gray-400">{metric.label}</p>
       <div className="mt-1 flex items-end justify-between gap-2">
-        <p className={'text-xl font-bold ' + (TONE[metric.tone] || 'text-white')}>
+        <p className={'text-xl font-bold ' + (TONE[/** @type {keyof typeof TONE} */ (metric.tone)] || 'text-white')}>
           {formatPerformanceValue(metric.value, metric.format)}
         </p>
         {TrendIcon && (
@@ -56,6 +66,7 @@ function PerformanceCard({ metric }) {
   )
 }
 
+/** @param {{item: PerformanceActivityView}} props */
 function ActivityRow({ item }) {
   const hasAmount = item.amount !== null && item.amount !== undefined
   const amount = Number(item.amount || 0)
@@ -79,6 +90,7 @@ function ActivityRow({ item }) {
   )
 }
 
+/** @param {{failures: string[]}} props */
 function FailureNotice({ failures }) {
   if (failures.length === 0) return null
   return (
@@ -95,11 +107,11 @@ export default function Performance() {
   const barOnly = restaurantMode && isBarHospitalityMode(user?.hospitality_mode)
   const today = businessDate()
   const monthStart = today.slice(0, 7) + '-01'
-  const [snapshot, setSnapshot] = useState(null)
+  const [snapshot, setSnapshot] = useState(/** @type {PerformanceSnapshotExpectedView|null} */ (null))
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
-  const [failures, setFailures] = useState([])
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
+  const [failures, setFailures] = useState(/** @type {string[]} */ ([]))
   const [reloadVersion, setReloadVersion] = useState(0)
 
   const load = useCallback(() => setReloadVersion((version) => version + 1), [])
@@ -109,30 +121,32 @@ export default function Performance() {
     async function run() {
       setLoading(true)
       setLoadError('')
+      /** @type {[string, () => Promise<unknown>][]} */
       const taskFactories = [
-        ['reports', () => getReportsSnapshot(user.lodge_id, { today, forceFresh: true })],
-        ['dashboard', () => getDashboardSnapshot(user.lodge_id)],
-        ['activity', () => getFinancialActivityFeed(user.lodge_id, 40)],
-        ['bookings', () => restaurantMode ? Promise.resolve([]) : listBookings(user.lodge_id, { forceFresh: true })],
-        ['expenses', () => listExpenses(user.lodge_id, monthStart, today)],
-        ['inventory', () => listInventory(user.lodge_id)],
-        ['maintenance', () => listMaintenanceTickets(user.lodge_id, { forceFresh: true })],
-        ['quotations', () => listQuotations(user.lodge_id)],
-        ['conference', () => restaurantMode ? Promise.resolve([]) : listConferenceBookings(user.lodge_id, monthStart, today)],
-        ['dayUse', () => restaurantMode ? Promise.resolve([]) : listDayUseEntries(user.lodge_id, monthStart, today)],
-        ['staff', () => listStaff(user.lodge_id)],
-        ['pos', () => restaurantMode ? getManagerPosSnapshot(user.lodge_id, { startDate: monthStart, endDate: today, forceFresh: true }) : Promise.resolve(null)],
-        ['posTransactions', () => restaurantMode ? getManagerPosTransactions(user.lodge_id, { startDate: monthStart, endDate: today, limit: 40 }) : Promise.resolve(null)]
+        ['reports', () => getReportsSnapshot((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { today, forceFresh: true })],
+        ['dashboard', () => getDashboardSnapshot((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id)],
+        ['activity', () => getFinancialActivityFeed((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 40)],
+        ['bookings', () => restaurantMode ? Promise.resolve([]) : listBookings((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { forceFresh: true })],
+        ['expenses', () => listExpenses((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, monthStart, today)],
+        ['inventory', () => listInventory((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id)],
+        ['maintenance', () => listMaintenanceTickets((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { forceFresh: true })],
+        ['quotations', () => listQuotations((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id)],
+        ['conference', () => restaurantMode ? Promise.resolve([]) : listConferenceBookings((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, monthStart, today)],
+        ['dayUse', () => restaurantMode ? Promise.resolve([]) : listDayUseEntries((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, monthStart, today)],
+        ['staff', () => listStaff((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id)],
+        ['pos', () => restaurantMode ? getManagerPosSnapshot((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { startDate: monthStart, endDate: today, forceFresh: true }) : Promise.resolve(null)],
+        ['posTransactions', () => restaurantMode ? getManagerPosTransactions((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, { startDate: monthStart, endDate: today, limit: 40 }) : Promise.resolve(null)]
       ]
-      const results = await Promise.all(taskFactories.map(async ([key, factory]) => {
+      const results = /** @type {PerformanceTaskResult[]} */ (await Promise.all(taskFactories.map(async ([key, factory]) => {
         try {
           return { key, value: await factory() }
         } catch (error) {
-          return { key, error: error?.message || 'unavailable' }
+          return { key, error: /** @type {{message?: string}|null|undefined} */ (error)?.message || 'unavailable' }
         }
-      }))
+      })))
       if (cancelled) return
-      const values = {}
+      const values = /** @type {PerformanceSnapshotExpectedView} */ ({})
+      /** @type {string[]} */
       const nextFailures = []
       results.forEach((result) => {
         values[result.key] = result.value
@@ -147,9 +161,9 @@ export default function Performance() {
     }
     run()
     return () => { cancelled = true }
-  }, [monthStart, restaurantMode, reloadVersion, today, user.lodge_id])
+  }, [monthStart, restaurantMode, reloadVersion, today, (/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id])
 
-  const metrics = useMemo(() => buildPerformanceMetrics({
+  const metrics = /** @type {PerformanceMetricView[]} */ (useMemo(() => buildPerformanceMetrics({
     restaurantMode,
     reports: { ...(snapshot?.reports || {}), today },
     dashboard: snapshot?.dashboard || {},
@@ -158,9 +172,9 @@ export default function Performance() {
     inventory: snapshot?.inventory || [],
     maintenance: snapshot?.maintenance || [],
     staff: snapshot?.staff || []
-  }), [restaurantMode, snapshot, today])
+  }), [restaurantMode, snapshot, today]))
 
-  const activity = useMemo(() => mergePerformanceActivity({
+  const activity = /** @type {PerformanceActivityView[]} */ (useMemo(() => mergePerformanceActivity({
     activity: snapshot?.activity || [],
     bookings: snapshot?.bookings || [],
     expenses: snapshot?.expenses || [],
@@ -170,7 +184,7 @@ export default function Performance() {
     conference: snapshot?.conference || [],
     dayUse: snapshot?.dayUse || [],
     posTransactions: snapshot?.posTransactions?.transactions || []
-  }, 30), [snapshot])
+  }, 30), [snapshot]))
 
   const productLabel = restaurantMode ? (barOnly ? 'Bar' : 'Restaurant') : user?.product_family === 'hotel' ? 'Hotel' : 'Lodging'
   const posComplete = snapshot?.pos?.complete !== false && snapshot?.pos?.complete !== undefined

@@ -45,6 +45,26 @@ const BOOKING_REJECTED_INTENT_KEY = 'booking-rejected-intent'
 
 /** @typedef {{guest_first_name: string, guest_last_name: string, guest_email: string, guest_phone: string, adults: number|string, children: number|string, tents: number|string, vehicles: number|string, notes: string, [field: string]: string|number}} BookingFormExpectedData */
 
+/**
+ * Expected row returned by the public availability RPC and passed by LodgePage
+ * through React Router/session state. SQL emits the listed fields; the optional
+ * photo_count is read by this legacy consumer but is not emitted by the current
+ * availability function. Route and session data are not validated here.
+ * @typedef {{id: string, room_number: string, room_type: string, rate_per_night: number, max_occupancy: number, description: string|null, photos: string[], amenities: string[], nights: number, total_price: number, accommodation_kind: string, capacity_adults: number, capacity_children: number, max_tents: number|null, max_vehicles: number|null, is_powered: boolean, site_surface: string|null, shared_facilities: boolean, rate_mode: string, rate_per_person: number, rate_per_tent: number, rate_per_vehicle: number, photo?: string|null, photo_count?: number|null}} BookingAccommodationView
+ * @typedef {{lodge_id: string, lodge_name: string, currency: string, city: string|null, country: string|null, phone: string|null, email: string|null, website: string|null, address: string|null, whatsapp_number: string, booking_tagline: string, booking_description: string, booking_check_in_from: string, booking_check_out_until: string, booking_cancellation_policy: string, booking_payment_terms: string, booking_house_rules: string, booking_faq: unknown, logo: string|null, hero_image: string}} BookingLodgeView
+ * @typedef {{lodge: BookingLodgeView, room: BookingAccommodationView, rooms?: BookingAccommodationView[], bookingType?: 'room'|'multi_room'|'full_lodge', checkIn: string, checkOut: string, nights: number}} PublicBookingRouteState
+ * @typedef {{room_id: string, adults: number, children: number, tents: number, vehicles: number}} PublicBookingRoomLine
+ * @typedef {{idempotency_key: string, booking_type: string, room_id: string, check_in: string, check_out: string, guest_first_name: string, guest_last_name: string, guest_email: string, guest_phone: string, adults: number, children: number, tents: number, vehicles: number, notes: string, rooms?: PublicBookingRoomLine[]}} PublicBookingRequest
+ * @typedef {{success: true, reference: string, booking_id: string, booking_ids?: string[], total_amount: number, guest_email: string, confirmation_token: string|null, invoice_number: string|null, lodge_name: string, currency: string, booking_type: string, room_count: number, room_number: string|null, room_type: string|null, check_in: string, check_out: string, nights: number}|{success: false, error: string, code?: string, legacy_rejection_code?: string, manual_review_required?: boolean}} PublicBookingCreateResponse
+ * @typedef {{success: true, photos: string[]}|{success: false, error: string}} PublicRoomMediaResponse
+ * @typedef {{message: unknown, status: number}} PublicRpcErrorView
+ */
+
+/**
+ * @template T
+ * @typedef {{data: T|null, error: PublicRpcErrorView|null}} PublicRpcResponse
+ */
+
 function createBookingIdempotencyKey() {
   const randomUuid = globalThis.crypto?.randomUUID
   if (typeof randomUuid === 'function') return randomUuid.call(globalThis.crypto)
@@ -168,12 +188,15 @@ export default function BookingPage() {
 
   // ── Reconstruct state from multiple sources ───────────────────────────────
   const rawState = useMemo(() => {
+    // Expected producer view only: router state and parsed storage JSON are not
+    // validated at this boundary. Preserve the existing property-presence guards.
+    const locationState = /** @type {PublicBookingRouteState|null} */ (state)
     // 1. Prefer React Router state
-    if (state?.lodge && (state?.room || Array.isArray(state?.rooms))) {
-      return state
+    if (locationState?.lodge && (locationState?.room || Array.isArray(locationState?.rooms))) {
+      return locationState
     }
     // 2. Fallback to sessionStorage
-    const cached = readSessionState(BOOKING_STATE_KEY)
+    const cached = /** @type {PublicBookingRouteState|null} */ (readSessionState(BOOKING_STATE_KEY))
     if (cached?.lodge && (cached?.room || Array.isArray(cached?.rooms))) {
       return cached
     }
@@ -184,9 +207,9 @@ export default function BookingPage() {
   // Persist incoming state to sessionStorage so it survives refreshes
   useSessionState(BOOKING_STATE_KEY, rawState)
 
-  const [lodge, setLodge] = useState(rawState?.lodge || null)
-  const [room, setRoom] = useState(rawState?.room || null)
-  const [rooms, setRooms] = useState(Array.isArray(rawState?.rooms) ? rawState.rooms : [])
+  const [lodge, setLodge] = useState(/** @type {BookingLodgeView|null} */ (rawState?.lodge || null))
+  const [room, setRoom] = useState(/** @type {BookingAccommodationView|null} */ (rawState?.room || null))
+  const [rooms, setRooms] = useState(/** @type {BookingAccommodationView[]} */ (Array.isArray(rawState?.rooms) ? rawState.rooms : []))
   const [bookingType, setBookingType] = useState(rawState?.bookingType || null)
   const [checkIn, setCheckIn] = useState(rawState?.checkIn || '')
   const [checkOut, setCheckOut] = useState(rawState?.checkOut || '')
@@ -216,7 +239,8 @@ export default function BookingPage() {
   const [roomPhotos, setRoomPhotos] = useState(initialRoomPhotos)
   const [photoIdx, setPhotoIdx] = useState(0)
   const [lightboxOpen, setLightboxOpen] = useState(false)
-  const lightboxRef = useFocusTrap(lightboxOpen)
+  // This hook instance is attached to the concrete div rendered below.
+  const lightboxRef = /** @type {import('react').RefObject<HTMLDivElement|null>} */ (useFocusTrap(lightboxOpen))
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(/** @type {string|null} */ (null))
@@ -244,14 +268,14 @@ export default function BookingPage() {
   // Keep one request key for this form intent.  A refresh or ambiguous
   // network retry must replay the same key; a successful submission clears it
   // so a later booking is a new intent.
-  const [idempotencyKey, setIdempotencyKey] = useState(() => readSessionState(BOOKING_IDEMPOTENCY_KEY) || createBookingIdempotencyKey())
+  const [idempotencyKey, setIdempotencyKey] = useState(() => (/** @type {string|null} */ (readSessionState(BOOKING_IDEMPOTENCY_KEY))) || createBookingIdempotencyKey())
   useSessionState(BOOKING_IDEMPOTENCY_KEY, idempotencyKey)
   const bookingIntentFingerprint = JSON.stringify({
     slug, bookingType: effectiveBookingType, checkIn, checkOut,
     rooms: selectedRooms.map((entry) => ({ id: entry?.id, max_occupancy: entry?.max_occupancy, accommodation_kind: entry?.accommodation_kind })),
     form
   })
-  const [rejectedIntentFingerprint, setRejectedIntentFingerprint] = useState(() => readSessionState(BOOKING_REJECTED_INTENT_KEY) || null)
+  const [rejectedIntentFingerprint, setRejectedIntentFingerprint] = useState(() => (/** @type {string|null} */ (readSessionState(BOOKING_REJECTED_INTENT_KEY))) || null)
   useSessionState(BOOKING_REJECTED_INTENT_KEY, rejectedIntentFingerprint)
 
   useEffect(() => {
@@ -281,7 +305,7 @@ export default function BookingPage() {
   }, [hasState, hasUrlHint])
 
   useEffect(() => {
-    if (hasState) {
+    if (hasState && room) {
       trackBeginCheckout(slug, room.id, room.total_price)
     }
   }, [slug, hasState, room?.id, room?.total_price])
@@ -296,8 +320,9 @@ export default function BookingPage() {
     if (!hasState || !room?.id) return
 
     const mediaCacheKey = `room-media:${slug}:${room.id}`
-    const cachedMedia = readSessionState(mediaCacheKey)
-    const cachedPhotos = Array.isArray(cachedMedia?.photos) ? cachedMedia.photos.filter(Boolean) : []
+    // Expected cache view only; readSessionState parses JSON without validation.
+    const cachedMedia = /** @type {{photos?: string[]}|null} */ (readSessionState(mediaCacheKey))
+    const cachedPhotos = /** @type {string[]} */ (Array.isArray(cachedMedia?.photos) ? cachedMedia.photos.filter(Boolean) : [])
 
     if (cachedPhotos.length > 0) {
       setRoomPhotos(cachedPhotos)
@@ -314,17 +339,17 @@ export default function BookingPage() {
     let active = true
 
     async function fetchRoomMedia() {
-      const { data, error: mediaError } = await rpc(
+      const { data, error: mediaError } = /** @type {PublicRpcResponse<PublicRoomMediaResponse>} */ (await rpc(
         'get_public_room_media',
         { p_slug: slug, p_room_id: room.id },
         { signal: controller.signal }
-      )
+      ))
 
       if (!active) return
       if (mediaError && isMissingRpcError(mediaError)) return
       if (mediaError || !data?.success) return
 
-      const photos = Array.isArray(data.photos) ? data.photos.filter(Boolean) : []
+      const photos = /** @type {string[]} */ (Array.isArray(data.photos) ? data.photos.filter(Boolean) : [])
       if (photos.length === 0) return
 
       try {
@@ -364,7 +389,7 @@ export default function BookingPage() {
   function validateForm() {
     /** @type {Record<string, string>} */
     const errors = {}
-    const fields = ['guest_first_name', 'guest_last_name', 'guest_email', 'guest_phone']
+    const fields = /** @type {('guest_first_name'|'guest_last_name'|'guest_email'|'guest_phone')[]} */ (['guest_first_name', 'guest_last_name', 'guest_email', 'guest_phone'])
     for (const name of fields) {
       const err = validateField(name, form[name])
       if (err) errors[name] = err
@@ -388,6 +413,7 @@ export default function BookingPage() {
     setFieldErrors((prev) => ({ ...prev, [name]: validateField(name, value) }))
   }
 
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
   async function handleSubmit(event) {
     event.preventDefault()
     setError(null)
@@ -425,10 +451,14 @@ export default function BookingPage() {
     setLastSubmitTime(now)
     setSubmitting(true)
 
+    // This handler is only reachable through the form rendered after the
+    // hasState gate below, which requires a room.
+    const activeRoom = /** @type {BookingAccommodationView} */ (room)
+    /** @type {PublicBookingRequest} */
     const bookingPayload = {
       idempotency_key: idempotencyKey,
       booking_type: effectiveBookingType,
-      room_id: selectedRooms[0]?.id || room.id,
+      room_id: selectedRooms[0]?.id || activeRoom.id,
       check_in: checkIn,
       check_out: checkOut,
       guest_first_name: form.guest_first_name.trim(),
@@ -447,14 +477,14 @@ export default function BookingPage() {
     // receipt binding (and imply independent bookings that were not created).
     if (!isFullLodge) bookingPayload.rooms = publicDraft.lines
 
-    const { data, error: rpcError } = await rpc('create_online_booking', { p_slug: slug, payload: bookingPayload })
+    const { data, error: rpcError } = /** @type {PublicRpcResponse<PublicBookingCreateResponse>} */ (await rpc('create_online_booking', { p_slug: slug, payload: bookingPayload }))
 
     if (rpcError || !data?.success) {
       setSubmitting(false)
       const errMsg = data?.error || rpcError?.message
-      captureException(new Error(errMsg || 'Booking RPC failed'), { slug, roomId: room.id, bookingType: effectiveBookingType })
+      captureException(new Error(/** @type {string} */ (errMsg || 'Booking RPC failed')), { slug, roomId: activeRoom.id, bookingType: effectiveBookingType })
       setError(toGuestBookingError(errMsg))
-      if (data?.success === false && !['idempotency_conflict', 'manual_recovery_required'].includes(data.code)) {
+      if (data?.success === false && data.code !== 'idempotency_conflict' && data.code !== 'manual_recovery_required') {
         setRejectedIntentFingerprint(bookingIntentFingerprint)
       }
       return
@@ -475,7 +505,7 @@ export default function BookingPage() {
     clearSessionState(BOOKING_REJECTED_INTENT_KEY)
     setRejectedIntentFingerprint(null)
 
-    trackBookingRequest(slug, room.id, data.booking_id, data.total_amount)
+    trackBookingRequest(/** @type {string} */ (slug), activeRoom.id, data.booking_id, data.total_amount)
     navigate(`/${slug}/success`, { state: { booking: data }, replace: true })
   }
 
@@ -504,12 +534,17 @@ export default function BookingPage() {
     )
   }
 
+  // The existing branch above requires both objects before rendering the form;
+  // these are consumer views over that guarded route/cache state.
+  const activeLodge = /** @type {BookingLodgeView} */ (lodge)
+  const activeRoom = /** @type {BookingAccommodationView} */ (room)
+
   // Pricing uses the campsite-priced family (campsites AND permanent tents).
   // Display wording still comes from each inventory row's own kind.
   const allocationUnits = isFullLodge ? selectedRooms.slice(0, 1) : selectedRooms
   const pricedUnits = allocationUnits.filter((entry) => isCampsitePriced(entry))
-  const hasContact = lodge?.phone || lodge?.email || lodge?.whatsapp_number
-  const whatsappUrl = buildWhatsAppUrl(lodge?.whatsapp_number)
+  const hasContact = activeLodge.phone || activeLodge.email || activeLodge.whatsapp_number
+  const whatsappUrl = buildWhatsAppUrl(activeLodge.whatsapp_number)
   const maxOccupancy = publicDraft.limits.guests
   const maxAdults = publicDraft.limits.adults
   const maxChildren = publicDraft.limits.children
@@ -518,22 +553,22 @@ export default function BookingPage() {
   const hasTentPricing = pricedUnits.some((entry) => ['tent', 'composite'].includes(normalizeRateMode(entry?.rate_mode)))
   const hasVehiclePricing = pricedUnits.some((entry) => ['vehicle', 'composite'].includes(normalizeRateMode(entry?.rate_mode)))
   const totalAmount = publicDraft.estimate
-  const stayLabel = isFullLodge ? 'Full lodge' : isMultiRoom ? `${selectedRooms.length} rooms` : `Room ${room.room_number}`
-  const roomTitle = isFullLodge ? 'Full Lodge' : isMultiRoom ? `${selectedRooms.length} rooms` : room.room_number
-  const roomTypeLabel = isFullLodge ? 'Exclusive use' : isMultiRoom ? 'Multi-room stay' : room.room_type
+  const stayLabel = isFullLodge ? 'Full lodge' : isMultiRoom ? `${selectedRooms.length} rooms` : `Room ${activeRoom.room_number}`
+  const roomTitle = isFullLodge ? 'Full Lodge' : isMultiRoom ? `${selectedRooms.length} rooms` : activeRoom.room_number
+  const roomTypeLabel = isFullLodge ? 'Exclusive use' : isMultiRoom ? 'Multi-room stay' : activeRoom.room_type
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-transparent">
       <SeoMeta
-        title={`Book ${roomTitle} — ${lodge.lodge_name}`}
-        description={`Request a reservation for ${roomTitle} at ${lodge.lodge_name}. ${nights} night${nights !== 1 ? 's' : ''} from ${format(new Date(checkIn), 'd MMM yyyy')}.`}
-        ogImage={roomPhotos[0] || lodge.hero_image}
+        title={`Book ${roomTitle} — ${activeLodge.lodge_name}`}
+        description={`Request a reservation for ${roomTitle} at ${activeLodge.lodge_name}. ${nights} night${nights !== 1 ? 's' : ''} from ${format(new Date(checkIn), 'd MMM yyyy')}.`}
+        ogImage={roomPhotos[0] || activeLodge.hero_image}
         canonicalPath={`/${slug}/book`}
       />
       <a href="#booking-form" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded-lg focus:bg-[var(--brand)] focus:px-4 focus:py-2 focus:text-white">
         Skip to booking form
       </a>
-      <LodgeHeader lodge={lodge} />
+      <LodgeHeader lodge={activeLodge} />
 
       <main className="mx-auto max-w-6xl px-4 py-6 pb-24 sm:px-6 sm:py-8 lg:pb-8">
         <Link
@@ -553,7 +588,7 @@ export default function BookingPage() {
                     src={optimizeImageUrl(roomPhotos[photoIdx], 800)}
                     srcSet={`${optimizeImageUrl(roomPhotos[photoIdx], 400)} 400w, ${optimizeImageUrl(roomPhotos[photoIdx], 800)} 800w`}
                     sizes="100vw"
-                    alt={`${room.room_number} — photo ${photoIdx + 1}`}
+                    alt={`${activeRoom.room_number} — photo ${photoIdx + 1}`}
                     className="h-64 w-full max-w-full cursor-zoom-in object-cover"
                     loading="eager"
                     decoding="async"
@@ -604,7 +639,7 @@ export default function BookingPage() {
                   <Lightbox
                     photos={roomPhotos}
                     startIdx={photoIdx}
-                    roomName={room.room_number}
+                    roomName={activeRoom.room_number}
                     onClose={() => setLightboxOpen(false)}
                   />
                 </div>
@@ -620,7 +655,7 @@ export default function BookingPage() {
                   </div>
                   <div className="rounded-2xl bg-[var(--surface-strong)] px-3.5 py-3 text-right sm:px-4">
                     <div className="text-xl font-extrabold text-[var(--text)] sm:text-2xl">
-                      {lodge.currency}{totalAmount.toLocaleString()}
+                      {activeLodge.currency}{totalAmount.toLocaleString()}
                     </div>
                     <div className="text-xs font-medium text-[var(--muted)]">estimated total</div>
                   </div>
@@ -664,8 +699,8 @@ export default function BookingPage() {
                       <div className="mt-2 space-y-2">
                         {publicDraft.lineEstimates.map((line) => (
                           <div key={line.roomId} className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
-                            <span className="font-semibold text-[var(--text)]">{line.label}: {line.adults} adult{line.adults === 1 ? '' : 's'}, {line.children} child{line.children === 1 ? '' : 'ren'}{line.tents ? `, ${line.tents} tent${line.tents === 1 ? '' : 's'}` : ''}{line.vehicles ? `, ${line.vehicles} vehicle${line.vehicles === 1 ? '' : 's'}` : ''}</span>
-                            <span className="text-[var(--muted)]">{lodge.currency}{Number(line.total || 0).toLocaleString()}</span>
+                            <span className="font-semibold text-[var(--text)]">{/** @type {string} */ (line.label)}: {line.adults} adult{line.adults === 1 ? '' : 's'}, {line.children} child{line.children === 1 ? '' : 'ren'}{line.tents ? `, ${line.tents} tent${line.tents === 1 ? '' : 's'}` : ''}{line.vehicles ? `, ${line.vehicles} vehicle${line.vehicles === 1 ? '' : 's'}` : ''}</span>
+                            <span className="text-[var(--muted)]">{activeLodge.currency}{Number(line.total || 0).toLocaleString()}</span>
                           </div>
                         ))}
                       </div>
@@ -674,11 +709,11 @@ export default function BookingPage() {
                   </div>
                 )}
 
-                {Array.isArray(room.amenities) && room.amenities.length > 0 && !isMultiRoom && !isFullLodge && (
+                {Array.isArray(activeRoom.amenities) && activeRoom.amenities.length > 0 && !isMultiRoom && !isFullLodge && (
                   <div className="mt-4 rounded-2xl border border-[var(--line)] bg-white/70 p-4">
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--muted)]">Room amenities</p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {room.amenities.map((amenity) => (
+                      {activeRoom.amenities.map((amenity) => (
                         <span key={amenity} className="rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
                           {amenity}
                         </span>
@@ -688,20 +723,20 @@ export default function BookingPage() {
                 )}
               </div>
             </div>
-            {(lodge?.booking_payment_terms || lodge?.booking_cancellation_policy) && (
+            {(activeLodge.booking_payment_terms || activeLodge.booking_cancellation_policy) && (
               <div className="surface-card rounded-[28px] p-5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[var(--muted)]">Before You Send</p>
                 <div className="mt-4 space-y-4 text-sm text-[var(--muted)]">
-                  {lodge?.booking_payment_terms && (
+                  {activeLodge.booking_payment_terms && (
                     <div>
                       <p className="font-semibold text-[var(--text)]">Payment terms</p>
-                      <p className="mt-1 leading-7">{lodge.booking_payment_terms}</p>
+                      <p className="mt-1 leading-7">{activeLodge.booking_payment_terms}</p>
                     </div>
                   )}
-                  {lodge?.booking_cancellation_policy && (
+                  {activeLodge.booking_cancellation_policy && (
                     <div>
                       <p className="font-semibold text-[var(--text)]">Cancellation</p>
-                      <p className="mt-1 leading-7">{lodge.booking_cancellation_policy}</p>
+                      <p className="mt-1 leading-7">{activeLodge.booking_cancellation_policy}</p>
                     </div>
                   )}
                 </div>
@@ -718,14 +753,14 @@ export default function BookingPage() {
                       WhatsApp
                     </a>
                   )}
-                  {lodge?.phone && (
-                    <a href={`tel:${lodge.phone}`} className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-[var(--text)]">
+                  {activeLodge.phone && (
+                    <a href={`tel:${activeLodge.phone}`} className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-[var(--text)]">
                       <Phone size={14} />
                       Call lodge
                     </a>
                   )}
-                  {lodge?.email && (
-                    <a href={`mailto:${lodge.email}`} className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-[var(--text)] sm:col-span-2">
+                  {activeLodge.email && (
+                    <a href={`mailto:${activeLodge.email}`} className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-[var(--text)] sm:col-span-2">
                       <Mail size={14} />
                       Email lodge
                     </a>
@@ -750,7 +785,7 @@ export default function BookingPage() {
                 {format(new Date(checkIn), 'd MMM')} to {format(new Date(checkOut), 'd MMM yyyy')} · {stayLabel}
               </p>
               <p className="mt-1 text-sm text-[var(--muted)]">
-                {nights} night{nights !== 1 ? 's' : ''} · estimated total {lodge.currency}{totalAmount.toLocaleString()}
+                {nights} night{nights !== 1 ? 's' : ''} · estimated total {activeLodge.currency}{totalAmount.toLocaleString()}
               </p>
             </div>
 
@@ -980,10 +1015,10 @@ export default function BookingPage() {
                 />
               </div>
 
-              {lodge?.booking_house_rules && (
+              {activeLodge.booking_house_rules && (
                 <div className="rounded-[24px] border border-[var(--line)] bg-white/70 p-4 text-sm leading-7 text-[var(--muted)]">
                   <p className="font-semibold text-[var(--text)]">Guest notes</p>
-                  <p className="mt-1">{lodge.booking_house_rules}</p>
+                  <p className="mt-1">{activeLodge.booking_house_rules}</p>
                 </div>
               )}
 
@@ -1013,7 +1048,7 @@ export default function BookingPage() {
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--muted)]">Estimated total</p>
             <p className="truncate text-base font-extrabold text-[var(--text)]">
-              {lodge.currency}{totalAmount.toLocaleString()}
+              {activeLodge.currency}{totalAmount.toLocaleString()}
             </p>
           </div>
           <button

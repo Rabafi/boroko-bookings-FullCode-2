@@ -18,7 +18,7 @@ test('layout skips its duplicate tab poll while Open Tabs owns the rows', () => 
     /setLiveCounts\(\(previous\) => \(\{\s*\.\.\.previous,\s*kitchen:/,
     'the checks badge keeps its last-known value instead of flickering to zero',
   )
-  assert.match(layout, /\[barOnly, location\.pathname\]/, 'leaving the page repolls via the pathname dependency')
+  assert.match(layout, /\[barOnly, location\.pathname(?:, [^\]]*)?\]/, 'leaving the page repolls via the pathname dependency')
 })
 
 test('Open Tabs keeps owning its own refresh cadence', () => {

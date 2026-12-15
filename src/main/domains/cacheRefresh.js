@@ -9,6 +9,7 @@ import { applyQueuedPosInventoryReservations, applyQueuedDayUseInventoryReservat
 import { mergeRemoteInventoryWithLocalState } from './inventoryMerge.js';
 import { mergeRemoteQuotationsWithLocalState } from './quotationMerge.js';
 import { getRuntimeProductId } from '../../shared/productIdentity.js';
+import { assertReadScopeCurrent, captureReadScope, isReadScopeCurrent } from './readScope.js';
 
 const SYNC_REFRESH_RETRY_BASE_DELAY_MS = 5_000;
 const SYNC_REFRESH_RETRY_MAX_DELAY_MS = 60_000;
@@ -283,12 +284,17 @@ async function refreshCacheStrict(...names) {
   };
 
   const targetNames = uniqueSyncNames(names).filter((name) => fetchers[name]);
+  // Fence on lodge/cache/client only: initial actor publication (user null
+  // until hydration) must not abort a same-business refresh.
+  const scope = captureReadScope({ includeActor: false });
   let nextIndex = 0;
   const worker = async () => {
     while (nextIndex < targetNames.length) {
       const name = targetNames[nextIndex];
       nextIndex += 1;
+      assertReadScopeCurrent(scope);
       const { data, error } = await fetchers[name]();
+      assertReadScopeCurrent(scope);
       if (error) throw error;
       if (!data) continue;
       if (Array.isArray(data) && data.length === 0) {
@@ -432,12 +438,15 @@ function scheduleSyncRefreshRetry(names = [], reason = 'Background refresh faile
 export async function refreshCachesAfterSync(...names) {
   const targetNames = uniqueSyncNames(names);
   if (targetNames.length === 0) return;
+  const scope = captureReadScope({ includeActor: false });
   const failures = [];
   for (const name of targetNames) {
     try {
       await refreshCacheStrict(name);
+      if (!isReadScopeCurrent(scope)) return;
       clearSyncRefreshStale([name]);
     } catch (error) {
+      if (!isReadScopeCurrent(scope)) return;
       console.error(`[Sync] Post-sync cache refresh failed for ${name}:`, error);
       failures.push({ name, error });
     }
@@ -455,6 +464,7 @@ export async function refreshCache(...names) {
     await refreshCacheStrict(...names);
     clearSyncRefreshStale(uniqueSyncNames(names).filter((name) => isSyncRefreshStaleFor(name)));
   } catch (e) {
+    if (e?.code === 'business_context_changed') return;
     console.error('Cache refresh failed:', e);
   }
 }

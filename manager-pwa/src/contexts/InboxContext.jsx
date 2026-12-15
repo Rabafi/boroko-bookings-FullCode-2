@@ -5,7 +5,20 @@ import { subscribeRuntimeEvent } from '../lib/runtime'
 import { isFrontDeskConversation, upsertFrontDeskNotification } from '../lib/frontDeskNotifications'
 import { normalizeSupportMessages, supportMessageSide } from '@shared/supportThreads'
 
-const InboxContext = createContext({
+/** @typedef {Record<string, unknown>} SupportConversation */
+/** @typedef {import('@shared/supportThreads').SupportMessage & {message?: unknown}} ManagerSupportMessage */
+/**
+ * @typedef {Object} InboxContextValue
+ * @property {SupportConversation[]} conversations
+ * @property {boolean} loading
+ * @property {string} error
+ * @property {number} unreadCount
+ * @property {() => void | Promise<void>} refresh
+ * @property {() => void | Promise<void>} refreshFresh
+ * @property {(ticketId: unknown, updates: Record<string, unknown>) => void} updateConversation
+ */
+
+const InboxContext = createContext(/** @type {InboxContextValue} */ ({
   conversations: [],
   loading: false,
   error: '',
@@ -13,17 +26,20 @@ const InboxContext = createContext({
   refresh: () => {},
   refreshFresh: () => {},
   updateConversation: () => {}
-})
+}))
 
+/** @param {SupportConversation} request */
 function latestMessage(request) {
   const messages = normalizeSupportMessages(request)
   return messages[messages.length - 1] || null
 }
 
+/** @param {SupportConversation} request */
 function conversationTimestamp(request) {
   return request?.updated_at || latestMessage(request)?.created_at || request?.created_at || ''
 }
 
+/** @param {SupportConversation} request */
 function latestDeskMessageVersion(request) {
   const messages = normalizeSupportMessages(request)
   const latestDeskMessage = [...messages].reverse().find((message) => supportMessageSide(message) === 'desk')
@@ -32,21 +48,23 @@ function latestDeskMessageVersion(request) {
     request?.id || '',
     latestDeskMessage?.id || '',
     latestDeskMessage?.created_at || '',
-    latestDeskMessage?.body || latestDeskMessage?.message || ''
+    latestDeskMessage?.body || /** @type {ManagerSupportMessage|null} */ (latestDeskMessage)?.message || ''
   ].map((part) => String(part ?? '').trim()).join('|')
 }
 
+/** @param {{children: import('react').ReactNode}} props */
 export function InboxProvider({ children }) {
   const { user } = useAuth()
-  const [conversations, setConversations] = useState([])
+  const [conversations, setConversations] = useState(/** @type {SupportConversation[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const mountedRef = useRef(true)
-  const lastLoadRef = useRef(null)
+  const lastLoadRef = useRef(/** @type {number|null} */ (null))
   const conversationCountRef = useRef(0)
-  const previousUnreadVersionsRef = useRef(new Map())
+  const previousUnreadVersionsRef = useRef(/** @type {Map<unknown, string>} */ (new Map()))
   const initialLoadDoneRef = useRef(false)
 
+  /** @param {{forceFresh?: boolean}} [options] */
   const load = useCallback(async ({ forceFresh = false } = {}) => {
     if (!user?.lodge_id) {
       setLoading(false)
@@ -84,10 +102,12 @@ export function InboxProvider({ children }) {
       lastLoadRef.current = Date.now()
     } catch (err) {
       if (!mountedRef.current) return
+      // The API path throws Error instances; keep their existing message read
+      // without changing the behavior for other thrown values.
       if (conversationCountRef.current > 0) {
-        setError(err?.message || 'Refresh failed. Showing last known conversations.')
+        setError(/** @type {{message?: string}|null|undefined} */ (err)?.message || 'Refresh failed. Showing last known conversations.')
       } else {
-        setError(err?.message || 'Inbox could not load.')
+        setError(/** @type {{message?: string}|null|undefined} */ (err)?.message || 'Inbox could not load.')
       }
     }
     setLoading(false)
@@ -125,11 +145,15 @@ export function InboxProvider({ children }) {
     return conversations.filter((c) => c.manager_has_unread === true).length
   }, [conversations])
 
-  const updateConversation = useCallback((ticketId, updates) => {
-    setConversations((current) =>
-      current.map((c) => (c.id === ticketId ? { ...c, ...updates } : c))
-    )
-  }, [])
+  const updateConversation = useCallback(
+    /** @param {unknown} ticketId @param {Record<string, unknown>} updates */
+    (ticketId, updates) => {
+      setConversations((current) =>
+        current.map((c) => (c.id === ticketId ? { ...c, ...updates } : c))
+      )
+    },
+    []
+  )
 
   const refresh = useCallback(() => load(), [load])
   const refreshFresh = useCallback(() => load({ forceFresh: true }), [load])

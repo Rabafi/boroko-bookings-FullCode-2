@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
 import sharp from 'sharp'
 import { ECOSYSTEM_BRAND, PRODUCT_BRANDS } from '../src/shared/brandIdentity.js'
 import { PRODUCT_DEFINITIONS } from '../src/shared/productIdentity.js'
@@ -56,6 +57,31 @@ test('desktop products compile and package from isolated output directories', ()
     assert.equal(builder.extraMetadata.main, `out/${productId}/main/index.js`)
     assert.ok(builder.files.includes(`out/${productId}/**/*`))
     assert.equal(builder.files.some((entry) => entry === 'out/**/*'), false)
+  }
+})
+
+test('POS dev launches from a separate bundle and release builds keep their packaged paths', () => {
+  const configPaths = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '--eval', `
+    import config from './electron.vite.config.js'
+    const paths = (command) => {
+      const result = config({ command, mode: command === 'serve' ? 'development' : 'production' })
+      return [result.main.build.outDir, result.preload.build.outDir]
+    }
+    console.log(JSON.stringify({ dev: paths('serve'), release: paths('build') }))
+  `], { cwd: root, env: { ...process.env, BOROKO_PRODUCT: 'hospitality-pos' }, encoding: 'utf8' }))
+  assert.deepEqual(configPaths.dev, ['.tmp/dev-desktop/hospitality-pos/main', '.tmp/dev-desktop/hospitality-pos/preload'])
+  assert.deepEqual(configPaths.release, ['out/hospitality-pos/main', 'out/hospitality-pos/preload'])
+
+  for (const [mode, [mainOutput]] of Object.entries(configPaths)) {
+    const env = { BOROKO_PRODUCT: 'hospitality-pos' }
+    if (mode === 'dev') env.ELECTRON_RENDERER_URL = 'http://localhost:5173'
+    const requests = []
+    runInNewContext(read('scripts/electron-product-entry.cjs'), {
+      __dirname: path.join(root, 'scripts'),
+      process: { env },
+      require: (request) => request === 'node:path' ? path : requests.push(request)
+    })
+    assert.deepEqual(requests, [path.join(root, mainOutput, 'index.js')])
   }
 })
 

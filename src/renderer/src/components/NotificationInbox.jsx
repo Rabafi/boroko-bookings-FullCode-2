@@ -2,6 +2,12 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Bell, CheckCheck, Trash2, Filter, Info, AlertTriangle, AlertCircle, CheckCircle, Zap, RefreshCw } from 'lucide-react'
 import Pagination, { usePagination } from './shared/Pagination'
+import {
+  buildMarkAllPreview,
+  buildNotificationCleanupPreview,
+  decodeNotificationCleanupResult,
+  decodeNotificationCountResult
+} from '../utils/commandCentralCards'
 
 /** @param {unknown} value @returns {value is import('../types/desktop-api.js').AdminNotificationRecord} */
 function isAdminNotificationRecord(value) {
@@ -17,10 +23,7 @@ function readAdminNotifications(value) {
   return Array.isArray(value) ? value.filter(isAdminNotificationRecord) : []
 }
 
-/** @param {unknown} value */
-function readUnreadCount(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0
-}
+// CC16: unread counts decode explicitly — a failed count is an error, never 0.
 
 /** @template {object} T @param {T} record @param {string} key @returns {key is keyof T} */
 function hasOwnKey(record, key) {
@@ -55,23 +58,30 @@ export default function NotificationInbox() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(/** @type {string | null} */ (null))
 
+  const [countError, setCountError] = useState(/** @type {string|null} */ (null))
+  const [actionError, setActionError] = useState(/** @type {string|null} */ (null))
+
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const [data, count] = await Promise.all([
-        window.api.admin.getNotifications({
-          unread_only: filter.unread_only,
-          type: filter.type || null,
-          limit: 100
-        }),
-        window.api.admin.getUnreadCount()
-      ])
+      const data = await window.api.admin.getNotifications({
+        unread_only: filter.unread_only,
+        type: filter.type || null,
+        limit: 100
+      })
+      if (!Array.isArray(data)) throw new Error('Notification list returned an unexpected shape')
       setNotifications(readAdminNotifications(data))
-      setUnreadCount(readUnreadCount(count))
     } catch (err) {
       // admin:getNotifications rethrows failures as Error instances in main.
       setError(/** @type {Error} */ (err)?.message || 'Failed to load notifications')
+    }
+    try {
+      const decoded = decodeNotificationCountResult(await window.api.admin.getUnreadCount())
+      if (decoded.ok) { setUnreadCount(decoded.count); setCountError(null) }
+      else setCountError(decoded.error.message)
+    } catch (err) {
+      setCountError(/** @type {Error} */ (err)?.message || 'Unread count unavailable')
     } finally {
       setLoading(false)
     }
@@ -81,22 +91,51 @@ export default function NotificationInbox() {
 
   const { page, setPage, totalPages, paginated } = usePagination(notifications)
 
+  /** @param {string[]} ids @returns {Promise<boolean>} */
+  const markReadExplicit = async (ids) => {
+    setActionError(null)
+    try {
+      const decoded = decodeNotificationCountResult(await window.api.admin.markNotificationsRead(ids))
+      if (!decoded.ok) {
+        setActionError(`${decoded.error.message} Unread state was not changed.`)
+        return false
+      }
+      return true
+    } catch (err) {
+      setActionError(`${/** @type {Error} */ (err)?.message || 'Marking read failed'} Unread state was not changed.`)
+      return false
+    }
+  }
+
+  // Frozen preview: only the candidate IDs shown here are marked, so alerts
+  // arriving afterwards stay unread.
   const markAllRead = async () => {
-    await window.api.admin.markNotificationsRead(null)
-    load()
+    const preview = buildMarkAllPreview(notifications, filter, { nowIso: new Date().toISOString() })
+    if (!confirm(`Mark ${preview.candidateCount} loaded unread alert(s) read?\nAudience: ${preview.audienceLabel}\nFilter: ${preview.filterLabel}\nWatermark: ${preview.watermarkAt || 'preview time'}\nAlerts arriving after this preview stay unread.`)) return
+    if (preview.candidateIds.length === 0) return
+    if (await markReadExplicit(preview.candidateIds)) load()
   }
 
   /** @param {string[]} ids */
   const markSelectedRead = async (ids) => {
-    await window.api.admin.markNotificationsRead(ids)
-    load()
+    if (await markReadExplicit(ids)) load()
   }
 
   const deleteOld = async () => {
-    if (!confirm('Delete notifications older than 90 days?')) return
-    const result = await window.api.admin.cleanupNotifications(90)
-    alert(`Deleted ${result?.count || 0} old notifications`)
-    load()
+    const preview = buildNotificationCleanupPreview(notifications, 90)
+    if (!confirm(`Retention preview: ${preview.eligibleLoadedCount} of ${preview.loadedCount} loaded alert(s) are older than ${preview.retentionDays} days. The server may hold more. Delete those older than 90 days?`)) return
+    setActionError(null)
+    try {
+      const decoded = decodeNotificationCleanupResult(await window.api.admin.cleanupNotifications(90))
+      if (!decoded.ok) {
+        setActionError(`${decoded.error.message} No cleanup success is claimed.`)
+        return
+      }
+      alert(`Deleted ${decoded.count} old notifications`)
+      load()
+    } catch (err) {
+      setActionError(`${/** @type {Error} */ (err)?.message || 'Cleanup failed'} No cleanup success is claimed.`)
+    }
   }
 
   return (
@@ -126,6 +165,9 @@ export default function NotificationInbox() {
           </button>
         </div>
       </div>
+
+      {countError && <p className="text-[11px] text-amber-300" role="status">Unread count unavailable — badge may be stale, not zero. {countError}</p>}
+      {actionError && <p className="text-[11px] text-red-300" role="alert">{actionError}</p>}
 
       {/* Filters */}
       <div className="flex items-center gap-3 flex-wrap">

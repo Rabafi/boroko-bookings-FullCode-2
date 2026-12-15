@@ -12,8 +12,8 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const indexJs = read('src/main/index.js');
 const mapBody = indexJs.slice(
-  indexJs.indexOf('const restaurantAccountingV2Operations = {'),
-  indexJs.indexOf("}\n  ipcMain.handle('restaurantAccountingV2:invoke'")
+  indexJs.indexOf('const restaurantAccountingV2Operations'),
+  indexJs.indexOf("ipcMain.handle('restaurantAccountingV2:invoke'")
 );
 const ops = [...mapBody.matchAll(/^\s*(\w+): \['([a-z_.]+)', db\.(\w+)\],?/gm)]
   .map((m) => ({ operation: m[1], capability: m[2], domainFn: m[3] }));

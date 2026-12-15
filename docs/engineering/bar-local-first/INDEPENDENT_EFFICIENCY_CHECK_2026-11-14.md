@@ -1,0 +1,15 @@
+# Independent execution-efficiency check — 14 November 2026
+
+User explicitly requested checking whether Luna still repeats unnecessary tests, builds and inventories. Reviewed the actual two recent thread turns, filtering command executions and intervening file edits; did not execute another test/build or inspect customer data.
+
+Result: **some avoidable repetition confirmed**, alongside legitimate failure-driven retests. This is not evidence that every test is wasteful or that redundant command wall times explain the project's entire delay.
+
+In current turn `01a1d947-7d86-7f32-a1f7-965fe2a88f7c`, command items 773–776 run Modern client, original routes, query results and Electron runtime and pass. Between those runs and items 809–812, recorded file mutations change only the failing Stock API test fixtures (782 and 794). All four passing suites are nevertheless repeated at 809–812, then included again in item 821's combined five-suite run without further product mutations. Those latter repeats have no demonstrated new contract risk; failing Stock fixture corrections justify rerunning Stock, not all green unrelated suites. Original recovery browser tests initially failed selectors, then changed selectors and passed; those retests were warranted.
+
+Package sequence: item 836 `bar-local:stage` verifies 2,043 files itself; item 838 separately verifies the same stage with no intervening artifact edits. The script `scripts/stage-bar-local-server.mjs:252` already calls verify after staging. Item 847 completes `build:hospitality-pos`; item 858 runs `product-app.mjs hospitality-pos dist`, which fails after beginning another compilation. `scripts/product-app.mjs:118` explicitly builds with electron-vite before packaging, so selecting dist as the final artifact command would have avoided the preceding duplicate full compile. This does not authorize bypassing required artifact/config/signing checks.
+
+The trace also contains repeated broad status/architecture/plan reads and route-gap rediscovery rather than maintaining a compact actionable checkpoint. A current Git lock is a real staging constraint and must not be deleted; it does not require repeating green checks. Do not sum recorded command durations as elapsed delay because operations may overlap and tool timing is incomplete.
+
+Sent the precise evidence and correction to Luna's existing chat under the user's explicit standing efficiency instruction: preserve source-to-test dependencies, reuse green unchanged evidence, rerun changed/failing contracts only, choose one final build/package sequence, and finish functional slices instead of restarting inventories. No request to skip correctness, authorization, atomicity, recovery or scope checks. No requested response back to this reviewer chat.
+
+No product edits, app restart, service/database operation, credentials, cleanup, commit or push occurred. Manual impact: none; internal review only. Full local-first software completion remains pending. Latest head observed: `df602c5a`.

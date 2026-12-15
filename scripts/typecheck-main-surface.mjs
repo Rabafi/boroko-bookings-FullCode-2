@@ -31,6 +31,7 @@ function assertOptions(options) {
     ['skipLibCheck', false], ['forceConsistentCasingInFileNames', true],
     ['target', ts.ScriptTarget.ES2022], ['module', ts.ModuleKind.NodeNext],
     ['moduleResolution', ts.ModuleResolutionKind.NodeNext], ['esModuleInterop', true],
+    ['rewriteRelativeImportExtensions', true],
   ]) if (options[name] !== expected) errors.push(`${name}=${options[name]} (expected ${expected})`);
   const libs = (options.lib ?? []).map((lib) => String(lib).split(/[\\/]/).pop().toLowerCase());
   if (JSON.stringify(libs) !== JSON.stringify(['lib.es2022.d.ts'])) errors.push(`lib=${JSON.stringify(libs)}`);
@@ -50,6 +51,14 @@ function assertInventory(paths, roots, sourceFiles) {
   }
 }
 
+function assertExplicitTypeSupport(paths, roots, sourceFiles) {
+  const missingRoots = paths.filter((path) => !roots.has(path));
+  const missingSources = paths.filter((path) => !sourceFiles.has(path));
+  if (missingRoots.length || missingSources.length) {
+    throw new Error(`explicit type support mismatch: missing configured roots=[${missingRoots.map(rel).join(', ')}]; missing actual program sources=[${missingSources.map(rel).join(', ')}]`);
+  }
+}
+
 function assertJsChecked(sourceFile, options, label) {
   let checked = false;
   try {
@@ -64,9 +73,13 @@ function assertCoverageEnforcementWired() {
   const sourceText = readFileSync(fileURLToPath(import.meta.url), 'utf8');
   const sourceFile = ts.createSourceFile('typecheck-main-surface.mjs', sourceText, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const calls = new Set();
+  const typeSupportCalls = new Set();
   const visit = (node) => {
     if (ts.isCallExpression(node) && node.expression.getText(sourceFile) === 'assertInventory') {
       calls.add(node.arguments.map((argument) => argument.getText(sourceFile)).join(','));
+    }
+    if (ts.isCallExpression(node) && node.expression.getText(sourceFile) === 'assertExplicitTypeSupport') {
+      typeSupportCalls.add(node.arguments.map((argument) => argument.getText(sourceFile)).join(','));
     }
     ts.forEachChild(node, visit);
   };
@@ -76,6 +89,12 @@ function assertCoverageEnforcementWired() {
   }
   if (!calls.has('[probe],rootsWithoutProbe,sourcesWithoutProbe')) {
     throw new Error('actual-program coverage sensitivity call was removed from the main checker');
+  }
+  if (!typeSupportCalls.has('expectedTypeSupport,configured,actual')) {
+    throw new Error('explicit type support enforcement call was removed from the main checker');
+  }
+  if (!typeSupportCalls.has('expectedTypeSupport,configuredWithoutTypeSupport,sourcesWithoutTypeSupport')) {
+    throw new Error('explicit type support omission sensitivity call was removed from the main checker');
   }
 }
 
@@ -108,16 +127,42 @@ for (const [option, value, expected] of [
   throw new Error(`option sensitivity failed to reject ${option}=${value}`);
 }
 const expected = inventory(resolve(root, 'src/main'));
+// This declaration is a source-backed Electron Vite global type used by main
+// modules. Keep it explicit as compiler support, outside the production JS
+// inventory and its coverage count.
+const expectedTypeSupport = [resolve(root, 'src/main/importMeta.d.ts')];
 const configured = new Set(parsed.fileNames.map((path) => resolve(path)));
 const missingRoots = expected.filter((path) => !configured.has(path));
-const extraRoots = parsed.fileNames.map((path) => resolve(path)).filter((path) => path.startsWith(resolve(root, 'src/main') + sep) && !expected.includes(path));
-if (missingRoots.length || extraRoots.length) {
-  throw new Error(`configured source inventory mismatch: missing roots=${missingRoots.map(rel).join(', ')}; unexpected roots=${extraRoots.map(rel).join(', ')}`);
+const missingTypeSupport = expectedTypeSupport.filter((path) => !configured.has(path));
+const allowedConfiguredPaths = new Set([...expected, ...expectedTypeSupport]);
+const extraRoots = parsed.fileNames.map((path) => resolve(path)).filter((path) => path.startsWith(resolve(root, 'src/main') + sep) && !allowedConfiguredPaths.has(path));
+if (missingRoots.length || missingTypeSupport.length || extraRoots.length) {
+  throw new Error(`configured source inventory mismatch: missing production roots=${missingRoots.map(rel).join(', ')}; missing explicit type support=${missingTypeSupport.map(rel).join(', ')}; unexpected roots=${extraRoots.map(rel).join(', ')}`);
 }
 
 const program = ts.createProgram(parsed.fileNames, parsed.options);
 const actual = new Set(program.getSourceFiles().map((file) => resolve(file.fileName)));
 assertInventory(expected, configured, actual);
+assertExplicitTypeSupport(expectedTypeSupport, configured, actual);
+for (const path of expectedTypeSupport) {
+  const sourceFile = program.getSourceFile(path);
+  if (!sourceFile?.isDeclarationFile) throw new Error(`explicit type support is not a declaration file: ${rel(path)}`);
+}
+const configuredWithoutTypeSupport = new Set(configured);
+const sourcesWithoutTypeSupport = new Set(actual);
+for (const path of expectedTypeSupport) {
+  configuredWithoutTypeSupport.delete(path);
+  sourcesWithoutTypeSupport.delete(path);
+}
+let typeSupportOmissionDetected = false;
+try {
+  assertExplicitTypeSupport(expectedTypeSupport, configuredWithoutTypeSupport, sourcesWithoutTypeSupport);
+} catch (error) {
+  typeSupportOmissionDetected = error instanceof Error
+    && error.message.includes('missing configured roots')
+    && error.message.includes('missing actual program sources');
+}
+if (!typeSupportOmissionDetected) throw new Error('explicit type support sensitivity failed to detect an omitted support root/source');
 for (const path of expected) {
   const sourceFile = program.getSourceFile(path);
   if (!sourceFile) throw new Error(`production source missing from actual compiler program: ${rel(path)}`);
@@ -161,6 +206,7 @@ if (!checkJsSensitivityDetected) throw new Error('actual CheckJs enforcement sen
 console.log(`[typecheck-main-surface] checked production roots: ${expected.length}; actual program source files: ${actual.size}`);
 console.log(`[typecheck-main-surface] imported local JS files outside src/main inventory: ${importedLocalJs.length} (checked but not counted as src/main production coverage)`);
 console.log(`[typecheck-main-surface] sensitivity: detected omitted root and actual program source (${rel(probe)})`);
+console.log(`[typecheck-main-surface] sensitivity: detected an omitted explicit support root and actual source (${expectedTypeSupport.map(rel).join(', ')})`);
 console.log('[typecheck-main-surface] sensitivity: verified the real and omission-probe paths both call the same inventory assertion');
 console.log('[typecheck-main-surface] sensitivity: detected @ts-nocheck through the same TypeScript API enforcement');
 console.log(`[typecheck-main-surface] sensitivity: rejected each of ${strictSuboptions.length} weakened strict sub-options and disabled checkJs/noEmit/skipLibCheck`);
@@ -226,6 +272,7 @@ const diagnosticMetadata = {
     coverageCsvSha256: createHash('sha256').update(readFileSync(coveragePath)).digest('hex'),
     rootListSha256: createHash('sha256').update(JSON.stringify(expected.map(rel))).digest('hex'),
   },
+  explicitTypeSupportFiles: expectedTypeSupport.map(rel),
   inventory: {
     productionRoots: expected.length,
     actualProgramSourceFiles: actual.size,

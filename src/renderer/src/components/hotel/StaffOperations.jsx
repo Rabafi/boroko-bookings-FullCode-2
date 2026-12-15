@@ -3,6 +3,31 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Users, Calendar, CheckSquare, BookOpen, BarChart3, Layers, Clock, Plus, Edit3, Trash2, RefreshCw, AlertTriangle, X, CheckCircle } from 'lucide-react'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
+/**
+ * Expected RPC/cache projections from `src/main/domains/staffOperations.js`.
+ * The IPC values (including cache fallbacks) are not runtime-validated; these
+ * views describe fields this screen already consumes.
+ * @typedef {{staff_id?: string|null, staff_name?: string|null, user_name?: string|null, tasks_completed?: number|string|null, tasks_on_time?: number|string|null, avg_completion_time_minutes?: number|string|null, rating?: number|string|null, incidents?: number|string|null}} ProductivityMetricView
+ * @typedef {{staff_id: string|null, staff_name: string, days: number, completed: number, onTime: number, incidents: number, timeTotal: number, timeTasks: number, ratingTotal: number, ratingDays: number}} ProductivityRollup
+ * @typedef {{id: string, name: string, description?: string|null, color?: string|null, is_active?: boolean}} DepartmentView
+ * @typedef {{id: string, name: string, department_id?: string|null, department_name?: string|null, start_time?: string|null, end_time?: string|null, break_duration_minutes?: number|string|null, is_active?: boolean, required_roles?: string[]}} ShiftTemplateView
+ * @typedef {{id: string, name: string, color?: string|null}} TaskCategoryView
+ * @typedef {{id: string, title: string, description?: string|null, department_id?: string|null, task_category_id?: string|null, category_name?: string|null, priority?: string|null, status?: string|null, staff_id?: string|null, staff_name?: string|null, due_date?: string|null, shift_date?: string|null, start_time?: string|null, end_time?: string|null, completed_at?: string|null, completed_by_name?: string|null}} TaskAssignmentView
+ * @typedef {{id: string, name?: string|null, title?: string|null, description?: string|null, department_id?: string|null, department_name?: string|null, is_required?: boolean, is_optional?: boolean, items?: Array<{id: string, title?: string, is_optional?: boolean}>}} TrainingChecklistView
+ * @typedef {{id: string, staff_id?: string|null, staff_name?: string|null, checklist_id?: string|null, checklist_title?: string|null, completed_at?: string|null, completed_by_name?: string|null, notes?: string|null}} TrainingRecordView
+ * @typedef {{id: string, from_staff_id?: string|null, from_staff_name?: string|null, to_staff_id?: string|null, to_staff_name?: string|null, shift_date?: string|null, notes?: string|null, status?: string|null, completed_at?: string|null, pending_tasks?: unknown}} ShiftHandoverView
+ * @typedef {{metrics: ProductivityMetricView[], summary: {pending_tasks?: number, total_tasks?: number, on_time_tasks?: number, avg_rating?: number|string, staff_count?: number}}} ProductivityDashboardView
+ * @typedef {{productivityStartDate?: string, productivityEndDate?: string}} LoadOptions
+ * @typedef {{id?: string, name: string, description?: string|null, color?: string|null, is_active?: boolean}} DepartmentFormView
+ * @typedef {{id?: string, name: string, department_id?: string|null, start_time: string, end_time: string, break_duration_minutes?: number|string|null, required_roles?: string[], is_active?: boolean}} ShiftTemplateFormView
+ * @typedef {{id?: string, title: string, description?: string, staff_id: string, department_id?: string|null, task_category_id?: string|null, priority?: string, due_date?: string|null, shift_date?: string|null, notes?: string|null}} TaskAssignmentFormView
+ * @typedef {{staff_id: string, checklist_id: string, notes?: string|null}} TrainingFormView
+ * @typedef {{from_staff_id: string, to_staff_id: string, shift_date?: string|null, notes?: string|null, pending_tasks?: unknown[]}} HandoverFormView
+ * @typedef {{type: 'department'|'template', id: string, name: string}} ConfirmDeleteView
+ * @typedef {{success?: boolean, error?: string}} StaffOperationResultView
+ */
+
+/** @param {ProductivityMetricView[]} [metrics] */
 function rollupProductivity(metrics = []) {
   const grouped = new Map()
   for (const metric of Array.isArray(metrics) ? metrics : []) {
@@ -23,6 +48,7 @@ function rollupProductivity(metrics = []) {
 }
 
 
+/** @type {Array<[string, string, import('lucide-react').LucideIcon]>} */
 const TABS = [
   ['schedule', 'Schedule', Calendar],
   ['departments', 'Departments', Layers],
@@ -33,6 +59,7 @@ const TABS = [
   ['productivity', 'Productivity', BarChart3]
 ]
 
+/** @param {string|null|undefined} p */
 function priorityColor(p) {
   if (p === 'urgent') return 'text-red-600 bg-red-50'
   if (p === 'high') return 'text-orange-600 bg-orange-50'
@@ -40,6 +67,7 @@ function priorityColor(p) {
   return 'text-slate-600 bg-slate-50'
 }
 
+/** @param {string|null|undefined} s */
 function statusColor(s) {
   if (s === 'completed') return 'text-emerald-600 bg-emerald-50'
   if (s === 'in_progress') return 'text-blue-600 bg-blue-50'
@@ -47,6 +75,7 @@ function statusColor(s) {
   return 'text-amber-600 bg-amber-50'
 }
 
+/** @param {string|null|undefined} s */
 function statusLabel(s) {
   if (s === 'in_progress') return 'In Progress'
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Pending'
@@ -54,27 +83,27 @@ function statusLabel(s) {
 
 export default function StaffOperations() {
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(null)
-  const [warnings, setWarnings] = useState([])
+  const [error, setError] = useState(/** @type {string|null} */ (null))
+  const [warnings, setWarnings] = useState(/** @type {string[]} */ ([]))
   const [activeTab, setActiveTab] = useState('schedule')
 
-  const [departments, setDepartments] = useState([])
-  const [templates, setTemplates] = useState([])
-  const [categories, setCategories] = useState([])
-  const [tasks, setTasks] = useState([])
-  const [checklists, setChecklists] = useState([])
-  const [trainingRecords, setTrainingRecords] = useState([])
-  const [handovers, setHandovers] = useState([])
-  const [productivity, setProductivity] = useState({ metrics: [], summary: {} })
+  const [departments, setDepartments] = useState(/** @type {DepartmentView[]} */ ([]))
+  const [templates, setTemplates] = useState(/** @type {ShiftTemplateView[]} */ ([]))
+  const [categories, setCategories] = useState(/** @type {TaskCategoryView[]} */ ([]))
+  const [tasks, setTasks] = useState(/** @type {TaskAssignmentView[]} */ ([]))
+  const [checklists, setChecklists] = useState(/** @type {TrainingChecklistView[]} */ ([]))
+  const [trainingRecords, setTrainingRecords] = useState(/** @type {TrainingRecordView[]} */ ([]))
+  const [handovers, setHandovers] = useState(/** @type {ShiftHandoverView[]} */ ([]))
+  const [productivity, setProductivity] = useState(/** @type {ProductivityDashboardView} */ ({ metrics: [], summary: {} }))
   const [productivityStartDate, setProductivityStartDate] = useState(() => new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10))
   const [productivityEndDate, setProductivityEndDate] = useState(() => new Date().toISOString().slice(0, 10))
 
-  const [deptModal, setDeptModal] = useState(null)
-  const [templateModal, setTemplateModal] = useState(null)
-  const [taskModal, setTaskModal] = useState(null)
-  const [trainingModal, setTrainingModal] = useState(null)
-  const [handoverModal, setHandoverModal] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(null)
+  const [deptModal, setDeptModal] = useState(/** @type {DepartmentFormView|null} */ (null))
+  const [templateModal, setTemplateModal] = useState(/** @type {ShiftTemplateFormView|null} */ (null))
+  const [taskModal, setTaskModal] = useState(/** @type {TaskAssignmentFormView|null} */ (null))
+  const [trainingModal, setTrainingModal] = useState(/** @type {TrainingFormView|null} */ (null))
+  const [handoverModal, setHandoverModal] = useState(/** @type {false|HandoverFormView} */ (false))
+  const [confirmDelete, setConfirmDelete] = useState(/** @type {ConfirmDeleteView|null} */ (null))
   const [filterDept, setFilterDept] = useState('')
 
   const today = new Date().toISOString().slice(0, 10)
@@ -85,25 +114,27 @@ export default function StaffOperations() {
     return new Date(d.setDate(diff)).toISOString().slice(0, 10)
   }, [])
 
+  /** @param {LoadOptions} [options] */
   const loadAll = useCallback(async (options = {}) => {
     setLoading(true)
     setError(null)
     setWarnings([])
-    const warn = []
+    /** @type {string[]} */ const warn = []
+    /** @param {string} label @param {Promise<unknown>} promise */
     const settle = async (label, promise) => {
-      try { return await promise } catch (e) { warn.push(`${label}: ${e?.message || 'failed'}`); return null }
+      try { return await promise } catch (e) { warn.push(`${label}: ${/** @type {{message?: string}} */ (e)?.message || 'failed'}`); return null }
     }
     try {
       const rangeStart = options.productivityStartDate || new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
       const rangeEnd = options.productivityEndDate || today
       const [depts, tpls, cats, tks, cls, records, hovers, prod] = await Promise.all([
         settle('Departments', window.api.staffOperations.getStaffDepartments()),
-        settle('Templates', window.api.staffOperations.getShiftTemplates()),
+        settle('Templates', /** @type {(departmentId?: string) => Promise<unknown>} */ (window.api.staffOperations.getShiftTemplates)()),
         settle('Categories', window.api.staffOperations.getTaskCategories()),
-        settle('Tasks', window.api.staffOperations.getTaskAssignments()),
-        settle('Checklists', window.api.staffOperations.getTrainingChecklists()),
-        settle('TrainingRecords', window.api.staffOperations.getTrainingRecords()),
-        settle('Handovers', window.api.staffOperations.getShiftHandovers()),
+        settle('Tasks', /** @type {(staffId?: string, status?: string, date?: string) => Promise<unknown>} */ (window.api.staffOperations.getTaskAssignments)()),
+        settle('Checklists', /** @type {(departmentId?: string) => Promise<unknown>} */ (window.api.staffOperations.getTrainingChecklists)()),
+        settle('TrainingRecords', /** @type {(staffId?: string) => Promise<unknown>} */ (window.api.staffOperations.getTrainingRecords)()),
+        settle('Handovers', /** @type {(date?: string) => Promise<unknown>} */ (window.api.staffOperations.getShiftHandovers)()),
         settle('Productivity', window.api.staffOperations.getStaffProductivityDashboard(rangeStart, rangeEnd))
       ])
       if (warn.length && !depts && !tpls && !cats && !tks) {
@@ -111,16 +142,16 @@ export default function StaffOperations() {
         return
       }
       setWarnings(warn)
-      if (depts) setDepartments(depts)
-      if (tpls) setTemplates(tpls)
-      if (cats) setCategories(cats)
-      if (tks) setTasks(tks)
-      if (cls) setChecklists(cls)
-      if (records) setTrainingRecords(records)
-      if (hovers) setHandovers(hovers)
-      if (prod) setProductivity(prod)
+      if (depts) setDepartments(/** @type {DepartmentView[]} */ (depts))
+      if (tpls) setTemplates(/** @type {ShiftTemplateView[]} */ (tpls))
+      if (cats) setCategories(/** @type {TaskCategoryView[]} */ (cats))
+      if (tks) setTasks(/** @type {TaskAssignmentView[]} */ (tks))
+      if (cls) setChecklists(/** @type {TrainingChecklistView[]} */ (cls))
+      if (records) setTrainingRecords(/** @type {TrainingRecordView[]} */ (records))
+      if (hovers) setHandovers(/** @type {ShiftHandoverView[]} */ (hovers))
+      if (prod) setProductivity(/** @type {ProductivityDashboardView} */ (prod))
     } catch (e) {
-      setError(e?.message || 'Failed to load staff operations')
+      setError(/** @type {{message?: string}} */ (e)?.message || 'Failed to load staff operations')
     } finally {
       setLoading(false)
     }
@@ -129,7 +160,10 @@ export default function StaffOperations() {
   useEffect(() => { loadAll() }, [loadAll])
 
   const deptMap = useMemo(() => {
-    const m = {}
+    // This stays an ordinary object, so arbitrary IDs can also resolve inherited
+    // Object.prototype values. Keep lookup values unknown rather than claiming
+    // every string key resolves to a department name.
+    /** @type {Record<string, unknown>} */ const m = {}
     for (const d of departments) m[d.id] = d.name
     return m
   }, [departments])
@@ -140,6 +174,7 @@ export default function StaffOperations() {
   }, [templates, filterDept])
 
   const tasksByStatus = useMemo(() => {
+    /** @type {Record<'pending'|'in_progress'|'completed'|'cancelled', TaskAssignmentView[]>} */
     const groups = { pending: [], in_progress: [], completed: [], cancelled: [] }
     for (const t of tasks) {
       const s = t.status || 'pending'
@@ -170,9 +205,10 @@ export default function StaffOperations() {
     } catch (e) { setError(e?.message || 'Failed to save department') }
   }
 
+  /** @param {string} id */
   const handleDeleteDepartment = async (id) => {
     try {
-      const result = await window.api.staffOperations.deleteStaffDepartment(id)
+      const result = /** @type {StaffOperationResultView|null} */ (await window.api.staffOperations.deleteStaffDepartment(id))
       if (result?.success === false) { setError(result.error || 'Cannot delete department'); return }
       setConfirmDelete(null)
       loadAll()
@@ -207,6 +243,7 @@ export default function StaffOperations() {
     } catch (e) { setError(e?.message || 'Failed to save task') }
   }
 
+  /** @param {string} id @param {string} notes */
   const handleCompleteTask = async (id, notes) => {
     try {
       await window.api.staffOperations.completeTaskAssignment(id, notes)

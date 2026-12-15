@@ -13,7 +13,7 @@ import {
   UsersRound,
   WalletCards
 } from 'lucide-react'
-import { useAccess, useFeatures, useSettings } from '../../app-context'
+import { useAccess, useAuth, useFeatures, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import {
@@ -44,6 +44,7 @@ import RestaurantPurchaseSuggestions from './RestaurantPurchaseSuggestions'
 import RestaurantStations from './RestaurantStations'
 import RestaurantCommercialControl from './RestaurantCommercialControl'
 import RestaurantGrowthControls from './RestaurantGrowthControls'
+import RestaurantLocalTips from './RestaurantLocalTips'
 import BarWorkforceSchedule from './BarWorkforceSchedule'
 import RestaurantInventoryLots from './RestaurantInventoryLots'
 import RestaurantPageGuide from './RestaurantPageGuide'
@@ -55,6 +56,29 @@ import HposExpenses from '../hospitality-pos/HposExpenses'
 const RestaurantSettlementControl = () => <RestaurantCommercialControl section="settlements" />
 const RestaurantFeedbackControl = () => <RestaurantCommercialControl section="feedback" />
 const RestaurantCustomerFunds = () => <><RestaurantCommercialControl section="deposits" /><RestaurantGrowthControls tabKey="customer-funds" /></>
+
+// Local Bar sessions use the local tips authority; hosted sessions keep the
+// original Tips & Payouts page unchanged. Capability props mirror the local
+// service requirements (tip operations need pos.cashup, staff listing needs
+// staff.manage, sale allocation needs pos.reports) and are re-enforced
+// server-side; visibility alone never grants them.
+function RestaurantTipsTab({ outletId = null }) {
+  const { settings } = useSettings()
+  const { user } = useAuth()
+  const access = useAccess()
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  if (!localAuthority) return <RestaurantGrowthControls tabKey="tips" />
+  return (
+    <RestaurantLocalTips
+      businessId={String(user?.lodge_id || settings?.id || settings?.lodge_id || '')}
+      outletId={String(settings?.outlet_id || outletId || '')}
+      staffId={String(user?.id || user?.user_id || '')}
+      canManageStaff={canAccessCapability(access, 'staff.manage')}
+      canReadSales={canAccessCapability(access, 'pos.reports')}
+      canCashup={canAccessCapability(access, 'pos.cashup')}
+    />
+  )
+}
 
 // The lodge F&B route reuses the restaurant operations primitives, but it must
 // keep a single canonical owner for shared records. These adapters are passed
@@ -253,7 +277,7 @@ const WORKSPACES = {
       { key: 'shifts', label: 'Shifts', feature: 'staff', Component: RestaurantShifts },
       { key: 'roster', label: 'Roster', feature: 'staff', Component: BarWorkforceSchedule, description: 'Build the weekly cashier, bartender and supervisor roster.', nextStep: 'Check cover before publishing shifts to the team.' },
       { key: 'performance', label: 'Performance', feature: 'staff', Component: RestaurantStaffPerformance },
-      { key: 'tips', label: 'Tips & Payouts', feature: 'staff', Component: RestaurantGrowthControls, description: 'Pay only earned, available tip balances using a traceable method.', nextStep: 'Confirm the available balance before recording a payout.' }
+      { key: 'tips', label: 'Tips & Payouts', feature: 'staff', Component: RestaurantTipsTab, description: 'Pay only earned, available tip balances using a traceable method.', nextStep: 'Confirm the available balance before recording a payout.' }
     ]
   },
   finance: {
@@ -266,7 +290,7 @@ const WORKSPACES = {
       { key: 'settlements', label: 'Settlements', feature: 'reports', Component: RestaurantSettlementControl },
       { key: 'customer-funds', label: 'Customer Funds', feature: 'pos', Component: RestaurantCustomerFunds },
       { key: 'expenses', label: 'Expenses', feature: 'expenses', Component: HposExpenses },
-      { key: 'tips', label: 'Tips & Payouts', feature: 'staff', Component: RestaurantGrowthControls },
+      { key: 'tips', label: 'Tips & Payouts', feature: 'staff', Component: RestaurantTipsTab },
       { key: 'daily-close', label: 'Daily Close', feature: 'reports', Component: RestaurantDailyClose },
       { key: 'owner-review', label: 'Owner Review & Digest', feature: 'reports', Component: RestaurantOwnerDigest }
     ]
@@ -329,8 +353,13 @@ const WORKSPACE_PRESENTATION = {
   }
 }
 
-function FeatureGate({ feature, context = 'restaurant', children }) {
+function FeatureGate({ feature, context = 'restaurant', addonState = null, children }) {
   const features = useFeatures()
+  // G1: a gated local Bar route already applied the outer gate's resolver
+  // outcome in the tab decision (workspaceTabAccess). Do not re-deny the
+  // mounted tab on base-feature absence here; a denied tab renders
+  // WorkspaceTabDenied as the child instead.
+  if (addonState && typeof addonState === 'object') return children
   if (Object.keys(features || {}).length > 0 && features[feature] === false) {
     return (
       <div className="relative flex min-h-[420px] flex-col items-center justify-center overflow-hidden rounded-[28px] border border-[#d9c7bc] bg-[radial-gradient(circle_at_top,#fff8ef_0%,#f2e7df_62%,#eadbd3_100%)] p-8 text-center shadow-[0_18px_45px_rgba(71,42,52,.12)]">
@@ -381,20 +410,23 @@ class RestaurantWorkspaceErrorBoundary extends Component {
 
 function WorkspaceTabDenied({ reason, feature, context = 'restaurant' }) {
   const commercial = reason === 'commercial'
+  const addon = reason === 'addon'
   return (
-    <div className="relative flex min-h-[420px] flex-col items-center justify-center overflow-hidden rounded-[28px] border border-[#e6c3b3] bg-[linear-gradient(145deg,#fff8f3,#f8e5dd)] p-8 text-center shadow-[0_18px_45px_rgba(119,48,42,.12)]" data-testid="workspace-tab-denied" data-lock-reason={commercial ? 'commercial' : 'role'}>
+    <div className="relative flex min-h-[420px] flex-col items-center justify-center overflow-hidden rounded-[28px] border border-[#e6c3b3] bg-[linear-gradient(145deg,#fff8f3,#f8e5dd)] p-8 text-center shadow-[0_18px_45px_rgba(119,48,42,.12)]" data-testid="workspace-tab-denied" data-lock-reason={addon ? 'addon' : commercial ? 'commercial' : 'role'}>
       <div className="relative grid h-14 w-14 place-items-center rounded-2xl bg-[#34242d] text-[#f0a35c] shadow-lg"><LockKeyhole size={25} /></div>
-      <h2 className="relative mt-5 text-xl font-black tracking-tight text-[#30212a]">{commercial ? 'This operation is not enabled' : 'Role permission required'}</h2>
+      <h2 className="relative mt-5 text-xl font-black tracking-tight text-[#30212a]">{addon ? 'This add-on is not available here' : commercial ? 'This operation is not enabled' : 'Role permission required'}</h2>
       <p className="relative mt-2 max-w-md text-sm leading-6 text-[#765f68]">
-        {commercial
-          ? `This view is outside the current ${context === 'property-outlet' ? 'Lodge' : 'Restaurant & Bar'} package. No operational data has been changed.`
-          : 'Your current role does not include this view. A package upgrade will not change role permissions; ask a manager or administrator to update your access.'}
+        {addon
+          ? 'This view belongs to an add-on that is not open on this till today. Your licence is unchanged and no operational data has been changed.'
+          : commercial
+            ? `This view is outside the current ${context === 'property-outlet' ? 'Lodge' : 'Restaurant & Bar'} package. No operational data has been changed.`
+            : 'Your current role does not include this view. A package upgrade will not change role permissions; ask a manager or administrator to update your access.'}
       </p>
     </div>
   )
 }
 
-export default function RestaurantWorkspace({ workspace, defaultTab = null, context = 'restaurant', theme = 'restaurant', compactHeader = false, outletId = null, fnbModules = null, returnTo = null }) {
+export default function RestaurantWorkspace({ workspace, defaultTab = null, context = 'restaurant', theme = 'restaurant', compactHeader = false, outletId = null, fnbModules = null, returnTo = null, enabledTabs = null, addonState = null }) {
   const [searchParams] = useSearchParams()
   const { settings } = useSettings()
   const access = useAccess()
@@ -407,10 +439,15 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
   // contracts remain the final scope authority.
   const effectiveOutletId = outletId || sanitizeOutletScope(searchParams.get('outlet'))
   const baseDefinition = WORKSPACES[workspace]
-  const tabAccessContext = { access, features: features || {} }
+  // G1: `addonState` is the outer LocalBarAddonGate resolver outcome for
+  // this route (null on hosted mounts). Passing it makes the inner tab
+  // decision use the same outcome as the gate instead of re-reading the
+  // base-feature map alone.
+  const tabAccessContext = { access, features: features || {}, addonState }
   const definition = useMemo(() => {
     if (!baseDefinition) return baseDefinition
     let nextDefinition = baseDefinition
+    if (Array.isArray(enabledTabs)) nextDefinition = { ...nextDefinition, tabs: nextDefinition.tabs.filter((tab) => enabledTabs.includes(tab.key)) }
     const allowedTabs = {
       menu: new Set(['menu', 'recipes', 'prep', 'variance']),
       stock: new Set(['stock', 'purchasing', 'suggestions', 'lots']),
@@ -450,7 +487,7 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
         return { ...tab, Component: () => <LodgeCanonicalBridge adapter={adapter} bridge={bridge} outletId={outletId} returnTo={returnTo} />, description: bridge.description, nextStep: bridge.action, isCanonicalBridge: true }
       })
     return { ...nextDefinition, tabs }
-  }, [access, features, adapter, barOnly, baseDefinition, fnbModules, isPropertyOutlet, outletId, returnTo, workspace])
+  }, [access, features, adapter, barOnly, baseDefinition, fnbModules, isPropertyOutlet, outletId, returnTo, workspace, addonState])
   const requestedTab = searchParams.get('tab')
   // Standalone Bar resolves against the same filtered list shown in
   // navigation; a denied ?tab= renders an explicit denial, never the child.
@@ -463,7 +500,7 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
     return { tab: fallback || null, denied: null }
   },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [definition, requestedTab, defaultTab, isPropertyOutlet, barOnly, workspace, access, features]
+    [definition, requestedTab, defaultTab, isPropertyOutlet, barOnly, workspace, access, features, addonState]
   )
 
   if (!definition) return null
@@ -579,7 +616,7 @@ export default function RestaurantWorkspace({ workspace, defaultTab = null, cont
           ))}
           </div>
         </nav>
-        <FeatureGate feature={viewTab?.feature} context={context}>
+        <FeatureGate feature={viewTab?.feature} context={context} addonState={addonState}>
           <RestaurantWorkspaceErrorBoundary resetKey={`${workspace}:${viewTab?.key}`}>
             {deniedTab
               ? <WorkspaceTabDenied reason={deniedTab.reason} feature={deniedTab.tab?.feature} context={context} />

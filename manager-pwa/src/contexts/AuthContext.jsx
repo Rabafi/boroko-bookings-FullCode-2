@@ -11,28 +11,110 @@ import {
 import { clearSession, getSession, setSession } from '../lib/runtime'
 import { clearSupabaseSessionToken, setSupabaseSessionToken, signOutSupabaseAuth } from '../lib/supabase'
 
-const AuthContext = createContext(null)
-export const useAuth = () => useContext(AuthContext)
+/** @typedef {Awaited<ReturnType<typeof listManagerPwaMemberships>>[number]} ManagerPwaMembership */
+/** @typedef {Record<string, unknown> & {
+ * id: unknown,
+ * name: unknown,
+ * email: string,
+ * role: unknown,
+ * lodge_id: string,
+ * lodge_display_name?: unknown,
+ * lodge_name?: unknown,
+ * property_type?: string | null,
+ * product_family?: string | null,
+ * product_family_label?: unknown,
+ * product_id?: unknown,
+ * commercial_package_key?: unknown,
+ * package_label?: unknown,
+ * hospitality_mode?: unknown,
+ * effective_features?: unknown,
+ * available_memberships?: ManagerPwaMembership[],
+ * pwa_enabled: boolean,
+ * pwa_feature_enabled: boolean,
+ * plan?: unknown,
+ * pwa_plan?: unknown,
+ * session_token: string | null,
+ * session_expires_at?: unknown,
+ * started_at?: unknown,
+ * trusted_device?: boolean,
+ * trusted_until?: unknown
+ * }} ManagerSessionInput */
+/** @typedef {Record<string, unknown> & {
+ * id: unknown,
+ * name: unknown,
+ * email: string,
+ * role: unknown,
+ * lodge_id: string,
+ * lodge_display_name: unknown,
+ * property_type: string | null,
+ * product_family: string | null,
+ * product_family_label: unknown,
+ * product_id: unknown,
+ * commercial_package_key: unknown,
+ * package_label: unknown,
+ * hospitality_mode: unknown,
+ * effective_features: unknown,
+ * available_memberships: ManagerPwaMembership[],
+ * pwa_enabled: boolean,
+ * pwa_feature_enabled: boolean,
+ * plan: unknown,
+ * session_token: string | null,
+ * session_expires_at: unknown,
+ * started_at: unknown,
+ * trusted_device: true,
+ * trusted_until: unknown
+ * }} ManagerSession */
+/**
+ * @typedef {Object} AuthContextValue
+ * @property {ManagerSession|null} user
+ * @property {boolean} loading
+ * @property {(identifier: string, password: string) => Promise<ManagerSession|null>} login
+ * @property {() => Promise<void>} logout
+ * @property {ManagerPwaMembership[]|null} pendingMemberships
+ * @property {ManagerPwaMembership[]|null} pendingLodges
+ * @property {ManagerPwaMembership[]} availableMemberships
+ * @property {(membership: ManagerPwaMembership) => Promise<ManagerSession>} switchMembership
+ * @property {(membership: ManagerPwaMembership) => Promise<ManagerSession>} selectMembership
+ * @property {(membership: ManagerPwaMembership) => Promise<ManagerSession>} selectLodge
+ * @property {() => Promise<void>} cancelMembershipSelection
+ */
 
+const AuthContext = createContext(/** @type {AuthContextValue|null} */ (null))
+/**
+ * App.jsx mounts the application routes inside AuthProvider (line 1219).
+ * This type view records that existing composition and does not add a runtime
+ * provider check.
+ * @returns {AuthContextValue}
+ */
+export const useAuth = () => /** @type {AuthContextValue} */ (useContext(AuthContext))
+
+/** @param {unknown} expiresAt */
 function isSessionExpired(expiresAt) {
   if (!expiresAt) return false
-  const timestamp = new Date(expiresAt).getTime()
+  // Persisted/server date values are expected to be strings or numbers. This
+  // view keeps the existing Date coercion and does not validate stored JSON.
+  const timestamp = new Date(/** @type {string | number} */ (expiresAt)).getTime()
   return Number.isFinite(timestamp) && timestamp <= Date.now()
 }
 
+/** @param {unknown} value @param {number} days */
 function addDaysIso(value, days) {
-  const base = value ? new Date(value).getTime() : Date.now()
+  const base = value ? new Date(/** @type {string | number} */ (value)).getTime() : Date.now()
   const timestamp = Number.isFinite(base) ? base : Date.now()
   return new Date(timestamp + days * 86400000).toISOString()
 }
 
+/** @param {ManagerSessionInput|null} session */
 function trustedUntil(session) {
   if (!session?.trusted_device) return null
-  const explicit = session.trusted_until ? new Date(session.trusted_until).getTime() : NaN
+  const explicit = session.trusted_until
+    ? new Date(/** @type {string | number} */ (session.trusted_until)).getTime()
+    : NaN
   if (Number.isFinite(explicit) && explicit > Date.now()) return session.trusted_until
   return addDaysIso(session.started_at || session.session_expires_at || new Date().toISOString(), 365)
 }
 
+/** @param {ManagerSessionInput} session */
 function isTrustedSessionValid(session) {
   const until = trustedUntil(session)
   if (!until) return false
@@ -43,6 +125,7 @@ function isOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false
 }
 
+/** @param {ManagerSessionInput} row @param {ManagerSessionInput|null} [previous] @returns {ManagerSession} */
 function buildSessionRecord(row, previous = null) {
   return {
     id: row.id,
@@ -73,11 +156,12 @@ function buildSessionRecord(row, previous = null) {
   }
 }
 
+/** @param {{children: import('react').ReactNode}} props */
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null)
+  const [user, setUser] = useState(/** @type {ManagerSession|null} */ (null))
   const [loading, setLoading] = useState(true)
-  const [pendingMemberships, setPendingMemberships] = useState(null)
-  const [availableMemberships, setAvailableMemberships] = useState([])
+  const [pendingMemberships, setPendingMemberships] = useState(/** @type {ManagerPwaMembership[]|null} */ (null))
+  const [availableMemberships, setAvailableMemberships] = useState(/** @type {ManagerPwaMembership[]} */ ([]))
 
   const clearAuthSession = () => {
     clearSupabaseSessionToken()
@@ -87,6 +171,7 @@ export function AuthProvider({ children }) {
     setAvailableMemberships([])
   }
 
+  /** @param {ManagerSessionInput} row @param {ManagerSessionInput|null} [previous] @param {ManagerPwaMembership[]|null} [memberships] @returns {ManagerSession} */
   const startSession = (row, previous = null, memberships = null) => {
     const nextMemberships = Array.isArray(memberships)
       ? memberships
@@ -110,7 +195,9 @@ export function AuthProvider({ children }) {
     let cancelled = false
 
     async function restoreSavedSession() {
-      const saved = getSession()
+      // getSession parses browser storage but deliberately returns unknown;
+      // this is the established persisted-session view, not runtime validation.
+      const saved = /** @type {ManagerSession|null} */ (getSession())
       if (!saved) {
         setLoading(false)
         return
@@ -131,6 +218,7 @@ export function AuthProvider({ children }) {
         }
 
         setSupabaseSessionToken(saved.session_token)
+        /** @type {ManagerSessionInput|null} */
         let profile = null
         try {
           profile = await refreshManagerSession(saved.session_token)
@@ -194,7 +282,7 @@ export function AuthProvider({ children }) {
     if (!user?.session_expires_at) return undefined
     if (isTrustedSessionValid(user)) return undefined
 
-    const expiresInMs = new Date(user.session_expires_at).getTime() - Date.now()
+    const expiresInMs = new Date(/** @type {string | number} */ (user.session_expires_at)).getTime() - Date.now()
     if (!Number.isFinite(expiresInMs)) return undefined
 
     if (expiresInMs <= 0) {
@@ -230,7 +318,9 @@ export function AuthProvider({ children }) {
       }
     }
 
-    const expiryTime = user.session_expires_at ? new Date(user.session_expires_at).getTime() : NaN
+    const expiryTime = user.session_expires_at
+      ? new Date(/** @type {string | number} */ (user.session_expires_at)).getTime()
+      : NaN
     const refreshInMs = Number.isFinite(expiryTime)
       ? Math.max(60_000, expiryTime - Date.now() - 300_000)
       : 24 * 60 * 60 * 1000
@@ -238,6 +328,7 @@ export function AuthProvider({ children }) {
     return () => window.clearTimeout(timer)
   }, [user?.session_token, user?.session_expires_at, user?.trusted_until])
 
+  /** @param {string} identifier @param {string} password @returns {Promise<ManagerSession|null>} */
   const login = async (identifier, password) => {
     const result = await authenticateManager(identifier, password)
     const memberships = Array.isArray(result?.memberships) ? result.memberships : []
@@ -255,6 +346,7 @@ export function AuthProvider({ children }) {
     return startSession(result.user, null, memberships)
   }
 
+  /** @param {ManagerPwaMembership} membership @returns {Promise<ManagerSession>} */
   const selectMembership = async (membership) => {
     if (!membership?.lodge_id) {
       throw new Error('Select a business to continue.')
@@ -269,6 +361,7 @@ export function AuthProvider({ children }) {
     return startSession(result.user, membership, availableMemberships.length ? availableMemberships : [membership])
   }
 
+  /** @param {ManagerPwaMembership} membership @returns {Promise<ManagerSession>} */
   const switchMembership = async (membership) => {
     if (!user?.session_token) {
       throw new Error('Your current manager session is unavailable. Please sign in again.')
@@ -314,7 +407,8 @@ export function AuthProvider({ children }) {
   }
 
   const logout = async () => {
-    const saved = getSession()
+    // Same documented expected-storage view as restoreSavedSession above.
+    const saved = /** @type {ManagerSession|null} */ (getSession())
     try {
       if (saved?.session_token) {
         await logoutManagerSession(saved.session_token)

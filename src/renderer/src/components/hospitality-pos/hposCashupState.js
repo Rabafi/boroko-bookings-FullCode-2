@@ -22,10 +22,11 @@ export function getCashupEvidence(submission = {}) {
   }
 }
 
-export function formatRecordedMoney(value, currency = 'P') {
+export function formatRecordedMoney(value, currency = '') {
   const parsed = parseRecordedMoney(value)
   if (parsed === null) return 'Unavailable'
-  return currency + ' ' + parsed.toLocaleString('en-BW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const formatted = parsed.toLocaleString('en-BW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return currency ? currency + ' ' + formatted : formatted
 }
 
 export function cashupApprovalAllowed(submission) {

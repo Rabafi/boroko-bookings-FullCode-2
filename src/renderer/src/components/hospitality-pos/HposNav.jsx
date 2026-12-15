@@ -12,12 +12,12 @@ import { getUiVocabulary } from '../../../../shared/uiVocabulary'
 import { isTillSoundEnabled, subscribeTillSound, toggleTillSound } from '../../../../shared/tillSound'
 import { productLogoColor } from '../../assets/productLogos'
 
-function SyncIndicator({ syncStatus, onOpenHealth }) {
+function SyncIndicator({ syncStatus, onOpenHealth, localAuthority }) {
   const isOnline = syncStatus?.isOnline !== false
   const pending = syncStatus?.pending || 0
   const failed = syncStatus?.failed || 0
   const syncInProgress = syncStatus?.syncInProgress
-  const needsAttention = !isOnline || pending > 0 || failed > 0
+  const needsAttention = !localAuthority && (!isOnline || pending > 0 || failed > 0)
 
   return (
     <button
@@ -44,7 +44,9 @@ function SyncIndicator({ syncStatus, onOpenHealth }) {
         cursor: 'pointer'
       }}
     >
-      {syncInProgress ? (
+      {localAuthority ? (
+        <Database size={12} />
+      ) : syncInProgress ? (
         <RefreshCw size={12} style={{ animation: 'spin 1s linear infinite' }} />
       ) : isOnline ? (
         <Wifi size={12} />
@@ -52,7 +54,7 @@ function SyncIndicator({ syncStatus, onOpenHealth }) {
         <WifiOff size={12} />
       )}
       <span>
-        {isOnline
+        {localAuthority ? 'Local database' : isOnline
           ? (failed > 0 ? `${failed} failed` : pending > 0 ? `${pending} pending` : 'Online')
           : 'Offline'}
       </span>
@@ -261,7 +263,7 @@ function HposBarGuidesPanel({ settings, onClose }) {
     </div>
   )
 }
-export default function HposNav({ settings, user, syncStatus, trialStatus, isPosRoute, onClockIn, onLogout, onNotifications, onSearch, density, onDensityChange, barOnly: barOnlyProp }) {
+export default function HposNav({ settings, user, syncStatus, trialStatus, isPosRoute, onClockIn, onLogout, onNotifications, onSearch, density, onDensityChange, localAuthority = false, barOnly: barOnlyProp }) {
   const navigate = useNavigate()
   const [showProfile, setShowProfile] = useState(false)
   const [showGuides, setShowGuides] = useState(false)
@@ -339,6 +341,8 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
         <button type="button" className="hpos-command-trigger" onClick={onSearch} aria-label={`Search ${barOnly ? 'bar' : 'restaurant'} workspaces and actions`}><Search size={15}/><span>Search anything…</span><kbd>Ctrl K</kbd></button>
         <LiveClock />
 
+        {/* The trial is a real licence state on a local Bar too: keep the
+            remaining-days pill visible in both workspaces. */}
         <TrialStatusIndicator
           trialStatus={trialStatus}
           onOpenSubscription={() => goTo('/settings?tab=license')}
@@ -346,6 +350,7 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
 
         <SyncIndicator
           syncStatus={syncStatus}
+          localAuthority={localAuthority}
           onOpenHealth={() => goTo('/hpos/system-health')}
         />
 

@@ -1,5 +1,6 @@
 // @ts-check
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import {
   ArchiveRestore,
   BadgeDollarSign,
@@ -14,9 +15,10 @@ import {
   TrendingDown,
   X,
 } from "lucide-react";
-import { useAccess, useSettings } from "../../app-context";
+import { useAccess, useSettings, useAuth } from "../../app-context";
 import { canAccessCapability } from "../../../../shared/accessControl";
 import { isBarOnlyMode } from "../../../../shared/propertyTypes";
+import { createBarLocalRestaurantStockApi } from "./barLocalRestaurantStockApi";
 
 const today = () => {
   const value = new Date();
@@ -77,7 +79,28 @@ const ACTION = {
 export default function RestaurantStock() {
   const access = useAccess();
   const { settings } = useSettings();
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const barOnly = isBarOnlyMode(settings);
+  const localAuthority = settings?.authority_mode === "bar_local";
+  const localScopeKey = localAuthority
+    ? [settings?.id || settings?.lodge_id || "", settings?.outlet_id || "", user?.id || ""].join(":")
+    : "cloud";
+  const currentScopeKey = useRef(localScopeKey);
+  currentScopeKey.current = localScopeKey;
+  const loadSequence = useRef(0);
+  const localStockPro = useMemo(() => {
+    if (!localAuthority) return null;
+    try {
+      return createBarLocalRestaurantStockApi(window.api?.barLocal, {
+        businessId: String(settings?.id || settings?.lodge_id || ""),
+        outletId: String(settings?.outlet_id || ""),
+        staffId: String(user?.id || ""),
+      });
+    } catch (error) {
+      return { error };
+    }
+  }, [localAuthority, settings?.id, settings?.lodge_id, settings?.outlet_id, user?.id]);
   const canManageInventory = canAccessCapability(access, "inventory.manage");
   const currency = settings?.currency || "P";
   const [tab, setTab] = useState("stock");
@@ -86,13 +109,19 @@ export default function RestaurantStock() {
   const [movements, setMovements] = useState([]);
   const [movementDate, setMovementDate] = useState(today);
   const [stocktakes, setStocktakes] = useState([]);
+  const [stockReadVerified, setStockReadVerified] = useState(false);
+  const [stockValuation, setStockValuation] = useState(null);
+  const [stockValuationError, setStockValuationError] = useState("");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [adjusting, setAdjusting] = useState(null);
-  const [adjustment, setAdjustment] = useState({ delta: "", notes: "" });
+  const [adjustment, setAdjustment] = useState({ delta: "", notes: "", manager_pin: "", operation_id: "" });
+  const [adjustmentOutcomeUnknown, setAdjustmentOutcomeUnknown] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [editingItemOperation, setEditingItemOperation] = useState(null);
+  const [editingItemOutcomeUnknown, setEditingItemOutcomeUnknown] = useState(false);
   const [newItem, setNewItem] = useState({
     name: "",
     category: "",
@@ -101,15 +130,63 @@ export default function RestaurantStock() {
     reorder_level: "",
     unit_cost: "",
   });
+  const [newItemOperationId, setNewItemOperationId] = useState(null);
+  const [newItemOutcomeUnknown, setNewItemOutcomeUnknown] = useState(false);
   const [activeStocktake, setActiveStocktake] = useState(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const load = async (selectedMovementDate = movementDate) => {
+    const sequence = ++loadSequence.current;
+    const scopeAtStart = localScopeKey;
+    const isCurrent = () => sequence === loadSequence.current && (!localAuthority || scopeAtStart === currentScopeKey.current);
     setLoading(true);
     setError("");
+    if (localAuthority) {
+      setStockReadVerified(false);
+      setItems([]);
+      setLowStock([]);
+      setMovements([]);
+      setStocktakes([]);
+      setStockValuation(null);
+      setStockValuationError("");
+    }
     try {
+      if (localAuthority) {
+        if (!localStockPro || localStockPro.error) {
+          throw localStockPro?.error || new Error("The signed-in local Bar stock scope is unavailable.");
+        }
+        const inventory = localStockPro.inventory;
+        const stockRead = await inventory.getItemsWithReadStatus();
+        if (stockRead?.complete !== true || stockRead.source !== "bar_local" || !Array.isArray(stockRead.items)) {
+          throw new Error("The local Bar stock read is incomplete. Refresh before relying on the list.");
+        }
+        const snapshot = await inventory.getRestaurantStockSnapshot(selectedMovementDate);
+        if (snapshot?.complete !== true || !Number.isSafeInteger(snapshot.snapshot_watermark) || snapshot.snapshot_watermark < 0 ||
+            !Array.isArray(snapshot.items) || !Array.isArray(snapshot.lowStock) || !Array.isArray(snapshot.movements) || !Array.isArray(snapshot.stocktakes)) {
+          throw new Error("The local Bar stock snapshot is incomplete. Refresh before relying on the list.");
+        }
+        if (!isCurrent()) return;
+        setItems(snapshot.items);
+        setLowStock(snapshot.lowStock);
+        setMovements(snapshot.movements);
+        setStocktakes(snapshot.stocktakes);
+        setStockReadVerified(true);
+        try {
+          const valuation = await inventory.getStockValuationReport(selectedMovementDate, selectedMovementDate);
+          if (valuation?.complete !== true || !Number.isFinite(Number(valuation.valued_amount))) {
+            throw new Error("The local stock valuation is incomplete.");
+          }
+          if (!isCurrent()) return;
+          setStockValuation(valuation);
+        } catch (valuationError) {
+          if (!isCurrent()) return;
+          setStockValuation(null);
+          setStockValuationError(valuationError?.message || "Local stock valuation is unavailable.");
+        }
+        return;
+      }
       const snapshot = window.api.inventory.getRestaurantStockSnapshot
         ? await window.api.inventory.getRestaurantStockSnapshot(
             selectedMovementDate,
@@ -130,6 +207,7 @@ export default function RestaurantStock() {
             stocktakes,
           }));
       if (snapshot?.error) throw new Error(snapshot.error);
+      if (!isCurrent()) return;
       setItems(Array.isArray(snapshot?.items) ? snapshot.items : []);
       setLowStock(Array.isArray(snapshot?.lowStock) ? snapshot.lowStock : []);
       setMovements(
@@ -138,15 +216,29 @@ export default function RestaurantStock() {
       setStocktakes(
         Array.isArray(snapshot?.stocktakes) ? snapshot.stocktakes : [],
       );
+      setStockReadVerified(true);
+      setStockValuation(null);
+      setStockValuationError("");
     } catch (err) {
+      if (!isCurrent()) return;
+      if (localAuthority) {
+        setItems([]);
+        setLowStock([]);
+        setMovements([]);
+        setStocktakes([]);
+        setStockReadVerified(false);
+        setStockValuation(null);
+        setStockValuationError(err?.message || "Local stock valuation is unavailable.");
+      }
       setError(err?.message || `Could not load ${barOnly ? "bar" : "restaurant"} inventory.`);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
   useEffect(() => {
     load();
-  }, []);
+    return () => { loadSequence.current += 1; };
+  }, [localAuthority, localStockPro]);
 
   const categories = useMemo(
     () =>
@@ -176,10 +268,26 @@ export default function RestaurantStock() {
     (row) => row.status !== "posted",
   ).length;
   const stockValue = items.reduce((sum, item) => sum + qty(item.current_stock) * qty(item.latest_unit_cost ?? item.unit_cost), 0);
+  const confirmedStockValue = localAuthority
+    ? stockValuation && stockReadVerified
+      ? `${Number(stockValuation.missing_cost_products || 0) > 0 ? "≥" : ""}${currency}${Number(stockValuation.valued_amount).toFixed(2)}`
+      : "—"
+    : `${currency}${stockValue.toFixed(2)}`;
+  const stockValueDetail = localAuthority
+    ? !stockReadVerified ? "Stock valuation is not verified"
+      : !stockValuation ? (stockValuationError || "Stock valuation is unavailable")
+        : Number(stockValuation.missing_cost_products || 0) > 0
+          ? `${stockValuation.missing_cost_products} item(s) have no verified cost`
+          : "Verified on-hand value at frozen cost"
+    : "On-hand quantity at latest unit cost";
   const formInput =
     "mt-1 w-full rounded-xl border border-[#d7c9c8] bg-[#fffdfb] px-3 py-2 text-sm text-[#35242c] outline-none focus:border-[#d87945] focus:ring-2 focus:ring-[#f4d2bb]";
 
   const saveAdjustment = async () => {
+    if (localAuthority && !stockReadVerified) {
+      setError("Refresh and verify local stock before recording a stock change.");
+      return;
+    }
     const delta = Number(adjustment.delta);
     if (
       !adjusting ||
@@ -190,22 +298,44 @@ export default function RestaurantStock() {
       setError("Enter a non-zero quantity and a reason for this adjustment.");
       return;
     }
+    if (localAuthority && delta < 0 && !/^\d{4,12}$/.test(adjustment.manager_pin)) {
+      setError("A different authorised manager must enter a 4–12 digit PIN to approve waste or loss.");
+      return;
+    }
     setSaving(true);
     setError("");
+    const scopeAtStart = localScopeKey;
+    let localCommandSubmitted = false;
     try {
-      const result = await window.api.inventory.adjustStock(
-        adjusting.id,
-        delta,
-        adjustment.notes.trim(),
-        null,
-        crypto.randomUUID(),
-      );
-      if (!result?.success)
-        throw new Error(result?.error || "Could not record this adjustment.");
+      const operationId = adjustment.operation_id || crypto.randomUUID();
+      if (localAuthority) {
+        if (!localStockPro || localStockPro.error) throw localStockPro?.error || new Error("The local Bar stock scope is unavailable.");
+        localCommandSubmitted = true;
+        const result = await localStockPro.inventory.adjustStock(
+          adjusting.id, delta, adjustment.notes.trim(), null, operationId, adjustment.manager_pin,
+        );
+        if (!result?.success) {
+          const failure = new Error(result?.error || "Could not record this local stock adjustment.");
+          failure.outcome = result?.outcome;
+          throw failure;
+        }
+      } else {
+        const result = await window.api.inventory.adjustStock(
+          adjusting.id, delta, adjustment.notes.trim(), null, operationId,
+        );
+        if (!result?.success) throw new Error(result?.error || "Could not record this adjustment.");
+      }
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return;
       setNotice(`Stock adjusted for ${adjusting.name}.`);
       setAdjusting(null);
       await load();
     } catch (err) {
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return;
+      if (localAuthority && localCommandSubmitted) {
+        const definitelyNotSubmitted = /nothing was submitted/i.test(String(err?.message || ""));
+        if (err?.outcome === "unknown" || (!definitelyNotSubmitted && !["refused", "terminal_refusal"].includes(err?.outcome))) setAdjustmentOutcomeUnknown(true);
+        else setAdjustmentOutcomeUnknown(false);
+      }
       setError(err?.message || "Could not record this adjustment.");
     } finally {
       setSaving(false);
@@ -213,23 +343,46 @@ export default function RestaurantStock() {
   };
 
   const createItem = async () => {
+    if (localAuthority && !stockReadVerified) {
+      setError("Refresh and verify the local Bar stock scope before adding an item.");
+      return;
+    }
     if (!newItem.name.trim()) {
       setError("Enter an inventory item name.");
       return;
     }
     setSaving(true);
     setError("");
+    const scopeAtStart = localScopeKey;
+    let localCommandSubmitted = false;
     try {
-      const result = await window.api.inventory.createItem({
+      if (localAuthority && (!localStockPro || localStockPro.error)) {
+        throw localStockPro?.error || new Error("The local Bar stock scope is unavailable.");
+      }
+      const request = {
         name: newItem.name.trim(),
         category: newItem.category.trim() || null,
         current_stock: qty(newItem.opening_stock),
         unit: newItem.unit.trim() || "each",
         reorder_level: qty(newItem.reorder_level),
         unit_cost: newItem.unit_cost === "" ? null : Number(newItem.unit_cost),
-      });
-      if (!result?.success)
-        throw new Error(result?.error || "Could not create inventory item.");
+        ...(localAuthority ? { outlet_id: settings?.outlet_id || null } : {}),
+      };
+      const requestKey = JSON.stringify(request);
+      const operation = localAuthority
+        ? (newItemOperationId?.payload === requestKey ? newItemOperationId : { id: crypto.randomUUID(), payload: requestKey })
+        : null;
+      if (localAuthority) setNewItemOperationId(operation);
+      localCommandSubmitted = localAuthority;
+      const result = localAuthority
+        ? await localStockPro.inventory.createItem({ ...request, operation_id: operation.id })
+        : await window.api.inventory.createItem(request);
+      if (!result?.success) {
+        const failure = new Error(result?.error || "Could not create inventory item.");
+        failure.outcome = result?.outcome;
+        throw failure;
+      }
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return;
       setNewItem({
         name: "",
         category: "",
@@ -239,11 +392,18 @@ export default function RestaurantStock() {
         unit_cost: "",
       });
       setShowCreate(false);
+      setNewItemOperationId(null);
+      setNewItemOutcomeUnknown(false);
       setNotice(
         "Inventory item created. Link it to a Menu item when it becomes sellable.",
       );
       await load();
     } catch (err) {
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return;
+      if (localAuthority && localCommandSubmitted) {
+        if (err?.outcome === "unknown" || !["refused", "terminal_refusal"].includes(err?.outcome)) setNewItemOutcomeUnknown(true);
+        else setNewItemOutcomeUnknown(false);
+      }
       setError(err?.message || "Could not create inventory item.");
     } finally {
       setSaving(false);
@@ -251,26 +411,60 @@ export default function RestaurantStock() {
   };
 
   const saveItemDetails = async () => {
+    if (localAuthority && !stockReadVerified) {
+      setError("Refresh and verify local stock before editing an item.");
+      return;
+    }
     if (!editing?.name?.trim()) {
       setError("Enter an inventory item name.");
       return;
     }
     setSaving(true);
     setError("");
+    const scopeAtStart = localScopeKey;
+    let localCommandSubmitted = false;
     try {
-      const result = await window.api.inventory.updateItem(editing.id, {
+      if (localAuthority && (!localStockPro || localStockPro.error)) {
+        throw localStockPro?.error || new Error("The local Bar stock scope is unavailable.");
+      }
+      const request = {
         name: editing.name.trim(),
         category: editing.category?.trim() || null,
         unit: editing.unit?.trim() || "each",
         reorder_level: qty(editing.reorder_level),
         unit_cost: qty(editing.unit_cost),
-      });
-      if (!result?.success)
-        throw new Error(result?.error || "Could not update inventory item.");
+        ...(localAuthority ? {
+          outlet_id: settings?.outlet_id || null,
+          expected_version: Number(editing.product_version),
+        } : {}),
+      };
+      const operation = localAuthority
+        ? (editingItemOperation?.payload === JSON.stringify(request)
+          ? editingItemOperation
+          : { id: crypto.randomUUID(), payload: JSON.stringify(request) })
+        : null;
+      if (localAuthority) setEditingItemOperation(operation);
+      localCommandSubmitted = localAuthority;
+      const result = localAuthority
+        ? await localStockPro.inventory.updateItem(editing.id, { ...request, operation_id: operation.id })
+        : await window.api.inventory.updateItem(editing.id, request);
+      if (!result?.success) {
+        const failure = new Error(result?.error || "Could not update inventory item.");
+        failure.outcome = result?.outcome;
+        throw failure;
+      }
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return;
       setNotice(`Inventory details updated for ${editing.name}.`);
       setEditing(null);
+      setEditingItemOperation(null);
+      setEditingItemOutcomeUnknown(false);
       await load();
     } catch (err) {
+      if (localAuthority && scopeAtStart !== currentScopeKey.current) return;
+      if (localAuthority && localCommandSubmitted) {
+        if (err?.outcome === "unknown" || !["refused", "terminal_refusal"].includes(err?.outcome)) setEditingItemOutcomeUnknown(true);
+        else setEditingItemOutcomeUnknown(false);
+      }
       setError(err?.message || "Could not update inventory item.");
     } finally {
       setSaving(false);
@@ -278,6 +472,10 @@ export default function RestaurantStock() {
   };
 
   const openStocktake = async (id) => {
+    if (localAuthority) {
+      setError("Local Bar counts are recorded as verified blind-count entries. Open Service stock to start a bottle or stock count.");
+      return;
+    }
     try {
       const result = await window.api.inventory.getStocktake(id);
       if (!result?.id) throw new Error("Could not open this stocktake.");
@@ -293,6 +491,10 @@ export default function RestaurantStock() {
     }
   };
   const startStocktake = async () => {
+    if (localAuthority) {
+      navigate("/hpos/stock");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -314,6 +516,10 @@ export default function RestaurantStock() {
   };
   const saveCounts = async (post = false) => {
     if (!activeStocktake) return;
+    if (localAuthority) {
+      setError("Draft stocktakes are not supported for local Bar authority. Use Service stock to record a verified blind count.");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -380,8 +586,11 @@ export default function RestaurantStock() {
                 <button
                   onClick={() => {
                     setError("");
+                    setNewItemOperationId(null);
+                    setNewItemOutcomeUnknown(false);
                     setShowCreate(true);
                   }}
+                  disabled={localAuthority && !stockReadVerified}
                   className="inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-extrabold shadow-lg"
                   style={ACTION.primary}
                 >
@@ -389,10 +598,10 @@ export default function RestaurantStock() {
                 </button>
                 <button
                   onClick={startStocktake}
-                  disabled={saving}
+                  disabled={saving || (localAuthority && !stockReadVerified)}
                   className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3 py-2.5 text-sm font-extrabold text-white disabled:opacity-60"
                 >
-                  <ClipboardCheck size={16} /> Start stocktake
+                  <ClipboardCheck size={16} /> {localAuthority ? "Count bottles & stock" : "Start stocktake"}
                 </button>
               </>
             )}
@@ -402,38 +611,38 @@ export default function RestaurantStock() {
           {[
             [
               "Tracked items",
-              items.length,
-              "Everything in the stock ledger",
+              localAuthority && !stockReadVerified ? "—" : items.length,
+              localAuthority && !stockReadVerified ? "Stock read not verified" : localAuthority && !items.length ? "No local stock records yet" : "Everything in the stock ledger",
               ArchiveRestore,
             ],
             [
               "Need attention",
-              lowStock.length,
-              lowStock.length
+              localAuthority && !stockReadVerified ? "—" : lowStock.length,
+              localAuthority && !stockReadVerified ? "Stock read not verified" : localAuthority && !items.length ? "No local stock records yet" : lowStock.length
                 ? "At or below reorder point"
                 : "No reorder warnings",
               TrendingDown,
             ],
             [
               "Out of stock",
-              outOfStock,
-              outOfStock
+              localAuthority && !stockReadVerified ? "—" : outOfStock,
+              localAuthority && !stockReadVerified ? "Stock read not verified" : localAuthority && !items.length ? "No local stock records yet" : outOfStock
                 ? "Review linked menu availability"
                 : "Nothing at zero",
               PackageSearch,
             ],
             [
-              "Open counts",
-              draftStocktakes,
-              draftStocktakes
+              localAuthority ? "Count records" : "Open counts",
+              localAuthority && !stockReadVerified ? "—" : localAuthority ? stocktakes.length : draftStocktakes,
+              localAuthority && !stockReadVerified ? "Count status not verified" : localAuthority ? "Verified posted blind-count history" : draftStocktakes
                 ? "Finish or review draft counts"
                 : "No count awaiting review",
               Clock3,
             ],
             [
               "Stock value",
-              `${currency}${stockValue.toFixed(2)}`,
-              "On-hand quantity at latest unit cost",
+              confirmedStockValue,
+              stockValueDetail,
               BadgeDollarSign,
             ],
           ].map(([label, value, detail, Icon]) => (
@@ -468,7 +677,7 @@ export default function RestaurantStock() {
         {[
           ["stock", "Stock health"],
           ["movements", "Movement ledger"],
-          ["stocktakes", "Physical counts"],
+          ["stocktakes", localAuthority ? "Blind count history" : "Physical counts"],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -484,6 +693,12 @@ export default function RestaurantStock() {
         <div className="py-20 text-center text-sm font-semibold text-[#806d73]">
           Loading live inventory…
         </div>
+      ) : localAuthority && !stockReadVerified ? (
+        <section className="mt-5 rounded-[22px] border border-[#f2b4aa] bg-[#fff0ed] p-6 text-[#8b3027]">
+          <h2 className="text-lg font-black">Local stock is unavailable</h2>
+          <p className="mt-2 text-sm">The app could not verify this outlet’s stock, movement and count records. No empty or zero totals are being reported.</p>
+          <button onClick={() => { void load(); }} className="mt-4 rounded-xl bg-white px-4 py-2.5 text-sm font-extrabold text-[#693c33]">Retry stock read</button>
+        </section>
       ) : tab === "stock" ? (
         <section className="mt-5 overflow-hidden rounded-[22px] border border-[#decfd0] bg-[linear-gradient(145deg,#fffdfb,#f7efeb)] shadow-[0_12px_28px_rgba(65,38,48,.08)]">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e8dcda] px-5 py-5">
@@ -596,12 +811,15 @@ export default function RestaurantStock() {
                               onClick={() => {
                                 setEditing({
                                   id: item.id,
+                                  product_version: item.product_version,
                                   name: item.name || "",
                                   category: item.category || "",
                                   unit: item.unit || "each",
                                   reorder_level: item.reorder_level ?? "",
                                   unit_cost: item.latest_unit_cost ?? "",
                                 });
+                                setEditingItemOperation(null);
+                                setEditingItemOutcomeUnknown(false);
                                 setError("");
                               }}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8c0b9] bg-white px-3 py-2 text-xs font-extrabold text-[#693c33] hover:border-[#d87945]"
@@ -611,7 +829,8 @@ export default function RestaurantStock() {
                             <button
                               onClick={() => {
                                 setAdjusting(item);
-                                setAdjustment({ delta: "", notes: "" });
+                                setAdjustment({ delta: "", notes: "", manager_pin: "", operation_id: crypto.randomUUID() });
+                                setAdjustmentOutcomeUnknown(false);
                                 setError("");
                               }}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8c0b9] bg-white px-3 py-2 text-xs font-extrabold text-[#693c33] hover:border-[#d87945]"
@@ -630,7 +849,9 @@ export default function RestaurantStock() {
                       colSpan={canManageInventory ? 6 : 5}
                       className="px-4 py-14 text-center text-[#806d73]"
                     >
-                      No inventory item matches that search.
+                      {localAuthority && !items.length && !search.trim() && categoryFilter === "all"
+                        ? "No local stock items yet. Add the first item to begin counting stock."
+                        : "No inventory item matches that search."}
                     </td>
                   </tr>
                 )}
@@ -653,12 +874,13 @@ export default function RestaurantStock() {
           rows={stocktakes}
           canManageInventory={canManageInventory}
           onOpen={openStocktake}
+          emptyText={localAuthority ? "No local blind-count records yet." : "No physical counts have been started."}
         />
       )}
 
       {adjusting && (
         <Modal
-          onClose={saving ? null : () => setAdjusting(null)}
+          onClose={saving || adjustmentOutcomeUnknown ? null : () => setAdjusting(null)}
           title={`Adjust ${adjusting.name}`}
           subtitle="Every adjustment creates an auditable movement. Use a positive amount for stock in and a negative amount for waste, loss or breakage."
         >
@@ -670,9 +892,8 @@ export default function RestaurantStock() {
               type="number"
               step="0.01"
               value={adjustment.delta}
-              onChange={(e) =>
-                setAdjustment({ ...adjustment, delta: e.target.value })
-              }
+              disabled={adjustmentOutcomeUnknown}
+              onChange={(e) => setAdjustment({ ...adjustment, delta: e.target.value, operation_id: crypto.randomUUID() })}
               placeholder="Use - for a reduction"
             />
           </label>
@@ -682,25 +903,33 @@ export default function RestaurantStock() {
               className={formInput}
               rows="3"
               value={adjustment.notes}
-              onChange={(e) =>
-                setAdjustment({ ...adjustment, notes: e.target.value })
-              }
+              disabled={adjustmentOutcomeUnknown}
+              onChange={(e) => setAdjustment({ ...adjustment, notes: e.target.value, operation_id: crypto.randomUUID() })}
               placeholder="Physical count, breakage, spoilage…"
             />
           </label>
+          {localAuthority && Number(adjustment.delta) < 0 && (
+            <label className="mt-4 block text-sm font-bold text-[#5d464e]">
+              Different manager approval PIN
+              <input className={formInput} type="password" inputMode="numeric" autoComplete="off" value={adjustment.manager_pin} disabled={adjustmentOutcomeUnknown} onChange={(e) => setAdjustment({ ...adjustment, manager_pin: e.target.value })} />
+              <small className="mt-1 block font-medium text-[#907b82]">A manager other than the person recording the loss must approve it.</small>
+            </label>
+          )}
+          {adjustmentOutcomeUnknown && <p role="alert" className="mt-4 rounded-xl border border-[#f2c094] bg-[#fff1de] p-3 text-sm font-semibold text-[#794017]">The save outcome is unknown. Retry this exact adjustment before recording another one.</p>}
           <ModalActions
-            onCancel={() => setAdjusting(null)}
+            onCancel={() => { setAdjusting(null); setAdjustmentOutcomeUnknown(false); }}
             onConfirm={saveAdjustment}
-            confirmLabel={saving ? "Saving…" : "Record adjustment"}
+            confirmLabel={saving ? "Saving…" : adjustmentOutcomeUnknown ? "Retry exact adjustment" : "Record adjustment"}
             busy={saving}
+            disableCancel={adjustmentOutcomeUnknown}
           />
         </Modal>
       )}
       {showCreate && (
         <Modal
-          onClose={saving ? null : () => setShowCreate(false)}
+          onClose={saving || newItemOutcomeUnknown ? null : () => setShowCreate(false)}
           title="Add inventory item"
-          subtitle="Create a business-wide stock item. Its opening unit cost is an estimate; each supplier receipt updates the moving-average cost used for stock valuation."
+          subtitle={localAuthority ? "Create a stock record for the authenticated Bar outlet. Enter only a physically checked opening quantity; supplier receipts keep the cost history current." : "Create a business-wide stock item. Its opening unit cost is an estimate; each supplier receipt updates the moving-average cost used for stock valuation."}
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-bold text-[#5d464e] sm:col-span-2">
@@ -709,6 +938,7 @@ export default function RestaurantStock() {
                 autoFocus
                 className={formInput}
                 value={newItem.name}
+                disabled={newItemOutcomeUnknown}
                 onChange={(e) =>
                   setNewItem({ ...newItem, name: e.target.value })
                 }
@@ -719,6 +949,7 @@ export default function RestaurantStock() {
               <select
                 className={formInput}
                 value={newItem.category}
+                disabled={newItemOutcomeUnknown}
                 onChange={(e) =>
                   setNewItem({ ...newItem, category: e.target.value })
                 }
@@ -736,6 +967,7 @@ export default function RestaurantStock() {
               <select
                 className={formInput}
                 value={newItem.unit}
+                disabled={newItemOutcomeUnknown}
                 onChange={(e) =>
                   setNewItem({ ...newItem, unit: e.target.value })
                 }
@@ -764,6 +996,7 @@ export default function RestaurantStock() {
                   step="0.01"
                   placeholder={placeholder}
                   value={newItem[key]}
+                  disabled={newItemOutcomeUnknown}
                   onChange={(e) =>
                     setNewItem({ ...newItem, [key]: e.target.value })
                   }
@@ -771,17 +1004,19 @@ export default function RestaurantStock() {
               </label>
             ))}
           </div>
+          {newItemOutcomeUnknown && <p role="alert" className="mt-4 rounded-xl border border-[#f2c094] bg-[#fff1de] p-3 text-sm font-semibold text-[#794017]">The save outcome is unknown. Retry with these unchanged details before creating another item.</p>}
           <ModalActions
             onCancel={() => setShowCreate(false)}
             onConfirm={createItem}
-            confirmLabel={saving ? "Creating…" : "Create inventory item"}
+            confirmLabel={saving ? "Creating…" : newItemOutcomeUnknown ? "Retry exact save" : "Create inventory item"}
             busy={saving}
+            disableCancel={newItemOutcomeUnknown}
           />
         </Modal>
       )}
       {editing && (
         <Modal
-          onClose={saving ? null : () => setEditing(null)}
+          onClose={saving || editingItemOutcomeUnknown ? null : () => setEditing(null)}
           title={`Edit ${editing.name}`}
           subtitle="Update the catalogue details and reorder point. Record real stock changes through Adjust, Purchasing or a physical count."
         >
@@ -792,6 +1027,7 @@ export default function RestaurantStock() {
                 autoFocus
                 className={formInput}
                 value={editing.name}
+                disabled={editingItemOutcomeUnknown}
                 onChange={(e) =>
                   setEditing({ ...editing, name: e.target.value })
                 }
@@ -802,6 +1038,7 @@ export default function RestaurantStock() {
               <select
                 className={formInput}
                 value={editing.category}
+                disabled={editingItemOutcomeUnknown}
                 onChange={(e) =>
                   setEditing({ ...editing, category: e.target.value })
                 }
@@ -822,6 +1059,7 @@ export default function RestaurantStock() {
               <select
                 className={formInput}
                 value={editing.unit}
+                disabled={editingItemOutcomeUnknown}
                 onChange={(e) =>
                   setEditing({ ...editing, unit: e.target.value })
                 }
@@ -844,6 +1082,7 @@ export default function RestaurantStock() {
                 min="0"
                 step="0.01"
                 value={editing.reorder_level}
+                disabled={editingItemOutcomeUnknown}
                 onChange={(e) =>
                   setEditing({ ...editing, reorder_level: e.target.value })
                 }
@@ -857,6 +1096,7 @@ export default function RestaurantStock() {
                 min="0"
                 step="0.0001"
                 value={editing.unit_cost}
+                disabled={editingItemOutcomeUnknown}
                 onChange={(e) =>
                   setEditing({ ...editing, unit_cost: e.target.value })
                 }
@@ -867,11 +1107,13 @@ export default function RestaurantStock() {
               </small>
             </label>
           </div>
+          {editingItemOutcomeUnknown && <p role="alert" className="mt-4 rounded-xl border border-[#f2c094] bg-[#fff1de] p-3 text-sm font-semibold text-[#794017]">The save outcome is unknown. Retry with these unchanged details before editing another item.</p>}
           <ModalActions
             onCancel={() => setEditing(null)}
             onConfirm={saveItemDetails}
-            confirmLabel={saving ? "Saving…" : "Save item details"}
+            confirmLabel={saving ? "Saving…" : editingItemOutcomeUnknown ? "Retry exact save" : "Save item details"}
             busy={saving}
+            disableCancel={editingItemOutcomeUnknown}
           />
         </Modal>
       )}
@@ -1030,7 +1272,7 @@ function Ledger({ movements, currency, date, onDateChange }) {
     </section>
   );
 }
-function Counts({ rows, canManageInventory, onOpen }) {
+function Counts({ rows, canManageInventory, onOpen, emptyText = "No physical counts have been started." }) {
   return (
     <section className="mt-5 overflow-hidden rounded-[22px] border border-[#decfd0] bg-[#fffdfb] shadow-[0_12px_28px_rgba(65,38,48,.08)]">
       <div className="border-b border-[#e8dcda] px-5 py-5">
@@ -1085,7 +1327,7 @@ function Counts({ rows, canManageInventory, onOpen }) {
                   colSpan="4"
                   className="px-4 py-14 text-center text-[#806d73]"
                 >
-                  No physical counts have been started.
+                  {emptyText}
                 </td>
               </tr>
             )}
@@ -1139,12 +1381,12 @@ function Modal({ title, subtitle, children, wide = false, onClose }) {
     </div>
   );
 }
-function ModalActions({ onCancel, onConfirm, confirmLabel, busy }) {
+function ModalActions({ onCancel, onConfirm, confirmLabel, busy, disableCancel = false }) {
   return (
     <div className="mt-6 flex justify-end gap-2">
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || disableCancel}
         onClick={onCancel}
         className="rounded-xl border border-[#d8c8c7] bg-white px-4 py-2.5 text-sm font-extrabold text-[#604a52] disabled:opacity-50"
       >

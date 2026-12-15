@@ -1,13 +1,16 @@
 // @ts-check
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Search, Building2, Home, Receipt, LifeBuoy, Users, Server, X } from 'lucide-react'
 import { ErrorNotice } from './shared/ErrorNotice'
+import { ADMIN_READ_SPECS, decodeAdminResult } from '../utils/adminApi'
+import { useScopedRead } from '../utils/useScopedRead'
+import { adaptSearchResults, groupSearchResults, initialHighlightIndex, moveHighlight } from './command-central/searchAdapter.js'
 
 /** @typedef {Record<string, unknown>} AdminCompanyReadView */
 
 const TYPE_ICONS = {
   company: Building2,
-  lodge: Home,
+  lodges: Home,
   invoice: Receipt,
   ticket: LifeBuoy,
   lead: Users,
@@ -16,122 +19,217 @@ const TYPE_ICONS = {
 
 const TYPE_COLORS = {
   company: 'text-blue-400',
-  lodge: 'text-purple-400',
   invoice: 'text-green-400',
   ticket: 'text-amber-400',
   lead: 'text-cyan-400',
   device: 'text-red-400'
 }
 
-const TYPE_NAV_MAP = {
-  lodge: 'companies',
-  license: 'licensing',
-  ticket: 'tickets',
-  lead: 'leads',
-  device: 'fleet',
-  invoice: 'finance'
-}
+const SEARCH_DEBOUNCE_MS = 250
+const SEARCH_LIMIT = 20
 
-/** @param {{onNavigate?: (section: string) => void, onOpenCompany?: (company: AdminCompanyReadView) => void, companies?: AdminCompanyReadView[]}} props */
-export default function GlobalSearch({ onNavigate, onOpenCompany, companies = [] }) {
+/**
+ * Shared search panel used by the /search section and by the Ctrl+K overlay
+ * (CC05). Reads are scoped (late responses for a superseded query are
+ * ignored via useScopedRead), results are typed by searchAdapter, arrows
+ * move selection, Enter opens the highlighted result, Escape is handed to
+ * the host (overlay closes and returns focus; the section just clears).
+ *
+ * @param {{onOpenResult?: (result: ReturnType<typeof adaptSearchResults>['results'][number]) => void, onEscape?: () => void, placeholder?: string, inputId?: string, autoFocus?: boolean}} props
+ */
+export function SearchPanel({ onOpenResult, onEscape, placeholder = 'Search companies, invoices, tickets, leads, devices...', inputId = 'cc-global-search', autoFocus = false }) {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState(/** @type {unknown} */ ([]))
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(/** @type {unknown} */ (null))
-  const [searched, setSearched] = useState(false)
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [highlighted, setHighlighted] = useState(-1)
+  const inputRef = useRef(null)
 
-  const search = useCallback(async () => {
-    if (query.trim().length < 2) return
-    setLoading(true)
-    setError(null)
-    setSearched(true)
-    try {
-      const res = await window.api.admin.globalSearch(query.trim())
-      // Keep the RPC envelope and its JSON projection unvalidated.
-      const responseView = /** @type {{results?: unknown} | null | undefined} */ (res)
-      setResults(responseView?.results || [])
-    } catch (e) {
-      const errorView = /** @type {{message?: unknown} | null | undefined} */ (e)
-      setError(errorView?.message || 'Search failed')
-      setResults([])
-    }
-    setLoading(false)
+  // Debounce authorised suggest reads by 250 ms; Enter flushes immediately.
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (trimmed.length < 2) { setDebouncedQuery(''); return undefined }
+    const timer = setTimeout(() => setDebouncedQuery(trimmed), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
   }, [query])
 
-  /** @param {import('react').KeyboardEvent<HTMLInputElement>} e */
-  const onKeyDown = (e) => { if (e.key === 'Enter') search() }
+  // A new query clears obsolete highlights synchronously.
+  useEffect(() => { setHighlighted(-1) }, [query])
 
-  const grouped = results.reduce((acc, r) => {
-    if (!acc[r.type]) acc[r.type] = []
-    acc[r.type].push(r)
-    return acc
-  }, {})
+  const scopeKey = debouncedQuery ? `global-search:${debouncedQuery}` : null
+  const { data, error, loading } = useScopedRead(
+    scopeKey,
+    async (key) => {
+      const q = key.slice('global-search:'.length)
+      try {
+        const api = /** @type {{admin?: {globalSearch?: (query: string, limit?: number) => Promise<unknown>}}} */ (window.api)
+        if (!api?.admin?.globalSearch) return { ok: false, error: { message: 'Search is unavailable in this session.' } }
+        const res = await api.admin.globalSearch(q, SEARCH_LIMIT)
+        const decoded = decodeAdminResult('globalSearch', res, ADMIN_READ_SPECS.globalSearch)
+        if (!decoded.ok) return { ok: false, error: decoded.error }
+        const responseView = /** @type {{results?: unknown} | null | undefined} */ (res)
+        return { ok: true, value: adaptSearchResults(responseView?.results, q) }
+      } catch (e) {
+        const errorView = /** @type {{message?: unknown} | null | undefined} */ (e)
+        return { ok: false, error: { message: typeof errorView?.message === 'string' ? errorView.message : 'Search failed' } }
+      }
+    },
+    { enabled: scopeKey !== null }
+  )
+
+  const results = data?.results || []
+  const dropped = data?.dropped || 0
+
+  // Only a unique exact match (or a lone result) is pre-highlighted;
+  // ambiguous matches require an explicit arrow/click selection.
+  useEffect(() => {
+    if (data) setHighlighted(initialHighlightIndex(results, debouncedQuery))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data])
+
+  const openHighlighted = useCallback(() => {
+    const result = results[highlighted]
+    if (result && onOpenResult) onOpenResult(result)
+  }, [highlighted, results, onOpenResult])
+
+  /** @param {import('react').KeyboardEvent<HTMLInputElement>} e */
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHighlighted((current) => moveHighlight(current, 1, results.length)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlighted((current) => moveHighlight(current, -1, results.length)) }
+    else if (e.key === 'Enter') {
+      e.preventDefault()
+      const trimmed = query.trim()
+      if (trimmed.length >= 2 && debouncedQuery !== trimmed) setDebouncedQuery(trimmed)
+      else openHighlighted()
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation()
+      if (onEscape) onEscape()
+      else { setQuery(''); setDebouncedQuery('') }
+    }
+  }
+
+  const groups = useMemo(() => groupSearchResults(results), [results])
+  const flatIndexByKey = useMemo(() => {
+    const map = new Map()
+    results.forEach((r, i) => map.set(r.key, i))
+    return map
+  }, [results])
+  const listboxId = `${inputId}-results`
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <Search className="text-purple-400" size={20} />
-        <h2 className="text-white font-semibold text-lg">Global Search</h2>
-      </div>
-
+    <div className="space-y-3">
       <div className="flex gap-2">
         <div className="flex-1 relative">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-          <input type="text" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onKeyDown}
-            placeholder="Search companies, invoices, tickets, leads, devices..."
-            className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg pl-9 pr-3 py-2.5 focus:border-purple-500 focus:outline-none" />
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            role="combobox"
+            aria-expanded={results.length > 0}
+            aria-controls={listboxId}
+            aria-activedescendant={highlighted >= 0 && results[highlighted] ? `${inputId}-option-${highlighted}` : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            autoFocus={autoFocus}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={placeholder}
+            className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg pl-9 pr-8 py-2.5 focus:border-purple-500 focus:outline-none"
+          />
           {query && (
-            <button onClick={() => { setQuery(''); setResults([]); setSearched(false) }}
+            <button type="button" aria-label="Clear search" onClick={() => { setQuery(''); setDebouncedQuery(''); inputRef.current?.focus() }}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white">
               <X size={12} />
             </button>
           )}
         </div>
-        <button onClick={search} disabled={loading || query.trim().length < 2}
-          className="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-sm rounded-lg transition-colors disabled:opacity-50">
-          {loading ? '...' : 'Search'}
-        </button>
       </div>
 
       {error && (
         <ErrorNotice className="bg-red-950/30 border border-red-900/40 rounded-xl p-3 text-red-300 text-xs">{error}</ErrorNotice>
       )}
 
-      {/* Results */}
-      {!loading && searched && results.length === 0 && !error && (
-        <div className="bg-gray-800 rounded-xl p-8 text-center text-gray-500">
-          <Search size={32} className="mx-auto mb-3 opacity-40" />
-          <p>No results for "{query}"</p>
+      {loading && debouncedQuery && (
+        <p className="text-xs text-gray-500" role="status">Searching for “{debouncedQuery}”…</p>
+      )}
+
+      {!loading && debouncedQuery && !error && results.length === 0 && (
+        <div className="bg-gray-800 rounded-xl p-6 text-center text-gray-500">
+          <Search size={28} className="mx-auto mb-2 opacity-40" aria-hidden="true" />
+          <p className="text-sm">No results for “{debouncedQuery}”</p>
         </div>
       )}
 
-      {Object.entries(grouped).map(([type, items]) => {
-        const Icon = TYPE_ICONS[type] || Search
-        return (
-          <div key={type} className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Icon size={14} className={TYPE_COLORS[type]} />
-              <span className="text-xs font-semibold text-gray-400 uppercase">{type}s ({items.length})</span>
-            </div>
-            <div className="bg-gray-800 rounded-xl divide-y divide-gray-700">
-              {items.map((item, i) => (
-                <div key={i} onClick={() => {
-                  // Deep-link: if result has a lodge_id, open Client360 directly
-                  if (item.lodge_id && onOpenCompany) {
-                    const match = companies.find(c => c.lodge_id === item.lodge_id)
-                    if (match) { onOpenCompany(match); return }
-                  }
-                  if (onNavigate) onNavigate(TYPE_NAV_MAP[item.type] || 'companies')
-                }}
-                  className="px-4 py-3 hover:bg-gray-750 cursor-pointer transition-colors">
-                  <p className="text-sm text-white font-medium">{item.title}</p>
-                  <p className="text-[11px] text-gray-500">{item.subtitle}</p>
+      {results.length > 0 && (
+        <div id={listboxId} role="listbox" aria-label="Search results" className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
+          {groups.map((group) => {
+            const Icon = TYPE_ICONS[group.entityType] || Search
+            return (
+              <div key={group.entityType} className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Icon size={14} className={TYPE_COLORS[group.entityType]} aria-hidden="true" />
+                  <span className="text-xs font-semibold text-gray-400 uppercase">{group.label} ({group.items.length})</span>
                 </div>
-              ))}
-            </div>
-          </div>
-        )
-      })}
+                <div className="bg-gray-800 rounded-xl divide-y divide-gray-700">
+                  {group.items.map((item) => {
+                    const flatIndex = flatIndexByKey.get(item.key) ?? -1
+                    const selected = flatIndex === highlighted
+                    return (
+                      <button
+                        key={item.key}
+                        id={`${inputId}-option-${flatIndex}`}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onMouseEnter={() => setHighlighted(flatIndex)}
+                        onClick={() => onOpenResult?.(item)}
+                        className={`w-full text-left px-4 py-3 transition-colors ${selected ? 'bg-purple-900/40' : 'hover:bg-gray-750'}`}
+                      >
+                        <span className="block text-sm text-white font-medium">{item.title}</span>
+                        <span className="block text-[11px] text-gray-500">
+                          {item.subtitle}{item.companyId && item.entityType !== 'company' ? ` · ${item.companyId}` : ''}{item.productId ? ` · ${item.productId}` : ''}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
+          {results.length >= SEARCH_LIMIT && (
+            <p className="text-[11px] text-gray-500">Results may be truncated to the first {SEARCH_LIMIT} per type — refine the search to narrow them.</p>
+          )}
+          {dropped > 0 && (
+            <p className="text-[11px] text-gray-500">{dropped} result(s) could not be opened because they had no stable ID.</p>
+          )}
+          {results.length > 1 && highlighted < 0 && (
+            <p className="text-[11px] text-gray-400">More than one match — use ↑ ↓ or click to choose, then press Enter.</p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** @param {{onNavigate?: (section: string) => void, onOpenCompany?: (company: AdminCompanyReadView) => void, companies?: AdminCompanyReadView[], onOpenResult?: (result: ReturnType<typeof adaptSearchResults>['results'][number]) => void}} props */
+export default function GlobalSearch({ onNavigate, onOpenCompany, companies = [], onOpenResult }) {
+  const handleOpen = useCallback((/** @type {ReturnType<typeof adaptSearchResults>['results'][number]} */ result) => {
+    if (onOpenResult) { onOpenResult(result); return }
+    // Legacy fallback, still ID-exact: a company opens only by its full ID.
+    if (result.entityType === 'company' && result.companyId && onOpenCompany) {
+      const match = companies.find(c => String(c.lodge_id || c.id || '') === result.companyId)
+      if (match) { onOpenCompany(match); return }
+    }
+    onNavigate?.(result.destinationSection || 'companies')
+  }, [onOpenResult, onOpenCompany, onNavigate, companies])
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <Search className="text-purple-400" size={20} aria-hidden="true" />
+        <h2 className="text-white font-semibold text-lg">Global Search</h2>
+      </div>
+      <SearchPanel onOpenResult={handleOpen} inputId="cc-global-search-section" />
     </div>
   )
 }

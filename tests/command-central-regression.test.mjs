@@ -5,6 +5,7 @@ import { inferLicenseProductId } from '../src/main/domains/licenseAssignmentComp
 import {
   COMMAND_CENTRAL_CAPABILITIES,
   assertCommandCentralTarget,
+  assertCommandCentralUserTarget,
   assertMasterAdmin,
   createActorBoundElevationGate,
   createLoginFailureLimiter,
@@ -33,6 +34,9 @@ test('Command Central target guard rejects ambiguous renderer targets', () => {
   assert.equal(assertCommandCentralTarget(id), id)
   assert.throws(() => assertCommandCentralTarget(''), /valid target company/i)
   assert.throws(() => assertCommandCentralTarget('not-a-lodge'), /valid target company/i)
+  assert.equal(assertCommandCentralUserTarget(id), id)
+  assert.throws(() => assertCommandCentralUserTarget(''), /valid target user/i)
+  assert.throws(() => assertCommandCentralUserTarget('not-a-user'), /valid target user/i)
 })
 
 test('Command Central staff PIN reset is actor-gated, lodge-scoped and never logs the PIN', () => {
@@ -60,7 +64,31 @@ test('Command Central staff PIN reset is actor-gated, lodge-scoped and never log
   assert.match(component, /openPinReset/, 'The reset must load that company’s users into a picker')
   assert.match(component, /confirmPinReset/, 'The reset must confirm through one guarded submitter')
   assert.match(component, /Verify the manager by phone/, 'Support must be told to verify identity before resetting')
-  assert.match(component, /resetCompanyUserPin\(pinResetTarget\.lodge_id, pinResetUserId, pin\)/, 'The reset call must stay lodge-scoped to the picked user')
+  assert.match(component, /resetCompanyUserPin\(pinResetTarget\.lodge_id, String\(resolved\.user\.id\), pin\)/, 'The reset call must stay lodge-scoped to the picked user, re-resolved at execution (CC09)')
+})
+
+test('CC09 credential IPCs enforce security capability and explicit targets; password reset re-resolves in-lodge before dispatch', () => {
+  const ipc = fs.readFileSync(new URL('../src/main/index.js', import.meta.url), 'utf8')
+  for (const channel of ['admin:resetCompanyUserPassword', 'admin:resetCompanyUserPin', 'admin:updateCompanyUserPwaAccess']) {
+    const start = ipc.indexOf(`ipcMain.handle('${channel}'`)
+    assert.notEqual(start, -1, `${channel} handler must exist`)
+    const slice = ipc.slice(start, start + 450)
+    assert.match(slice, /requireFreshCommandCentralReauth\(\)/, `${channel} must require fresh elevation`)
+    assert.match(slice, /requireCapability\('command_central\.security\.manage'\)/, `${channel} must require the security capability`)
+    assert.match(slice, /assertCommandCentralTarget\(lodgeId\)/, `${channel} must validate the lodge target in Main`)
+    assert.match(slice, /assertCommandCentralUserTarget\(userId\)/, `${channel} must validate the user target in Main`)
+  }
+  const domain = fs.readFileSync(new URL('../src/main/domains/admin.js', import.meta.url), 'utf8')
+  const start = domain.indexOf('export async function resetCompanyUserPassword')
+  const end = domain.indexOf('export async function', start + 10)
+  const fn = domain.slice(start, end === -1 ? undefined : end)
+  assert.ok(
+    fn.indexOf('getCompanyUsers(targetLodgeId)') < fn.indexOf("rpc('set_user_password'"),
+    'password reset must re-resolve the target inside the lodge before dispatch'
+  )
+  assert.match(fn, /Staff account not found/, 'stale or foreign-lodge users must fail closed')
+  assert.match(fn, /bcrypt\.hashSync\(password, 10\)/, 'only the hash may travel to the RPC')
+  assert.doesNotMatch(fn, /company_user_password_reset[^\n]*password(?!_hash)/, 'audit must not retain the plaintext password')
 })
 
 test('commercial billing remains a separate service-role-only ledger with retry-safe operations', () => {
@@ -167,7 +195,16 @@ test('subscription request activation uses the governed operation wrapper', () =
   assert.match(domain, /admin_governed_activate_subscription_request/i)
   assert.doesNotMatch(domain, /from\('licenses'\)\.update/i)
   assert.doesNotMatch(domain, /from\('lodge_features'\)\.upsert/i)
-  assert.match(component, /operation_id: crypto\.randomUUID\(\)/i)
+  assert.match(domain, /stable operation ID is required/i, 'activation must fail closed without a caller-supplied stable operation ID (CC13)')
+  assert.doesNotMatch(domain, /randomUUID\(\)/, 'the main process must never mint a per-call activation operation ID (CC13)')
+  assert.doesNotMatch(domain, /activated_at: new Date\(\)/, 'per-attempt timestamps break operation-claim replay hashing (CC13)')
+  assert.doesNotMatch(component, /operation_id:\s*crypto\.randomUUID\(\)/, 'the renderer must not mint a per-click activation UUID (CC13)')
+  assert.match(component, /getOrCreateSubscriptionActivationIntent/, 'activation must dispatch through the durable frozen intent (CC13)')
+  assert.match(component, /operation_id: intent\.operationId/, 'the frozen intent operation ID must be the dispatched key (CC13)')
+  assert.match(component, /clearSubscriptionActivationIntent/, 'settled intents must clear on confirmed success / known refusal (CC13)')
+  assert.match(component, /\(page - 1\) \* pageSize/, 'list paging must pass a real offset to getAll (CC13)')
+  assert.match(component, /getAll\(statusFilter, pageSize, offset\)/, 'list paging must wire page size and offset through the bridge (CC13)')
+  assert.doesNotMatch(component, /getAll\(statusFilter, 50, 0\)/, 'the hardcoded first-page read must stay removed (CC13)')
 })
 
 test('Command Central subscription activation has an exact target, fresh operator identity, and no pre-approval bypass', () => {
@@ -266,6 +303,12 @@ test('Companies desk does not fan out a stats query to every company on initial 
   assert.doesNotMatch(component, /const targets = visibleCompaniesBase\.filter\(\(company\) => !usageStatsByLodge/)
 })
 
+test('Company detail Full Profile routes through the parent view state', () => {
+  const component = fs.readFileSync(new URL('../src/renderer/src/components/AdminCentral.jsx', import.meta.url), 'utf8')
+  const companyDetail = component.slice(component.indexOf('function Companies'), component.indexOf('// SECTION: Licensing'))
+  assert.match(companyDetail, /onClick=\{\(\) => onOpenFullProfile\(selected\)\}/)
+  assert.match(component, /<Companies[^>]*onOpenFullProfile=\{openCompanyRecord\}/)
+})
 test('company statistics fail visibly instead of converting failed queries into zero activity', () => {
   const domain = fs.readFileSync(new URL('../src/main/domains/admin.js', import.meta.url), 'utf8')
   const component = fs.readFileSync(new URL('../src/renderer/src/components/AdminCentral.jsx', import.meta.url), 'utf8')
@@ -350,7 +393,7 @@ test('Command Central diagnostics propagate service failures and retain evidence
     const start = ipc.indexOf(`ipcMain.handle('${channel}'`)
     const end = ipc.indexOf('ipcMain.handle(', start + 20)
     const handler = ipc.slice(start, end)
-    assert.match(handler, /throw new Error/)
+    assert.match(handler, /throw new (?:Error|\(\/\*\* @type \{ErrorConstructorWithRuntimeMessage\} \*\/ \(Error\)\))/)
     assert.doesNotMatch(handler, /catch[^\n]*return \[\]|catch[^\n]*return null/)
   }
   assert.match(health, /checkedAt: new Date\(\)\.toISOString\(\)/)
@@ -517,8 +560,8 @@ test('Implementation and add-on administration requires an explicit tenant targe
   const workflow = fs.readFileSync(new URL('../src/main/domains/enterpriseOperations.js', import.meta.url), 'utf8')
   const payments = fs.readFileSync(new URL('../src/main/domains/payments.js', import.meta.url), 'utf8')
   assert.match(component, /Select a company before loading or changing implementation data/)
-  assert.match(component, /ImplementationAddons companies=\{companies\}/)
-  assert.match(component, /PaymentGatewayConfig lodgeId=\{selectedLodgeId\}/)
+  assert.match(component, /<ManagedSetup companies=\{companies\} \/>/)
+  assert.match(component, /<PaymentGatewayConfig key=\{formKeyFor\(activeWorkflow\.id\)\} lodgeId=\{selectedLodgeId\} commandCentral \/>/)
   assert.match(ipc, /payments:getProviderConfig'[\s\S]{0,300}assertCommandCentralTarget\(lodgeId\)/)
   assert.match(ipc, /enterpriseOperations:upsertRecord'[\s\S]{0,220}requireFreshCommandCentralReauth/)
   assert.match(workflow, /`\$\{CACHE_KEY\}:\$\{lodgeId\}:\$\{workflowKey\}`/)

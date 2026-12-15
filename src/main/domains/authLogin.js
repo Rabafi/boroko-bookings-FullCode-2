@@ -10,7 +10,7 @@ import {
 import { readCache } from './cacheStore.js';
 import { refreshAllCaches } from './cacheRefresh.js';
 import { checkOnline } from './connectivity.js';
-import { restoreSavedTrustedSession } from './authSession.js';
+import { isBarOnlyCloudBusiness, restoreSavedTrustedSession, verifyCloudPosBusinessAdmission } from './authSession.js';
 import { touchUserPresence } from './users.js';
 import { ensureReadyProfileForLodge } from './profiles.js';
 import {
@@ -238,15 +238,28 @@ export async function getLodgeAuthContext(targetLodgeId = state.lodgeId) {
   return row || null;
 }
 
-async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId) {
+async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId, user = null, membership = null) {
+  if (getRuntimeProductId() === 'hospitality-pos') {
+    return verifyCloudPosBusinessAdmission(lodgeId, { user, membership, allowProfileSwitch: true });
+  }
   const { data, error } = await state.supabase.
   from('settings').
-  select('property_type, business_type').
+  select('lodge_id, property_type, business_type').
   eq('lodge_id', lodgeId).
   maybeSingle();
 
   if (error) throw error;
-  const propertyType = data?.property_type || data?.business_type || 'lodge';
+  if (!data || normalizeLodgeId(data.lodge_id) !== normalizeLodgeId(lodgeId)) {
+    const unavailable = new Error('The selected business profile could not be verified for this sign-in.');
+    unavailable.code = 'BUSINESS_CLASSIFICATION_UNAVAILABLE';
+    throw unavailable;
+  }
+  const propertyType = data.property_type || data.business_type || '';
+  if (!propertyType) {
+    const unavailable = new Error('The selected business profile does not contain a verified property type.');
+    unavailable.code = 'BUSINESS_CLASSIFICATION_UNAVAILABLE';
+    throw unavailable;
+  }
   const productId = getRuntimeProductId();
   if (isProductCompatiblePropertyType(productId, propertyType)) return;
   throw createProductMismatchError(productId, propertyType);
@@ -258,7 +271,18 @@ async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId) {
  */
 function assertOfflineSessionMatchesCurrentProduct(user) {
   if (!user || user.isMasterAdmin) return;
-  const settings = readCache('settings')?.[0] || null;
+  const settingsRows = readCache('settings');
+  const lodgeId = normalizeLodgeId(user.lodge_id || state.lodgeId);
+  const settings = Array.isArray(settingsRows)
+    ? settingsRows.find((row) => normalizeLodgeId(row?.lodge_id) === lodgeId) || null
+    : null;
+  if (getRuntimeProductId() === 'hospitality-pos' && (
+    isBarOnlyCloudBusiness(user.business_classification) || isBarOnlyCloudBusiness(settings)
+  )) {
+    const error = new Error('This Bar business uses the local Bar database. Cloud POS sign-in and queue replay are disabled for it. Open the Bar app and connect to its local server.');
+    error.code = 'BAR_LOCAL_AUTHORITY_REQUIRED';
+    throw error;
+  }
   if (!settings) return;
   const propertyType = settings.property_type || settings.business_type;
   if (!propertyType) return;
@@ -283,15 +307,23 @@ async function findRemoteUsersByEmailForCurrentLodge(emailLower) {
 }
 
 async function authenticateOnline(emailLower, password, selectedLodgeId = null) {
+  // The chosen business must survive every online path. The legacy RPC below
+  // still needs a lodge ID, so it falls back to the active profile only when no
+  // business was explicitly selected.
+  const requestedLodgeId = normalizeLodgeId(selectedLodgeId) || null;
+  const legacyLodgeId = requestedLodgeId || normalizeLodgeId(state.lodgeId) || null;
   if (!state.lodgeId) {
-    return authenticateWithSupabaseAuth(emailLower, password, selectedLodgeId);
+    return authenticateWithSupabaseAuth(emailLower, password, requestedLodgeId);
   }
 
-  const supabaseAuth = await authenticateWithSupabaseAuth(emailLower, password, selectedLodgeId);
+  const supabaseAuth = await authenticateWithSupabaseAuth(emailLower, password, requestedLodgeId);
   if (
     supabaseAuth.user ||
     !['supabase_auth_unavailable', 'supabase_auth_not_migrated'].includes(supabaseAuth.code)
   ) {
+    return supabaseAuth;
+  }
+  if (!legacyLodgeId) {
     return supabaseAuth;
   }
 
@@ -308,7 +340,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
         const authClient = buildSupabaseClient(SUPABASE_ANON_KEY);
         const rpcArgs = {
           p_email: emailLower,
-          p_lodge_id: state.lodgeId,
+          p_lodge_id: legacyLodgeId,
           p_password: password,
           p_session_type: 'desktop'
         };
@@ -341,7 +373,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
           ...getAuthClientState('anon-login', null, emailLower),
           args: {
             p_email: emailLower,
-            p_lodge_id: state.lodgeId,
+            p_lodge_id: legacyLodgeId,
             p_password: typeof password === 'string' ? `[length:${password.length}]` : null,
             p_session_type: 'desktop'
           },
@@ -371,7 +403,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
 
   console.log('[AUTH] online auth result:', {
     email: emailLower,
-    lodge_id: state.lodgeId,
+    lodge_id: legacyLodgeId,
     rpc_error: rpcResult.error?.message || null,
     contract_ok: contract.ok,
     contract_reason: contract.reason || null,
@@ -380,7 +412,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
   });
   authTrace('db.loginUser online auth result', {
     email: emailLower,
-    lodge_id: state.lodgeId,
+    lodge_id: legacyLodgeId,
     rpc_error: rpcResult.error?.message || null,
     contract_ok: contract.ok,
     contract_reason: contract.reason || null,
@@ -393,7 +425,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
     const errorMessage = rpcResult.error.message || 'authenticate_user failed.';
     console.error('[AUTH] online verification error:', {
       email: emailLower,
-      lodge_id: state.lodgeId,
+      lodge_id: legacyLodgeId,
       rpcError: errorMessage
     });
     if (isBackendAuthSchemaError(errorMessage)) {
@@ -417,7 +449,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
   if (!contract.ok) {
     console.error('[AUTH] online auth invalid RPC response shape:', {
       email: emailLower,
-      lodge_id: state.lodgeId,
+      lodge_id: legacyLodgeId,
       reason: contract.reason,
       payload: rpcRow || null
     });
@@ -440,12 +472,12 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
   }
 
   const row = contract.row;
-  if (normalizeLodgeId(row.lodge_id) !== normalizeLodgeId(state.lodgeId)) {
+  if (normalizeLodgeId(row.lodge_id) !== normalizeLodgeId(legacyLodgeId)) {
     console.warn('[AUTH TRACE] schema error wrapper hit', {
       source: 'authenticate_user_lodge_mismatch',
       email: emailLower,
       returned_lodge_id: row.lodge_id,
-      expected_lodge_id: state.lodgeId
+      expected_lodge_id: legacyLodgeId
     });
     return {
       user: null,
@@ -454,7 +486,7 @@ async function authenticateOnline(emailLower, password, selectedLodgeId = null) 
       details: {
         source: 'authenticate_user_lodge_mismatch',
         returned_lodge_id: row.lodge_id,
-        expected_lodge_id: state.lodgeId
+        expected_lodge_id: legacyLodgeId
       }
     };
   }
@@ -527,7 +559,7 @@ async function authenticateOnlineForDeviceBootstrap(emailLower, password) {
       return {
         user: null,
         code: 'ambiguous_lodge',
-        error: 'This email is linked to more than one lodge. Sign in through Command Central or choose the lodge profile first.'
+        error: 'This email is linked to more than one business. Go back to the business chooser, choose the business you want, then sign in again.'
       };
     }
 
@@ -575,7 +607,29 @@ async function authenticateOnlineForDeviceBootstrap(emailLower, password) {
   }
 }
 
-async function authenticateWithSupabaseAuth(emailLower, password, selectedLodgeId = null) {
+function normalizeDesktopProductMemberships(value) {
+  if (!Array.isArray(value)) throw new Error('The server returned an invalid business membership list.');
+  const seen = new Set();
+  return value.map((membership) => {
+    if (!membership || typeof membership !== 'object' || Array.isArray(membership)) {
+      throw new Error('The server returned an invalid business membership row.');
+    }
+    const row = /** @type {Record<string, unknown>} */ (membership);
+    const lodgeId = normalizeLodgeId(row.lodge_id);
+    if (!lodgeId || (row.role !== undefined && typeof row.role !== 'string') || seen.has(lodgeId)) {
+      throw new Error('The server returned an incomplete business membership.');
+    }
+    seen.add(lodgeId);
+    return {
+      lodge_id: lodgeId,
+      lodge_display_name: typeof row.lodge_display_name === 'string' ? row.lodge_display_name : '',
+      property_type: typeof row.property_type === 'string' ? row.property_type : '',
+      role: typeof row.role === 'string' ? row.role : ''
+    };
+  });
+}
+
+async function authenticateWithSupabaseAuth(emailLower, password, selectedLodgeId = null, discoveryOnly = false) {
   if (!password) {
     return { user: null, code: 'wrong_password', error: 'Enter your password to sign in.' };
   }
@@ -625,7 +679,19 @@ async function authenticateWithSupabaseAuth(emailLower, password, selectedLodgeI
       };
     }
 
-    const memberships = Array.isArray(membershipRows) ? membershipRows : [];
+    let memberships;
+    try {
+      memberships = normalizeDesktopProductMemberships(membershipRows);
+    } catch (error) {
+      return {
+        user: null,
+        code: 'multi_company_login_unavailable',
+        error: error?.message || 'The server returned invalid business memberships.'
+      };
+    }
+    if (discoveryOnly) {
+      return { user: null, code: 'authenticated_membership_discovery', memberships };
+    }
     // A cached profile is only a local convenience, not the user's company
     // selection. Restaurant and bar companies share this product, so silently
     // preferring the last one would make an email with both memberships open
@@ -689,7 +755,7 @@ async function authenticateWithSupabaseAuth(emailLower, password, selectedLodgeI
       return {
         user: null,
         code: 'account_not_found',
-        error: 'Supabase Auth verified the password, but this account is not linked to the selected lodge yet.'
+        error: 'This sign-in is not linked to the selected business. Verify the Auth email or ask a business admin to reconcile the existing account link.'
       };
     }
     if (!isStaffAccountActive(normalized)) {
@@ -724,6 +790,23 @@ async function authenticateWithSupabaseAuth(emailLower, password, selectedLodgeI
       error: error?.message || 'Supabase Auth could not be reached.'
     };
   }
+}
+
+/** Authenticates a business identity only to enumerate its server-authorized product memberships.
+ * This does not issue a Tsa Bonno business session or select an operating business. The eventual
+ * destination must authenticate again against its exact business ID.
+ * @param {string} email @param {string} password
+ */
+export async function getAuthenticatedProductMemberships(email, password) {
+  const result = await authenticateWithSupabaseAuth(normalizeEmail(email), password, null, true);
+  if (result?.code === 'authenticated_membership_discovery' && Array.isArray(result.memberships)) {
+    return { ok: true, memberships: result.memberships };
+  }
+  return {
+    ok: false,
+    code: result?.code || 'membership_verification_unavailable',
+    error: result?.error || 'Business access could not be verified.'
+  };
 }
 
 export async function createSupabaseAuthUserForStaff(emailLower, password) {
@@ -805,15 +888,20 @@ export async function loginUser(email, password, selectedLodgeId = null) {
   }
   const emailLower = normalizeEmail(email);
 
+  // Only the picker may provide a company for an online sign-in. The saved
+  // active profile is a local convenience for offline access, never an implicit
+  // online company choice for a multi-company Restaurant & Bar account.
+  const explicitLodgeId = normalizeLodgeId(selectedLodgeId) || null;
+  // The saved offline profile may still scope a trusted-session fallback, but
+  // the chosen business always wins when one was selected.
+  const effectiveLodgeId = normalizeLodgeId(selectedLodgeId || state.lodgeId) || null;
+
   if (state.isOnline) {
-    // Only the picker may provide a company for an online sign-in. Do not turn
-    // the previous local profile into an implicit choice for a multi-company
-    // Restaurant & Bar account.
-    const effectiveLodgeId = normalizeLodgeId(selectedLodgeId);
-    const online = await authenticateOnline(emailLower, password, effectiveLodgeId);
+    const online = await authenticateOnline(emailLower, password, explicitLodgeId);
     authTrace('db.loginUser online auth summary', {
       email: emailLower,
-      effective_lodge_id: effectiveLodgeId,
+      explicit_lodge_id: explicitLodgeId,
+      offline_fallback_lodge_id: effectiveLodgeId,
       code: online?.code || null,
       source: online?.source || null,
       has_user: Boolean(online?.user),
@@ -832,7 +920,15 @@ export async function loginUser(email, password, selectedLodgeId = null) {
           throw new Error('The server authenticated this user but did not return a lodge ID.');
         }
         authContext = await getLodgeAuthContext(authenticatedLodgeId);
-        await assertAuthenticatedLodgeMatchesCurrentProduct(authenticatedLodgeId);
+        const membership = Array.isArray(online.memberships)
+          ? online.memberships.find((row) => normalizeLodgeId(row?.lodge_id) === authenticatedLodgeId) || null
+          : null;
+        const businessClassification = await assertAuthenticatedLodgeMatchesCurrentProduct(
+          authenticatedLodgeId,
+          online.user,
+          membership
+        );
+        if (businessClassification) online.user.business_classification = businessClassification;
         if (!state.lodgeId || authenticatedLodgeId !== normalizeLodgeId(state.lodgeId)) {
           ensureReadyProfileForLodge(authenticatedLodgeId, {
             label: authContext?.lodge_display_name || online.user?.name || 'Existing Lodge'
@@ -937,7 +1033,9 @@ export async function loginUser(email, password, selectedLodgeId = null) {
       'account_inactive',
       'company_disabled',
       'ambiguous_lodge',
-      'product_profile_mismatch'
+      'product_profile_mismatch',
+      'BAR_LOCAL_AUTHORITY_REQUIRED',
+      'BUSINESS_CLASSIFICATION_UNAVAILABLE'
     ]);
     if (definitiveOnlineCodes.has(online.code)) {
       logAuthFailure(online.code, { email: emailLower });
@@ -953,7 +1051,7 @@ export async function loginUser(email, password, selectedLodgeId = null) {
       reason: online.code || 'server_unreachable',
       using_offline_fallback: true
     });
-    const savedSession = restoreSavedTrustedSession(emailLower, password);
+    const savedSession = restoreSavedTrustedSession(emailLower, password, effectiveLodgeId);
     if (savedSession.user) {
       try {
         assertOfflineSessionMatchesCurrentProduct(savedSession.user);
@@ -992,7 +1090,7 @@ export async function loginUser(email, password, selectedLodgeId = null) {
     reason: 'offline_mode',
     using_offline_fallback: true
   });
-  const savedSession = restoreSavedTrustedSession(emailLower, password);
+  const savedSession = restoreSavedTrustedSession(emailLower, password, effectiveLodgeId);
   if (savedSession.user) {
     try {
       assertOfflineSessionMatchesCurrentProduct(savedSession.user);

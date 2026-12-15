@@ -1,60 +1,85 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Shield, CheckCircle, XCircle, AlertTriangle, RefreshCw, Database, Server, Bell, CreditCard, Users, Activity, Clock } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Shield, CheckCircle, XCircle, AlertTriangle, RefreshCw, Database, Server, Bell, CreditCard, Users, Activity, Clock, WifiOff } from 'lucide-react'
 import { callAdminApi } from '../utils/adminApi'
+import {
+  DIAGNOSTIC_CONCURRENCY,
+  buildDiagnosticHistoryPayload,
+  classifyDiagnosticOutcome,
+  createDiagnosticRunGuard,
+  diagnosticRunStatus,
+  mergeDiagnosticResult,
+  runDiagnosticPool,
+  summarizeDiagnosticResults
+} from './command-central/diagnostics.js'
 
+// CC18 check-definition inventory. Each entry states its real coverage:
+// what was actually read, its cap/window, and what a success does NOT
+// prove. Where the current authority exposes no count-only diagnostic
+// (companies, licenses, collections, releases), the full-read coverage is
+// labelled instead of being disguised as a cheap probe — replacing those
+// needs a scoped aggregate RPC (backend gap, see coverage text).
 const CHECKS = [
-  { id: 'companies', label: 'Companies Database', detail: 'Company directory and lodge access', icon: Database, method: 'getCompanies', timeout: 20000 },
-  { id: 'licenses', label: 'License System', detail: 'Subscriptions and entitlements', icon: CreditCard, method: 'getLicenses', timeout: 20000 },
-  { id: 'tickets', label: 'Support Tickets', detail: 'Support inbox availability', icon: Bell, method: 'getSupportTickets', args: [{}], timeout: 20000 },
-  { id: 'fleet', label: 'Fleet Health', detail: 'Device heartbeat reporting', icon: Server, method: 'getFleetHealthSummary', timeout: 20000 },
-  { id: 'activity', label: 'Activity Logs', detail: 'Command Central audit trail', icon: Activity, method: 'getActivityLogs', args: [{ limit: 5 }], timeout: 20000 },
-  { id: 'mrr', label: 'Subscription Revenue', detail: 'MRR and ARR reporting', icon: CreditCard, method: 'getMrrSummary', timeout: 30000 },
-  { id: 'revenue', label: 'Payment Revenue', detail: 'Recent payment reporting', icon: CreditCard, method: 'getRevenueSummary', args: [7], timeout: 30000 },
-  { id: 'collections', label: 'Collections Queue', detail: 'Outstanding booking balances', icon: CreditCard, method: 'getCollectionsQueue', timeout: 30000 },
-  { id: 'releases', label: 'Release Management', detail: 'Desktop update rollout service', icon: Server, method: 'getReleases', timeout: 20000 },
-  { id: 'notifications', label: 'Notification Inbox', detail: 'Admin notification delivery', icon: Bell, method: 'getNotifications', args: [{ limit: 5 }], timeout: 20000 },
-  { id: 'automation', label: 'Automation Rules', detail: 'Scheduled admin alerts', icon: Activity, method: 'getNotificationRules', timeout: 20000 },
-  { id: 'search', label: 'Global Search', detail: 'Cross-system search index', icon: Users, method: 'globalSearch', args: ['health-check', 1], timeout: 30000 },
-  { id: 'surfaces', label: 'App & Website Surfaces', detail: 'Desktop, PWA, POS, and website telemetry', icon: Server, method: 'getSurfaceIntelligence', timeout: 30000 },
+  { id: 'companies', label: 'Companies Database', detail: 'Company directory and lodge access', icon: Database, method: 'getCompanies', timeout: 20000, expect: 'array', coverage: 'Full company directory read (main caps at 1000 rows). Proves directory reachability and shape only, not freshness.' },
+  { id: 'licenses', label: 'License System', detail: 'Subscriptions and entitlements', icon: CreditCard, method: 'getLicenses', timeout: 20000, expect: 'array', coverage: 'License list read (main caps at 500 rows). Reachability and shape only; no count-only diagnostic is exposed.' },
+  { id: 'tickets', label: 'Support Tickets', detail: 'Urgent support tickets (bounded probe)', icon: Bell, method: 'getSupportTickets', args: [{ priority: 'Urgent' }], timeout: 20000, expect: 'array', coverage: 'Urgent tickets only (main caps at 200 rows plus messages). An empty list is a valid healthy result for this probe.' },
+  { id: 'fleet', label: 'Fleet Health', detail: 'Device heartbeat reporting', icon: Server, method: 'getFleetHealthSummary', timeout: 20000, expect: 'object', allowNull: true, coverage: 'Single aggregate row from get_fleet_health_summary (device counts, 24h stale window). Null means no devices reported yet.' },
+  { id: 'activity', label: 'Activity Logs', detail: 'Command Central audit trail', icon: Activity, method: 'getActivityLogs', args: [{ limit: 5 }], timeout: 20000, expect: 'array', coverage: 'Newest 5 audit rows only. Empty means the trail returned no rows in scope, not that no activity happened.' },
+  { id: 'mrr', label: 'Subscription Revenue', detail: 'MRR and ARR reporting', icon: CreditCard, method: 'getMrrSummary', timeout: 30000, expect: 'object', coverage: 'Aggregate MRR/ARR RPC result (no row list). Proves the billing aggregate responds.' },
+  { id: 'revenue', label: 'Payment Revenue', detail: 'Recent payment reporting (7 days)', icon: CreditCard, method: 'getRevenueSummary', args: [7], timeout: 30000, expect: 'object', coverage: '7-day payment revenue aggregate. Outside the window is not covered.' },
+  { id: 'collections', label: 'Collections Queue', detail: 'Outstanding booking balances', icon: CreditCard, method: 'getCollectionsQueue', timeout: 30000, expect: 'object', coverage: 'Full collections queue RPC (no limit parameter is exposed). Reachability only; the queue itself is read on the Finance surface.' },
+  { id: 'releases', label: 'Release Management', detail: 'Desktop update rollout service', icon: Server, method: 'getReleases', timeout: 20000, expect: 'array', coverage: 'All releases for the runtime product. Reachability only; rollout state is reviewed under Releases.' },
+  { id: 'notifications', label: 'Notification Inbox', detail: 'Admin notification delivery (newest 1)', icon: Bell, method: 'getNotifications', args: [{ limit: 1 }], timeout: 20000, expect: 'array', coverage: 'Newest 1 notification. Backend gap: the domain also returns [] on internal error, so empty can overstate health.' },
+  { id: 'automation', label: 'Automation Rules', detail: 'Scheduled admin alerts (aggregate)', icon: Activity, method: 'getNotificationEventSummary', timeout: 20000, expect: 'object', coverage: 'Aggregate counts only: active rules and events in the last 7 days. Does not list rules.' },
+  { id: 'diagnostic-counts', label: 'Scoped Diagnostic Counts', detail: 'Narrow per-source counts (companies, licenses, urgent tickets, failed devices, overdue leads)', icon: Activity, method: 'getDiagnosticCounts', args: [null], timeout: 20000, expect: 'object', coverage: 'One narrow counts RPC; each section reports its own availability — an unavailable section is never a zero. Point-in-time at generated_at; transport success alone does not prove freshness.' },
+  { id: 'search', label: 'Global Search', detail: 'Cross-system search (single-term probe)', icon: Users, method: 'globalSearch', args: ['health-check-probe', 1], timeout: 30000, expect: 'object', coverage: 'Documented sentinel probe: one term, limit 1 per source table. Proves the search RPC and result shape respond; it does not prove index completeness or freshness. No dedicated ping exists (backend gap).' },
+  { id: 'surfaces', label: 'App & Website Surfaces', detail: 'Desktop, PWA, POS, and website telemetry', icon: Server, method: 'getSurfaceIntelligence', timeout: 30000, expect: 'object', coverage: 'Capped aggregate snapshot (1000-row cap per source, 30/90-day windows; capped sources are labelled lower bounds). Reachability only.' },
 ]
 
-const CONCURRENCY = 3
-const SLOW_MS = 5000
+const CONCURRENCY = DIAGNOSTIC_CONCURRENCY
 
 function withTimeout(promise, timeout, label) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(
-      () => reject(new Error(`${label} did not respond within ${Math.round(timeout / 1000)} seconds`)),
-      timeout
-    ))
-  ])
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const error = new Error(`${label} did not respond within ${Math.round(timeout / 1000)} seconds`)
+      error.__diagnosticTimeout = true
+      reject(error)
+    }, timeout)
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      (error) => { clearTimeout(timer); reject(error) }
+    )
+  })
 }
 
-async function executeCheck(check) {
+async function executeCheck(check, runId = null) {
   const start = Date.now()
+  let outcome
   try {
     const result = await withTimeout(
       callAdminApi(check.method, check.args || [], {}),
       check.timeout,
       check.label
     )
-    const ms = Date.now() - start
-    if (result?.unavailable) return { id: check.id, status: 'unavailable', error: result.error, ms, checkedAt: new Date().toISOString(), source: check.method }
-    if (result?.ok === false || result?.success === false || result?.error) {
-      return { id: check.id, status: result?.unavailable ? 'unavailable' : 'failed', error: result.error || 'Service returned a failure', ms, checkedAt: new Date().toISOString(), source: check.method }
-    }
-    const rowCount = Array.isArray(result)
-      ? result.length
-      : Array.isArray(result?.data)
-        ? result.data.length
-        : Array.isArray(result?.rows)
-          ? result.rows.length
-          : null
-    return { id: check.id, status: ms >= SLOW_MS ? 'slow' : 'healthy', ms, checkedAt: new Date().toISOString(), source: check.method, rowCount }
+    outcome = { type: 'resolved', result }
   } catch (error) {
-    return { id: check.id, status: 'failed', error: error?.message || 'Check failed', ms: Date.now() - start, checkedAt: new Date().toISOString(), source: check.method }
+    outcome = error?.__diagnosticTimeout
+      ? { type: 'timeout', timeoutMs: check.timeout, label: check.label }
+      : { type: 'rejected', error }
   }
+  const classified = classifyDiagnosticOutcome(check, outcome, {
+    elapsedMs: Date.now() - start,
+    checkedAt: new Date().toISOString(),
+    runId,
+    timeoutMs: check.timeout
+  })
+  // A timed-out attempt that resolves late is discarded by the race above;
+  // the run guard in the caller additionally drops superseded settlements.
+  return { ...classified, source: check.method, rowCount: classified.rowCount }
+}
+
+function newRunId() {
+  const uuid = globalThis.crypto?.randomUUID?.()
+  return uuid ? `run-${uuid}` : `run-${Date.now()}`
 }
 
 export default function SystemHealth() {
@@ -75,70 +100,112 @@ export default function SystemHealth() {
     setHistoryLoadState({ ok: true })
   }, [])
 
+  const guardRef = useRef(null)
+  if (!guardRef.current) guardRef.current = createDiagnosticRunGuard()
+  // Exact snapshot payload of the last completed run, kept so a failed
+  // history write can be retried without re-running (or mixing) checks.
+  const historyPayloadRef = useRef(null)
+
+  const recordHistory = useCallback(async (payload) => {
+    let historyResult
+    try {
+      historyResult = await callAdminApi('recordCommandCentralHealthRun', [payload], {})
+    } catch (error) {
+      historyResult = { ok: false, error: error?.message || 'Diagnostic history could not be recorded.' }
+    }
+    if (historyResult?.ok) {
+      setHistoryState({ ok: true, runId: historyResult.run_id })
+      await loadHistory()
+    } else {
+      // Results stay visible; only the recording is outstanding.
+      setHistoryState({ ok: false, error: historyResult?.error || 'Diagnostic history could not be recorded.' })
+    }
+    return historyResult
+  }, [loadHistory])
+
   const runOne = useCallback(async (check) => {
-    setResults(current => ({ ...current, [check.id]: { id: check.id, status: 'running' } }))
-    const result = await executeCheck(check)
-    setResults(current => ({ ...current, [check.id]: result }))
+    const token = guardRef.current.begin(`check:${check.id}`)
+    const runId = newRunId()
+    setResults(current => ({ ...current, [check.id]: { id: check.id, status: 'running', lastVerified: mergeDiagnosticResult(current[check.id], { validated: false }).lastVerified } }))
+    const result = await executeCheck(check, runId)
+    if (!guardRef.current.isCurrent(token)) return // superseded or cancelled: never overwrite the newer attempt
+    setResults(current => ({ ...current, [check.id]: mergeDiagnosticResult(current[check.id], result) }))
   }, [])
 
   const runChecks = useCallback(async () => {
+    const token = guardRef.current.begin('diagnostics-run')
+    const runId = newRunId()
+    const startedAt = new Date()
     setLoading(true)
     setHistoryState(null)
-    setResults(Object.fromEntries(CHECKS.map(check => [check.id, { id: check.id, status: 'pending' }])))
-    const startedAt = new Date()
+    historyPayloadRef.current = null
     setRunningAt(startedAt)
+    setResults(current => Object.fromEntries(CHECKS.map(check => [check.id, {
+      id: check.id,
+      status: 'pending',
+      lastVerified: mergeDiagnosticResult(current[check.id], { validated: false }).lastVerified
+    }])))
 
-    let nextIndex = 0
-    const finalResults = {}
-    const worker = async () => {
-      while (nextIndex < CHECKS.length) {
-        const check = CHECKS[nextIndex]
-        nextIndex += 1
-        setResults(current => ({ ...current, [check.id]: { id: check.id, status: 'running' } }))
-        const result = await executeCheck(check)
-        finalResults[check.id] = result
-        setResults(current => ({ ...current, [check.id]: result }))
+    const { results: runResults } = await runDiagnosticPool(
+      CHECKS,
+      (check) => executeCheck(check, runId),
+      {
+        concurrency: CONCURRENCY,
+        isCurrent: () => guardRef.current.isCurrent(token),
+        onSettled: (result) => {
+          setResults(current => ({ ...current, [result.id]: mergeDiagnosticResult(current[result.id], result) }))
+        }
       }
-    }
+    )
+    // Cancelled or superseded runs record no history and do not end the
+    // newer run's loading state.
+    if (!guardRef.current.isCurrent(token)) return
 
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker))
-    const completedResults = Object.values(finalResults)
-    const runStatus = completedResults.some(result => ['failed', 'unavailable'].includes(result.status))
-      ? 'failed'
-      : completedResults.some(result => result.status === 'slow')
-        ? 'degraded'
-        : 'healthy'
-    const historyResult = await callAdminApi('recordCommandCentralHealthRun', [{
-      started_at: startedAt.toISOString(),
-      completed_at: new Date().toISOString(),
-      status: runStatus,
-      results: completedResults.map(result => ({
-        id: result.id,
-        status: result.status,
-        source: result.source,
-        checked_at: result.checkedAt,
-        latency_ms: result.ms,
-        row_count: result.rowCount,
-        error_message: result.error
-      }))
-    }], {})
-    setHistoryState(historyResult?.ok
-      ? { ok: true, runId: historyResult.run_id }
-      : { ok: false, error: historyResult?.error || 'Diagnostic history could not be recorded.' })
-    if (historyResult?.ok) await loadHistory()
+    const payload = buildDiagnosticHistoryPayload({
+      startedAt,
+      completedAt: new Date(),
+      results: runResults
+    })
+    historyPayloadRef.current = payload
+    await recordHistory(payload)
+    if (guardRef.current.isCurrent(token)) setLoading(false)
+  }, [recordHistory])
+
+  const cancelRun = useCallback(() => {
+    guardRef.current.invalidate()
     setLoading(false)
-  }, [loadHistory])
+    setResults(current => {
+      const next = { ...current }
+      for (const check of CHECKS) {
+        const row = next[check.id]
+        if (row && ['pending', 'running'].includes(row.status)) {
+          const lastVerified = row.lastVerified || null
+          next[check.id] = lastVerified
+            ? { ...lastVerified, id: check.id, lastVerified, coverage: check.coverage }
+            : { id: check.id, status: 'pending', lastVerified: null, coverage: check.coverage }
+        }
+      }
+      return next
+    })
+  }, [])
+
+  const retryHistory = useCallback(() => {
+    if (historyPayloadRef.current) recordHistory(historyPayloadRef.current)
+  }, [recordHistory])
 
   useEffect(() => {
     runChecks()
     loadHistory()
+    return () => { guardRef.current.invalidate() }
   }, [loadHistory, runChecks])
 
+  const summary = summarizeDiagnosticResults(Object.values(results))
   const completed = Object.values(results).filter(result => !['pending', 'running'].includes(result.status))
-  const healthy = completed.filter(result => result.status === 'healthy').length
-  const slow = completed.filter(result => result.status === 'slow').length
-  const failed = completed.filter(result => ['failed', 'unavailable'].includes(result.status)).length
-  const allHealthy = completed.length === CHECKS.length && failed === 0 && slow === 0
+  const healthy = summary.healthy
+  const slow = summary.slow
+  const failed = summary.notValidated
+  const allHealthy = summary.completed === CHECKS.length && failed === 0 && slow === 0
+  const runStatusLabel = summary.completed === CHECKS.length ? diagnosticRunStatus(completed) : null
 
   return (
     <div className="space-y-4">
@@ -148,16 +215,42 @@ export default function SystemHealth() {
             <Shield className="text-purple-400" size={20} />
             <h2 className="text-white font-semibold text-lg">Command Central Diagnostics</h2>
           </div>
-          <p className="text-xs text-gray-500 mt-1">Checks whether each admin service can be reached. This does not alter business data.</p>
+          <p className="text-xs text-gray-500 mt-1">Checks whether each admin service responds, and states exactly what each check covers. A reachable service is not proof its data is fresh. This does not alter business data.</p>
         </div>
-        <button onClick={runChecks} disabled={loading}
-          className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50 flex items-center gap-1 shrink-0">
-          <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> {loading ? `${completed.length}/${CHECKS.length}` : 'Run All'}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {loading && (
+            <button onClick={cancelRun}
+              className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors flex items-center gap-1">
+              <XCircle size={12} /> Cancel
+            </button>
+          )}
+          <button onClick={runChecks} disabled={loading}
+            className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white transition-colors disabled:opacity-50 flex items-center gap-1">
+            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> {loading ? `${completed.length}/${CHECKS.length}` : 'Run All'}
+          </button>
+        </div>
       </div>
 
-      {runningAt && <p className="text-[10px] text-gray-500">Last started: {runningAt.toLocaleString()}</p>}
-      {historyState && <p className={`text-[10px] ${historyState.ok ? 'text-emerald-500' : 'text-amber-400'}`}>{historyState.ok ? `Diagnostic history recorded · ${historyState.runId}` : `History unavailable · ${historyState.error}`}</p>}
+      {runningAt && <p className="text-[10px] text-gray-500">Last started: {runningAt.toLocaleString()}{runStatusLabel ? ` · run ${runStatusLabel}` : ''}</p>}
+      {historyState && (
+        <p className={`text-[10px] ${historyState.ok ? 'text-emerald-500' : 'text-amber-400'}`}>
+          {historyState.ok ? `Diagnostic history recorded · ${historyState.runId}` : `History unavailable · ${historyState.error} Results above are kept.`}
+          {!historyState.ok && (
+            <button onClick={retryHistory} className="ml-2 text-gray-300 hover:text-white underline">Retry recording history</button>
+          )}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1.5 text-[10px]">
+        <LegendChip label="Healthy" count={summary.healthy} className="text-green-300 border-green-900/50 bg-green-950/30" />
+        <LegendChip label="Slow" count={summary.slow} className="text-amber-300 border-amber-900/50 bg-amber-950/30" />
+        <LegendChip label="Failed" count={summary.failed} className="text-red-300 border-red-900/50 bg-red-950/30" />
+        <LegendChip label="Denied" count={summary.denied} className="text-amber-300 border-amber-900/50 bg-amber-950/30" />
+        <LegendChip label="Unsupported" count={summary.unsupported} className="text-gray-300 border-gray-700 bg-gray-800" />
+        <LegendChip label="Offline" count={summary.offline} className="text-gray-300 border-gray-700 bg-gray-800" />
+        <LegendChip label="Timed out" count={summary.timedOut} className="text-amber-300 border-amber-900/50 bg-amber-950/30" />
+        <LegendChip label="Malformed" count={summary.malformed} className="text-red-300 border-red-900/50 bg-red-950/30" />
+        <span className="text-gray-500 self-center">Denied, unsupported and offline are not failures. Last verified values are kept below each row.</span>
+      </div>
 
       <div className="bg-gray-800 rounded-xl p-4">
         <div className="flex items-center justify-between gap-3 mb-3">
@@ -188,7 +281,7 @@ export default function SystemHealth() {
         <Summary label="Completed" value={`${completed.length}/${CHECKS.length}`} color="text-white" />
         <Summary label="Healthy" value={healthy} color="text-green-400" />
         <Summary label="Slow" value={slow} color="text-amber-400" />
-        <Summary label="Failed" value={failed} color={failed ? 'text-red-400' : 'text-green-400'} />
+        <Summary label="Not verified" value={failed} color={failed ? 'text-red-400' : 'text-green-400'} />
       </div>
 
       {completed.length > 0 && (
@@ -224,8 +317,18 @@ export default function SystemHealth() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-white">{check.label}</p>
                   <p className="text-[10px] text-gray-500">{check.detail}</p>
+                  <p className="text-[10px] text-gray-500 mt-1">Coverage: {result?.coverage || check.coverage}</p>
+                  {result?.sourceTime && <p className="text-[10px] text-gray-500 mt-1">Source evidence up to {new Date(result.sourceTime).toLocaleString()}</p>}
+                  {result?.checkedAt && result?.validated && !result?.sourceTime && <p className="text-[10px] text-gray-500 mt-1">No source timestamp in response — freshness unknown</p>}
                   {result?.error && <p className="text-[10px] text-red-400 mt-1">{result.error}</p>}
+                  {result?.remediation && <p className="text-[10px] text-amber-300/80 mt-1">{result.remediation}</p>}
                   {result && !result.error && result.rowCount != null && <p className="text-[10px] text-gray-500 mt-1">{result.rowCount} record{result.rowCount === 1 ? '' : 's'} returned</p>}
+                  {result?.lastVerified && result?.validated !== true && (
+                    <p className="text-[10px] text-gray-500 mt-1">
+                      Last verified {result.lastVerified.status || 'healthy'} at {result.lastVerified.checkedAt ? new Date(result.lastVerified.checkedAt).toLocaleString() : 'unknown time'}
+                      {result.lastVerified.sourceTime ? ` · source evidence up to ${new Date(result.lastVerified.sourceTime).toLocaleString()}` : ''}
+                    </p>
+                  )}
                 </div>
                 <Status result={result} />
                 {result && !['pending', 'running'].includes(result.status) && (
@@ -252,6 +355,14 @@ function Summary({ label, value, color }) {
   )
 }
 
+function LegendChip({ label, count, className }) {
+  return (
+    <span className={`rounded-full border px-2 py-0.5 font-semibold ${className} ${count === 0 ? 'opacity-40' : ''}`}>
+      {label} {count}
+    </span>
+  )
+}
+
 function Status({ result }) {
   if (!result || result.status === 'pending') return <span className="text-[10px] text-gray-500">Waiting</span>
   if (result.status === 'running') return <RefreshCw size={14} className="text-purple-400 animate-spin" />
@@ -259,9 +370,13 @@ function Status({ result }) {
   const config = {
     healthy: { label: 'Healthy', color: 'text-green-400', icon: CheckCircle },
     slow: { label: 'Slow', color: 'text-amber-400', icon: Clock },
-    unavailable: { label: 'Unavailable', color: 'text-red-400', icon: XCircle },
     failed: { label: 'Failed', color: 'text-red-400', icon: XCircle },
-  }[result.status]
+    denied: { label: 'Denied', color: 'text-amber-400', icon: AlertTriangle },
+    unsupported: { label: 'Unsupported', color: 'text-gray-400', icon: AlertTriangle },
+    offline: { label: 'Offline', color: 'text-gray-400', icon: WifiOff },
+    timed_out: { label: 'Timed out', color: 'text-amber-400', icon: Clock },
+    malformed: { label: 'Malformed', color: 'text-red-400', icon: AlertTriangle },
+  }[result.status] || { label: result.status, color: 'text-gray-400', icon: AlertTriangle }
   const Icon = config.icon
 
   return (

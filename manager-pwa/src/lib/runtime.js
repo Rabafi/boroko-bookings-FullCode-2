@@ -865,7 +865,14 @@ function getPwaDeviceId() {
   return id
 }
 
-/** @param {unknown} lodgeId @param {any} supabase upstream Supabase client has no generated database type in this app. @param {{queueLength?: number, deadLetterCount?: number, blockedCount?: number, lastFlushAt?: unknown}} summary */
+/**
+ * The summary argument is the structured browser-local queue result produced
+ * by getPwaQueueHealth; unresolvedItems is intentionally carried through the
+ * call site even though this RPC currently publishes only its counters.
+ * @param {unknown} lodgeId
+ * @param {any} supabase upstream Supabase client has no generated database type in this app.
+ * @param {ReturnType<typeof getPwaQueueHealth> & {lastFlushAt?: unknown}} summary
+ */
 export async function publishPwaHealth(lodgeId, supabase, summary) {
   if (!lodgeId || !supabase) return
   try {

@@ -1,5 +1,6 @@
 // @ts-check
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSelfHealingRetry } from '../../utils/selfHealingRetry';
 import {
   Mail,
   Megaphone,
@@ -12,7 +13,9 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { useAccess, useSettings } from '../../app-context';
+import { useAccess, useAuth, useSettings } from '../../app-context';
+import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
+import { submitLocalCustomer } from './bar-local/hposCustomerApi.js';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import {
@@ -34,7 +37,12 @@ const EMPTY_CUSTOMER = {
 export default function HposCustomers() {
   const access = useAccess();
   const { settings } = useSettings();
-  const currency = settings?.currency || 'P';
+  const { user } = useAuth();
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
+  const listCustomers = () => localAuthority
+    ? loadCompleteBarList((name, filters) => window.api.barLocal.query(name, filters), 'customers.list', {})
+    : window.api?.pos?.getCustomers?.();
+  const currency = settings?.currency || '';
   const barOnly = isBarOnlyMode(settings);
   const canManage = canAccessCapability(access, 'pos.manage');
   const [customers, setCustomers] = useState([]);
@@ -47,27 +55,26 @@ export default function HposCustomers() {
   const [notice, setNotice] = useState('');
 
   const loadCustomers = async () => {
-    const data = (await window.api?.pos?.getCustomers?.()) ?? [];
+    const data = (await listCustomers()) ?? [];
     setCustomers(Array.isArray(data) ? data : []);
   };
 
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const data = (await window.api?.pos?.getCustomers?.()) ?? [];
-        if (active) setCustomers(Array.isArray(data) ? data : []);
-      } catch (loadError) {
-        if (active) setError(loadError?.message || 'Customer accounts could not be loaded.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    load();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const loadInitial = useCallback(async () => {
+    try {
+      const data = (await listCustomers()) ?? [];
+      setCustomers(Array.isArray(data) ? data : []);
+      setError('');
+    } catch (loadError) {
+      setError(loadError?.message || 'Customer accounts could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  }, [localAuthority]);
+
+  useEffect(() => { void loadInitial(); }, [loadInitial]);
+
+  // Self-heal a failed first load until the operator starts editing/saving.
+  useSelfHealingRetry({ active: Boolean(error) && !saving && !editing, retry: loadInitial });
 
   const openCreate = () => {
     setEditing({});
@@ -97,6 +104,25 @@ export default function HposCustomers() {
     setError('');
     setNotice('');
     try {
+      if (localAuthority) {
+        const payload = editing?.id
+          ? { customer_id: editing.id, expected_version: Number(editing.version), name: draft.name.trim(),
+              phone: draft.phone.trim() || null, email: draft.email.trim() || null, notes: draft.notes.trim() || null,
+              marketing_opt_in: draft.marketing_opt_in === true }
+          : { name: draft.name.trim(), phone: draft.phone.trim() || null, email: draft.email.trim() || null,
+              notes: draft.notes.trim() || null, marketing_opt_in: draft.marketing_opt_in === true };
+        await submitLocalCustomer({
+          storage: window.localStorage,
+          operationCommand: editing?.id ? 'customer.profile.update' : 'customer.create',
+          payload,
+          command: (intent) => window.api.barLocal.command({ command: intent.command, operation_id: intent.operation_id, payload: intent.payload })
+        });
+        setNotice(editing?.id ? 'Customer account updated.' : 'Customer account created.');
+        setEditing(null);
+        setDraft(EMPTY_CUSTOMER);
+        await loadCustomers();
+        return;
+      }
       const result = await window.api?.pos?.saveCustomer?.({
         id: editing?.id || null,
         name: draft.name.trim(),

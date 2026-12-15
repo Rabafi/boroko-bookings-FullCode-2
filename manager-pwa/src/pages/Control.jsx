@@ -11,15 +11,32 @@ import { buildSupportAuthorFromUser, normalizeSupportMessages, supportMessageSid
 import { getFrontDeskNotificationSourceKey } from '../lib/frontDeskNotifications'
 import { useToast } from '../App'
 
-function latestMessage(request) {
-  const messages = normalizeSupportMessages(request)
-  return messages[messages.length - 1] || null
+/** @typedef {Record<string, unknown> & {id: string, title?: string | null, description?: string | null, requester_name?: string | null, status?: string | null, created_at?: string | null, updated_at?: string | null, manager_has_unread?: unknown, front_desk_read_message_id?: unknown}} InboxConversationView */
+/** @typedef {Omit<import('@shared/supportThreads').SupportMessage, 'metadata' | 'created_at'> & {metadata: Record<string, unknown>, created_at: string | number | null}} InboxMessageView */
+/** @typedef {{id: string, type: string, label: string, payload: unknown, createdAt: string}} PendingOperationView */
+/** @typedef {{body?: string, ticket_id?: string, title?: string, description?: string}} PendingSupportPayloadView */
+/** @typedef {{queueLength: unknown, blockedCount: number, deadLetterCount: number, unresolvedItems: unknown[], deviceOnly: true, checkedAt: string}} QueueHealthView */
+/** @typedef {{queueLength: unknown, queueBytes: number | null, warn: boolean, warnCount: number, deviceOnly: true, checkedAt: string}} StorageHealthView */
+/** @typedef {{processed?: number, queued?: boolean, id?: string} | null | undefined} SupportMutationResultView */
+/** @param {unknown} error @returns {string | undefined} */
+function supportErrorMessage(error) {
+  // API failures are Error values in the existing producer; this view leaves
+  // other thrown values and their current message property reads unchanged.
+  return /** @type {{message?: string} | null | undefined} */ (error)?.message
 }
 
+/** @param {InboxConversationView} request @returns {InboxMessageView | null} */
+function latestMessage(request) {
+  const messages = normalizeSupportMessages(request)
+  return /** @type {InboxMessageView | undefined} */ (messages[messages.length - 1]) || null
+}
+
+/** @param {InboxConversationView} request */
 function conversationTimestamp(request) {
   return request?.updated_at || latestMessage(request)?.created_at || request?.created_at || ''
 }
 
+/** @param {string} body @param {ReturnType<typeof useAuth>['user']} user @returns {string} */
 function conversationTitle(body, user) {
   const firstLine = String(body || '').split(/\r?\n/).find((line) => line.trim()) || ''
   const trimmed = firstLine.trim()
@@ -27,12 +44,14 @@ function conversationTitle(body, user) {
   return `Message from ${user?.name || 'Manager'}`
 }
 
+/** @param {unknown} name @returns {string} */
 function initials(name) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return 'FD'
   return parts.slice(0, 2).map((part) => part[0]?.toUpperCase()).join('')
 }
 
+/** @param {unknown} status @returns {string} */
 function statusTone(status) {
   const value = String(status || 'open').toLowerCase()
   if (value === 'resolved' || value === 'closed') return 'bg-green-900/50 text-green-300'
@@ -41,6 +60,7 @@ function statusTone(status) {
   return 'bg-gray-900 text-gray-300'
 }
 
+/** @param {{request: InboxConversationView, onSelect: () => void}} props */
 function ConversationRow({ request, onSelect }) {
   const latest = latestMessage(request)
   const latestSender = latest ? supportSenderName(latest) : request.requester_name || 'Manager'
@@ -72,6 +92,7 @@ function ConversationRow({ request, onSelect }) {
   )
 }
 
+/** @param {{message: InboxMessageView, request: InboxConversationView, isPending?: boolean}} props */
 function ChatBubble({ message, request, isPending }) {
   const isManager = supportMessageSide(message) === 'manager'
   const isQueued = message.metadata?.queued === true || isPending
@@ -116,8 +137,11 @@ function ChatBubble({ message, request, isPending }) {
   )
 }
 
+/** @param {{item: PendingOperationView}} props */
 function PendingMessageBubble({ item }) {
-  const payload = item.payload || {}
+  // Queue JSON remains unvalidated; this expected support payload view keeps
+  // the existing property reads and does not normalize stored data.
+  const payload = /** @type {PendingSupportPayloadView | null | undefined} */ (item.payload) || {}
   const body = payload.body || ''
   return (
     <div className="flex justify-end">
@@ -130,8 +154,11 @@ function PendingMessageBubble({ item }) {
   )
 }
 
+/** @param {{item: PendingOperationView}} props */
 function PendingConversationBubble({ item }) {
-  const payload = item.payload || {}
+  // Queue JSON remains unvalidated; this expected support payload view keeps
+  // the existing property reads and does not normalize stored data.
+  const payload = /** @type {PendingSupportPayloadView | null | undefined} */ (item.payload) || {}
   const title = payload.title || 'New conversation'
   const description = payload.description || ''
   return (
@@ -145,6 +172,8 @@ function PendingConversationBubble({ item }) {
 
 export default function Control() {
   const { user } = useAuth()
+  // Authenticated routes are rendered by AppShell only after session confirmation.
+  const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
   const { features } = useFeatures()
   const { showToast } = useToast()
   const { conversations, loading: inboxLoading, error: inboxError, refreshFresh, updateConversation } = useInbox()
@@ -155,45 +184,50 @@ export default function Control() {
   const [replyDraft, setReplyDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [queueHealth, setQueueHealth] = useState(() => null)
-  const [storageHealth, setStorageHealth] = useState(() => null)
-  const messagesEndRef = useRef(null)
-  const textareaRef = useRef(null)
-  const acknowledgedMessagesRef = useRef(new Set())
+  const [queueHealth, setQueueHealth] = useState(/** @type {QueueHealthView | null} */ (null))
+  const [storageHealth, setStorageHealth] = useState(/** @type {StorageHealthView | null} */ (null))
+  const messagesEndRef = useRef(/** @type {HTMLDivElement | null} */ (null))
+  const textareaRef = useRef(/** @type {HTMLTextAreaElement | null} */ (null))
+  const acknowledgedMessagesRef = useRef(/** @type {Set<string>} */ (new Set()))
   const pwaDisabled = Object.keys(features).length > 0 && features.pwa !== true
+  // InboxProvider normalizes RPC rows; the view does not validate untrusted
+  // cached rows or alter conversation ordering.
+  const conversationRows = /** @type {InboxConversationView[]} */ (conversations)
 
   const filteredConversations = useMemo(() => {
     if (!searchQuery.trim()) return conversations
     const q = searchQuery.toLowerCase()
-    return conversations.filter((request) => {
+    return conversationRows.filter((request) => {
       const title = (request.title || '').toLowerCase()
       const desc = (request.description || '').toLowerCase()
       const messages = normalizeSupportMessages(request)
       const hasMatchingMessage = messages.some((m) => (m.body || '').toLowerCase().includes(q))
       return title.includes(q) || desc.includes(q) || hasMatchingMessage
     })
-  }, [conversations, searchQuery])
+  }, [conversationRows, searchQuery])
 
   const activeRequest = useMemo(() => {
-    if (selectedId) return conversations.find((c) => c.id === selectedId) || null
+    if (selectedId) return conversationRows.find((c) => c.id === selectedId) || null
     return null
-  }, [conversations, selectedId])
+  }, [conversationRows, selectedId])
 
   const activeMessages = useMemo(
-    () => activeRequest ? normalizeSupportMessages(activeRequest) : [],
+    () => activeRequest ? /** @type {InboxMessageView[]} */ (normalizeSupportMessages(activeRequest)) : [],
     [activeRequest]
   )
 
   const pendingMessages = useMemo(() => {
     if (!user?.lodge_id) return []
-    const queue = getOfflineQueue(user.lodge_id)
+    // Persisted queue data is intentionally not validated before this view.
+    const queue = /** @type {PendingOperationView[]} */ (getOfflineQueue(authenticatedUser.lodge_id))
     if (!activeRequest) return queue.filter((item) => item.type === 'support/create')
     return queue.filter((item) => item.type === 'support/message' && item.payload?.ticket_id === activeRequest.id)
   }, [user?.lodge_id, activeRequest])
 
   const pendingNewConversations = useMemo(() => {
     if (!user?.lodge_id || activeRequest) return []
-    const queue = getOfflineQueue(user.lodge_id)
+    // Persisted queue data is intentionally not validated before this view.
+    const queue = /** @type {PendingOperationView[]} */ (getOfflineQueue(authenticatedUser.lodge_id))
     return queue.filter((item) => item.type === 'support/create')
   }, [user?.lodge_id, activeRequest])
 
@@ -201,15 +235,15 @@ export default function Control() {
     if (pwaDisabled || !user?.lodge_id) return
     try {
       setLoadError('')
-      const health = getPwaQueueHealth(user.lodge_id)
+      const health = getPwaQueueHealth(authenticatedUser.lodge_id)
       setQueueHealth(health)
-      setStorageHealth(getPwaStorageHealth(user.lodge_id))
+      setStorageHealth(getPwaStorageHealth(authenticatedUser.lodge_id))
       const isOnline = typeof navigator !== 'undefined' && navigator.onLine !== false
       if (isOnline) {
-        publishPwaHealth(user.lodge_id, supabase, health)
+        publishPwaHealth(authenticatedUser.lodge_id, supabase, health)
       }
     } catch (error) {
-      setLoadError(error?.message || 'Inbox could not load.')
+      setLoadError(supportErrorMessage(error) || 'Inbox could not load.')
     }
   }, [pwaDisabled, user?.lodge_id])
 
@@ -229,11 +263,11 @@ export default function Control() {
     const latestDeskMessage = [...activeMessages].reverse().find((message) => supportMessageSide(message) === 'desk')
     if (!latestDeskMessage?.id) return
 
-    const acknowledgementKey = `${activeRequest.id}:${latestDeskMessage.id}`
+    const acknowledgementKey = `${activeRequest.id}:${/** @type {string} */ (latestDeskMessage.id)}`
     if (acknowledgedMessagesRef.current.has(acknowledgementKey)) return
     acknowledgedMessagesRef.current.add(acknowledgementKey)
 
-    markSupportRequestRead(user.lodge_id, activeRequest.id, 'manager', latestDeskMessage.id)
+    markSupportRequestRead(authenticatedUser.lodge_id, activeRequest.id, 'manager', /** @type {string | null} */ (latestDeskMessage.id))
       .then(() => {
         updateConversation(activeRequest.id, {
           manager_has_unread: false,
@@ -241,7 +275,7 @@ export default function Control() {
           manager_read_at: new Date().toISOString()
         })
         markPwaNotificationReadBySourceKey(
-          user.lodge_id,
+          authenticatedUser.lodge_id,
           getFrontDeskNotificationSourceKey(activeRequest)
         )
       })
@@ -270,6 +304,7 @@ export default function Control() {
     )
   }
 
+  /** @param {string} [source] @returns {Record<string, unknown>} */
   function buildRequestAuthorPayload(source = 'manager_pwa') {
     const author = buildSupportAuthorFromUser(user, 'manager_pwa')
     return {
@@ -288,14 +323,14 @@ export default function Control() {
     setSending(true)
     try {
       const authorPayload = buildRequestAuthorPayload('manager_pwa_inbox_message')
-      const result = await createSupportTicket(user.lodge_id, {
-        lodge_name: user.lodge_display_name,
-        title: conversationTitle(body, user),
+      const result = /** @type {SupportMutationResultView} */ (await createSupportTicket(authenticatedUser.lodge_id, {
+        lodge_name: authenticatedUser.lodge_display_name,
+        title: conversationTitle(body, authenticatedUser),
         description: body,
         category: 'Front Desk Request',
         priority: 'Normal',
         ...authorPayload
-      })
+      }))
       setNewMessage('')
       setStartingNew(false)
       if (result?.id) setSelectedId(result.id)
@@ -310,7 +345,7 @@ export default function Control() {
     } catch (error) {
       showToast({
         title: 'Message was not sent',
-        message: error?.message || 'Please try again.',
+        message: supportErrorMessage(error) || 'Please try again.',
         tone: 'error'
       })
     } finally {
@@ -325,7 +360,7 @@ export default function Control() {
     setSending(true)
     try {
       const author = buildSupportAuthorFromUser(user, 'manager_pwa')
-      const result = await addSupportTicketMessage(user.lodge_id, activeRequest.id, {
+      const result = /** @type {SupportMutationResultView} */ (await addSupportTicketMessage(authenticatedUser.lodge_id, activeRequest.id, {
         body,
         status: ['resolved', 'closed'].includes(String(activeRequest.status || '').toLowerCase()) ? 'in_progress' : null,
         ...author,
@@ -333,7 +368,7 @@ export default function Control() {
           source: 'manager_pwa_inbox_reply',
           requestTitle: activeRequest.title || ''
         }
-      })
+      }))
       setReplyDraft('')
       showToast({
         title: result?.queued ? 'Reply saved offline' : 'Reply sent',
@@ -346,7 +381,7 @@ export default function Control() {
     } catch (error) {
       showToast({
         title: 'Reply was not sent',
-        message: error?.message || 'Please try again.',
+        message: supportErrorMessage(error) || 'Please try again.',
         tone: 'error'
       })
     } finally {
@@ -356,7 +391,7 @@ export default function Control() {
 
   async function syncNow() {
     try {
-      const result = await flushOfflineQueue(user.lodge_id)
+      const result = /** @type {{processed: number}} */ (await flushOfflineQueue(authenticatedUser.lodge_id))
       refreshFresh()
       showToast({
         title: 'Sync finished',
@@ -368,7 +403,7 @@ export default function Control() {
     } catch (error) {
       showToast({
         title: 'Sync could not finish',
-        message: error?.message || 'Please try again when the connection is stable.',
+        message: supportErrorMessage(error) || 'Please try again when the connection is stable.',
         tone: 'error'
       })
     }
@@ -376,7 +411,7 @@ export default function Control() {
 
   function exportQueue() {
     try {
-      const exported = exportPwaOfflineQueue(user.lodge_id)
+      const exported = /** @type {{filename: string, json: string, count: unknown}} */ (exportPwaOfflineQueue(authenticatedUser.lodge_id))
       const blob = new Blob([exported.json], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
@@ -388,13 +423,13 @@ export default function Control() {
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       showToast({
         title: 'Queue exported',
-        message: `Saved ${exported.count} waiting item${exported.count === 1 ? '' : 's'} to a file. Send it to support before clearing.`,
+        message: `Saved ${/** @type {number} */ (exported.count)} waiting item${/** @type {number} */ (exported.count) === 1 ? '' : 's'} to a file. Send it to support before clearing.`,
         tone: 'success'
       })
     } catch (error) {
       showToast({
         title: 'Export failed',
-        message: error?.message || 'Could not export the waiting queue.',
+        message: supportErrorMessage(error) || 'Could not export the waiting queue.',
         tone: 'error'
       })
     }
@@ -403,17 +438,17 @@ export default function Control() {
   async function clearBlocked() {
     if (!window.confirm('Remove blocked items that can never send? Export first if support needs them.')) return
     try {
-      const result = clearPwaBlockedOperations(user.lodge_id)
+      const result = /** @type {{removed: unknown}} */ (clearPwaBlockedOperations(authenticatedUser.lodge_id))
       load()
       showToast({
         title: 'Blocked items cleared',
-        message: result.removed > 0 ? `Removed ${result.removed} item${result.removed === 1 ? '' : 's'}.` : 'Nothing blocked to clear.',
+        message: /** @type {number} */ (result.removed) > 0 ? `Removed ${/** @type {number} */ (result.removed)} item${/** @type {number} */ (result.removed) === 1 ? '' : 's'}.` : 'Nothing blocked to clear.',
         tone: 'success'
       })
     } catch (error) {
       showToast({
         title: 'Clear failed',
-        message: error?.message || 'Could not clear blocked items.',
+        message: supportErrorMessage(error) || 'Could not clear blocked items.',
         tone: 'error'
       })
     }
@@ -470,7 +505,7 @@ export default function Control() {
                     ref={textareaRef}
                     className="w-full resize-none rounded-xl border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-white placeholder-gray-500 min-h-[40px] max-h-[120px]"
                     style={{ height: 'auto' }}
-                    onInput={(e) => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px'; }}
+                    onInput={(e) => { (/** @type {HTMLTextAreaElement} */ (e.target)).style.height = 'auto'; (/** @type {HTMLTextAreaElement} */ (e.target)).style.height = Math.min((/** @type {HTMLTextAreaElement} */ (e.target)).scrollHeight, 120) + 'px'; }}
                     placeholder="Message front desk..."
                     value={newMessage}
                     onChange={(event) => setNewMessage(event.target.value)}
@@ -494,7 +529,7 @@ export default function Control() {
             <div className="flex-1 flex flex-col">
               <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
                 {activeMessages.map((message) => (
-                  <ChatBubble key={message.id} message={message} request={activeRequest} />
+                  <ChatBubble key={/** @type {string | number} */ (message.id)} message={message} request={activeRequest} />
                 ))}
                 {pendingMessages.map((item) => (
                   <PendingMessageBubble key={`pending-${item.id}`} item={item} />
@@ -508,7 +543,7 @@ export default function Control() {
                     ref={textareaRef}
                     className="w-full resize-none rounded-xl border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-white placeholder-gray-500 min-h-[40px] max-h-[120px]"
                     style={{ height: 'auto' }}
-                    onInput={(e) => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px'; }}
+                    onInput={(e) => { (/** @type {HTMLTextAreaElement} */ (e.target)).style.height = 'auto'; (/** @type {HTMLTextAreaElement} */ (e.target)).style.height = Math.min((/** @type {HTMLTextAreaElement} */ (e.target)).scrollHeight, 120) + 'px'; }}
                     placeholder="Reply to front desk..."
                     value={replyDraft}
                     onChange={(event) => setReplyDraft(event.target.value)}
@@ -632,18 +667,18 @@ export default function Control() {
                     {navigator.onLine ? 'Online' : 'Offline'}
                   </p>
                   <p className="mt-1 text-xs text-gray-500">
-                    {queueHealth?.queueLength > 0
-                      ? `${queueHealth.queueLength} saved item${queueHealth.queueLength === 1 ? '' : 's'} waiting to send`
+                    {/** @type {number} */ (queueHealth?.queueLength) > 0
+                      ? `${/** @type {number} */ (queueHealth?.queueLength)} saved item${/** @type {number} */ (queueHealth?.queueLength) === 1 ? '' : 's'} waiting to send`
                       : 'No saved messages waiting to send'}
                   </p>
                   <p className="mt-0.5 text-[10px] text-gray-600">this device only</p>
                   {storageHealth?.warn && (
                     <p className="mt-1 text-[11px] text-amber-300">
-                      Waiting list is getting large ({storageHealth.queueLength} items). Sync soon or export a copy.
+                      Waiting list is getting large ({/** @type {number} */ (storageHealth.queueLength)} items). Sync soon or export a copy.
                     </p>
                   )}
                 </div>
-                {queueHealth?.queueLength > 0 && (
+                {/** @type {number} */ (queueHealth?.queueLength) > 0 && (
                   <button
                     type="button"
                     onClick={syncNow}
@@ -653,7 +688,7 @@ export default function Control() {
                   </button>
                 )}
               </div>
-              {queueHealth?.queueLength > 0 && (
+              {/** @type {number} */ (queueHealth?.queueLength) > 0 && (
                 <div className="mt-2 flex gap-2">
                   <button
                     type="button"

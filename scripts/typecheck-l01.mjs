@@ -17,6 +17,7 @@ assertPatchSensitivity(root)
 console.log(`L01 Manager browser SDK declarations: ${patchedManagerDeclarations.join('; ')}; declaration-patch sensitivity passed`)
 const projects = [
   'tsconfig.typecheck-l01-shared.json',
+  'tsconfig.typecheck-l01-node-shared.json',
   'tsconfig.typecheck-l01-browser-shared.json',
   'tsconfig.typecheck-l01-renderer-utils.json',
   'manager-pwa/tsconfig.typecheck-l01.json',
@@ -25,6 +26,7 @@ const projects = [
 ]
 const runtimeProfiles = new Map([
   ['tsconfig.typecheck-l01-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts'], types: [] }],
+  ['tsconfig.typecheck-l01-node-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts'], types: ['node'] }],
   ['tsconfig.typecheck-l01-browser-shared.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: [] }],
   ['tsconfig.typecheck-l01-renderer-utils.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: [] }],
   ['manager-pwa/tsconfig.typecheck-l01.json', { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'], types: ['vite/client'] }],
@@ -117,6 +119,15 @@ for (const projectPath of projects) {
   if (projectPath === 'manager-pwa/tsconfig.typecheck-l01.json') {
     assertNoNodeAmbientProvenance(compilerSourceFiles.map((file) => file.fileName), root, projectPath)
   }
+  if (projectPath === 'tsconfig.typecheck-l01-browser-shared.json') {
+    assertNoNodeAmbientProvenance(compilerSourceFiles.map((file) => file.fileName), root, projectPath)
+  }
+  if (projectPath === 'tsconfig.typecheck-l01-node-shared.json') {
+    const browserLibs = compilerSourceFiles
+      .map((file) => path.basename(file.fileName).toLowerCase())
+      .filter((file) => file === 'lib.dom.d.ts' || file === 'lib.dom.iterable.d.ts')
+    if (browserLibs.length) throw new Error(`${projectPath}: browser DOM declaration files entered the Node program: ${browserLibs.join(', ')}`)
+  }
 }
 
 function inspectInventory(paths, roots, compilerSources) {
@@ -174,7 +185,8 @@ function csvCell(value) {
 
 function runtimeFor(file) {
   if (file.startsWith('packages/')) return 'shared-package'
-  if (file === 'src/shared/tillSound.js') return 'browser-dom'
+  if (['src/shared/barLocalJournalProtection.js', 'src/shared/barLocalReplacement.js', 'src/shared/barWorkspaceSelection.js'].includes(file)) return 'node-shared-es2022'
+  if (file === 'src/shared/tillSound.js' || file === 'src/shared/propertyTransitionOperation.js') return 'browser-dom'
   if (file.startsWith('src/shared/')) return 'shared-es2022'
   if (file.startsWith('src/renderer/src/utils/')) return 'desktop-renderer'
   if (file.startsWith('manager-pwa/src/lib/')) return 'manager-pwa-browser'
@@ -183,7 +195,8 @@ function runtimeFor(file) {
   return 'unassigned'
 }
 
-const coveragePath = path.join(root, 'docs', 'engineering', 'typescript-migration', 'evidence', 'L02-l01-production-coverage-2026-10-15.csv')
+const coverageStamp = new Date().toISOString().replace(/[:.]/g, '-')
+const coveragePath = path.join(root, 'docs', 'engineering', 'typescript-migration', 'evidence', `L01-production-coverage-${coverageStamp}.csv`)
 fs.mkdirSync(path.dirname(coveragePath), { recursive: true })
 const coverageRows = [['path', 'runtime', 'configured_profiles', 'explicit_root', 'actual_program_profiles', 'actual_program_source', 'active_ts_check', 'source_diagnostic_count', 'source_strict_clean', 'profile_diagnostic_count', 'profile_clean']]
 for (const file of expected) {

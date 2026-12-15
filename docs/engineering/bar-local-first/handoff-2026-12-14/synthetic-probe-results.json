@@ -1,0 +1,81 @@
+{
+  "F06_R12": {
+    "modern": {
+      "matching": {
+        "declined": true,
+        "unresolved": false
+      },
+      "missingRequestEcho": {
+        "declined": true,
+        "unresolved": false
+      },
+      "wrongAmountAndCurrency": {
+        "declined": true,
+        "unresolved": false
+      },
+      "contradictory": {
+        "declined": true,
+        "unresolved": false
+      }
+    },
+    "legacy": {
+      "matching": {
+        "declined": true,
+        "unresolved": false
+      },
+      "missingRequestEcho": {
+        "declined": true,
+        "unresolved": false
+      },
+      "wrongAmountAndCurrency": {
+        "declined": true,
+        "unresolved": false
+      },
+      "contradictory": {
+        "declined": true,
+        "unresolved": false
+      }
+    },
+    "modernDuplicateRequest": {
+      "requestIds": 1,
+      "fakeProviderDispatches": 2
+    }
+  },
+  "CC24": {
+    "previewBindings": 1,
+    "simulatedConcurrentRequests": 2,
+    "mockResetDispatches": 2
+  },
+  "R15": {
+    "syntheticSnapshots": [
+      101,
+      102
+    ],
+    "observed": {
+      "controls": {
+        "dataset_complete": true,
+        "tender_complete": true,
+        "net_recorded_sales": "205.00"
+      },
+      "rows": [
+        {
+          "sale_id": "receipt before concurrent sale",
+          "tenders": [],
+          "id": "receipt before concurrent sale",
+          "payment_method": "",
+          "payment_breakdown": [],
+          "order_items": []
+        }
+      ],
+      "completeness": {
+        "source": "local_authority",
+        "complete": true,
+        "tenderComplete": true,
+        "itemDetailComplete": false
+      }
+    },
+    "databaseShapedReceipt": {
+      "error": "The local sales report contains an invalid row. Refresh the report."
+    }
+  }
+}

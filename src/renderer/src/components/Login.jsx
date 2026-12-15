@@ -1,6 +1,6 @@
 // @ts-check
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { AlertTriangle, Eye, EyeOff, Loader2, Mail, RefreshCw, X } from 'lucide-react'
 import { useAuth, useProfiles, useSettings } from '../app-context'
 import { productLogoColor } from '../assets/productLogos'
@@ -9,6 +9,7 @@ import { isBarOnlyMode } from '../../../shared/propertyTypes'
 import { getUiVocabulary } from '../../../shared/uiVocabulary'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
+import DatabaseRecoveryPanel from './hospitality-pos/DatabaseRecoveryPanel'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const IS_HOSPITALITY_POS = BUILD_PRODUCT.id === 'hospitality-pos'
@@ -16,6 +17,10 @@ const IS_HOTEL = BUILD_PRODUCT.id === 'hotel'
 
 const EMAILS_KEY_PREFIX = 'bb_saved_emails'
 const MAX_SAVED = 5
+
+// A workspace switch can outlive its IPC reply while the window reloads.
+const CHOOSER_CONFIRM_TIMEOUT_MS = 5000
+const CHOOSER_CONFIRM_INTERVAL_MS = 150
 
 function getEmailStorageKey(profileLodgeId) {
   return profileLodgeId ? `${EMAILS_KEY_PREFIX}_${profileLodgeId}` : `${EMAILS_KEY_PREFIX}_global`
@@ -39,11 +44,12 @@ function initials(email) {
   return email.split('@')[0].slice(0, 2).toUpperCase()
 }
 
-export default function Login() {
+export default function Login({ localAuthority = false, initialLoginNotice = '', consumeLocalSetupNotice = false, onLocalSetupNoticeConsumed = null } = {}) {
   const { login } = useAuth()
   const { activeProfile, profiles, createDraftProfile } = useProfiles()
   const { settings } = useSettings()
   const navigate = useNavigate()
+  const location = useLocation()
 
   const barOnly = IS_HOSPITALITY_POS && isBarOnlyMode(settings)
   const vocab = useMemo(
@@ -78,6 +84,8 @@ export default function Login() {
   }, [barOnly])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [signInMode, setSignInMode] = useState('owner')
+  const [staffName, setStaffName] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
@@ -100,15 +108,24 @@ export default function Login() {
   const [updateStatus, setUpdateStatus] = useState({ checking: false, available: false, version: '', error: '' })
   const [creatingLodge, setCreatingLodge] = useState(false)
   const [companyChoices, setCompanyChoices] = useState([])
+  const [adminDestinationAvailable, setAdminDestinationAvailable] = useState(false)
   const passwordRef = useRef(null)
   const loginInFlightRef = useRef(false)
 
+  // A business picked in the chooser is an explicit sign-in destination. The
+  // saved/active profile by itself is only a local convenience and must keep
+  // the existing verified Command Central behaviour when no business was picked.
+  const selectedBusinessId = useMemo(() => {
+    const value = location.state?.signInLodgeId
+    return typeof value === 'string' && value.trim() ? value.trim() : null
+  }, [location.state])
+
   const emailStorageKey = getEmailStorageKey(activeProfile?.lodge_id)
   const hasProfiles = profiles.length > 0
-  const hasReadyProfile = activeProfile?.status === 'ready'
   const hasDraftProfile = activeProfile?.status === 'draft'
 
   const loadDiagnostics = async (expected = '') => {
+    if (localAuthority) return null;
     setRecoveryLoading(true)
     setRecoveryError('')
     try {
@@ -128,6 +145,15 @@ export default function Login() {
   }, [emailStorageKey])
 
   useEffect(() => {
+    if (localAuthority) {
+      setAuthStatus({
+        online: false,
+        hasOfflineAccess: true,
+        hasTrustedSession: false,
+        message: 'Sign in to this Bar’s local database. Local trading does not require internet.'
+      });
+      return undefined;
+    }
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
@@ -149,11 +175,13 @@ export default function Login() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [email, activeProfile?.lodge_id])
+  }, [email, activeProfile?.lodge_id, localAuthority])
 
   useEffect(() => {
+    if (localAuthority) return undefined;
     loadDiagnostics()
-  }, [activeProfile?.lodge_id])
+    return undefined;
+  }, [activeProfile?.lodge_id, localAuthority])
 
   const selectSavedEmail = (saved) => {
     setEmail(saved)
@@ -170,62 +198,105 @@ export default function Login() {
     if (email === saved) setEmail('')
   }
 
-  const attemptLogin = async (selectedLodgeId = null) => {
+  const attemptLogin = async (selectedLodgeId = null, destination = null) => {
     if (loading || loginInFlightRef.current) return
     loginInFlightRef.current = true
     setError('')
     setWarning('')
     setResetMessage('')
 
-    let latestStatus = authStatus
     try {
-      latestStatus = await window.api.auth.getStatus(email)
-      setAuthStatus(latestStatus)
-    } catch {
-      // Fall back to the status already shown in the UI.
-    }
+      if (!localAuthority) {
+        let latestStatus = authStatus
+        try {
+          latestStatus = await window.api.auth.getStatus(email)
+          setAuthStatus(latestStatus)
+        } catch {
+          // Fall back to the status already shown in the UI.
+        }
 
-    if (!latestStatus?.online && (latestStatus?.hasTrustedSession || authStatus.hasTrustedSession)) {
-      await handleOpenSavedSession()
-      return
-    }
-
-    setLoading(true)
-    try {
-      const res = await window.api.auth.login(email, password, selectedLodgeId)
-      if (res?.ok && res.user) {
-        saveEmail(emailStorageKey, email.trim().toLowerCase())
-        setSavedEmails(getSavedEmails(emailStorageKey))
-        if (res.warning) setWarning(res.warning)
-        await login(res.user)
-      } else if (res?.code === 'company_selection_required') {
-        setCompanyChoices(Array.isArray(res.memberships) ? res.memberships : [])
-        setError('')
-      } else {
-        const nextError = res?.error || 'Sign-in failed.'
-        setError(nextError)
+        if (!latestStatus?.online && (latestStatus?.hasTrustedSession || authStatus.hasTrustedSession)) {
+          // Opening a saved session must never strand the sign-in lock: this
+          // early return bypasses the main try/finally below. Carry the business
+          // selected for THIS attempt into the offline shortcut; main requires an
+          // exact matching saved session for that business.
+          await handleOpenSavedSession(selectedLodgeId)
+          return
+        }
       }
-    } catch (e) {
-      const nextError = 'Login failed. Please try again.'
-      setError(nextError)
+
+      setLoading(true)
+      try {
+        const res = localAuthority
+          ? (signInMode === 'staff'
+            ? await window.api.barLocal.login({ display_name: staffName.trim(), pin: password })
+            : await window.api.barLocal.login({ email, password }))
+          : await window.api.auth.login(email, password, selectedLodgeId, destination)
+        if (localAuthority ? Boolean(res?.session?.staff && res?.session?.outlet_id) : Boolean(res?.ok && res.user)) {
+          saveEmail(emailStorageKey, email.trim().toLowerCase())
+          setSavedEmails(getSavedEmails(emailStorageKey))
+          setCompanyChoices([])
+          setAdminDestinationAvailable(false)
+          if (res.warning) setWarning(res.warning)
+          if (localAuthority) {
+            await login(res)
+            if (consumeLocalSetupNotice) {
+              try { await window.api.barLocal.consumePostSetupNotice() } catch { /* The notice stays pending for the next sign-in; entry is never blocked. */ }
+              onLocalSetupNoticeConsumed?.()
+            }
+            navigate('/hpos/pos', { replace: true })
+          } else {
+            await login(res.user)
+          }
+        } else if (!localAuthority && res?.code === 'admin_business_selection_required') {
+          setCompanyChoices(Array.isArray(res.memberships) ? res.memberships : [])
+          setAdminDestinationAvailable(true)
+          setError('')
+        } else if (res?.code === 'company_selection_required') {
+          setCompanyChoices(Array.isArray(res.memberships) ? res.memberships : [])
+          setAdminDestinationAvailable(false)
+          setError('')
+        } else {
+          const nextError = res?.error || 'Sign-in failed.'
+          setError(nextError)
+        }
+      } catch (e) {
+        const nextError = localAuthority
+          ? (e?.message || 'Local Bar sign-in failed. Check the staff credentials and local service.')
+          : 'Login failed. Please try again.'
+        setError(nextError)
+      } finally {
+        setLoading(false)
+      }
     } finally {
       loginInFlightRef.current = false
-      setLoading(false)
     }
   }
 
   const handleSubmit = async (event) => {
     event.preventDefault()
     setCompanyChoices([])
-    await attemptLogin()
+    setAdminDestinationAvailable(false)
+    if (localAuthority && signInMode === 'staff') {
+      if (!staffName.trim()) { setError('Enter your name exactly as it was set up on this Bar.'); return }
+      if (!/^\d{4,12}$/.test(password)) { setError('Enter your 4–12 digit Staff PIN.'); return }
+    }
+    await attemptLogin(selectedBusinessId)
   }
 
   const handleSelectCompany = async (lodgeId) => {
-    setCompanyChoices([])
     await attemptLogin(lodgeId)
   }
 
+  const handleOpenAdminDestination = async () => {
+    await attemptLogin(null, 'command_central')
+  }
+
   const handleForgotPassword = async () => {
+    if (localAuthority) {
+      setError('Contact the Bar owner to reset your local staff access from Team.');
+      return;
+    }
     const targetEmail = email.trim().toLowerCase()
     setError('')
     setWarning('')
@@ -249,7 +320,8 @@ export default function Login() {
     }
   }
 
-  const handleOpenSavedSession = async () => {
+  const handleOpenSavedSession = async (selectedLodgeId = null) => {
+    if (localAuthority) return;
     setError('')
     setWarning('')
     setResetMessage('')
@@ -262,9 +334,21 @@ export default function Login() {
       setError('Enter this user password to open the saved offline session.')
       return
     }
+    // Offline target order: (1) business selected for THIS attempt, (2) the
+    // chooser's explicit business, (3) the verified active business. The saved
+    // session must match it exactly; no other business/master session is
+    // substituted. With no known target, prompt the user to choose a business.
+    const attemptBusinessId = (typeof selectedLodgeId === 'string' && selectedLodgeId.trim()) ? selectedLodgeId.trim() : null
+    const chooserBusinessId = (typeof selectedBusinessId === 'string' && selectedBusinessId.trim()) ? selectedBusinessId.trim() : null
+    const activeBusinessId = (typeof activeProfile?.lodge_id === 'string' && activeProfile.lodge_id.trim()) ? activeProfile.lodge_id.trim() : null
+    const targetBusinessId = attemptBusinessId || chooserBusinessId || activeBusinessId
+    if (!targetBusinessId) {
+      setError('Choose the business for this saved offline session. No exact matching saved session can be opened.')
+      return
+    }
     setLoading(true)
     try {
-      const saved = await window.api.auth.restoreSavedSession?.(targetEmail, password)
+      const saved = await window.api.auth.restoreSavedSession?.(targetEmail, password, targetBusinessId)
       if (!saved?.user) {
         setError(saved?.error || 'The saved trusted session could not be opened. Connect to the internet and sign in again.')
         return
@@ -278,6 +362,7 @@ export default function Login() {
   }
 
   const handleCreateBusiness = async () => {
+    if (localAuthority) return;
     setError('')
     setWarning('')
     setCreatingLodge(true)
@@ -292,6 +377,7 @@ export default function Login() {
   }
 
   const handleCheckUpdates = async () => {
+    if (localAuthority) return;
     if (!navigator.onLine) {
       setUpdateStatus({ checking: false, available: false, version: '', error: 'Internet connection required to check for updates.' })
       return
@@ -316,7 +402,109 @@ export default function Login() {
   }
 
   const handleInstallUpdate = () => {
+    if (localAuthority) return;
     window.api.updates.install()
+  }
+
+  /**
+   * The main process owns the Bar workspace. Confirm the committed workspace
+   * state as well as the switch response: a renderer reload can interrupt the
+   * invoke result, and a page-address change alone does not prove the host moved.
+   */
+  const isChooserSwitchResult = (result) => result?.workspace === 'chooser'
+    && (result?.switched === true || result?.restart_required === true)
+
+  const readWorkspaceStatus = async () => {
+    try {
+      const status = await window.api?.barLocal?.getStatus?.()
+      return status && typeof status === 'object' ? status : null
+    } catch {
+      return null
+    }
+  }
+
+  const isConfirmedChooserStatus = (status) => status?.workspace_choice_required === true
+    || status?.active_workspace === 'chooser'
+
+  /**
+   * A switch that is still in progress is pending, not success. Recheck the
+   * authoritative host state for a bounded time so a reload/handoff race is
+   * not reported as a refused switch, and never treat `workspace_switching`
+   * itself as confirmation.
+   */
+  const waitForConfirmedChooser = async () => {
+    const deadline = Date.now() + CHOOSER_CONFIRM_TIMEOUT_MS
+    while (Date.now() < deadline) {
+      const status = await readWorkspaceStatus()
+      if (isConfirmedChooserStatus(status)) return true
+      if (status && status.workspace_switching !== true) return false
+      await new Promise((resolve) => { window.setTimeout(resolve, CHOOSER_CONFIRM_INTERVAL_MS) })
+    }
+    return false
+  }
+
+  const returnToBusinessChooser = async () => {
+    if (loading) return
+    setError('')
+    setWarning('')
+    setResetMessage('')
+
+    if (!IS_HOSPITALITY_POS) {
+      navigate(hasProfiles ? '/choose-lodge' : '/welcome')
+      return
+    }
+
+    // Reuse the existing main-owned chooser transition. It preserves the saved
+    // Bar profile, the cloud session/cache/queue and any pending operations.
+    const switchWorkspace = window.api?.barLocal?.showWorkspaceChooser
+    if (typeof switchWorkspace !== 'function') {
+      if (localAuthority) {
+        setError('The business chooser is unavailable in this app build. Close and reopen the app; your saved Bar is preserved.')
+        return
+      }
+      navigate(hasProfiles ? '/choose-lodge' : '/welcome')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const result = await window.api.barLocal.showWorkspaceChooser()
+      if (isChooserSwitchResult(result) || await waitForConfirmedChooser()) {
+        // The main process normally re-enters the window. Reload as a guarded
+        // fallback when that handoff could not address this window.
+        window.setTimeout(() => window.location.reload(), 600)
+        return
+      }
+      setError(localAuthority
+        ? 'The business chooser did not confirm the change. Your saved Bar is preserved.'
+        : 'The business chooser did not confirm the change. Your saved session is preserved.')
+      setLoading(false)
+    } catch (cause) {
+      // A refused switch keeps its actionable detail, such as resolving a saved
+      // Bar operation. Only report failure after the host has settled outside
+      // the chooser and is no longer switching.
+      if (await waitForConfirmedChooser()) {
+        window.setTimeout(() => window.location.reload(), 600)
+        return
+      }
+      const raw = typeof cause?.message === 'string' ? cause.message : ''
+      const detail = raw
+        .replace(/^Error invoking remote method '[^']+':\s*(?:BarLocalAdapterError:\s*)?/i, '')
+        .trim()
+      setError(detail || (localAuthority
+        ? 'Could not open the Bar business chooser. Your saved Bar is preserved.'
+        : 'Could not open the business chooser. Your saved session is preserved.'))
+      setLoading(false)
+    }
+  }
+
+  const handleBackToChooserLink = async () => {
+    if (localAuthority) {
+      await returnToBusinessChooser()
+      return
+    }
+    // Keep the Restaurant/Lodge route-based chooser unchanged.
+    navigate(hasProfiles ? '/choose-lodge' : '/welcome')
   }
 
 
@@ -345,6 +533,8 @@ export default function Login() {
           <p className={`mt-1 text-sm ${IS_HOTEL ? HOTEL_CHROME.mute : 'text-slate-500'}`}>{loginTagline}</p>
         </div>
 
+        {localAuthority && <DatabaseRecoveryPanel />}
+
         {activeProfile ? (
           <div
             className={`mb-4 rounded-xl border px-4 py-3 ${
@@ -362,7 +552,7 @@ export default function Login() {
                 <p className="mt-1 text-sm font-semibold text-slate-800">{activeProfile.label || `Untitled ${BUSINESS_NOUN_TITLE}`}</p>
                 <p className="mt-1 break-all text-[11px] text-slate-500">{activeProfile.lodge_id}</p>
               </div>
-              {hasProfiles && (
+              {hasProfiles && !localAuthority && (
                 <button
                   type="button"
                   onClick={() => navigate('/choose-lodge')}
@@ -378,13 +568,27 @@ export default function Login() {
             </div>
             {hasDraftProfile && (
               <div className="mt-3 rounded-lg border border-amber-200 bg-white/70 px-3 py-2 text-xs text-amber-800">
-                This {BUSINESS_NOUN} is still being set up. Finish setup before staff sign-in. Command Central sign-in still works below.
+                This {BUSINESS_NOUN} is still being set up. Finish setup before staff sign-in.
               </div>
             )}
           </div>
         ) : (
           <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-            No {BUSINESS_NOUN} is selected on this computer yet. Staff sign-in needs a selected {BUSINESS_NOUN} profile. Command Central sign-in still works.
+            <p>No {BUSINESS_NOUN} is selected on this computer yet. Choose or set up a {BUSINESS_NOUN} before staff sign-in.</p>
+            <button
+              type="button"
+              onClick={() => void returnToBusinessChooser()}
+              disabled={loading}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+            >
+              {IS_HOSPITALITY_POS ? 'Back to Welcome or choose a business' : 'Back to Welcome'}
+            </button>
+          </div>
+        )}
+
+        {initialLoginNotice && (
+          <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+            {initialLoginNotice}
           </div>
         )}
 
@@ -402,8 +606,26 @@ export default function Login() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {localAuthority && (
+            <div className="flex gap-2" role="radiogroup" aria-label="Sign-in type">
+              <button type="button" role="radio" aria-checked={signInMode === 'owner'} onClick={() => setSignInMode('owner')} className={`flex-1 rounded-lg border px-3 py-2 text-sm font-semibold ${signInMode === 'owner' ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-white text-slate-600'}`}>Owner sign-in</button>
+              <button type="button" role="radio" aria-checked={signInMode === 'staff'} onClick={() => setSignInMode('staff')} className={`flex-1 rounded-lg border px-3 py-2 text-sm font-semibold ${signInMode === 'staff' ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-white text-slate-600'}`}>Staff sign-in</button>
+            </div>
+          )}
           <div>
-            <label className="mb-1.5 block text-sm font-medium text-slate-700">Email</label>
+            <label className="mb-1.5 block text-sm font-medium text-slate-700">{localAuthority && signInMode === 'staff' ? 'Staff name' : 'Email'}</label>
+            {localAuthority && signInMode === 'staff' ? (
+              <input
+                type="text"
+                value={staffName}
+                onChange={(e) => setStaffName(e.target.value)}
+                data-testid="login-staff-name-input"
+                className="input"
+                autoComplete="off"
+                placeholder="Name as set up on this Bar"
+                required
+              />
+            ) : (
             <input
               type="email"
               value={email}
@@ -413,7 +635,8 @@ export default function Login() {
               autoComplete="email"
               required
             />
-            {savedEmails.length > 0 && (
+            )}
+            {signInMode !== 'staff' && savedEmails.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {savedEmails.map((saved) => (
                   <button
@@ -445,7 +668,7 @@ export default function Login() {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-sm font-medium text-slate-700">Password</label>
+            <label className="mb-1.5 block text-sm font-medium text-slate-700">{localAuthority && signInMode === 'staff' ? 'Staff PIN' : 'Password'}</label>
             <div className="relative">
                 <input
                 ref={passwordRef}
@@ -492,20 +715,14 @@ export default function Login() {
             data-testid="login-submit-button"
             className="btn-primary mt-2 w-full justify-center"
           >
-            {loading
-              ? 'Signing in…'
-              : !authStatus.online && authStatus.hasTrustedSession
-              ? 'Open Saved Session'
-              : hasReadyProfile
-              ? 'Sign In'
-              : 'Sign In / Command Central'}
+            {loading ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
 
         {!authStatus.online && authStatus.hasTrustedSession && (
           <button
             type="button"
-            onClick={handleOpenSavedSession}
+            onClick={() => void handleOpenSavedSession(selectedBusinessId)}
             disabled={loading}
             className="mt-3 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60"
           >
@@ -517,15 +734,25 @@ export default function Login() {
           <div className={`mb-5 rounded-xl border p-4 ${
             IS_HOTEL ? `${HOTEL_CHROME.softPanelBorder} ${HOTEL_CHROME.softPanelBg}` : 'border-emerald-200 bg-emerald-50'
           }`}>
-            <p className={`text-sm font-semibold ${IS_HOTEL ? HOTEL_CHROME.ink : IS_HOSPITALITY_POS ? 'text-[#7a2e1c]' : 'text-emerald-950'}`}>Which company are you working in?</p>
+            <p className={`text-sm font-semibold ${IS_HOTEL ? HOTEL_CHROME.ink : IS_HOSPITALITY_POS ? 'text-[#7a2e1c]' : 'text-emerald-950'}`}>{adminDestinationAvailable ? 'Choose an authorized destination' : 'Which company are you working in?'}</p>
             <p className={`mt-1 text-xs ${IS_HOTEL ? HOTEL_CHROME.copperDeep : IS_HOSPITALITY_POS ? 'text-[#a83c26]' : 'text-emerald-800'}`}>
-              {IS_HOSPITALITY_POS
+              {adminDestinationAvailable
+                ? 'Your sign-in is verified for these business accounts. Opening one will authenticate access to that business separately.'
+                : IS_HOSPITALITY_POS
                 ? (barOnly
                   ? 'This email is linked to more than one bar/restaurant company in this app. Choose one to continue.'
                   : 'This email is linked to more than one restaurant/bar company in this app. Choose one to continue.')
                 : 'Only companies available in this Tsa Bonno app are shown.'}
             </p>
             <div className="mt-3 space-y-2">
+              {adminDestinationAvailable && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleOpenAdminDestination}
+                  className="w-full rounded-[10px] border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-left font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:opacity-60"
+                >Open Command Central</button>
+              )}
               {companyChoices.map((company) => (
                 <button
                   key={company.lodge_id}
@@ -539,14 +766,14 @@ export default function Login() {
                   }`}
                 >
                   <span className="block text-sm font-semibold text-slate-900">{company.lodge_display_name || 'Unnamed company'}</span>
-                  <span className="mt-0.5 block text-xs text-slate-600">{company.property_type} · {company.role}</span>
+                  <span className="mt-0.5 block text-xs text-slate-600">{[company.property_type, company.role].filter(Boolean).join(' · ') || 'Business access verified'}</span>
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        <button
+        {!localAuthority && <button
           type="button"
           onClick={handleForgotPassword}
           disabled={resetLoading}
@@ -556,9 +783,9 @@ export default function Login() {
         >
           {resetLoading ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
           {resetLoading ? 'Sending reset email...' : 'Forgot password?'}
-        </button>
+        </button>}
 
-        <div className="mt-6 text-center">
+        {!localAuthority && <div className="mt-6 text-center">
           <p className="text-sm text-slate-500">
             {hasProfiles ? `Need another ${BUSINESS_NOUN} on this computer?` : 'New to Tsa Bonno?'}{' '}
             <button
@@ -579,13 +806,13 @@ export default function Login() {
               )}
             </button>
           </p>
-        </div>
+        </div>}
 
         <p className="mt-3 text-center text-xs text-slate-400">
           Use the email and password created for the selected {BUSINESS_NOUN}. If a staff member still cannot sign in, a manager can reset access from Team.
         </p>
 
-        <div className="mt-5 border-t border-slate-100 pt-4">
+        {!localAuthority && <div className="mt-5 border-t border-slate-100 pt-4">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -629,15 +856,18 @@ export default function Login() {
               ✓ You are running the latest version.
             </div>
           )}
-        </div>
+        </div>}
 
         <div className="mt-5 text-center">
           <button
             type="button"
-            onClick={() => navigate(hasProfiles ? '/choose-lodge' : '/welcome')}
+            disabled={loading}
+            onClick={() => void handleBackToChooserLink()}
             className="text-xs text-slate-400 underline hover:text-slate-600"
           >
-            {hasProfiles ? `← Back to ${BUSINESS_NOUN_TITLE} Chooser` : '← Back to Welcome'}
+            {localAuthority
+              ? '← Back to choose, connect or restore a Bar'
+              : hasProfiles ? `← Back to ${BUSINESS_NOUN_TITLE} Chooser` : '← Back to Welcome'}
           </button>
         </div>
       </div>

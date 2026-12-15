@@ -575,6 +575,12 @@ export async function createDraftProfile() {
     profiles: nextProfiles
   });
 
+  // Drop the previous business's actor and replay authority before the
+  // runtime switches lodge, mirroring selectProfile: a draft must never
+  // inherit the old business's signed-in user or replay readiness.
+  state.currentUser = null;
+  state.replayAuthReady = false;
+  clearBackendSession();
   setRuntimeActiveProfile(draftLodgeId, { persistActive: false, touch: false });
   ensureProfileCacheFiles(draftLodgeId);
   clearCache('users');

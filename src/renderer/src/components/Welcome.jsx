@@ -6,6 +6,8 @@ import { productLogoColor } from '../assets/productLogos'
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
+import BarReplacementRestoreWizard from './hospitality-pos/BarReplacementRestoreWizard'
+import DatabaseRecoveryPanel from './hospitality-pos/DatabaseRecoveryPanel'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const IS_HOSPITALITY_POS = BUILD_PRODUCT.id === 'hospitality-pos'
@@ -13,9 +15,10 @@ const IS_HOTEL = BUILD_PRODUCT.id === 'hotel'
 
 export default function Welcome() {
   const navigate = useNavigate()
-  const { createDraftProfile } = useProfiles()
+  const { createDraftProfile, profiles } = useProfiles()
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
+  const [showBarRestore, setShowBarRestore] = useState(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -62,7 +65,22 @@ export default function Welcome() {
           </ErrorNotice>
         )}
 
+        {/* RS09 signed-out route to help: same local service/disk check as the
+            sign-in screen, shown only when a business already exists on this
+            PC (a fresh setup has no Bar service to reach yet). The panel
+            renders nothing when the service is healthy, never deletes local
+            files and never starts services. */}
+        {IS_HOSPITALITY_POS && Array.isArray(profiles) && profiles.length > 0 && <DatabaseRecoveryPanel />}
+
         <div className="flex flex-col gap-3">
+          {IS_HOSPITALITY_POS && <button
+            type="button"
+            onClick={() => setShowBarRestore((current) => !current)}
+            className="w-full rounded-lg border border-[#c95635]/40 bg-white py-2.5 font-semibold text-[#8c3827] transition-colors hover:bg-orange-50"
+          >
+            Restore an existing Bar
+          </button>}
+
           <button
             onClick={handleCreateBusiness}
             disabled={creating}
@@ -95,6 +113,8 @@ export default function Welcome() {
             Log in
           </button>
         </div>
+
+        {IS_HOSPITALITY_POS && showBarRestore && <BarReplacementRestoreWizard onClose={() => setShowBarRestore(false)} />}
       </div>
     </div>
   )

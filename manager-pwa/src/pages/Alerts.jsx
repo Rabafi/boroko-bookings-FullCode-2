@@ -14,6 +14,21 @@ import EmptyState from '../components/EmptyState'
 import MobileBoundaryNotice from '../components/MobileBoundaryNotice'
 import { useToast } from '../App'
 
+/**
+ * Expected consumer rows from the existing booking, maintenance, inventory,
+ * and rejected-booking producers. Cached JSON and selected database values are
+ * not runtime-validated by this page.
+ * @typedef {'all'|'overdue'|'maintenance'|'balances'|'stock'|'demand'} AlertSection
+ * @typedef {{id: string, status: string, check_out: string, check_in: string, payment_status: string, guest_name: string|null, total_amount: number|null, charges_total: number|null, amount_paid: number|null}} AlertBookingView
+ * @typedef {Record<string, unknown> & {id: string, title: string, issue: string, description: string, status: string, priority: string|null, created_at: string}} AlertMaintenanceView
+ * @typedef {{id: string, name: string, current_stock?: number|null, quantity?: number|null, reorder_level: number|null}} AlertInventoryView
+ * @typedef {{id: string, room_id: string|null, rejection_reason: string, check_in: string|null, check_out: string|null, attempted_at: string, guest_name: string|null}} BlockedDemandAttemptView
+ * @typedef {{overdue: AlertBookingView[], unpaid: AlertBookingView[], maintenance: AlertMaintenanceView[], lowStock: AlertInventoryView[], blockedDemand: BlockedDemandAttemptView[]}} AlertsData
+ * @typedef {{urgentAlerts?: boolean, balances?: boolean, maintenance?: boolean}} AlertNotificationSettingsView
+ * @typedef {{id: string, section: AlertSection, icon: import('lucide-react').LucideIcon, iconColor: string, title: string, sub: string, badge?: string|null, badgeColor: string, sort: number, followUp: () => Promise<boolean>}} AlertDisplayItem
+ */
+
+/** @type {Array<[AlertSection, string]>} */
 const FILTERS = [
   ['all', 'All'],
   ['overdue', 'Checkout'],
@@ -23,14 +38,17 @@ const FILTERS = [
   ['demand', 'Demand']
 ]
 
+/** @param {string|null} value @returns {AlertSection} */
 function normalizeFilter(value) {
-  return FILTERS.some(([id]) => id === value) ? value : 'all'
+  return FILTERS.some(([id]) => id === value) ? /** @type {AlertSection} */ (value) : 'all'
 }
 
+/** @param {AlertBookingView} booking */
 function balanceForBooking(booking) {
   return Math.max(0, Number(booking.total_amount || 0) + Number(booking.charges_total || 0) - Number(booking.amount_paid || 0))
 }
 
+/** @param {{icon: import('lucide-react').LucideIcon, iconColor: string, title: string, sub?: string|null, badge?: string|null, badgeColor?: string, onFollowUp?: () => Promise<unknown>, followUpLabel?: string, disabled?: boolean}} props */
 function AlertRow({ icon: Icon, iconColor, title, sub, badge, badgeColor = 'bg-orange-500', onFollowUp, followUpLabel = 'Ask front desk', disabled }) {
   const [loading, setLoading] = useState(false)
   const [done, setDone] = useState(false)
@@ -73,16 +91,22 @@ function AlertRow({ icon: Icon, iconColor, title, sub, badge, badgeColor = 'bg-o
   )
 }
 
+/** @param {{onCountChange?: (count: number) => void}} props */
 export default function Alerts({ onCountChange }) {
-  const { user } = useAuth()
+  // App routes render this page inside the authenticated shell. This expected
+  // session view preserves the existing direct lodge_id reads.
+  const user = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (useAuth().user)
   const { isEnabled } = useFeatures()
   const { showToast } = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [data, setData] = useState({ overdue: [], unpaid: [], maintenance: [], lowStock: [], blockedDemand: [] })
+  const [data, setData] = useState(/** @type {AlertsData} */ ({ overdue: [], unpaid: [], maintenance: [], lowStock: [], blockedDemand: [] }))
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
+  const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
+  // Settings come from local JSON/runtime events; this expected view does not
+  // validate either source.
   const [notificationSettings, setNotificationSettings] = useState(() => getNotificationSettings())
+  const settingsView = /** @type {AlertNotificationSettingsView} */ (notificationSettings)
   const today = new Date().toISOString().slice(0, 10)
   const previousCountRef = useRef(0)
   const activeFilter = normalizeFilter(searchParams.get('filter'))
@@ -93,7 +117,7 @@ export default function Alerts({ onCountChange }) {
     const lid = user.lodge_id
 
     try {
-      const [bookings, maintenanceRows, stockRows, blockedRes] = await Promise.all([
+      const [bookingResult, maintenanceResult, stockResult, blockedRes] = await Promise.all([
         listBookings(lid).catch(() => []),
         listMaintenanceTickets(lid).catch(() => []),
         isEnabled('inventory') ? listInventory(lid).catch(() => []) : Promise.resolve([]),
@@ -105,28 +129,34 @@ export default function Alerts({ onCountChange }) {
           .gte('attempted_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
           .order('attempted_at', { ascending: false })
           .then((res) => res)
-          .catch(() => ({ data: [] }))
+          .then(undefined, () => ({ data: [] }))
       ])
 
+      // The existing API helpers may return cached, unvalidated row data. The
+      // selected producer fields below are treated as expected UI views only.
+      const bookings = /** @type {AlertBookingView[]} */ (bookingResult || [])
+      const maintenanceRows = /** @type {AlertMaintenanceView[]} */ (maintenanceResult || [])
+      const stockRows = /** @type {AlertInventoryView[]} */ (stockResult || [])
+      const blockedRows = /** @type {BlockedDemandAttemptView[]} */ (blockedRes.data || [])
       const d = {
         overdue: (bookings || []).filter((booking) => booking.status === 'checked_in' && booking.check_out < today),
         unpaid: (bookings || []).filter((booking) => ['unpaid', 'partial'].includes(booking.payment_status) && booking.status !== 'cancelled'),
-        maintenance: (maintenanceRows || []).filter((item) => item.status === 'open').map(normalizeMaintenanceTicket),
+        maintenance: /** @type {AlertMaintenanceView[]} */ ((maintenanceRows || []).filter((item) => item.status === 'open').map(normalizeMaintenanceTicket)),
         lowStock: (stockRows || []).filter(item => {
         const stock = Number(item.current_stock ?? item.quantity ?? 0)
         const reorder = Number(item.reorder_level ?? 0)
         return reorder > 0 && stock <= reorder
         }),
-        blockedDemand: blockedRes.data || []
+        blockedDemand: blockedRows
       }
       setData(d)
       const totalCount = d.overdue.length + d.unpaid.length + d.maintenance.length + d.lowStock.length + d.blockedDemand.length
       onCountChange?.(totalCount)
-      const cacheTimes = [
-        readCacheEntry(lid, 'bookings', null)?.updatedAt,
-        readCacheEntry(lid, 'maintenance', null)?.updatedAt,
-        readCacheEntry(lid, 'inventory', null)?.updatedAt
-      ].filter(Boolean).sort()
+      const cacheTimes = /** @type {string[]} */ ([
+        /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(lid, 'bookings', null))?.updatedAt,
+        /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(lid, 'maintenance', null))?.updatedAt,
+        /** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(lid, 'inventory', null))?.updatedAt
+      ].filter(Boolean)).sort()
       setLastUpdated(cacheTimes.at(-1) || new Date().toISOString())
     } catch (error) {
       setLoadError(error?.message || 'Alerts could not load.')
@@ -141,7 +171,7 @@ export default function Alerts({ onCountChange }) {
 
   useEffect(() => {
     const urgentCount = data.overdue.length + data.maintenance.filter((item) => item.priority === 'urgent').length
-    if (notificationSettings.urgentAlerts !== false && urgentCount > 0) {
+    if (settingsView.urgentAlerts !== false && urgentCount > 0) {
       const body = data.overdue.length > 0
         ? `${data.overdue.length} overdue checkout${data.overdue.length === 1 ? '' : 's'} need attention`
         : `${urgentCount} urgent issue${urgentCount === 1 ? '' : 's'} need attention`
@@ -157,10 +187,10 @@ export default function Alerts({ onCountChange }) {
       removePwaNotification(user.lodge_id, 'urgent-alerts')
     }
     previousCountRef.current = urgentCount
-  }, [data, notificationSettings.urgentAlerts, user.lodge_id])
+  }, [data, settingsView.urgentAlerts, user.lodge_id])
 
   useEffect(() => {
-    if (notificationSettings.balances !== false && data.unpaid.length > 0) {
+    if (settingsView.balances !== false && data.unpaid.length > 0) {
       upsertPwaNotification(user.lodge_id, {
         sourceKey: 'balances',
         title: 'Outstanding balances need follow-up',
@@ -172,7 +202,7 @@ export default function Alerts({ onCountChange }) {
     } else {
       removePwaNotification(user.lodge_id, 'balances')
     }
-    if (notificationSettings.maintenance !== false && data.maintenance.length > 0) {
+    if (settingsView.maintenance !== false && data.maintenance.length > 0) {
       upsertPwaNotification(user.lodge_id, {
         sourceKey: 'maintenance',
         title: 'Maintenance board has open work',
@@ -184,7 +214,7 @@ export default function Alerts({ onCountChange }) {
     } else {
       removePwaNotification(user.lodge_id, 'maintenance')
     }
-  }, [data.maintenance, data.unpaid.length, notificationSettings.balances, notificationSettings.maintenance, user.lodge_id])
+  }, [data.maintenance, data.unpaid.length, settingsView.balances, settingsView.maintenance, user.lodge_id])
 
   const allClear = !loading && data.overdue.length === 0 && data.maintenance.length === 0 && data.unpaid.length === 0 && data.lowStock.length === 0 && data.blockedDemand.length === 0
 
@@ -197,8 +227,10 @@ export default function Alerts({ onCountChange }) {
     demand: data.blockedDemand.length
   }), [data])
 
+  /** @param {AlertSection} section */
   const showSection = (section) => activeFilter === 'all' || activeFilter === section
 
+  /** @param {AlertSection} id */
   function changeFilter(id) {
     const next = new URLSearchParams(searchParams)
     if (id === 'all') next.delete('filter')
@@ -206,6 +238,7 @@ export default function Alerts({ onCountChange }) {
     setSearchParams(next, { replace: true })
   }
 
+  /** @param {{kind: string, title: string, description: string, priority?: string, referenceId: string}} request */
   const requestFollowUp = useCallback(async ({ kind, title, description, priority = 'Normal', referenceId }) => {
     try {
       const result = await sendFrontDeskRequest({
@@ -238,10 +271,10 @@ export default function Alerts({ onCountChange }) {
     if (!acc[key]) acc[key] = []
     acc[key].push(attempt)
     return acc
-  }, {})
+  }, /** @type {Record<string, BlockedDemandAttemptView[]>} */ ({}))
 
   const allAlerts = useMemo(() => {
-    const alerts = []
+    const alerts = /** @type {AlertDisplayItem[]} */ ([])
     data.overdue.forEach((b) => {
       alerts.push({
         id: `overdue-${b.id}`,

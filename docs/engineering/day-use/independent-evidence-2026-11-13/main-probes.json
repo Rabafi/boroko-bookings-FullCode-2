@@ -1,0 +1,65 @@
+{
+  "capturedAt": "2026-11-13T19:27:44.004Z",
+  "boundary": "Real main/cache/queue code, isolated temporary profile, synthetic server. No live writes.",
+  "probes": {
+    "tombstoneMain": {
+      "returned": {
+        "id": "30000000-0000-4000-8000-000000000001",
+        "deleted": true,
+        "idempotent": true
+      },
+      "cache": [],
+      "rpcCalls": [
+        {
+          "name": "add_pool_day_use",
+          "payload": {
+            "payload": {
+              "id": "30000000-0000-4000-8000-000000000001",
+              "lodge_id": "11111111-1111-4111-8111-111111111111",
+              "date": "2026-11-13",
+              "guest_name": "Deleted original intent",
+              "phone": null,
+              "adults": 1,
+              "children": 0,
+              "fee_per_adult": 100,
+              "fee_per_child": 0,
+              "template_key": null,
+              "template_name": null,
+              "activity_type": "facility",
+              "includes_pool": false,
+              "includes_facility_access": false,
+              "includes_braai": false,
+              "status": "checked_in",
+              "start_time": null,
+              "end_time": null,
+              "duration_hours": 0,
+              "pricing_mode": "per_person",
+              "flat_fee": 0,
+              "hourly_rate": 0,
+              "package_name": null,
+              "package_fee": 0,
+              "base_total": 100,
+              "extras_total": 0,
+              "extras": [],
+              "total": 100,
+              "deposit_amount": 0,
+              "balance_due": 100,
+              "resource_key": null,
+              "resource_name": null,
+              "resource_type": null,
+              "service_notes": null,
+              "payment_method": "Charge to booking (pending)",
+              "notes": null,
+              "activity_rules": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  "hashes": {
+    "src/main/domains/pool.js": "b53b6d5848a4c2c73ea322722a3ae4802a773850d1261d292d606f39b6504e6a",
+    "src/renderer/src/components/DayUse.jsx": "aa7a6098a5445a3d81c4a92aa31e0c8a16d39aa64111fafa63fadd03457c173d",
+    "src/main/domains/infrastructure.js": "8a15b108768ae563d85e13f331f9ab533494b168ccde7b7750f2b7179854c970"
+  }
+}

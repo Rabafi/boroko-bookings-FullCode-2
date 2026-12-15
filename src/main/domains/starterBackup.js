@@ -4,6 +4,24 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { state } from '../state.js'
 
+/** @typedef {'settings'|'rooms'|'customers'|'bookings'|'quotations'|'signed_payment_ledger'|'maintenance'} BackupTableKey */
+/** @typedef {Record<string, unknown>} BackupRowExpectedView */
+/** @typedef {Record<BackupTableKey, BackupRowExpectedView[]>} StarterBackupTableRows */
+/** @typedef {{ schema: string, lodge_id: string, generated_at: string, app_version: string, completeness: { complete: boolean, warnings: string[], tables: unknown[], snapshot_coherence: unknown, dto_sanitization: unknown }, tables: StarterBackupTableRows }} StarterBackupPayload */
+/** @typedef {Record<string, string>} RecoveryIdMap */
+/** @typedef {{ sourceLodgeId: string, recoveryLodgeId: string, seed: string, settings: RecoveryIdMap, rooms: RecoveryIdMap, customers: RecoveryIdMap, bookings: RecoveryIdMap, quotations: RecoveryIdMap, payments: RecoveryIdMap, maintenance: RecoveryIdMap, slugMapping: RecoveryIdMap }} RecoveryIdentityMap */
+/** @typedef {Record<string, unknown> & {schema: string, lodge_id: string, tables: StarterBackupTableRows}} RecoveryPayloadExpectedView */
+/** @typedef {Record<string, unknown>} BackupManifestExpectedView */
+/** @typedef {{ success: true, format: string, encrypted: boolean, packageSha256: string, coreDataSha256: string, checksums: Record<string, unknown>, manifest: BackupManifestExpectedView, payload: RecoveryPayloadExpectedView, sanitizedTables: StarterBackupTableRows, counts: Record<string, number>, complete: boolean, warnings: unknown[], perTableHashes: Record<string, string>|null, perTableHashesVerified: boolean, dtoSanitization: unknown, snapshotCoherence: unknown }} BackupValidationSuccess */
+/** @typedef {{ success: false, error: string }} BackupVerificationFailure */
+/** @typedef {(BackupValidationSuccess & {fileName: string, bytes: number, destination: string})|BackupVerificationFailure} BackupVerificationResult */
+/** @typedef {Record<string, unknown>} BackupHistoryEntryExpectedView */
+/** @typedef {{ lodgeId?: string|undefined, supabase?: import('@supabase/supabase-js').SupabaseClient|undefined, isOnline?: boolean|undefined, cacheDir?: string|undefined, appVersion?: string|undefined }} BackupContextOverrides */
+/** @typedef {{ lodgeId: string, supabaseClient: import('@supabase/supabase-js').SupabaseClient|undefined, isOnline: boolean, cacheDir: string, appVersion: string }} BackupContext */
+/** @typedef {BackupContextOverrides & { _backupContext?: BackupContext|undefined, passphrase?: string|undefined, useV3?: boolean|undefined, expectedLodgeId?: string|undefined, manifestVerified?: boolean|undefined, snapshotCoherence?: unknown, strict?: boolean|undefined, allowUnlinkedConference?: boolean|undefined, allowOrphanPayments?: boolean|undefined, operationId?: string|undefined, recoveryLodgeId?: string|undefined, now?: string|number|Date|undefined }} StarterBackupOptions */
+/** @typedef {{ lodgeId?: string|undefined, now?: string|number|Date|undefined }} BackupHistoryOptions */
+/** @typedef {{ manifestVerified?: boolean|undefined, snapshotCoherence?: unknown }} RestorePreviewOptions */
+
 // JSON remains the canonical recovery representation. The customer-facing
 // .tbbackup envelope adds a manifest, checksums, readme, and optional encryption.
 const STARTER_BACKUP_SCHEMA = 'tsa-bonno-starter-backup/v1'
@@ -16,6 +34,7 @@ const SUPPORTED_PACKAGE_SCHEMAS = new Set([STARTER_BACKUP_PACKAGE_SCHEMA, STARTE
 const MAX_ROWS_PER_TABLE = 100000
 const MAX_HISTORY_ENTRIES = 20
 const MAX_PACKAGE_BYTES = 256 * 1024 * 1024
+/** @type {BackupTableKey[]} */
 const REQUIRED_TABLE_KEYS = ['settings', 'rooms', 'customers', 'bookings', 'quotations', 'signed_payment_ledger', 'maintenance']
 const PROTECTED_FIELD_NAMES = new Set([
   'lodge_mesh_secret', 'idempotency_key', 'password', 'password_hash',
@@ -30,6 +49,7 @@ const BOOKING_PRICING_SNAPSHOT_FIELDS = new Set(['nights', 'site_rate', 'person_
 // Restore DTO allowlist: explicit per-table field contracts. The restore path
 // strips or rejects any field not listed here; `select('*')` is an export
 // convenience and not a restore contract.
+/** @type {Record<BackupTableKey, Set<string>>} */
 const RESTORE_FIELD_ALLOWLIST = {
   settings: new Set(['id', 'lodge_id', 'lodge_name', 'company_name', 'address', 'city', 'country', 'phone', 'email', 'website', 'vat_number', 'currency', 'setup_complete', 'created_at', 'updated_at', 'business_type', 'property_type', 'vat_enabled', 'vat_rate', 'deleted', 'slug', 'booking_tagline', 'booking_description', 'whatsapp_number', 'booking_check_in_from', 'booking_check_out_until', 'booking_cancellation_policy', 'booking_payment_terms', 'booking_house_rules', 'booking_faq', 'assistant_enabled', 'timezone', 'public_offer_rooms', 'public_offer_multi_room', 'public_offer_full_lodge', 'public_offer_day_use', 'public_offer_events', 'public_offer_campsites', 'operating_profile']),
   // Keep the historical aliases for importing older packages, but emit and
@@ -58,6 +78,7 @@ const UNIQUE_REGENERATED_FIELDS = {
   signed_payment_ledger: ['id'],
   maintenance: ['id']
 }
+/** @type {Array<{ key: BackupTableKey, table: string, cache: string, order: string, select: string }>} */
 const CORE_TABLE_SPECS = [
   { key: 'settings', table: 'settings', cache: 'settings', order: 'updated_at', select: 'id,lodge_id,lodge_name,company_name,address,city,country,phone,email,website,vat_number,currency,setup_complete,created_at,updated_at,business_type,property_type,vat_enabled,vat_rate,deleted,slug,booking_tagline,booking_description,whatsapp_number,booking_check_in_from,booking_check_out_until,booking_cancellation_policy,booking_payment_terms,booking_house_rules,booking_faq,assistant_enabled,timezone,public_offer_rooms,public_offer_multi_room,public_offer_full_lodge,public_offer_day_use,public_offer_events,public_offer_campsites,operating_profile' },
   { key: 'rooms', table: 'rooms', cache: 'rooms', order: 'room_number', select: 'id,lodge_id,room_number,room_type,room_type_id,floor_section_id,rate_per_night,max_occupancy,status,housekeeping_status,housekeeping_notes,description,created_at,photo,photos,amenities,updated_at,accommodation_kind,capacity_adults,capacity_children,max_tents,max_vehicles,is_powered,site_surface,shared_facilities,rate_mode,rate_per_person,rate_per_tent,rate_per_vehicle' },
@@ -79,29 +100,38 @@ const RECOVERY_README = [
   `Package format: ${DEFAULT_PACKAGE_SCHEMA} (older ${STARTER_BACKUP_PACKAGE_SCHEMA} packages can still be checked)`
 ].join('\n') + '\n'
 
+/** @param {unknown} value @returns {string|undefined} */
 function stableStringify(value) {
   // Deterministic JSON serialization for per-table canonical hashes.
   // Object keys are sorted recursively; arrays keep order (rows are ordered by
   // their server-side `order` clause at export time).
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map((entry) => stableStringify(entry) ?? 'null').join(',')}]`
-  const keys = Object.keys(value).sort()
+  // This is an enumerable-key view for recursive serialization, not a claim
+  // that arbitrary input objects have passed validation.
+  const record = /** @type {Record<string, unknown>} */ (value)
+  const keys = Object.keys(record).sort()
+  /** @type {string[]} */
   const entries = []
   for (const key of keys) {
-    const serialized = stableStringify(value[key])
+    const serialized = stableStringify(record[key])
     if (serialized !== undefined) entries.push(`${JSON.stringify(key)}:${serialized}`)
   }
   return `{${entries.join(',')}}`
 }
 
+/** @param {unknown[]} rows @returns {string} */
 function perTableCanonicalHash(rows) {
-  return sha256(stableStringify(rows))
+  // stableStringify always returns a string for an array, including an empty one.
+  return sha256(/** @type {string} */ (stableStringify(rows)))
 }
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** @param {unknown} value */
 function normalizeBookingAccommodationRelation(value) {
   if (value === undefined || value === null) return undefined
   if (Array.isArray(value)) {
@@ -112,6 +142,7 @@ function normalizeBookingAccommodationRelation(value) {
   return value
 }
 
+/** @param {unknown} value */
 function sanitizeBookingAccommodationDetails(value) {
   // PostgREST may expose a one-to-one relation as a one-element array; the
   // online loader normalizes that wire shape before it reaches this DTO
@@ -120,6 +151,7 @@ function sanitizeBookingAccommodationDetails(value) {
   const detail = value === null ? undefined : value
   if (detail === undefined) return undefined
   if (!isPlainObject(detail)) return detail
+  /** @type {Record<string, unknown>} */
   const out = {}
   for (const [key, nestedValue] of Object.entries(detail)) {
     if (!BOOKING_ACCOMMODATION_DETAIL_FIELDS.has(key)) continue
@@ -132,9 +164,11 @@ function sanitizeBookingAccommodationDetails(value) {
   return out
 }
 
+/** @param {BackupTableKey} tableKey @param {BackupRowExpectedView} row @returns {BackupRowExpectedView} */
 function sanitizeRowForRestore(tableKey, row) {
   const allowlist = RESTORE_FIELD_ALLOWLIST[tableKey]
   if (!allowlist) return { ...row }
+  /** @type {BackupRowExpectedView} */
   const out = {}
   for (const [key, value] of Object.entries(row)) {
     if (EXCLUDED_RESTORE_FIELD_NAMES.has(key)) continue
@@ -149,14 +183,17 @@ function sanitizeRowForRestore(tableKey, row) {
   return out
 }
 
+/** @param {Partial<Record<BackupTableKey, unknown>>} tables @param {Partial<Record<BackupTableKey, unknown>>} sanitizedTables */
 function buildDtoSanitizationReport(tables, sanitizedTables) {
+  /** @type {Record<string, { rows: number, rows_with_stripped_fields: number, stripped_field_count: number, fields: Record<string, number> }>} */
   const perTable = {}
   let totalRows = 0
   let rowsWithStrippedFields = 0
   let strippedFieldCount = 0
   for (const key of REQUIRED_TABLE_KEYS) {
-    const rows = Array.isArray(tables?.[key]) ? tables[key] : []
-    const safeRows = Array.isArray(sanitizedTables?.[key]) ? sanitizedTables[key] : []
+    const rows = Array.isArray(tables?.[key]) ? /** @type {unknown[]} */ (tables[key]) : []
+    const safeRows = Array.isArray(sanitizedTables?.[key]) ? /** @type {unknown[]} */ (sanitizedTables[key]) : []
+    /** @type {Record<string, number>} */
     const fields = {}
     let tableRowsWithStrippedFields = 0
     let tableStrippedFieldCount = 0
@@ -169,9 +206,10 @@ function buildDtoSanitizationReport(tables, sanitizedTables) {
         fields[field] = (fields[field] || 0) + 1
         tableStrippedFieldCount += 1
       }
-      if (key === 'bookings' && isPlainObject(row?.booking_accommodation_details) && isPlainObject(safeRows[index]?.booking_accommodation_details)) {
-        const sourceDetail = row.booking_accommodation_details
-        const safeDetail = safeRows[index].booking_accommodation_details
+      // Expected property views only; external row data remains unvalidated.
+      if (key === 'bookings' && isPlainObject(/** @type {BackupRowExpectedView|null|undefined} */ (row)?.booking_accommodation_details) && isPlainObject(/** @type {BackupRowExpectedView|null|undefined} */ (safeRows[index])?.booking_accommodation_details)) {
+        const sourceDetail = /** @type {BackupRowExpectedView} */ (row).booking_accommodation_details
+        const safeDetail = /** @type {BackupRowExpectedView} */ (safeRows[index]).booking_accommodation_details
         const detailStripped = Object.keys(sourceDetail).filter((field) => !Object.hasOwn(safeDetail, field))
         let nestedStrippedCount = detailStripped.length
         for (const field of detailStripped) {
@@ -208,12 +246,14 @@ function buildDtoSanitizationReport(tables, sanitizedTables) {
   }
 }
 
+/** @param {unknown} value @param {string} label */
 function validateNonNegativeInt(value, label) {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 2147483647) {
     throw new Error(`${label} must be a non-negative 32-bit integer.`)
   }
 }
 
+/** @param {BackupRowExpectedView} row */
 function validateBookingAccommodationDetails(row) {
   if (!Object.hasOwn(row, 'booking_accommodation_details')) return
   const detail = row.booking_accommodation_details
@@ -263,6 +303,7 @@ function validateBookingAccommodationDetails(row) {
   }
 }
 
+/** @param {BackupTableKey} tableKey @param {BackupRowExpectedView} row */
 function validateRowTypes(tableKey, row) {
   // Minimal type contracts: IDs must be string-like, monetary fields numeric,
   // lodge linkage present. Full schema evolution is handled by adapters.
@@ -286,6 +327,7 @@ function validateRowTypes(tableKey, row) {
 
 const LEDGER_PAYMENT_TYPES = new Set(['payment', 'deposit', 'refund', 'retention_fee'])
 
+/** @param {BackupRowExpectedView} payment @param {number} index @param {Set<string>} bookingIds @param {{allowUnlinkedConference?: boolean, allowOrphanPayments?: boolean}} [options] */
 function validateLedgerEntrySign(payment, index, bookingIds, { allowUnlinkedConference = false, allowOrphanPayments = false } = {}) {
   const paymentId = payment?.id ? String(payment.id) : `at row ${index + 1}`
   const type = String(payment?.type || '').trim().toLowerCase()
@@ -307,11 +349,13 @@ function validateLedgerEntrySign(payment, index, bookingIds, { allowUnlinkedConf
   return { type, amount, bookingId, conferenceId }
 }
 
+/** @param {Partial<Record<BackupTableKey, unknown>>} tables @param {{allowUnlinkedConference?: boolean, allowOrphanPayments?: boolean}} [options] */
 function validateLedgerRows(tables, options = {}) {
   const bookings = Array.isArray(tables?.bookings) ? tables.bookings : []
   const payments = Array.isArray(tables?.signed_payment_ledger) ? tables.signed_payment_ledger : []
   const bookingIds = new Set(bookings.map((row) => String(row?.id || '')).filter(Boolean))
   const validated = payments.map((payment, index) => validateLedgerEntrySign(payment, index, bookingIds, options))
+  /** @type {Map<string, number>} */
   const netByBooking = new Map()
   validated.forEach(({ bookingId, amount }) => {
     if (bookingId && bookingIds.has(bookingId)) netByBooking.set(bookingId, (netByBooking.get(bookingId) || 0) + amount)
@@ -322,6 +366,7 @@ function validateLedgerRows(tables, options = {}) {
   return validated
 }
 
+/** @param {Partial<Record<BackupTableKey, unknown>>} tables @param {string[]} warnings @param {boolean} [driftDetected] */
 function buildTableSnapshotCoherence(tables, warnings, driftDetected = false) {
   // The seven reads are independent, not a point-in-time snapshot. Without a
   // server-side transaction, coherence is only advisory. Always report false
@@ -345,6 +390,7 @@ function buildTableSnapshotCoherence(tables, warnings, driftDetected = false) {
   }
 }
 
+/** @param {BackupContextOverrides} [overrides] @returns {BackupContext} */
 function captureBackupContext(overrides = {}) {
   // Freeze mutable global state once per backup operation. All subsequent reads
   // for this run use the captured values. This prevents a lodge switch,
@@ -357,21 +403,25 @@ function captureBackupContext(overrides = {}) {
   return { lodgeId, supabaseClient, isOnline, cacheDir, appVersion }
 }
 
+/** @param {unknown} value @returns {unknown[]} */
 function asRows(value) {
   if (Array.isArray(value)) return value
   if (value && typeof value === 'object') return [value]
   return []
 }
+/** @param {unknown} row @param {string} lodgeId @param {{allowMissing?: boolean}} [options] */
 function rowBelongsToLodge(row, lodgeId, { allowMissing = false } = {}) {
   if (!row || row.lodge_id === undefined || row.lodge_id === null || row.lodge_id === '') return allowMissing
   return String(row.lodge_id) === String(lodgeId)
 }
+/** @param {unknown} value */
 function containsProtectedKey(value) {
   if (Array.isArray(value)) return value.some(containsProtectedKey)
   if (!value || typeof value !== 'object') return false
   if (Object.keys(value).some((key) => PROTECTED_FIELD_NAMES.has(String(key).toLowerCase()))) return true
   return Object.values(value).some(containsProtectedKey)
 }
+/** @param {BackupTableKey} name @param {unknown} value @param {string} lodgeId @returns {BackupRowExpectedView[]} */
 function normalizeTable(name, value, lodgeId) {
   const rows = asRows(value)
   const foreignRows = rows.filter((row) => !rowBelongsToLodge(row, lodgeId, { allowMissing: name === 'settings' })).length
@@ -392,19 +442,24 @@ function normalizeTable(name, value, lodgeId) {
     return safe
   })
 }
-function readSource(value, fallback = 'unknown') { return Array.isArray(value) ? value._source || fallback : fallback }
-function isComplete(value, source) { return Array.isArray(value) && value._complete !== undefined ? value._complete === true : source === 'server' }
+/** @param {unknown} value @param {string} [fallback] */
+function readSource(value, fallback = 'unknown') { return Array.isArray(value) ? /** @type {unknown[] & {_source?: string}} */ (value)._source || fallback : fallback }
+/** @param {unknown} value @param {string} source */
+function isComplete(value, source) { return Array.isArray(value) && /** @type {unknown[] & {_complete?: boolean}} */ (value)._complete !== undefined ? /** @type {unknown[] & {_complete?: boolean}} */ (value)._complete === true : source === 'server' }
+/** @param {string} name @param {unknown} value @param {unknown[]} rows */
 function buildTableEvidence(name, value, rows) {
   // Note: source is captured per-load; the fallback mirrors the immutable
   // context's online flag where available.
   const source = readSource(value, 'offline-cache')
   return { table: name, count: rows.length, source, complete: isComplete(value, source), note: source === 'server' && isComplete(value, source) ? 'Server-confirmed read.' : 'Local or partial read; verify with support before relying on this package for full recovery.' }
 }
+/** @param {unknown} rows @param {string} source @param {boolean} complete @returns {unknown[]} */
 function withReadEvidence(rows, source, complete) {
   const result = Array.isArray(rows) ? rows : []
   Object.defineProperties(result, { _source: { value: source, enumerable: true }, _complete: { value: complete === true, enumerable: true } })
   return result
 }
+/** @param {string} name @param {string} [cacheDirOverride] @returns {unknown[]} */
 function readLocalRows(name, cacheDirOverride) {
   try {
     const cacheDir = String(cacheDirOverride !== undefined ? cacheDirOverride : state.cacheDir || '').trim()
@@ -414,6 +469,7 @@ function readLocalRows(name, cacheDirOverride) {
   } catch { return [] }
 }
 
+/** @param {typeof CORE_TABLE_SPECS[number]} spec @param {BackupContext} [context] @returns {Promise<unknown[]>} */
 async function loadLodgeRowsForBackup(spec, context) {
   const effectiveContext = context || captureBackupContext()
   const lodgeId = effectiveContext.lodgeId
@@ -424,6 +480,7 @@ async function loadLodgeRowsForBackup(spec, context) {
     if (spec.key === 'settings') return withReadEvidence([readLocalRows(spec.cache, cacheDir)[0] || { lodge_id: lodgeId }], 'offline-cache', false)
     return withReadEvidence(readLocalRows(spec.cache, cacheDir), 'offline-cache', false)
   }
+  /** @type {unknown[]} */
   const rows = []
   for (let from = 0; from < MAX_ROWS_PER_TABLE; from += 500) {
     let query = supabaseClient.from(spec.table).select(spec.select || '*').eq('lodge_id', lodgeId)
@@ -449,6 +506,7 @@ async function loadLodgeRowsForBackup(spec, context) {
   return withReadEvidence(rows, 'server', true)
 }
 
+/** @param {StarterBackupOptions} [options] */
 async function buildStarterBackupPayload(options = {}) {
   // Capture once; do not re-read global state per table.
   const context = options._backupContext || captureBackupContext({ lodgeId: options.lodgeId, supabase: options.supabase, isOnline: options.isOnline, cacheDir: options.cacheDir, appVersion: options.appVersion })
@@ -473,7 +531,8 @@ async function buildStarterBackupPayload(options = {}) {
   if (context.isOnline && context.supabaseClient) {
     try {
       for (const key of ['bookings', 'signed_payment_ledger']) {
-        const spec = CORE_TABLE_SPECS.find((entry) => entry.key === key)
+        // This list is a fixed subset of the static CORE_TABLE_SPECS keys above.
+        const spec = /** @type {typeof CORE_TABLE_SPECS[number]} */ (CORE_TABLE_SPECS.find((entry) => entry.key === key))
         const { count, error } = await context.supabaseClient.from(spec.table).select('id', { count: 'exact', head: true }).eq('lodge_id', lodgeId)
         if (!error && typeof count === 'number' && count !== rowsByTable[key].length) {
           driftDetected = true
@@ -497,14 +556,18 @@ async function buildStarterBackupPayload(options = {}) {
   }
 }
 
+/** @param {string|Buffer} value */
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex') }
+/** @param {unknown} value */
 function canonicalJson(value) { return `${JSON.stringify(value, null, 2)}\n` }
+/** @param {unknown} passphrase */
 function requirePassphrase(passphrase) {
   const value = String(passphrase || '')
   if (value.length < 12) throw new Error('Use an encryption passphrase with at least 12 characters.')
   if (value.length > 1024) throw new Error('The encryption passphrase is too long.')
   return value
 }
+/** @param {Record<string, unknown>} payload @param {string} [appVersion] @param {string} [format] */
 function buildManifest(payload, appVersion = payload?.app_version || 'unknown', format = DEFAULT_PACKAGE_SCHEMA) {
   const tableKeys = CORE_TABLE_SPECS.map((spec) => spec.key)
   const base = { format, core_schema: payload?.schema || STARTER_BACKUP_SCHEMA, app_version: String(appVersion || 'unknown'), generated_at: payload?.generated_at || null, lodge_id: payload?.lodge_id || null, recovery_mode: 'support-led-disposable-restore-only', live_restore_available: false, contains_personal_data: true, included_categories: [...INCLUDED_CATEGORIES], excluded_categories: [...EXCLUDED_CATEGORIES], table_keys: tableKeys, table_counts: Object.fromEntries(tableKeys.map((key) => [key, Array.isArray(payload?.tables?.[key]) ? payload.tables[key].length : 0])), complete: payload?.completeness?.complete === true, warnings: Array.isArray(payload?.completeness?.warnings) ? payload.completeness.warnings : [], dto_sanitization: payload?.completeness?.dto_sanitization || null }
@@ -513,7 +576,9 @@ function buildManifest(payload, appVersion = payload?.app_version || 'unknown', 
     : base
 }
 
+/** @param {Partial<Record<BackupTableKey, unknown>>} tables @returns {Record<BackupTableKey, string>} */
 function buildV3PerTableHashes(tables) {
+  /** @type {Partial<Record<BackupTableKey, string>>} */
   const out = {}
   for (const key of REQUIRED_TABLE_KEYS) {
     const rows = Array.isArray(tables?.[key]) ? tables[key] : []
@@ -522,6 +587,7 @@ function buildV3PerTableHashes(tables) {
   return out
 }
 
+/** @param {BackupManifestExpectedView} manifest @param {Record<string, unknown>} counts @param {RestorePreviewOptions} [options] */
 export function buildRestorePreviewReport(manifest, counts, options = {}) {
   // Read-only preview helper for Command Central: never includes raw rows or PII.
   return {
@@ -541,11 +607,13 @@ export function buildRestorePreviewReport(manifest, counts, options = {}) {
     included_categories: [...INCLUDED_CATEGORIES]
   }
 }
+/** @param {Record<string, unknown>} payload @param {StarterBackupOptions} [options] */
 function packageParts(payload, options = {}) {
   // v3 is now the default production format (per-table canonical hashes). Callers
   // may explicitly pass useV3:false to emit v2 for legacy compatibility; all
   // normal exports and automation use v3.
   const shouldUseV3 = options.useV3 !== false
+  /** @type {Record<BackupTableKey, BackupRowExpectedView[]>} */
   const sourceTables = Object.fromEntries(REQUIRED_TABLE_KEYS.map((key) => [key, Array.isArray(payload?.tables?.[key]) ? payload.tables[key] : []]))
   const sanitizedTables = Object.fromEntries(REQUIRED_TABLE_KEYS.map((key) => [key, sourceTables[key].map((row) => sanitizeRowForRestore(key, row))]))
   const dtoSanitization = buildDtoSanitizationReport(sourceTables, sanitizedTables)
@@ -563,6 +631,7 @@ function packageParts(payload, options = {}) {
   return { coreData, manifest, readme, checksums, perTableHashes, sanitizedPayload, dtoSanitization }
 }
 
+/** @param {Record<string, unknown>} payload @param {StarterBackupOptions} [options] */
 export function createStarterBackupPackage(payload, options = {}) {
   const parts = packageParts(payload, options)
   const inner = { manifest: parts.manifest, checksums: parts.checksums, files: { 'core-data.json': parts.coreData, 'manifest.json': canonicalJson(parts.manifest), 'README.txt': parts.readme } }
@@ -583,6 +652,7 @@ export function createStarterBackupPackage(payload, options = {}) {
   return { bytes, packageSha256: sha256(bytes), coreDataSha256: parts.checksums['core-data.json'], checksums: parts.checksums, manifest: parts.manifest, counts: Object.fromEntries((parts.manifest.table_keys || []).map((key) => [key, Array.isArray(parts.sanitizedPayload?.tables?.[key]) ? parts.sanitizedPayload.tables[key].length : 0])), encrypted: envelope.encrypted === true, perTableHashes: parts.perTableHashes || null, dtoSanitization: parts.dtoSanitization }
 }
 
+/** @param {Buffer} buffer @param {string} [passphrase] */
 function decodeEnvelope(buffer, passphrase = '') {
   let envelope
   try { envelope = JSON.parse(Buffer.isBuffer(buffer) ? buffer.toString('utf8') : String(buffer || '')) } catch { throw new Error('This file is not a valid Tsa Bonno .tbbackup package.') }
@@ -602,6 +672,7 @@ function decodeEnvelope(buffer, passphrase = '') {
   try { return { envelope, inner: JSON.parse(plaintext.toString('utf8')) } } catch { throw new Error('Backup decryption produced an invalid package.') }
 }
 
+/** @param {Buffer} buffer @param {StarterBackupOptions} [options] */
 export function validateStarterBackupPackage(buffer, options = {}) {
   const packageBytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer || ''), 'utf8')
   if (packageBytes.length > MAX_PACKAGE_BYTES) throw new Error('The selected recovery package is too large to verify safely.')
@@ -666,6 +737,7 @@ export function validateStarterBackupPackage(buffer, options = {}) {
   const safePayload = { ...payload, tables: sanitizedTables, completeness: { ...(payload.completeness || {}), dto_sanitization: dtoSanitization } }
   return { success: true, format: manifest.format, encrypted: decoded.envelope.encrypted === true, packageSha256: sha256(packageBytes), coreDataSha256: inner.checksums['core-data.json'], checksums: inner.checksums, manifest, payload: safePayload, sanitizedTables, counts, complete: manifest.complete === true, warnings: Array.isArray(manifest.warnings) ? manifest.warnings : [], perTableHashes, perTableHashesVerified, dtoSanitization, snapshotCoherence: payload?.completeness?.snapshot_coherence || null }
 }
+/** @param {string} filePath @param {StarterBackupOptions} [options] */
 export function verifyStarterBackupAtPath(filePath, options = {}) {
   try {
     const target = String(filePath || '').trim()
@@ -679,6 +751,7 @@ export function verifyStarterBackupAtPath(filePath, options = {}) {
   } catch (error) { return { success: false, error: error?.message || 'Backup verification failed.' }
   }
 }
+/** @param {string} filePath */
 function fsyncFileSync(filePath) {
   try {
     const handle = fs.openSync(filePath, 'r+')
@@ -686,6 +759,7 @@ function fsyncFileSync(filePath) {
   } catch {}
 }
 
+/** @param {string} dirPath */
 function fsyncDirSync(dirPath) {
   try {
     const handle = fs.openSync(dirPath, 'r')
@@ -693,11 +767,13 @@ function fsyncDirSync(dirPath) {
   } catch {}
 }
 
+/** @param {string} filePath @param {Buffer} bytes */
 function writeAtomic(filePath, bytes) {
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`
   try { fs.mkdirSync(path.dirname(filePath), { recursive: true }); fs.writeFileSync(temporaryPath, bytes, { flag: 'wx' }); fsyncFileSync(temporaryPath); fs.renameSync(temporaryPath, filePath); fsyncDirSync(path.dirname(filePath)) } catch (error) { try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath) } catch {}; throw new Error(`Starter backup could not be written. Choose another destination and try again. (${error?.code || 'write_error'})`) }
 }
 
+/** @param {Record<string, Array<Record<string, unknown>>>} tables @param {Pick<StarterBackupOptions, 'strict'|'allowUnlinkedConference'|'allowOrphanPayments'>} [options] */
 export function reconstructBookingLedger(tables, options = {}) {
   // Advisory rehearsal calculation only. It must never be treated as an
   // authoritative amount_paid/payment_status write; production derives those
@@ -750,6 +826,7 @@ export function reconstructBookingLedger(tables, options = {}) {
   }
 }
 
+/** @param {RecoveryPayloadExpectedView} payload @param {Pick<StarterBackupOptions, 'operationId'|'recoveryLodgeId'>} [options] @returns {RecoveryIdentityMap} */
 export function buildRecoveryIdentityMap(payload, options = {}) {
   // Durable remapping for isolated recovery targets where the source lodge still exists.
   // Preserves original IDs in provenance; generates new target IDs deterministically
@@ -760,6 +837,7 @@ export function buildRecoveryIdentityMap(payload, options = {}) {
   function deriveId(original) {
     return crypto.createHash('sha256').update(`${seed}:${String(original)}`).digest('hex').slice(0, 32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')
   }
+  /** @type {Omit<RecoveryIdentityMap, 'slugMapping'> & {slugMapping?: RecoveryIdMap}} */
   const map = { sourceLodgeId, recoveryLodgeId: newLodgeId, seed, settings: {}, rooms: {}, customers: {}, bookings: {}, quotations: {}, payments: {}, maintenance: {} }
   for (const table of REQUIRED_TABLE_KEYS) {
     const rows = Array.isArray(payload?.tables?.[table]) ? payload.tables[table] : []
@@ -780,7 +858,9 @@ export function buildRecoveryIdentityMap(payload, options = {}) {
   return map
 }
 
+/** @param {RecoveryPayloadExpectedView} payload @param {RecoveryIdentityMap} identityMap */
 export function remapPayloadForRecovery(payload, identityMap) {
+  /** @type {StarterBackupTableRows} */
   const tables = {}
   for (const key of REQUIRED_TABLE_KEYS) {
     const rows = Array.isArray(payload?.tables?.[key]) ? payload.tables[key] : []
@@ -829,12 +909,14 @@ export function remapPayloadForRecovery(payload, identityMap) {
   if (tables.settings[0]) tables.settings[0].lodge_id = identityMap.recoveryLodgeId
   return { ...payload, lodge_id: identityMap.recoveryLodgeId, tables, _recovery_provenance: { source_lodge_id: identityMap.sourceLodgeId, recovery_lodge_id: identityMap.recoveryLodgeId, seed: identityMap.seed } }
 }
+/** @param {string} filePath @param {Buffer|string} bytes */
 export function writeStarterBackupPackageBytes(filePath, bytes) {
   const target = String(filePath || '').trim()
   if (!target || path.extname(target).toLowerCase() !== '.tbbackup') throw new Error('Starter recovery exports must use the .tbbackup format.')
   writeAtomic(target, Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || ''))
   return { success: true, destination: target, bytes: Buffer.isBuffer(bytes) ? bytes.length : Buffer.byteLength(String(bytes || '')) }
 }
+/** @param {string} filePath @param {StarterBackupOptions} [options] */
 export async function writeStarterBackupToPath(filePath, options = {}) {
   const target = String(filePath || '').trim()
   if (!target) throw new Error('Choose a destination file for the Starter backup.')
@@ -844,14 +926,18 @@ export async function writeStarterBackupToPath(filePath, options = {}) {
   return { success: true, fileName: path.basename(target), destination: target, bytes: packaged.bytes.length, sha256: packaged.packageSha256, coreDataSha256: packaged.coreDataSha256, checksums: packaged.checksums, generatedAt: payload.generated_at, lodgeId: payload.lodge_id, appVersion: payload.app_version, complete: payload.completeness.complete, encrypted: packaged.encrypted, warnings: payload.completeness.warnings, counts: packaged.counts, manifest: packaged.manifest }
 }
 
+/** @param {string} historyPath @param {BackupHistoryOptions} [options] */
 export function getStarterBackupHistory(historyPath, options = {}) {
   try {
     const target = String(historyPath || '').trim()
     if (!target) return []
     const raw = fs.existsSync(target) ? JSON.parse(fs.readFileSync(target, 'utf8')) : [], lodgeId = options.lodgeId ? String(options.lodgeId) : null
-    return (Array.isArray(raw) ? raw : []).filter((entry) => !lodgeId || String(entry.lodgeId) === lodgeId).slice(0, MAX_HISTORY_ENTRIES)
+    // The history file is persisted JSON and is not validated here. This view
+    // records only the existing expected property access in the filter.
+    return (Array.isArray(raw) ? raw : []).filter((entry) => !lodgeId || String((/** @type {BackupHistoryEntryExpectedView} */ (entry)).lodgeId) === lodgeId).slice(0, MAX_HISTORY_ENTRIES)
   } catch { return [] }
 }
+/** @param {string} historyPath @param {Record<string, unknown>} [entry] */
 export function recordStarterBackupHistory(historyPath, entry = {}) {
   const target = String(historyPath || '').trim()
   if (!target) throw new Error('Starter backup history storage is unavailable.')
@@ -861,10 +947,12 @@ export function recordStarterBackupHistory(historyPath, entry = {}) {
   writeAtomic(target, Buffer.from(canonicalJson(next), 'utf8'))
   return safeEntry
 }
+/** @param {string} historyPath @param {BackupHistoryOptions} [options] */
 export function getStarterBackupReminder(historyPath, options = {}) {
   const history = getStarterBackupHistory(historyPath, options), latest = history[0] || null, now = options.now ? new Date(options.now).getTime() : Date.now(), ageDays = latest?.at ? Math.max(0, (now - new Date(latest.at).getTime()) / 86400000) : null
   return { lastBackupAt: latest?.at || null, lastBackupFileName: latest?.fileName || null, lastBackupComplete: latest ? latest.complete === true : null, ageDays, state: !latest ? 'never' : latest.complete !== true ? 'incomplete' : ageDays > 7 ? 'due' : 'current', reminderDays: 7, history }
 }
+/** @param {string} sourcePath @param {string} targetDirectory @param {StarterBackupOptions} [options] */
 export function createStarterRestoreRehearsal(sourcePath, targetDirectory, options = {}) {
   try {
     const source = String(sourcePath || '').trim(), targetRoot = String(targetDirectory || '').trim()

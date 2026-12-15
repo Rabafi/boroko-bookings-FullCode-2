@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { supportMessageSide } from '../src/shared/supportThreads.js'
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
 const importFresh = (path) => import(`${path}?test=${crypto.randomUUID()}`)
@@ -356,8 +357,43 @@ test('NotificationCenter initializes dedup ref from existing notifications on mo
 // ─── Test 16: NotificationCenter skips manager-authored front-desk messages ───
 test('NotificationCenter checks sender_user_id to skip own front-desk messages', async () => {
   const app = await read('manager-pwa/src/App.jsx')
-  assert.match(app, /lastMsg\?\.sender_user_id && lastMsg\.sender_user_id === user\.id/, 'Checks sender_user_id against current user')
-  assert.match(app, /supportMessageSide\(lastMsg\) === 'manager'/, 'Also checks supportMessageSide for manager type')
+  assert.match(app, /const lastMessageRecord = \/\*\* @type \{LastSupportMessageView \| null \| undefined\} \*\/ \(lastMsg\)/, 'Keeps the raw message value in its expected-data view')
+  assert.doesNotMatch(app, /lastMsg\s*&&\s*\(typeof lastMsg === 'object' \|\| typeof lastMsg === 'function'\)/, 'Does not normalize primitive messages before property reads')
+  assert.match(app, /lastMessageRecord\?\.sender_user_id && lastMessageRecord\.sender_user_id ===[^\n]*\(user\)\.id/, 'Checks sender_user_id against current user')
+  assert.match(app, /supportMessageSide\(lastMessageRecord\) === 'manager'/, 'Also checks supportMessageSide for manager type')
+
+  for (const value of [null, undefined, false, 0, '', 'reply', 12]) {
+    assert.equal(supportMessageSide(value), 'desk', `Nullish and ordinary primitive value ${String(value)} remains a desk-side message`)
+  }
+
+  const inheritedMessage = Object.create({ sender_type: 'manager' })
+  assert.equal(supportMessageSide(inheritedMessage), 'manager', 'Reads inherited sender_type values')
+
+  const priorSenderType = Object.getOwnPropertyDescriptor(String.prototype, 'sender_type')
+  const priorSenderUserId = Object.getOwnPropertyDescriptor(String.prototype, 'sender_user_id')
+  try {
+    Object.defineProperty(String.prototype, 'sender_type', { configurable: true, value: 'manager' })
+    Object.defineProperty(String.prototype, 'sender_user_id', { configurable: true, value: 'current-user' })
+    assert.equal(supportMessageSide('reply'), 'manager', 'Preserves inherited primitive sender_type lookup')
+    assert.equal('reply'?.sender_user_id, 'current-user', 'Preserves inherited primitive sender_user_id lookup')
+  } finally {
+    if (priorSenderType) Object.defineProperty(String.prototype, 'sender_type', priorSenderType)
+    else delete String.prototype.sender_type
+    if (priorSenderUserId) Object.defineProperty(String.prototype, 'sender_user_id', priorSenderUserId)
+    else delete String.prototype.sender_user_id
+  }
+
+  const reads = []
+  const proxiedMessage = new Proxy({}, {
+    get(target, property, receiver) {
+      reads.push(property)
+      if (property === 'sender_user_id') return 'current-user'
+      return property === 'sender_type' ? 'manager' : Reflect.get(target, property, receiver)
+    }
+  })
+  assert.equal(proxiedMessage?.sender_user_id, 'current-user', 'Keeps Proxy-backed sender_user_id access')
+  assert.equal(supportMessageSide(proxiedMessage), 'manager', 'Keeps Proxy-backed message access')
+  assert.deepEqual(reads, ['sender_user_id', 'sender_type'], 'Preserves raw field read order through the Proxy')
 })
 
 // ─── Test 17: InboxContext calls upsertFrontDeskNotification for new replies ───

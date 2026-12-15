@@ -5,7 +5,7 @@ import { ENTERPRISE_ADDON_CATALOG } from './enterpriseAddons.js'
 /** @typedef {'Starter' | 'Standard' | 'Pro' | 'Enterprise'} InternalPlan */
 /** @typedef {'annual_license' | 'initial_purchase' | 'one_time_addon' | 'annual_addon'} CommercialBillingBasis */
 /** @typedef {{productId: CommercialProductId, commercialPackageKey: string, displayName: string, name: string, internalPlan: InternalPlan, billingBasis: CommercialBillingBasis, priceBwp: number, includedFeatures: readonly string[], excludedFeatures: readonly string[], upgradeTarget: string | null, eligibleOperatingProfiles: readonly string[] | null, salesCopy: string, hasUsageLimits: boolean, compatibilityPlan: InternalPlan}} CommercialOffer */
-/** @typedef {{productId: 'hospitality-pos', addonKey: string, displayName: string, description: string, billingBasis: CommercialBillingBasis, oneTimePriceBwp: number, annualPriceBwp: number, eligiblePropertyTypes: readonly string[], eligibleOperatingProfiles: readonly string[], eligiblePackageKeys: readonly string[], includedFeatures: readonly string[]}} BarPosAddon */
+/** @typedef {{productId: 'hospitality-pos', addonKey: string, displayName: string, description: string, billingBasis: CommercialBillingBasis, oneTimePriceBwp: number, annualPriceBwp: number, priceCatalogVersion?: string, priceCurrency?: string, priceEffectiveFrom?: string, eligiblePropertyTypes: readonly string[], eligibleOperatingProfiles: readonly string[], eligiblePackageKeys: readonly string[], requiredAddonKeys?: readonly string[], includedFeatures: readonly string[]}} BarPosAddon */
 /** @typedef {{productId: 'hotel', addonKey: string, displayName: string, description: string, billingBasis: CommercialBillingBasis, oneTimePriceBwp: number, annualPriceBwp: number | null, eligiblePropertyTypes: readonly string[], eligiblePackageKeys?: readonly string[], includedFeatures: readonly string[], sourceAddon: (typeof ENTERPRISE_ADDON_CATALOG)[number]}} HotelAddon */
 
 export const COMMERCIAL_PRODUCT_IDS = Object.freeze({
@@ -74,7 +74,12 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     description: 'Supplier purchasing, reorder suggestions, lots and expiry, recipes, wastage, valuation and advanced stock margin control.',
     billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_ADDON,
     oneTimePriceBwp: 0,
-    annualPriceBwp: 3000,
+    // Fallback display price only — the hosted catalogue version is the
+    // pricing authority (F40; see 20261021090000_bar_addon_dependencies_and_prices.sql).
+    annualPriceBwp: 2500,
+    priceCatalogVersion: '2026-10-21',
+    priceCurrency: 'BWP',
+    priceEffectiveFrom: '2026-10-21',
     eligiblePropertyTypes: Object.freeze(['restaurant', 'bar']),
     eligibleOperatingProfiles: Object.freeze(['bar_only']),
     eligiblePackageKeys: Object.freeze(['bar_pos']),
@@ -91,10 +96,18 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     description: 'Accounting, supplier finance, bank and tax work, budgets, statements, rosters, workforce analytics, payroll and controlled tip payouts.',
     billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_ADDON,
     oneTimePriceBwp: 0,
-    annualPriceBwp: 6000,
+    annualPriceBwp: 3500,
+    priceCatalogVersion: '2026-10-21',
+    priceCurrency: 'BWP',
+    priceEffectiveFrom: '2026-10-21',
     eligiblePropertyTypes: Object.freeze(['restaurant', 'bar']),
     eligibleOperatingProfiles: Object.freeze(['bar_only']),
     eligiblePackageKeys: Object.freeze(['bar_pos']),
+    // Mirrors the hosted catalog dependency
+    // (20261021090000_bar_addon_dependencies_and_prices.sql): Accounting
+    // requires Stock & Purchasing Pro. One versioned definition, enforced
+    // identically in the shell, this catalog and the hosted grant sync (F14).
+    requiredAddonKeys: Object.freeze(['bar_stock_purchasing_pro']),
     includedFeatures: Object.freeze([
       'restaurant_accounting', 'workforce_management', 'workforce_scheduling',
       'staff_performance', 'performance', 'payroll', 'tips_payouts', 'expenses'
@@ -107,7 +120,10 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     description: 'Customer accounts, loyalty, promotions, vouchers, multi-outlet control, central catalogues, owner oversight and advanced trends.',
     billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_ADDON,
     oneTimePriceBwp: 0,
-    annualPriceBwp: 5000,
+    annualPriceBwp: 2000,
+    priceCatalogVersion: '2026-10-21',
+    priceCurrency: 'BWP',
+    priceEffectiveFrom: '2026-10-21',
     eligiblePropertyTypes: Object.freeze(['restaurant', 'bar']),
     eligibleOperatingProfiles: Object.freeze(['bar_only']),
     eligiblePackageKeys: Object.freeze(['bar_pos']),
@@ -118,6 +134,38 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     ])
   })
 ])
+
+/**
+ * Derive the two add-on lists the local shell publishes (F13/F14):
+ * - ownedAddons: every bundle this Bar owns (trial includes all; a signed
+ *   grant contributes its installed bundles, including ones whose
+ *   prerequisites are missing — Settings must still show the switch with
+ *   the reason, never silently drop it).
+ * - enterpriseAddons: owned AND switched on on this till AND with every
+ *   required prerequisite likewise granted (unknown dependency keys fail
+ *   closed).
+ * Ownership comes from the verified grant/trial projection only; the
+ * per-till preference can only hide screens, never grant access.
+ * @param {readonly {addonKey:string, includedFeatures?:readonly string[], requiredAddonKeys?:readonly string[]}[]} catalog
+ * @param {{trialActive:boolean, enabledKeys:ReadonlySet<string>, preferenceEnabled:(key:string)=>boolean}} options
+ * @returns {{ownedAddons:string[], enterpriseAddons:string[]}}
+ */
+export function deriveLocalAddonLists(catalog, { trialActive, enabledKeys, preferenceEnabled }) {
+  const owned = (addon) => {
+    const included = Array.isArray(addon.includedFeatures) ? addon.includedFeatures : []
+    return trialActive === true || enabledKeys.has(addon.addonKey)
+      || (included.length > 0 && included.every((feature) => enabledKeys.has(feature)))
+  }
+  const granted = (addon) => owned(addon) && preferenceEnabled(addon.addonKey) === true
+  const withDependencies = (check) => (addon) => (Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []).every((key) => {
+    const dependency = catalog.find((candidate) => candidate.addonKey === key)
+    return dependency ? check(dependency) : false
+  })
+  return {
+    ownedAddons: catalog.filter(owned).map((addon) => addon.addonKey),
+    enterpriseAddons: catalog.filter(granted).filter(withDependencies(granted)).map((addon) => addon.addonKey)
+  }
+}
 
 const RESTAURANT_SERVICE_FEATURES = Object.freeze([
   'pos', 'menus', 'modifiers', 'tables', 'tabs', 'receipts', 'kitchen_tickets',
@@ -365,6 +413,83 @@ export function getCommercialAddonOffers(productId, propertyType = null) {
   return []
 }
 
+/**
+ * Versioned display price for a Bar add-on (F40). Returns the price only
+ * when its provenance is complete (catalogue version, currency and
+ * effective date); otherwise null so callers show "Price unavailable"
+ * instead of presenting an unverifiable estimate.
+ * @param {BarPosAddon | Record<string, unknown> | null | undefined} addon
+ * @returns {{amount:number, currency:string, catalogVersion:string, effectiveFrom:string} | null}
+ */
+export function getBarAddonDisplayPrice(addon) {
+  if (!addon || typeof addon !== 'object') return null
+  const amount = addon.annualPriceBwp
+  const catalogVersion = typeof addon.priceCatalogVersion === 'string' ? addon.priceCatalogVersion.trim() : ''
+  const currency = typeof addon.priceCurrency === 'string' ? addon.priceCurrency.trim() : ''
+  const effectiveFrom = typeof addon.priceEffectiveFrom === 'string' ? addon.priceEffectiveFrom.trim() : ''
+  if (!Number.isFinite(amount) || amount < 0 || !catalogVersion || !currency || !effectiveFrom || Number.isNaN(Date.parse(effectiveFrom))) return null
+  return { amount, currency, catalogVersion, effectiveFrom }
+}
+
+/**
+ * One finite access explanation for a Bar add-on (W01). Commercial
+ * ownership is evaluated BEFORE dependency filtering; the per-till
+ * preference can only hide screens, never grant them. Non-owners never
+ * receive ownership detail for bundles they cannot open.
+ * @param {{catalog?: readonly BarPosAddon[], addonKey:string, trialActive?:boolean,
+ *   licenseState?:string, scopeVerified?:boolean, isOwner?:boolean,
+ *   ownedKeys?:ReadonlySet<string>, enabledKeys?:ReadonlySet<string>,
+ *   preferenceEnabled?:(key:string)=>boolean}} input
+ * @returns {{reason:string, visibleChoices:string[], canToggle:boolean, canOpen:boolean,
+ *   blockedBy:string|null, actionLabel:string, action:string}}
+ */
+export function resolveBarAddonState(input) {
+  const catalog = Array.isArray(input?.catalog) ? input.catalog : BAR_POS_ADDON_CATALOG
+  const addonKey = String(input?.addonKey || '')
+  const addon = catalog.find((entry) => entry.addonKey === addonKey) || null
+  const ownedKeys = input?.ownedKeys instanceof Set ? input.ownedKeys : new Set(input?.ownedKeys || [])
+  const enabledKeys = input?.enabledKeys instanceof Set ? input.enabledKeys : new Set(input?.enabledKeys || [])
+  const isOwner = input?.isOwner === true
+  const scopeVerified = input?.scopeVerified === true
+  const licenseState = typeof input?.licenseState === 'string' ? input.licenseState : 'unknown'
+  const preferenceOn = typeof input?.preferenceEnabled === 'function'
+    ? input.preferenceEnabled(addonKey) === true
+    : enabledKeys.has(addonKey)
+  const owned = ownedKeys.has(addonKey)
+  const visibleChoices = catalog
+    .map((entry) => entry.addonKey)
+    .filter((key) => (isOwner ? ownedKeys.has(key) : enabledKeys.has(key)))
+  const base = { visibleChoices, blockedBy: null }
+  if (!scopeVerified || licenseState === 'unknown') {
+    return { ...base, reason: 'unverified', canToggle: false, canOpen: false, actionLabel: 'Check the local Bar connection, then try again.', action: 'check-connection' }
+  }
+  if (licenseState === 'expired') {
+    return { ...base, reason: 'expired', canToggle: false, canOpen: false, actionLabel: 'Renew in Subscription & Access.', action: 'renew-license' }
+  }
+  if (!owned) {
+    return isOwner
+      ? { ...base, reason: 'not-owned', canToggle: false, canOpen: false, actionLabel: 'Request this add-on in Subscription & Access.', action: 'open-license' }
+      : { ...base, reason: 'hidden-here', canToggle: false, canOpen: false, actionLabel: 'This add-on is not showing on this till today.', action: 'none' }
+  }
+  const required = addon && Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []
+  const missingDep = required.find((key) => !ownedKeys.has(key)) || null
+  if (missingDep) {
+    return isOwner
+      ? { ...base, reason: 'prerequisite-missing', canToggle: true, canOpen: false, blockedBy: missingDep, actionLabel: 'Review the prerequisite add-on in Subscription & Access.', action: 'review-prerequisite' }
+      : { ...base, reason: 'hidden-here', canToggle: false, canOpen: false, blockedBy: missingDep, actionLabel: 'This add-on is not showing on this till today.', action: 'none' }
+  }
+  const hiddenDep = required.find((key) => !enabledKeys.has(key)) || null
+  if (hiddenDep) {
+    return isOwner
+      ? { ...base, reason: 'prerequisite-hidden', canToggle: true, canOpen: false, blockedBy: hiddenDep, actionLabel: 'Review the prerequisite add-on in Subscription & Access.', action: 'review-prerequisite' }
+      : { ...base, reason: 'hidden-here', canToggle: false, canOpen: false, blockedBy: hiddenDep, actionLabel: 'This add-on is not showing on this till today.', action: 'none' }
+  }
+  if (!preferenceOn) {
+    return { ...base, reason: 'hidden-here', canToggle: isOwner, canOpen: false, actionLabel: isOwner ? 'Show on this till' : '', action: isOwner ? 'show-on-till' : 'none' }
+  }
+  return { ...base, reason: 'operational', canToggle: isOwner, canOpen: true, actionLabel: '', action: 'none' }
+}
+
 /** @param {{productId?: CommercialProductId, commercialPackageKey?: unknown, internalPlan?: unknown}} [options] @returns {CommercialOffer | null} */
 export function resolveCommercialOffer({ productId, commercialPackageKey, internalPlan } = {}) {
   if (!productId) return null
@@ -389,11 +514,27 @@ export function getCommercialEntitlementKeys({ productId, commercialPackageKey, 
   const offer = getCommercialOffer(productId, commercialPackageKey)
   if (!offer) return []
   const keys = new Set(offer.includedFeatures)
+  // Resolve the eligible selection first, then apply prerequisite closure:
+  // an add-on whose required add-ons are not themselves selected and
+  // eligible contributes no features (F14 — Accounting requires Stock).
+  const eligibleAddons = new Map()
   for (const addonKey of selectedAddonKeys) {
     const addon = getCommercialAddon(productId, addonKey)
     // An offer exists only when this exact key matched a string catalog key.
     const eligible = !addon?.eligiblePackageKeys || addon.eligiblePackageKeys.includes(/** @type {string} */ (commercialPackageKey))
-    if (eligible && addon && addon.productId === productId) addon.includedFeatures.forEach((key) => keys.add(key))
+    if (eligible && addon && addon.productId === productId) eligibleAddons.set(addon.addonKey, addon)
   }
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const addon of [...eligibleAddons.values()]) {
+      const required = Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []
+      if (required.some((key) => !eligibleAddons.has(key))) {
+        eligibleAddons.delete(addon.addonKey)
+        changed = true
+      }
+    }
+  }
+  for (const addon of eligibleAddons.values()) addon.includedFeatures.forEach((key) => keys.add(key))
   return [...keys]
 }

@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { clearPosSubmitAttempt, commitPosSubmitAttempt, reopenPosSubmitAttempt } from './posSubmitJournal.js';
 import { getRoleCapabilities, normalizeAppRole } from "../../shared/accessControl.js";
+import { getRuntimeProductId } from '../../shared/productIdentity.js';
 import { FINANCIAL_SYNC_TABLES, isFinancialSyncItem, pickNextReadySyncItemIndex } from "../../shared/syncQueue.js";
 export { FINANCIAL_SYNC_TABLES, isFinancialSyncItem };
 import { getBackupHealthSummary, getBackupInfoForHealth } from './backupHealth.js';
@@ -59,6 +60,7 @@ import {
 import {
   buildSupabaseClient
 } from './authClients.js';
+import { assertCloudPosReplayContext, verifyCloudPosBusinessAdmission } from './authSession.js';
 import {
   refreshCache,
   refreshCachesAfterSync,
@@ -374,6 +376,15 @@ function delay(ms) {
 }
 
 /** @typedef {{message?: unknown}} InfrastructureErrorMessageReadView */
+/**
+ * A read-only view used by queue helper expressions. Queue storage parses JSON
+ * and keeps object rows, but does not validate their fields; unknown leaves
+ * remain unknown here and these annotations add no runtime checks.
+ * @typedef {Record<string, unknown>} QueueItemObjectReadView
+ */
+/** @typedef {QueueItemObjectReadView & {data?: Record<string, unknown> | null}} QueueItemDataObjectExpectedReadView */
+/** @typedef {QueueItemObjectReadView & {data?: (Record<string, unknown> & {payload?: Record<string, unknown> | null}) | null}} QueueItemPayloadObjectExpectedReadView */
+/** @typedef {Record<string, unknown>} InfrastructureErrorObjectReadView */
 /** @param {unknown} err @returns {unknown} */
 function getErrorMessage(err) {
   if (!err) return 'Unknown error';
@@ -393,6 +404,7 @@ function isBookingUpdateConflictError(message = '') {
   return /modified on another device|booking conflict|refresh and try again/i.test(String(message || ''));
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item @param {string} [errorMessage] @param {InfrastructureErrorObjectReadView | null} [errorObj] */
 function shouldManualReviewSyncItem(item, errorMessage = '', errorObj = null) {
   // Product save validation and uniqueness failures are definitive, but they
   // cannot prove that a queued product matches an existing row. Park the item
@@ -400,14 +412,14 @@ function shouldManualReviewSyncItem(item, errorMessage = '', errorObj = null) {
   // a different product intent by name alone.
   if (item?.type === 'rpc' && item?.table === 'save_bar_product_with_stock'
     && ['22023', '23505'].includes(String(errorObj?.code || '').toUpperCase())) return true;
-  if (['update_booking', 'update_campsite_booking', 'reschedule_accommodation_booking'].includes(item?.table)
+  if (/** @type {readonly unknown[]} */ (['update_booking', 'update_campsite_booking', 'reschedule_accommodation_booking']).includes(item?.table)
     && isBookingUpdateConflictError(errorMessage)) return true;
   // Server-flagged firm refusals (e.g. offline trading window too old) can
   // never converge by retrying identical bytes. Park them for manager review
   // instead of burning 5 retries + 30-minute auto-requeue forever.
-  if (item?.table === 'approve_pos_void_with_pin' && [
+  if (item?.table === 'approve_pos_void_with_pin' && /** @type {readonly unknown[]} */ ([
     'idempotency_conflict', 'idempotency_receipt_unavailable', 'operation_key_required', 'actor_required', 'outlet_scope_conflict'
-  ].includes(String(errorObj?.code || ''))) return true;
+  ]).includes(String(errorObj?.code || ''))) return true;
   if (errorObj?.manual_review_required === true) return true;
   if (/catalog_refresh_required|manual_review_required|permitted offline trading window|outside the permitted/i.test(String(errorMessage || ''))) return true;
   // Tab version/ownership conflicts can never converge by retrying the same
@@ -438,11 +450,13 @@ export function isAmbiguousPosOrderReplayError(message = '') {
   return /fetch failed|network|timeout|timed out|ambiguous|uncertain|till_operator_|till_shift_closed|shift_not_open|pos_submit_recovery_required|idempotency_conflict|idempotency_expired|statement timeout|canceling statement|connection|ECONN|ETIMEDOUT|EAI_AGAIN/i.test(String(message || ''));
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item @param {string} [errorMessage] */
 function isTerminalPosVoidFailure(item, errorMessage = '') {
   if (item?.type !== 'rpc' || item?.table !== 'approve_pos_void_with_pin') return false;
   return /Order not found|Cannot void a settled order|Order is already voided|idempotency_conflict|idempotency_receipt_unavailable|operation_key_required|outlet_scope_conflict/i.test(String(errorMessage || ''));
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function isCreateBookingQueueItem(item) {
   return item?.type === 'rpc' && [
     'create_booking',
@@ -451,24 +465,29 @@ function isCreateBookingQueueItem(item) {
   ].includes(item?.table);
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function isConvertQuotationQueueItem(item) {
   return item?.type === 'rpc' && item?.table === 'convert_quotation_to_booking';
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function isCreateQuotationQueueItem(item) {
   return item?.type === 'rpc' && item?.table === 'create_quotation';
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function isUpdateQuotationQueueItem(item) {
   return item?.type === 'rpc' && item?.table === 'update_quotation';
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function isMarkQuotationSentQueueItem(item) {
   return item?.type === 'rpc' && item?.table === 'mark_quotation_sent';
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item @returns {string | null} */
 function getQueuedBookingId(item) {
-  const bookingId = String(item?.data?.p_booking_id || '').trim();
+  const bookingId = String((/** @type {QueueItemDataObjectExpectedReadView | null | undefined} */ (item))?.data?.p_booking_id || '').trim();
   if (bookingId) return bookingId;
 
   const queueId = String(item?._queue_id || '').trim();
@@ -484,8 +503,10 @@ function getQueuedBookingId(item) {
   return null;
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item @returns {string | null} */
 function getQueuedQuotationId(item) {
-  const quotationId = String(item?.data?.p_quotation_id || item?.data?.payload?.id || '').trim();
+  const quotationId = String((/** @type {QueueItemPayloadObjectExpectedReadView | null | undefined} */ (item))?.data?.p_quotation_id
+    || (/** @type {QueueItemPayloadObjectExpectedReadView | null | undefined} */ (item))?.data?.payload?.id || '').trim();
   if (quotationId) return quotationId;
 
   const queueId = String(item?._queue_id || '').trim();
@@ -497,19 +518,22 @@ function getQueuedQuotationId(item) {
   return null;
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item @returns {string[]} */
 function getQueuedBookingIds(item) {
   const groupIds = Array.isArray(item?._local_booking_ids) ?
-    item._local_booking_ids.map((value) => String(value || '').trim()).filter(Boolean) : [];
+    /** @type {unknown[]} */ (item._local_booking_ids).map((value) => String(value || '').trim()).filter(Boolean) : [];
   const singleId = groupIds.length > 0 ? null : getQueuedBookingId(item);
   return [...new Set([...groupIds, ...(singleId ? [singleId] : [])])];
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item @param {Record<string, unknown>} [patch] */
 function patchQueuedBookingSyncStates(item, patch = {}) {
   for (const bookingId of getQueuedBookingIds(item)) {
     patchCachedBookingSyncState(bookingId, patch);
   }
 }
 
+/** @param {QueueItemObjectReadView[]} [pending] @param {unknown} localId @param {unknown} serverId @param {{fieldNames?: string[], dependsPrefix?: string}} [options] */
 function rewriteQueuedEntityReference(pending = [], localId, serverId, { fieldNames = [], dependsPrefix = '' } = {}) {
   if (!localId || !serverId || localId === serverId) return pending;
   return pending.map((item) => {
@@ -543,6 +567,7 @@ function isQuotationNumberConflict(message = '') {
   return /quotations_lodge_id_quotation_number_key|duplicate key value/i.test(String(message || ''));
 }
 
+/** @param {unknown} currentNumber @returns {unknown} */
 function getNextQuotationNumberAfterLocal(currentNumber) {
   const match = String(currentNumber || '').match(/^(Q-\d{4}-)(\d+)$/);
   if (!match) return currentNumber;
@@ -550,6 +575,7 @@ function getNextQuotationNumberAfterLocal(currentNumber) {
   return `${prefix}${String(Number(seq) + 1).padStart(seq.length, '0')}`;
 }
 
+/** @param {unknown} left @param {unknown} right */
 function valuesEqualForDrift(left, right) {
   if (left == null && right == null) return true;
   const leftNum = Number(left);
@@ -560,17 +586,20 @@ function valuesEqualForDrift(left, right) {
   return String(left) === String(right);
 }
 
+/** @param {unknown} value */
 function hasDriftBaselineValue(value) {
   return value !== undefined && value !== null && String(value).trim() !== '';
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function queueItemNeedsBookingRefresh(item) {
   if (!item) return false;
   if (isPosCreateOrderQueueItem(item)) {
-    return !!(item?.data?.payload?.booking_id || item?.data?.payload?.room_id);
+    return !!(/** @type {QueueItemPayloadObjectExpectedReadView | null | undefined} */ (item)?.data?.payload?.booking_id
+      || /** @type {QueueItemPayloadObjectExpectedReadView | null | undefined} */ (item)?.data?.payload?.room_id);
   }
   if (item?.type === 'rpc') {
-    return new Set([
+    return new Set(/** @type {unknown[]} */ ([
     'create_booking',
     'create_campsite_booking',
     'create_multi_room_booking',
@@ -585,12 +614,13 @@ function queueItemNeedsBookingRefresh(item) {
     'delete_booking_charge',
     'apply_customer_credit_to_booking',
     'create_booking_record',
-    'convert_quotation_to_booking']
-    ).has(item.table);
+    'convert_quotation_to_booking']))
+      .has(item.table);
   }
   return item?.table === 'bookings';
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function queueItemNeedsInventoryRefresh(item) {
   // create_inventory_item: always refresh so the local pending-sync item is
   // replaced by the definitive server row (with the confirmed UUID).
@@ -607,18 +637,24 @@ function queueItemNeedsInventoryRefresh(item) {
   ].includes(item?.table)) return true;
   if (isInventoryAdjustmentQueueItem(item)) return true;
   if (isPosCreateOrderQueueItem(item) || isPosVoidQueueItem(item)) {
-    const items = Array.isArray(item?.data?.payload?.items) ? item.data.payload.items : [];
-    return items.some((entry) => !!entry?.menu_item_id || !!entry?.inventory_item_id);
+    /** @type {unknown[]} */
+    const items = Array.isArray((/** @type {QueueItemPayloadObjectExpectedReadView | null | undefined} */ (item))?.data?.payload?.items) ?
+      (/** @type {QueueItemPayloadObjectExpectedReadView} */ (item)).data.payload.items : [];
+    return items.some((entry) => !!/** @type {Record<string, unknown> | null | undefined} */ (entry)?.menu_item_id
+      || !!/** @type {Record<string, unknown> | null | undefined} */ (entry)?.inventory_item_id);
   }
   if (item?.type === 'rpc' && ['add_pool_day_use', 'delete_pool_day_use'].includes(item?.table)) {
-    const extras = Array.isArray(item?.data?.payload?.extras) ?
-    item.data.payload.extras :
-    Array.isArray(item?._inventory_extras) ? item._inventory_extras : [];
-    return extras.some((entry) => !!entry?.inventory_item_id && Number(entry?.quantity || 0) > 0);
+    /** @type {unknown[]} */
+    const extras = Array.isArray((/** @type {QueueItemPayloadObjectExpectedReadView | null | undefined} */ (item))?.data?.payload?.extras) ?
+    (/** @type {QueueItemPayloadObjectExpectedReadView} */ (item)).data.payload.extras :
+    Array.isArray(item?._inventory_extras) ? (/** @type {QueueItemObjectReadView} */ (item))._inventory_extras : [];
+    return extras.some((entry) => !!/** @type {Record<string, unknown> | null | undefined} */ (entry)?.inventory_item_id
+      && Number(/** @type {Record<string, unknown> | null | undefined} */ (entry)?.quantity || 0) > 0);
   }
   return false;
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function queueItemNeedsSupplyRefresh(item) {
   return item?.type === 'rpc' && [
     'create_supply_item',
@@ -640,6 +676,7 @@ function queueItemNeedsSupplyRefresh(item) {
   ].includes(item.table);
 }
 
+/** @param {QueueItemObjectReadView | null | undefined} item */
 function queueItemNeedsRateOverrideRefresh(item) {
   return item?.type === 'rpc' && [
     'create_room_rate_override',
@@ -648,12 +685,14 @@ function queueItemNeedsRateOverrideRefresh(item) {
   ].includes(item.table);
 }
 
+/** @param {unknown} _item @param {unknown} _error */
 function isAlreadyAppliedInsertError(_item, _error) {
   // A uniqueness violation proves only that a conflicting row exists. Inserts
   // have no immutable operation receipt, so preserve the queue failure.
   return false;
 }
 
+/** @param {unknown} _item @param {unknown} _errorOrMessage */
 function isAlreadyAppliedRpcError(_item, _errorOrMessage) {
   // Error prose, SQLSTATE 23505 and entity IDs are not authoritative receipts.
   // Only a successful RPC response for the exact operation may acknowledge it.
@@ -669,6 +708,7 @@ function isAlreadyAppliedRpcError(_item, _errorOrMessage) {
 // disk arrivals are only appended, never reordered or deduplicated beyond id.
 // Pure merge helpers live in syncShared.js (importable without Electron) and
 // are re-exported via the syncShared export block above.
+/** @param {QueueItemObjectReadView[]} [pending] @param {{completedQueueIds?: Set<string>, deadLetter?: QueueItemObjectReadView[], inFlightItem?: QueueItemObjectReadView | null}} [options] */
 export function absorbNewDiskQueueArrivals(pending = [], { completedQueueIds = new Set(), deadLetter = [], inFlightItem = null } = {}) {
   let disk = [];
   try {
@@ -677,7 +717,7 @@ export function absorbNewDiskQueueArrivals(pending = [], { completedQueueIds = n
     return 0;
   }
   if (!Array.isArray(disk) || disk.length === 0) return 0;
-  const deadIds = new Set((Array.isArray(deadLetter) ? deadLetter : []).map((entry) => entry?._queue_id).filter(Boolean));
+  const deadIds = new Set((Array.isArray(deadLetter) ? /** @type {QueueItemObjectReadView[]} */ (deadLetter) : []).map((entry) => entry?._queue_id).filter(Boolean));
   const arrivals = collectNewDiskQueueArrivals(pending, disk, {
     completedIds: completedQueueIds,
     deadIds,
@@ -690,6 +730,7 @@ export function absorbNewDiskQueueArrivals(pending = [], { completedQueueIds = n
   return arrivals.length;
 }
 
+/** @param {QueueItemObjectReadView[]} [pending] @param {{inFlightItem?: QueueItemObjectReadView | null, completedQueueIds?: Set<string>, deadLetter?: QueueItemObjectReadView[]}} [options] */
 function writeReplayQueue(pending = [], { inFlightItem = null, completedQueueIds = new Set(), deadLetter = [] } = {}) {
   absorbNewDiskQueueArrivals(pending, { completedQueueIds, deadLetter, inFlightItem });
   if (inFlightItem) {
@@ -705,6 +746,7 @@ function writeReplayQueue(pending = [], { inFlightItem = null, completedQueueIds
 // reads sync-failed.json). Persist each dead letter incrementally; the run-end
 // flush below is a deduped upsert so it cannot duplicate or resurrect clears
 // made concurrently from review surfaces beyond re-showing them for review.
+/** @param {unknown} deadItem */
 export function persistDeadLetterIncrementally(deadItem) {
   if (!deadItem || typeof deadItem !== 'object') return;
   try {
@@ -718,6 +760,7 @@ export function persistDeadLetterIncrementally(deadItem) {
 // children on the parent-pending wait cadence. Once the parent commits those
 // waits are obsolete: clear the child's wait deadline so the next pick runs it
 // without waiting out a delay that no longer means anything.
+/** @param {QueueItemObjectReadView[]} [pending] @param {string} [parentQueueId] */
 function releaseChildrenWaitingOnCompletedParent(pending = [], parentQueueId = '') {
   const parentId = String(parentQueueId || '').trim();
   if (!parentId) return 0;
@@ -745,6 +788,25 @@ export async function processSyncQueue() {
     console.warn('[Sync] processSyncQueue skipped — replayAuthReady is false (no authenticated session yet)');
     writeSyncMeta({ replayAuthNotReadyAt: new Date().toISOString() });
     return { success: false, skipped: true, error: 'No authenticated session — please log in first.' };
+  }
+  let posBusinessAdmission = null;
+  const replayActorId = String(state.currentUser?.id || '');
+  const replayLodgeId = state.lodgeId;
+  // A persisted POS queue predates the currently selected profile. Bind it to
+  // a freshly verified same-tenant business classification before any queue
+  // normalization/requeue write, and leave all work untouched on denial.
+  try {
+    if (getRuntimeProductId() === 'hospitality-pos') {
+      posBusinessAdmission = await verifyCloudPosBusinessAdmission(state.lodgeId, { user: state.currentUser });
+    }
+  } catch (error) {
+    state.replayAuthReady = false;
+    return {
+      success: false,
+      skipped: true,
+      reason: error?.code || 'BUSINESS_CLASSIFICATION_UNAVAILABLE',
+      error: error?.message || 'Cloud POS queue replay is blocked until this business is verified.'
+    };
   }
   state.syncInProgress = true;
   state.syncQueuePromise = (async () => {
@@ -1008,6 +1070,11 @@ async function _runSyncQueue() {
     // survive this write (P0-1 replay write fence).
     // R7-B: this is a real dispatched attempt, so the parent-wait cadence is
     // reset; the child's own retryCount is the only budget that matters now.
+    // Recheck the selected Bar/Restaurant classification immediately before
+    // dispatch; a profile change during a long drain must not reroute old work.
+    if (getRuntimeProductId() === 'hospitality-pos') {
+      assertCloudPosReplayContext(posBusinessAdmission, replayActorId, replayLodgeId);
+    }
     if (item._parent_wait_count) delete item._parent_wait_count;
     writeReplayQueue(pending, { inFlightItem: item, completedQueueIds, deadLetter });
 
@@ -2251,6 +2318,17 @@ export function queueOperation(type, table, data, id = null, meta = {}) {
 }
 state.queueOperation = queueOperation;
 
+/** Mark the exact online RPC envelope committed after a definitive server result. */
+export function markQueuedOperationCommitted(queueId) {
+  if (!queueId) return false;
+  const queue = readSyncQueue();
+  const index = queue.findIndex((item) => item?._queue_id === queueId);
+  if (index < 0) return false;
+  queue[index] = { ...queue[index], _state: 'committed' };
+  writeSyncQueue(queue);
+  return true;
+}
+
 function clearActivityLogForInfrastructure() {
   try {
     fs.writeFileSync(path.join(state.cacheDir, 'activity-log.json'), '[]', 'utf-8');
@@ -2304,6 +2382,39 @@ export function createBackup() {
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
+
+let backgroundWorkSuspended = false;
+let backgroundWorkInFlight = 0;
+/** @type {Set<() => void>} */
+const backgroundWorkIdleWaiters = new Set();
+
+/** @template T @param {() => T|Promise<T>} work */
+function runBackgroundWork(work) {
+  if (backgroundWorkSuspended) return Promise.resolve(undefined);
+  backgroundWorkInFlight += 1;
+  return Promise.resolve().then(work).finally(() => {
+    backgroundWorkInFlight = Math.max(0, backgroundWorkInFlight - 1);
+    if (backgroundWorkInFlight === 0) {
+      for (const resolve of backgroundWorkIdleWaiters) resolve();
+      backgroundWorkIdleWaiters.clear();
+    }
+  });
+}
+
+/**
+ * Fence cloud-owned scheduled cache, backup and queue work while the single
+ * Hospitality POS window changes workspace. Switching to a local Bar waits
+ * for work already started by a cloud timer to finish before changing roots.
+ * @param {boolean} suspended
+ */
+export async function setBackgroundWorkSuspended(suspended) {
+  backgroundWorkSuspended = suspended === true;
+  if (!backgroundWorkSuspended || backgroundWorkInFlight === 0) {
+    return { suspended: backgroundWorkSuspended, drained: true };
+  }
+  await new Promise((resolve) => backgroundWorkIdleWaiters.add(resolve));
+  return { suspended: backgroundWorkSuspended, drained: true };
+}
 
 export async function initDatabase() {
   if (state._initialized) {
@@ -2379,75 +2490,63 @@ export async function initDatabase() {
     // runs after the window is up instead of blocking first paint. The hourly
     // interval below is unchanged.
     setTimeout(() => {
-      const bootBackupAt = Date.now();
-      try {
-        createBackup();
-      } catch (error) {
-        console.error('Auto-backup failed:', error);
-      }
-      bootMark(`startup backup done (took ${Date.now() - bootBackupAt}ms)`);
+      if (backgroundWorkSuspended) return;
+      void runBackgroundWork(() => {
+        const bootBackupAt = Date.now();
+        try { createBackup(); }
+        catch (error) { console.error('Auto-backup failed:', error); }
+        bootMark(`startup backup done (took ${Date.now() - bootBackupAt}ms)`);
+      }).catch((error) => console.error('Auto-backup failed:', error));
     }, 5000);
-    setInterval(() => createBackup(), 60 * 60 * 1000);
+    setInterval(() => {
+      void runBackgroundWork(() => createBackup()).catch((error) => console.error('Auto-backup failed:', error));
+    }, 60 * 60 * 1000);
 
     // Reconnect detection: fires sync on network return
-    setInterval(async () => {
-      if (state.connectivityCheckInProgress) return;
-      state.connectivityCheckInProgress = true;
-      try {
-        const wasOffline = !state.isOnline;
-        const nowOnline = await checkOnline();
-        const hasPendingSync = readSyncQueue().length > 0 || readFailedSyncQueue().some((item) => item?.manualRetryOnly !== true);
-        if (nowOnline && state.lodgeId && state.replayAuthReady && (wasOffline || hasPendingSync)) {
-          console.log('Back online - syncing changes...');
-          await requeueEligibleFailedSyncItems();
-          await processSyncQueue();
-          if (wasOffline) await refreshAllCaches();
+    setInterval(() => {
+      void runBackgroundWork(async () => {
+        if (state.connectivityCheckInProgress) return;
+        state.connectivityCheckInProgress = true;
+        try {
+          const wasOffline = !state.isOnline;
+          const nowOnline = await checkOnline();
+          const hasPendingSync = readSyncQueue().length > 0 || readFailedSyncQueue().some((item) => item?.manualRetryOnly !== true);
+          if (nowOnline && state.lodgeId && state.replayAuthReady && (wasOffline || hasPendingSync)) {
+            console.log('Back online - syncing changes...');
+            await requeueEligibleFailedSyncItems();
+            await processSyncQueue();
+            if (wasOffline) await refreshAllCaches();
+          }
+        } catch (error) {
+          const message = getErrorMessage(error);
+          console.error('[Sync] Reconnect sync timer failed:', error);
+          appendHealthFault({
+            type: 'sync_timer_error', scope: 'reconnect', severity: 'error', message, at: new Date().toISOString()
+          });
+          writeSyncMeta({ lastSyncFinishedAt: new Date().toISOString(), lastSyncOutcome: 'timer_error', lastSyncError: message });
+        } finally {
+          state.connectivityCheckInProgress = false;
         }
-      } catch (error) {
-        const message = getErrorMessage(error);
-        console.error('[Sync] Reconnect sync timer failed:', error);
-        appendHealthFault({
-          type: 'sync_timer_error',
-          scope: 'reconnect',
-          severity: 'error',
-          message,
-          at: new Date().toISOString()
-        });
-        writeSyncMeta({
-          lastSyncFinishedAt: new Date().toISOString(),
-          lastSyncOutcome: 'timer_error',
-          lastSyncError: message
-        });
-      } finally {
-        state.connectivityCheckInProgress = false;
-      }
+      }).catch((error) => console.error('[Sync] Reconnect sync timer failed:', error));
     }, CONNECTIVITY_CHECK_INTERVAL_MS);
 
     // P0-6: Periodic sync — ensures retryable dead letters are replayed even when
     // the app never transitions offline→online (i.e., stays continuously online).
-    setInterval(async () => {
-      try {
-        if (!state.isOnline || !state.lodgeId || !state.replayAuthReady) return;
-        await requeueEligibleFailedSyncItems();
-        if (readSyncQueue().length > 0) {
-          await processSyncQueue();
+    setInterval(() => {
+      void runBackgroundWork(async () => {
+        try {
+          if (!state.isOnline || !state.lodgeId || !state.replayAuthReady) return;
+          await requeueEligibleFailedSyncItems();
+          if (readSyncQueue().length > 0) await processSyncQueue();
+        } catch (error) {
+          const message = getErrorMessage(error);
+          console.error('[Sync] Periodic sync timer failed:', error);
+          appendHealthFault({
+            type: 'sync_timer_error', scope: 'periodic', severity: 'error', message, at: new Date().toISOString()
+          });
+          writeSyncMeta({ lastSyncFinishedAt: new Date().toISOString(), lastSyncOutcome: 'timer_error', lastSyncError: message });
         }
-      } catch (error) {
-        const message = getErrorMessage(error);
-        console.error('[Sync] Periodic sync timer failed:', error);
-        appendHealthFault({
-          type: 'sync_timer_error',
-          scope: 'periodic',
-          severity: 'error',
-          message,
-          at: new Date().toISOString()
-        });
-        writeSyncMeta({
-          lastSyncFinishedAt: new Date().toISOString(),
-          lastSyncOutcome: 'timer_error',
-          lastSyncError: message
-        });
-      }
+      }).catch((error) => console.error('[Sync] Periodic sync timer failed:', error));
     }, PERIODIC_SYNC_INTERVAL_MS);
   }
   state._initialized = true;
@@ -2478,6 +2577,8 @@ export {
   changeOwnStaffPin,
   createUser,
   deleteUser,
+  ensureSupabaseAuthStaffUserReady,
+  findLodgeUserByEmail,
   getStaffAccessAudit,
   getAuthStatus,
   resetUserPassword,

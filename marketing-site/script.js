@@ -92,10 +92,6 @@
       page: './hotel.html',
       trial: false,
       comingSoon: true,
-      repo: 'boroko-hotel-releases',
-      cacheKey: 'tsa_release_hotel',
-      fallbackVersion: '',
-      fallbackUrl: 'https://github.com/Rabafi/boroko-hotel-releases/releases/latest',
       businessLabel: 'Hotel name',
       businessPlaceholder: 'Your hotel name',
       accent: '#b8734a',
@@ -240,6 +236,7 @@
     productId: PAGE_PRODUCT
   }
   var releaseWaiters = []
+  var releaseRequest = 0
 
   function onReleaseReady(fn) {
     if (releaseState.status !== 'loading') fn(releaseState)
@@ -272,12 +269,14 @@
   }
 
   function fetchLatestRelease(productId) {
+    var request = ++releaseRequest
     var product = PRODUCTS[productId]
     if (!product || product.comingSoon || !product.trial) {
       settleRelease({ status: 'coming-soon', version: '', url: '', productId: productId })
       return
     }
     var apiUrl = 'https://api.github.com/repos/Rabafi/' + product.repo + '/releases/latest'
+    releaseState = { status: 'loading', version: '', url: '', productId: productId }
 
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null
     var timer = controller ? setTimeout(function () { controller.abort() }, 8000) : null
@@ -289,6 +288,7 @@
         return res.json()
       })
       .then(function (data) {
+        if (request !== releaseRequest) return
         var tag = data && data.tag_name ? data.tag_name : ''
         var version = tag.replace(/^v/, '')
         var assets = (data && data.assets) || []
@@ -309,6 +309,7 @@
       })
       .catch(function () {
         if (timer) clearTimeout(timer)
+        if (request !== releaseRequest) return
         settleRelease({ status: 'error', version: '', url: product.fallbackUrl || '', productId: productId })
       })
   }
@@ -519,7 +520,7 @@
     var p = PRODUCTS[productId] || PRODUCTS['lodge-camp']
     var planLine = plan ? '<p class="small muted">Package interest: <strong>' + plan + '</strong></p>' : ''
     var page = (document.body && document.body.dataset.page) || 'website'
-    var venueDefault = page === 'restaurant-pos' ? 'restaurant' : (page === 'bar-pos' ? 'bar' : '')
+    var venueDefault = page === 'restaurant-pos' || /^Restaurant /.test(plan) ? 'restaurant' : (page === 'bar-pos' || /^Bar /.test(plan) ? 'bar' : '')
     var venueLine = productId === 'hospitality-pos'
       ? '<div class="form-field"><label for="tf-venue">Venue type <select id="tf-venue" name="venueType" required>' +
         '<option value=""' + (venueDefault ? '' : ' selected') + '>Choose your venue type</option>' +
@@ -703,6 +704,13 @@
     if (!body) return
     var confirmed = readTrialConfirmation(productId)
     if (!confirmed || confirmed.confirmationToken !== confirmationToken) return
+    if (releaseState.productId === productId && releaseState.status === 'loading') {
+      onReleaseReady(function (state) {
+        if (state.productId === productId && document.getElementById('modal-body') === body && body.querySelector('.demo-success')) {
+          showTrialSuccess(productId, plan, venueType, confirmationToken)
+        }
+      })
+    }
 
     var readyHtml = ''
     if (releaseState.productId === productId && releaseState.status === 'available' && releaseState.url) {
@@ -725,6 +733,7 @@
         '<h3 id="modal-title">Registration received</h3>' +
         '<p class="muted">Your ' + p.name + ' trial request has been saved' + (plan ? ' for the <strong>' + plan + '</strong> package' : '') + '. Continue below to get the matching installer and setup steps.</p>' +
         readyHtml +
+        '<p class="modal-footnote">Windows may not recognise this new installer yet; it is not digitally signed. Only continue if you started this download here and recognise the file. If anything looks unfamiliar, stop and <a href="' + WHATSAPP_LINK + '">contact us</a>.</p>' +
         '<p style="margin-top:14px;"><a class="btn btn-secondary" href="' + thankYouHref + '">See the Windows install steps</a></p>' +
         '<p class="modal-footnote">Your free 1-month trial is once per property and works with your real setup. No credit card required.</p>' +
         '<p style="margin-top:16px;"><a class="text-link" href="' + p.page + '">See how ' + p.short + ' works</a></p>' +
@@ -787,6 +796,7 @@
         return
       }
       writeStore('tsa_selected_product', productId)
+      if (releaseState.productId !== productId) fetchLatestRelease(productId)
       openModal(trialFormHtml(productId, plan))
       attachTrialFormHandler(productId, plan)
       trackEvent('trial_modal_open', productId)
@@ -806,6 +816,7 @@
       return
     }
     var plan = readStore('tsa_selected_plan') || ''
+    if (releaseState.productId !== id) fetchLatestRelease(id)
     openModal(trialFormHtml(id, plan))
     attachTrialFormHandler(id, plan)
   })
@@ -856,7 +867,7 @@
               '<h3>Enquiry received</h3>' +
               '<p class="muted">Thank you, ' + escapeHtml(contactName.split(' ')[0] || contactName) + '. Your enquiry about' +
               (interest ? ' <strong>' + escapeHtml(interest) + '</strong>' : ' Tsa Bonno') +
-              ' has reached our team. We will reply by email, usually within one working day.</p>' +
+              ' has been saved for our team to review.</p>' +
               '<p class="small muted">Prefer to talk now? <a href="' + WHATSAPP_LINK + '" target="_blank" rel="noreferrer">Chat on WhatsApp</a> or email <a href="mailto:support@tsabonno.com">support@tsabonno.com</a>.</p>' +
             '</div>'
           var h = form.querySelector('h3')
@@ -906,6 +917,8 @@
   var cookieBanner = document.querySelector('.cookie-banner')
   var cookieAccept = document.querySelector('.cookie-accept')
   var cookieDecline = document.querySelector('.btn-cookie-decline')
+  var cookieMain = document.getElementById('main')
+  if (cookieBanner && cookieMain && cookieMain.parentNode) cookieMain.parentNode.insertBefore(cookieBanner, cookieMain)
 
   function showCookieBanner() {
     if (cookieBanner) {
@@ -939,7 +952,11 @@
   }
 
   document.querySelectorAll('[data-action="cookie-settings"]').forEach(function (link) {
-    link.addEventListener('click', function (e) { e.preventDefault(); showCookieBanner() })
+    link.addEventListener('click', function (e) {
+      e.preventDefault()
+      showCookieBanner()
+      if (cookieBanner) cookieBanner.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' })
+    })
   })
 
   /* ======================================================================
@@ -1007,31 +1024,6 @@
       '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5.1-1.3A10 10 0 1 0 12 2zm5.5 14.1c-.2.6-1.2 1.2-1.7 1.2-.5.1-1 .1-1.7-.1-2.6-.8-4.6-2.9-5.7-5.4-.4-.9-.4-1.6-.2-2.2.2-.5.9-1.4 1.4-1.4h.5c.2 0 .4 0 .6.5l.8 1.9c.1.2 0 .4-.1.6l-.5.7c-.1.2-.3.3-.1.6.5.9 1.2 1.7 2 2.3.7.5 1.2.7 1.5.8.2.1.4 0 .5-.1l.7-.9c.2-.2.3-.2.6-.1l1.6.8c.3.1.4.2.5.3.1.2.1.7-.1 1.3z"/></svg></a>'
     document.body.appendChild(el)
   })()
-
-  /* ======================================================================
-     Hotel add-on estimate (packages page). Labels itself an estimate;
-     submitted quotes remain server-authoritative.
-     ====================================================================== */
-  var addonBuilder = document.querySelector('[data-hotel-addon-builder]')
-  if (addonBuilder) {
-    var money = new Intl.NumberFormat('en-BW', { maximumFractionDigits: 0 })
-    var addonInputs = addonBuilder.querySelectorAll('input[type="checkbox"]')
-    var setupOutput = addonBuilder.querySelector('[data-addon-setup-total]')
-    var annualOutput = addonBuilder.querySelector('[data-addon-annual-total]')
-    var updateAddonEstimate = function () {
-      var setup = 37998
-      var annual = 0
-      addonInputs.forEach(function (input) {
-        if (!input.checked) return
-        setup += Number(input.dataset.setup || 0)
-        annual += Number(input.dataset.annual || 0)
-      })
-      if (setupOutput) setupOutput.textContent = 'P' + money.format(setup)
-      if (annualOutput) annualOutput.textContent = 'P' + money.format(annual)
-    }
-    addonInputs.forEach(function (input) { input.addEventListener('change', updateAddonEstimate) })
-    updateAddonEstimate()
-  }
 
   /* ======================================================================
      Language toggle (leaf text only; preserves nested markup; persisted)

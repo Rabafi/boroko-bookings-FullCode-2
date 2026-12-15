@@ -1,12 +1,12 @@
 // @ts-check
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Clock, AlertTriangle, RefreshCw, CalendarDays } from 'lucide-react'
-import { useAuth } from '../../app-context'
+import { useAuth, useSettings } from '../../app-context'
 import { createLocalHposKitchenApi } from '../hospitality-pos/bar-local/hposKitchenApi.js'
 import { createLocalHposStationsApi } from '../hospitality-pos/bar-local/hposStationsApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 
-const STATUSES = ['all', 'pending', 'preparing', 'ready', 'served']
+const STATUSES = ['all', 'pending', 'preparing', 'ready', 'served', 'cancelled']
 
 function localDateKey(date = new Date()) {
   const year = date.getFullYear()
@@ -29,11 +29,25 @@ function pressureColor(minutes) {
 
 export default function RestaurantKitchen({ outletId = null } = {}) {
   const { user } = useAuth()
+  const { settings } = useSettings()
   const localAuthority = user?.localAuthority === true
-  const localKitchenApi = useMemo(() => localAuthority ? createLocalHposKitchenApi(window.api.barLocal) : null, [localAuthority])
-  const localStationsApi = useMemo(() => localAuthority ? createLocalHposStationsApi(window.api.barLocal) : null, [localAuthority])
+  const trustedOutletId = String(outletId || (localAuthority ? settings?.outlet_id : '') || '')
+  const localKitchenApi = useMemo(() => {
+    if (!localAuthority || !trustedOutletId) return null
+    try { return createLocalHposKitchenApi(window.api.barLocal, { businessId: user?.lodge_id, outletId: trustedOutletId }) }
+    catch { return null }
+  }, [localAuthority, trustedOutletId, user?.lodge_id])
+  const localStationsApi = useMemo(() => {
+    if (!localAuthority || !trustedOutletId) return null
+    try { return createLocalHposStationsApi(window.api.barLocal, { businessId: user?.lodge_id, outletId: trustedOutletId }) }
+    catch { return null }
+  }, [localAuthority, trustedOutletId, user?.lodge_id])
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
+  const [ticketsVerified, setTicketsVerified] = useState(false)
+  const [stationReadError, setStationReadError] = useState('')
+  const activeOutletRef = useRef(trustedOutletId)
+  const latestRequestRef = useRef(0)
   const [station, setStation] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
   const [serviceDate, setServiceDate] = useState(localDateKey())
@@ -42,7 +56,17 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
   const [error, setError] = useState('')
   const [updatingId, setUpdatingId] = useState(null)
 
+  // Suspend previous rows when the outlet changes.
+  useEffect(() => {
+    setTickets([])
+    setLoading(true)
+    setTicketsVerified(false)
+    activeOutletRef.current = trustedOutletId
+  }, [trustedOutletId])
+
   const loadTickets = useCallback(async () => {
+    const requestId = ++latestRequestRef.current
+    const requestedOutlet = trustedOutletId
     try {
       setError('')
       const selectedDate = serviceDate || localDateKey(new Date())
@@ -50,21 +74,30 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
       const end = new Date(start)
       end.setDate(end.getDate() + 1)
       const data = localAuthority
-        ? await localKitchenApi.listTickets({ station, from: selectedDate, to: selectedDate })
+        ? await (localKitchenApi?.listTickets({ station, from: selectedDate, to: selectedDate })
+          ?? Promise.reject(new Error('The authenticated local outlet is not ready. Refresh the Bar session.')))
         : await window.api.pos.getTickets({
-            ...(outletId ? { outlet: outletId } : {}),
+            ...(requestedOutlet ? { outlet: requestedOutlet } : {}),
             ...(station !== 'all' ? { station } : {}),
             createdFrom: start.toISOString(),
             createdTo: end.toISOString()
           })
+      // Ignore late responses from a previous outlet/request.
+      if (requestId !== latestRequestRef.current) return
+      if (requestedOutlet !== activeOutletRef.current) return
       setTickets(Array.isArray(data) ? data : [])
+      setTicketsVerified(true)
     } catch (err) {
+      if (requestId !== latestRequestRef.current) return
+      if (requestedOutlet !== activeOutletRef.current) return
       console.error('Failed to load tickets:', err)
       setError(err.message || 'Could not refresh kitchen tickets.')
+      setTicketsVerified(false)
+      if (!localAuthority) setTickets([])
     } finally {
-      setLoading(false)
+      if (requestId === latestRequestRef.current) setLoading(false)
     }
-  }, [serviceDate, station, localAuthority, localKitchenApi, outletId])
+  }, [serviceDate, station, localAuthority, localKitchenApi, trustedOutletId])
 
   useEffect(() => {
     loadTickets()
@@ -82,16 +115,22 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
   }, [loadTickets])
 
   useEffect(() => {
-    const read = localAuthority ? localStationsApi.listStations() : window.api.pos.getStations?.()
+    const read = localAuthority
+      ? (localStationsApi?.listStations() ?? Promise.reject(new Error('The authenticated local outlet is not ready. Refresh the Bar session.')))
+      : window.api.pos.getStations?.()
     Promise.resolve(read)
       .then((rows) => {
+        if (!Array.isArray(rows)) throw new Error('The station list could not be verified.')
+        setStationReadError('')
         const enabled = (Array.isArray(rows) ? rows : []).filter((row) => row.enabled !== false)
         const builtIns = [{ id: 'all', name: 'All stations' }, { id: 'kitchen', name: 'Kitchen' }, { id: 'bar', name: 'Bar' }]
         const merged = new Map(builtIns.map(row => [row.id, row]))
         enabled.forEach(row => merged.set(row.id, { id: row.id, name: row.name || row.id }))
         setStations([...merged.values()])
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (localAuthority) setStationReadError(err?.message || 'Could not verify local prep stations. Refresh the page and retry.')
+      })
   }, [localAuthority, localStationsApi])
 
   useEffect(() => {
@@ -134,6 +173,7 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
       case 'preparing': return 'Preparing'
       case 'ready': return 'Ready'
       case 'served': return 'Served'
+      case 'cancelled': return 'Cancelled'
       default: return s
     }
   }
@@ -144,6 +184,7 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
       case 'preparing': return 'bg-amber-500 text-white'
       case 'ready': return 'bg-emerald-500 text-white'
       case 'served': return 'bg-gray-400 text-white'
+      case 'cancelled': return 'bg-slate-700 text-white'
       default: return 'bg-gray-300 text-gray-700'
     }
   }
@@ -178,9 +219,12 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
         </div>
         <div className="space-y-1 mb-3">
           {(ticket.items || []).map((item, i) => (
-            <div key={i} className="flex justify-between text-sm">
-              <span>{item.quantity}x {item.item_name || item.name}</span>
-              {item.modifiers && <span className="text-gray-400 text-xs">{item.modifiers}</span>}
+            <div key={i}>
+              <div className="flex justify-between text-sm">
+                <span>{item.quantity}x {item.item_name || item.name}</span>
+                {item.modifiers && <span className="text-gray-400 text-xs">{item.modifiers}</span>}
+              </div>
+              {item.item_notes && <div className="pl-4 text-xs text-amber-700">{item.item_notes}</div>}
             </div>
           ))}
         </div>
@@ -205,6 +249,11 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
               {updatingId === ticket.id ? 'Saving…' : 'Mark Served'}
             </button>
           )}
+          {localAuthority && ticket.sale_voided === true && ['new', 'preparing'].includes(ticket.status) && (
+            <button onClick={() => updateStatus(ticket.id, 'cancelled')} disabled={updatingId === ticket.id} className="bb-btn-outline text-xs flex-1 border-red-300 text-red-700">
+              {updatingId === ticket.id ? 'Saving…' : `Cancel ${ticket.sale_status === 'returned' ? 'returned' : 'voided'} order`}
+            </button>
+          )}
         </div>
       </div>
     )
@@ -221,6 +270,7 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
       </div>
 
       {error && <ErrorNotice className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</ErrorNotice>}
+      {stationReadError && <ErrorNotice className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="alert">Could not verify local prep stations: {stationReadError}</ErrorNotice>}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
@@ -264,6 +314,11 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
         <div className="restaurant-native-loading">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#174c3a] border-t-transparent" />
         </div>
+      ) : localAuthority && !ticketsVerified ? (
+        <div className="restaurant-native-empty" role="status">
+          <p className="text-gray-700 text-lg mb-2">Prep tickets are unavailable</p>
+          <p className="text-gray-500 text-sm">The local service did not verify the ticket list, so an empty board cannot be confirmed. Use Refresh after the service is updated.</p>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="restaurant-native-empty">
           <p className="text-gray-500 text-lg mb-2">No tickets</p>
@@ -289,6 +344,10 @@ export default function RestaurantKitchen({ outletId = null } = {}) {
               <div className="text-xl font-bold text-gray-700">{served.length}</div>
               <div className="text-[10px] text-gray-600">Served</div>
             </div>
+            {localAuthority && <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-center">
+              <div className="text-xl font-bold text-slate-700">{filtered.filter(ticket => ticket.status === 'cancelled').length}</div>
+              <div className="text-[10px] text-slate-600">Cancelled</div>
+            </div>}
           </div>
 
           {/* Ticket grid */}

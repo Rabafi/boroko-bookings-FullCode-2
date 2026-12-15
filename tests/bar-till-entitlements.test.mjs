@@ -106,9 +106,10 @@ test('F7: cached readiness is approved stale data, never a silent ready', () => 
 test('F7: Till gates customer/promotion reads, controls and submissions', () => {
   const source = terminal()
   assert.match(source, /getTillEntitlements\(/)
-  // Reads gated.
-  assert.match(source, /tillEntitlements\.canAccounts \? \(window\.api\?\.pos\?\.getCustomers/)
-  assert.match(source, /tillEntitlements\.canPromos \? \(window\.api\?\.pos\?\.getPromotions/)
+  // Reads gated. R04/W07: reads go through the serving-bound posApi, and
+  // the complete customer list is skipped when bounded local search owns it.
+  assert.match(source, /tillEntitlements\.canAccounts && !useBoundedCustomerSearch \? \(async \(\) => \{[\s\S]*?posApi\?\.getCustomers\?\.\(\)/)
+  assert.match(source, /tillEntitlements\.canPromos \? \(posApi\?\.getPromotions\?\.\(\)/)
   // Controls gated.
   assert.match(source, /tillEntitlements\.canAccounts && \(/)
   assert.match(source, /eligiblePromotions\.length > 0 && tillEntitlements\.canPromos/)

@@ -137,14 +137,12 @@ export default function VersionControl() {
 
   useEffect(() => { load() }, [load])
 
+  // CC19: the unscoped fleet-wide broadcast is retired — it never
+  // dispatches. Scoped per-device push is available from Main
+  // (pushUpdateToDevices) once its hosted contract is deployed.
   const pushUpdate = async () => {
     if (!pushVersion.trim()) return
-    setPushing(true)
-    try {
-      await window.api.admin.pushUpdateNotification(pushVersion.trim(), pushMessage.trim(), false)
-      setPushVersion('')
-      setPushMessage('')
-    } finally { setPushing(false) }
+    setError('Fleet-wide push is disabled: updates are announced only to explicitly scoped devices. Nothing was sent.')
   }
 
   const devices = syncStatus?.devices || []
@@ -332,10 +330,11 @@ export default function VersionControl() {
               placeholder="What's new in this version..."
               className="w-full bg-gray-700 border border-gray-600 text-white text-sm rounded-lg px-3 py-2 h-20" />
           </div>
+          <p className="text-[11px] text-gray-500">Fleet-wide push is disabled (CC19): updates go only to explicitly scoped devices with a per-device receipt. Use Fleet → Push App Update Notification for the scoped review flow.</p>
           <button onClick={pushUpdate} disabled={pushing || !pushVersion.trim()}
             className="bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2">
             <Send size={12} />
-            {pushing ? 'Pushing...' : 'Push to All Lodges'}
+            {pushing ? 'Pushing...' : 'Push to All Lodges (disabled)'}
           </button>
         </div>
       )}

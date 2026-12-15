@@ -13,6 +13,10 @@ import {
   perTableCanonicalHash
 } from './starterBackup.js'
 
+/** @typedef {{ adminClient?: import('@supabase/supabase-js').SupabaseClient|null, isOnline?: boolean, passphrase?: string }} RecoveryOptions */
+/** @typedef {{ operation_id?: string, reason?: string, ticket_ref?: string, ticketRef?: string, lodge_id?: string, lodgeId?: string }} BeginRecoveryPayload */
+/** @typedef {{ reason?: string, ticket_ref?: string, ticketRef?: string }} ApproveRecoveryPayload */
+
 const MAX_STAGED_BYTES = 256 * 1024 * 1024
 const MAX_OPERATIONS = 50
 const OPERATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -46,10 +50,12 @@ function getWorkspaceRoot() {
   return path.join(base, 'starter-recovery-workspace')
 }
 
+/** @param {string} dir */
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true })
 }
 
+/** @param {string} root @param {...string} segments */
 function resolveContainedPath(root, ...segments) {
   const resolvedRoot = path.resolve(String(root))
   const candidate = path.resolve(resolvedRoot, ...segments.map((segment) => String(segment)))
@@ -60,6 +66,7 @@ function resolveContainedPath(root, ...segments) {
   return candidate
 }
 
+/** @param {string} root @param {string} candidate */
 function assertContainedPath(root, candidate) {
   const resolvedRoot = path.resolve(String(root))
   const resolvedCandidate = path.resolve(String(candidate))
@@ -70,6 +77,7 @@ function assertContainedPath(root, candidate) {
   return resolvedCandidate
 }
 
+/** @param {string} dir */
 function fsyncDir(dir) {
   try {
     const handle = fs.openSync(dir, 'r')
@@ -77,27 +85,32 @@ function fsyncDir(dir) {
   } catch {}
 }
 
+/** @param {unknown} operationId @returns {string} */
 function assertValidOperationId(operationId) {
   const value = String(operationId || '').trim()
   if (!OPERATION_ID_PATTERN.test(value)) throw new Error('A stable operation ID (UUID v4) is required for recovery operations.')
   return value.toLowerCase()
 }
 
+/** @param {string} operationId */
 function operationPath(operationId) {
   const safeId = assertValidOperationId(operationId)
   return resolveContainedPath(getOperationsRoot(), `${safeId}.json`)
 }
 
+/** @param {string} operationId */
 function operationLockPath(operationId) {
   const safeId = assertValidOperationId(operationId)
   return resolveContainedPath(getOperationsRoot(), `${safeId}.lock`)
 }
 
+/** @param {string} operationId */
 function stagedPackagePath(operationId) {
   const safeId = assertValidOperationId(operationId)
   return resolveContainedPath(getOperationsRoot(), `${safeId}.tbbackup`)
 }
 
+/** @param {string} operationId */
 function operationWorkspacePath(operationId) {
   const safeId = assertValidOperationId(operationId)
   return resolveContainedPath(getWorkspaceRoot(), safeId)
@@ -400,6 +413,7 @@ function buildServerRequestBinding(op) {
   })).digest('hex')
 }
 
+/** @param {RecoveryOptions} [options] */
 function resolveRecoveryAdminContext(options = {}) {
   const injectedClient = options.adminClient && typeof options.adminClient.rpc === 'function' ? options.adminClient : null
   const adminClient = injectedClient || state.adminDb
@@ -594,6 +608,7 @@ function verifyAuditChain(op) {
   return true
 }
 
+/** @param {BeginRecoveryPayload} [payload] */
 export function beginStarterRecoveryOperation(payload = {}) {
   const operationId = assertValidOperationId(String(payload.operation_id || randomUUID()).trim())
   const reason = String(payload.reason || '').trim()
@@ -654,6 +669,7 @@ export function beginStarterRecoveryOperation(payload = {}) {
   return op
 }
 
+/** @param {string} operationId @param {string} sourcePath @param {RecoveryOptions} [options] */
 export function stageStarterRecoveryPackage(operationId, sourcePath, options = {}) {
   const safeId = assertValidOperationId(operationId)
   const op = readOperation(safeId)
@@ -711,6 +727,7 @@ export function stageStarterRecoveryPackage(operationId, sourcePath, options = {
   return op
 }
 
+/** @param {string} operationId @param {RecoveryOptions} [options] */
 export function sealAndValidateStarterRecovery(operationId, options = {}) {
   const safeId = assertValidOperationId(operationId)
   const op = readOperation(safeId)
@@ -830,6 +847,7 @@ export function previewStarterRecovery(operationId) {
   }
 }
 
+/** @param {string} operationId @param {ApproveRecoveryPayload} [payload] */
 export function approveStarterRecovery(operationId, payload = {}) {
   const safeId = assertValidOperationId(operationId)
   const op = readOperation(safeId)
@@ -977,6 +995,7 @@ function readLocalRehearsalChecks(op, safeId) {
   return { report, rehearsalDirectory, auditChain, checks, passed: Object.values(checks).every(Boolean) }
 }
 
+/** @param {string} operationId @param {RecoveryOptions} [options] */
 export async function executeStarterRecovery(operationId, options = {}) {
   const safeId = assertValidOperationId(operationId)
   let op = readOperation(safeId)
@@ -1208,6 +1227,7 @@ export function listStarterRecoveryOperations() {
   })
 }
 
+/** @param {string} operationId @param {RecoveryOptions} [options] */
 export async function verifyStarterRecoveryOperation(operationId, options = {}) {
   const safeId = assertValidOperationId(operationId)
   const op = readOperation(safeId)

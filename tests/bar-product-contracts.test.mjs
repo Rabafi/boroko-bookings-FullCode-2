@@ -251,7 +251,9 @@ test('delisted stock is hidden from operational lists across surfaces', () => {
   const menu = read('src/renderer/src/components/hospitality-pos/HposMenu.jsx')
   assert.match(menu, /result\?\.stock_delisted/)
   assert.match(menu, /Movement history is preserved for audit\./)
-  assert.match(menu, /setInventoryItems\(\s*\(Array\.isArray\(inventoryRows\) \? inventoryRows : \[\]\)\.filter\(\s*\(row\) => row\?\.is_active !== false,/)
+  // The Array.isArray guard now wraps the filtered set instead of
+  // normalizing to [] inline; delisted rows are still filtered out.
+  assert.match(menu, /if \(Array\.isArray\(inventoryRows\)\) \{\s*\n\s*setInventoryItems\(inventoryRows\.filter\(\(row\) => row\?\.is_active !== false\)\);/)
   const wizard = read('src/renderer/src/components/hospitality-pos/HposProductWizard.jsx')
   assert.match(wizard, /\(Array\.isArray\(stock\) \? stock : \[\]\)\.filter\(\(row\) => row\?\.is_active !== false\)/)
   const stock = read('src/renderer/src/components/hospitality-pos/HposStock.jsx')
@@ -318,7 +320,7 @@ test('Bar System Health exposes clear-with-review for failed queue items', () =>
   const health = read('src/renderer/src/components/hospitality-pos/HposSystemHealth.jsx')
   assert.match(health, /const clearFailedItems = async \(row = null\) => \{/)
   assert.match(health, /window\.api\?\.sync\?\.clearFailed\?\.\(row \? ids : undefined\)/)
-  assert.match(health, /rows\.some\(\(entry\) => entry\?\.isFinancial\)/)
+  assert.match(health, /rows\.some\(\(entry\) => \(.*entry.*\)\?\.isFinancial\)/)
   assert.match(health, /window\.confirm\(/)
   assert.match(health, /Clear all failed/)
   assert.match(health, /clearFailedItems\(row\)/)
@@ -481,7 +483,8 @@ test('archived-only stock is hidden by default but recoverable', () => {
   assert.match(stockView, /isArchivedOnlyStockItem/)
   assert.match(stockView, /showArchived/)
   assert.match(stockView, /Show archived/)
-  assert.match(stockView, /window\.api\?\.pos\?\.getMenuItems/)
+  // R04: Stock reads via the serving-bound posApi (local bridge or IPC).
+  assert.match(stockView, /posApi\?\.getMenuItems/)
   const inventoryView = read('src/renderer/src/components/Inventory.jsx')
   assert.match(inventoryView, /isArchivedOnlyStockItem/)
   assert.match(inventoryView, /showArchived/)

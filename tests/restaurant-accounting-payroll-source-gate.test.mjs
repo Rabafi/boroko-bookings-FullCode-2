@@ -121,7 +121,7 @@ test('server defaults keep Payroll private across cashier, manager, finance and 
 })
 
 test('Payroll IPC keeps view, management, export and bank approval capabilities separate', () => {
-  const map = mainIpc.slice(mainIpc.indexOf('const restaurantAccountingV2Operations = {'), mainIpc.indexOf("ipcMain.handle('restaurantAccountingV2:invoke'"))
+  const map = mainIpc.slice(mainIpc.indexOf('restaurantAccountingV2Operations'), mainIpc.indexOf("ipcMain.handle('restaurantAccountingV2:invoke'"))
   for (const [operation, capability] of [
     ['getPayroll', 'accounting.payroll_view'],
     ['getPayrollRecords', 'accounting.payroll_view'],

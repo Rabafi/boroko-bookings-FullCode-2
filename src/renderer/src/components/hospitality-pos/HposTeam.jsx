@@ -1,10 +1,13 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Clock3, History, LogIn, LogOut, MessageSquareText, Users } from 'lucide-react';
-import { useAccess, useSettings } from '../../app-context';
+import { Clock3, History, LogIn, LogOut, MessageSquareText, RefreshCw, Users } from 'lucide-react';
+import { useAccess, useAuth, useSettings } from '../../app-context';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
+import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js';
+import { loadLocalHposTeam } from './bar-local/hposTeamLocalApi.js';
+import { useSelfHealingRetry } from '../../utils/selfHealingRetry';
 import {
   HposButton,
   HposEmptyState,
@@ -28,7 +31,30 @@ export default function HposTeam() {
   const { settings } = useSettings();
   const barOnly = isBarOnlyMode(settings);
   const canManage = canAccessCapability(access, 'pos.manage');
+  const { user } = useAuth();
+  // Same committed local signal as the shell and Manage hub. A local Bar must
+  // never send its team reads or attendance writes to the cloud IPC.
+  const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
+  const localOutletId = user?.allowed_outlet_ids?.[0] || settings?.outlet_id || '';
+  const localStaffId = user?.id || '';
+  const localAttendance = useMemo(() => {
+    if (!localAuthority) return { api: null, error: '' };
+    try {
+      return {
+        api: createBarLocalWorkforceAttendanceApi(window.api?.barLocal, {
+          businessId: settings?.lodge_id || settings?.id,
+          outletId: localOutletId,
+          staffId: localStaffId
+        }),
+        error: ''
+      };
+    } catch (error) {
+      return { api: null, error: error?.message || 'The local attendance service is unavailable.' };
+    }
+  }, [localAuthority, settings?.lodge_id, settings?.id, localOutletId, localStaffId]);
   const [shifts, setShifts] = useState([]);
+  const [readState, setReadState] = useState('loading');
+  const [attendancePending, setAttendancePending] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [clockInName, setClockInName] = useState('');
@@ -47,28 +73,36 @@ export default function HposTeam() {
   const [handoverOperationId, setHandoverOperationId] = useState('');
 
   const refreshShifts = useCallback(async () => {
-    const [data, staffRows] = await Promise.all([window.api?.pos?.getBarActiveShifts?.() ?? window.api?.pos?.getActiveShifts?.() ?? [], window.api?.pos?.getStaff?.() ?? []]);
-    setShifts(Array.isArray(data) ? data : []);
-    setStaff(Array.isArray(staffRows) ? staffRows.filter((row) => row.status !== 'suspended' && row.status !== 'inactive') : []);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-      const [data, staffRows] = await Promise.all([window.api?.pos?.getBarActiveShifts?.() ?? window.api?.pos?.getActiveShifts?.() ?? [], window.api?.pos?.getStaff?.() ?? []]);
-        if (active) { setShifts(Array.isArray(data) ? data : []); setStaff(Array.isArray(staffRows) ? staffRows.filter((row) => row.status !== 'suspended' && row.status !== 'inactive') : []) }
-      } catch (error) {
-        if (active) setActionError(error?.message || 'Active shifts could not be loaded.');
-      } finally {
-        if (active) setLoading(false);
+    setLoading(true);
+    setActionError('');
+    try {
+      if (localAuthority) {
+        if (!localAttendance.api) throw new Error(localAttendance.error || 'The local attendance service is unavailable. Sign in again and refresh.');
+        const local = await loadLocalHposTeam(window.api?.barLocal, { outletId: localOutletId, staffId: localStaffId });
+        setShifts(local.shifts);
+        setStaff(local.staff);
+        setAttendancePending(localAttendance.api.pending(window.localStorage) || null);
+      } else {
+        const [data, staffRows] = await Promise.all([window.api?.pos?.getBarActiveShifts?.() ?? window.api?.pos?.getActiveShifts?.() ?? [], window.api?.pos?.getStaff?.() ?? []]);
+        setShifts(Array.isArray(data) ? data : []);
+        setStaff(Array.isArray(staffRows) ? staffRows.filter((row) => row.status !== 'suspended' && row.status !== 'inactive') : []);
       }
-    };
-    load();
-    return () => {
-      active = false;
-    };
-  }, []);
+      setReadState('verified');
+    } catch (error) {
+      // A failed or partial read is never an empty roster.
+      setShifts([]);
+      setStaff([]);
+      setReadState('failed');
+      setActionError(error?.message || 'Active shifts could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  }, [localAuthority, localAttendance.api, localAttendance.error, localOutletId, localStaffId]);
+
+  useEffect(() => { void refreshShifts(); }, [refreshShifts]);
+
+  // Self-heal a failed shift-board load instead of parking on the error.
+  useSelfHealingRetry({ active: readState === 'failed' && !saving, retry: refreshShifts });
 
   const roleCounts = useMemo(
     () =>
@@ -120,14 +154,21 @@ export default function HposTeam() {
     setNotice('');
     try {
       const selected = staff.find((row) => row.id === clockInStaffId);
-      const result = await window.api?.pos?.clockInStaffWithAttendancePin?.({
-        staff_user_id: clockInStaffId,
-        pin: attendancePin,
-        role: clockInRole,
-        expected_hours: Number(expectedHours || 0) || null,
-        idempotency_key: crypto.randomUUID(),
-      });
-      if (result?.success === false) throw new Error(result.error || 'Clock-in failed.');
+      if (localAuthority) {
+        if (!localAttendance.api) throw new Error(localAttendance.error || 'The local attendance service is unavailable.');
+        await localAttendance.api.clockIn(window.localStorage, clockInStaffId, {
+          pin: attendancePin, role: clockInRole, expectedHours
+        });
+      } else {
+        const result = await window.api?.pos?.clockInStaffWithAttendancePin?.({
+          staff_user_id: clockInStaffId,
+          pin: attendancePin,
+          role: clockInRole,
+          expected_hours: Number(expectedHours || 0) || null,
+          idempotency_key: crypto.randomUUID(),
+        });
+        if (result?.success === false) throw new Error(result.error || 'Clock-in failed.');
+      }
       setNotice(`${selected?.name || 'Staff member'} is now on shift.`);
       setClockInName(''); setClockInStaffId(''); setAttendancePin('');
       await refreshShifts();
@@ -157,12 +198,19 @@ export default function HposTeam() {
     setActionError('');
     setNotice('');
     try {
-      const result = await window.api?.pos?.clockOutStaffWithAttendancePin?.({
-        shiftId: shift.id,
-        pin: clockOutPin,
-        idempotency_key: clockOutTarget.idempotencyKey,
-      });
-      if (result?.success === false) throw new Error(result.error || 'Clock-out failed.');
+      if (localAuthority) {
+        if (!localAttendance.api) throw new Error(localAttendance.error || 'The local attendance service is unavailable.');
+        await localAttendance.api.clockOut(window.localStorage, shift.id, {
+          pin: clockOutPin, staffId: shift.staff_id || shift.staff_user_id
+        });
+      } else {
+        const result = await window.api?.pos?.clockOutStaffWithAttendancePin?.({
+          shiftId: shift.id,
+          pin: clockOutPin,
+          idempotency_key: clockOutTarget.idempotencyKey,
+        });
+        if (result?.success === false) throw new Error(result.error || 'Clock-out failed.');
+      }
       setNotice(`${shift.staff_name || shift.name || 'Staff member'} clocked out.`);
       setClockOutTarget(null);
       setClockOutPin('');
@@ -191,11 +239,12 @@ export default function HposTeam() {
 
       {actionError && <HposNotice tone="error">{actionError}</HposNotice>}
       {notice && <HposNotice>{notice}</HposNotice>}
+      {attendancePending && <HposNotice tone="warning">A saved attendance change is waiting for its exact outcome. Repeat the same clock-in or clock-out with the staff PIN before making a different change.</HposNotice>}
 
       <section className="hpos-team-summary" aria-label="Active shift summary">
         <article>
           <span className="hpos-team-summary-icon"><Users size={20} /></span>
-          <div><small>On shift now</small><strong>{loading ? '—' : shifts.length}</strong></div>
+          <div><small>On shift now</small><strong>{loading || readState !== 'verified' ? '—' : shifts.length}</strong></div>
         </article>
         <article>
           <span className="hpos-team-summary-icon"><Clock3 size={20} /></span>
@@ -205,7 +254,7 @@ export default function HposTeam() {
           {Object.entries(roleCounts).map(([role, count]) => (
             <HposStatusBadge key={role}>{count} {role.replaceAll('_', ' ')}</HposStatusBadge>
           ))}
-          {!loading && shifts.length === 0 && <span>No active coverage recorded</span>}
+          {!loading && readState === 'verified' && shifts.length === 0 && <span>No active coverage recorded</span>}
         </div>
       </section>
 
@@ -269,6 +318,15 @@ export default function HposTeam() {
           </div>
           {loading ? (
             <div className="hpos-list-loading">Loading active shifts…</div>
+          ) : readState === 'failed' ? (
+            <div>
+              <HposEmptyState
+                icon={Users}
+                title="Active shifts unavailable"
+                description="The last read failed, so this board cannot confirm that nobody is on shift. Refresh before clocking anyone in or out."
+              />
+              <HposButton type="button" icon={RefreshCw} onClick={() => void refreshShifts()}>Refresh shifts</HposButton>
+            </div>
           ) : shifts.length === 0 ? (
             <HposEmptyState
               icon={Users}
@@ -292,7 +350,7 @@ export default function HposTeam() {
                   </div>
                   <div className="hpos-shift-handover">
                     {Array.isArray(shift.handover_notes) && shift.handover_notes.length > 0 && <small title={shift.handover_notes[0].note}>Note: {shift.handover_notes[0].note}</small>}
-                    {canManage && <button type="button" className="hpos-secondary-action" disabled={saving} onClick={() => { setHandoverTarget(shift); setHandoverNote(''); setHandoverOperationId(crypto.randomUUID()); setActionError(''); }}><MessageSquareText size={15} /> Add handover</button>}
+                    {canManage && !localAuthority && <button type="button" className="hpos-secondary-action" disabled={saving} onClick={() => { setHandoverTarget(shift); setHandoverNote(''); setHandoverOperationId(crypto.randomUUID()); setActionError(''); }}><MessageSquareText size={15} /> Add handover</button>}
                   </div>
                   {canManage && (
                     <button type="button" className="hpos-danger-action" disabled={saving} onClick={() => requestClockOut(shift)}>

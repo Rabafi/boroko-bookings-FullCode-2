@@ -2,15 +2,20 @@
 import { useState, useEffect, useCallback } from 'react'
 import { BarChart3, TrendingUp, TrendingDown, AlertTriangle, Clock, DollarSign, Users, Server, LifeBuoy, Bell, Building2, Rocket, CheckCircle, XCircle, ArrowUpRight } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
+import { groupAmountsByCurrency, recurringLinesText, summarizeLicenseRecurring } from '../utils/adminMetrics'
+import { summarizeLeads } from '../utils/commandCentralCards'
 
 function fmt(dt) {
   if (!dt) return '—'
   return new Date(dt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-function fmtMoney(n) {
-  if (n == null) return '—'
-  return Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+// CC14: money is presented only as validated per-currency lines from
+// utils/adminMetrics.js — no bare numbers, no $ prefixes, no default
+// currency, and no combined cross-currency totals.
+function moneyLinesText(grouped) {
+  if (!grouped || grouped.lines.length === 0) return 'Unavailable — currency not declared by source'
+  return grouped.lines.map((line) => line.text).join(' · ')
 }
 
 function StatCard({ label, value, color = 'text-white', icon: Icon, sub, trend }) {
@@ -111,13 +116,18 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
     return end < today
   })
 
-  // ── Invoice metrics ──────────────────────────────────────────────────────
+  // ── Invoice / recurring metrics (CC14) ───────────────────────────────────
+  // MRR/ARR come only from authoritative subscription records (licenses),
+  // grouped per currency. Paid invoices are a separate dated receipts flow
+  // and are never annualised into a run-rate.
   const overdueInvoices = invoices.filter(i => i.status === 'overdue' || i.status === 'unpaid')
   const overdueCount = overdueInvoices.length
-  const overdueTotal = overdueInvoices.reduce((sum, i) => sum + (Number(i.amount) || 0), 0)
+  const overdueGrouped = groupAmountsByCurrency(overdueInvoices, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
   const paidThisMonth = invoices.filter(i => i.status === 'paid' && new Date(i.paid_date || i.updated_at) >= thirtyDaysAgo)
-  const mrr = paidThisMonth.reduce((sum, i) => sum + (Number(i.amount) || 0), 0)
-  const arr = mrr * 12
+  const paidReceiptsGrouped = groupAmountsByCurrency(paidThisMonth, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
+  const recurring = summarizeLicenseRecurring(licenses)
+  const invoicedGrouped = groupAmountsByCurrency(invoices, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
+  const expensesGrouped = groupAmountsByCurrency(expenses, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
 
   // ── Support metrics ──────────────────────────────────────────────────────
   const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'in_progress')
@@ -128,18 +138,20 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
   const failedDevices = fleetSummary?.failed_devices || 0
   const totalDevices = fleetSummary?.total_devices || 0
 
-  // ── Sales pipeline ───────────────────────────────────────────────────────
-  const newLeads = leads.filter(l => l.status === 'new')
-  const contactedLeads = leads.filter(l => l.status === 'contacted')
-  const convertedLeads = leads.filter(l => l.status === 'converted')
-  const conversionRate = leads.length > 0 ? Math.round((convertedLeads.length / leads.length) * 100) : 0
+  // ── Sales pipeline (CC11 shared normaliser: converted→won, dropped→archived,
+  // unknown stages in a review bucket — the same counts as Leads/Bulk/Today) ──
+  const leadSummary = summarizeLeads(Array.isArray(leads) ? leads : [])
+  const newLeads = { length: leadSummary.counts.new }
+  const contactedLeads = { length: leadSummary.counts.contacted }
+  const convertedLeads = { length: leadSummary.counts.won }
+  const conversionRate = leadSummary.conversionRate
 
   // ── Activity ─────────────────────────────────────────────────────────────
   const recentLogs = activityLogs.filter(l => new Date(l.created_at) >= thirtyDaysAgo)
 
   // ── Attention needed ─────────────────────────────────────────────────────
   const attention = []
-  if (overdueCount > 0) attention.push({ icon: DollarSign, color: 'text-red-400', label: `${overdueCount} overdue invoice${overdueCount !== 1 ? 's' : ''}`, sub: `Total: ${fmtMoney(overdueTotal)}` })
+  if (overdueCount > 0) attention.push({ icon: DollarSign, color: 'text-red-400', label: `${overdueCount} overdue invoice${overdueCount !== 1 ? 's' : ''}`, sub: `Total: ${moneyLinesText(overdueGrouped)}` })
   if (trialsEndingSoon.length > 0) attention.push({ icon: Clock, color: 'text-amber-400', label: `${trialsEndingSoon.length} trial${trialsEndingSoon.length !== 1 ? 's' : ''} ending soon`, sub: 'Within 7 days' })
   if (trialsExpired.length > 0) attention.push({ icon: XCircle, color: 'text-red-400', label: `${trialsExpired.length} expired trial${trialsExpired.length !== 1 ? 's' : ''}`, sub: 'Conversion opportunity' })
   if (urgentTickets.length > 0) attention.push({ icon: LifeBuoy, color: 'text-orange-400', label: `${urgentTickets.length} urgent ticket${urgentTickets.length !== 1 ? 's' : ''}`, sub: 'Needs immediate attention' })
@@ -206,16 +218,16 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatCard label="Total Lodges" value={totalCompanies} icon={Building2} sub={`${activeCompanies} active`} />
         <StatCard label="Pro Lodges" value={activeProCount} icon={CheckCircle} color="text-green-400" />
-        <StatCard label="Monthly Revenue" value={`$${fmtMoney(mrr)}`} icon={DollarSign} color="text-emerald-400" sub={`ARR: $${fmtMoney(arr)}`} />
+        <StatCard label="Recurring subscriptions (MRR)" value={recurringLinesText(recurring) || 'Unavailable'} icon={DollarSign} color="text-emerald-400" sub={recurring.lines.length ? `ARR: ${recurring.lines.map((l) => l.arrText).join(' · ')}` : 'No declared-currency subscriptions'} />
         <StatCard label="Open Tickets" value={openTickets.length} icon={LifeBuoy} color={urgentTickets.length > 0 ? 'text-orange-400' : 'text-white'} sub={`${urgentTickets.length} urgent`} />
       </div>
 
       {/* Secondary metrics */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Overdue Invoices" value={overdueCount} icon={AlertTriangle} color={overdueCount > 0 ? 'text-red-400' : 'text-green-400'} sub={overdueCount > 0 ? `$${fmtMoney(overdueTotal)} outstanding` : 'All clear'} />
+        <StatCard label="Overdue Invoices" value={overdueCount} icon={AlertTriangle} color={overdueCount > 0 ? 'text-red-400' : 'text-green-400'} sub={overdueCount > 0 ? `${moneyLinesText(overdueGrouped)} outstanding` : 'All clear'} />
         <StatCard label="Trials (7d)" value={trialsEndingSoon.length} icon={Clock} color={trialsEndingSoon.length > 0 ? 'text-amber-400' : 'text-white'} sub={`${trialsExpired.length} expired`} />
         <StatCard label="Fleet Health" value={totalDevices} icon={Server} color={failedDevices > 0 ? 'text-red-400' : 'text-green-400'} sub={`${failedDevices} failed, ${staleDevices} stale`} />
-        <StatCard label="Sales Pipeline" value={leads.length} icon={TrendingUp} color="text-blue-400" sub={`${convertedLeads.length} won (${conversionRate}%)`} />
+        <StatCard label="Sales Pipeline" value={leadSummary.totalActive} icon={TrendingUp} color="text-blue-400" sub={`${convertedLeads.length} won (${conversionRate}%)${leadSummary.reviewCount ? ` · ${leadSummary.reviewCount} needs stage review` : ''}`} />
       </div>
 
       {/* Two-column layout: Revenue trend + Support burden */}
@@ -231,13 +243,14 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
           <div className="mt-4 pt-3 border-t border-gray-700 grid grid-cols-2 gap-3 text-xs">
             <div>
               <p className="text-gray-500">Total Invoiced</p>
-              <p className="text-white font-semibold">${fmtMoney(invoices.reduce((s, i) => s + (Number(i.amount) || 0), 0))}</p>
+              <p className="text-white font-semibold">{moneyLinesText(invoicedGrouped)}</p>
             </div>
             <div>
               <p className="text-gray-500">Total Expenses</p>
-              <p className="text-white font-semibold">${fmtMoney(expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0))}</p>
+              <p className="text-white font-semibold">{moneyLinesText(expensesGrouped)}</p>
             </div>
           </div>
+          <p className="text-[10px] text-gray-500 mt-2">Paid receipts (30d, dated flow — not MRR): {moneyLinesText(paidReceiptsGrouped)}</p>
         </div>
 
         {/* Support & Activity */}
@@ -265,8 +278,8 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
           {[
             { label: 'New', count: newLeads.length, color: 'text-blue-400' },
             { label: 'Contacted', count: contactedLeads.length, color: 'text-amber-400' },
-            { label: 'Converted', count: convertedLeads.length, color: 'text-green-400' },
-            { label: 'Dropped', count: leads.filter(l => l.status === 'dropped').length, color: 'text-red-400' }
+            { label: 'Won', count: convertedLeads.length, color: 'text-green-400' },
+            { label: 'Dropped (archived)', count: leadSummary.archivedCount, color: 'text-red-400' }
           ].map(s => (
             <div key={s.label} className="text-center">
               <p className={`text-xl font-bold ${s.color}`}>{s.count}</p>

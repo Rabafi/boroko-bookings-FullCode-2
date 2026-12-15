@@ -69,6 +69,10 @@ export default async (request) => {
     const data = await loadQuote(token)
     if (!data) return new Response('Quote download is unavailable or expired', { status: 404 })
     const quote = data.quote_payload || {}
+    // HotelOS is interest-only on the public site, including old quote tokens.
+    if ([data.product_id, quote.product_id].some((id) => String(id || '').toLowerCase() === 'hotel')) {
+      return new Response('Quote download is unavailable or expired', { status: 404 })
+    }
     const lines = [
       'TSA BONNO HOSPITALITYOS COMMERCIAL QUOTATION',
       `Quote: ${quote.document_number || data.quote_number || ''}`,

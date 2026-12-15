@@ -4,11 +4,30 @@ import { Shield, Eye, EyeOff } from 'lucide-react'
 import { ErrorNotice } from './shared/ErrorNotice'
 
 /** @typedef {{success: true, id: unknown} | {success: false, error: unknown}} MasterAdminSetupReply */
+/** @typedef {'present' | 'available' | 'unknown'} MasterBootstrapStatus */
+
+/**
+ * Decode the versioned bootstrap status from admin:exists. A legacy boolean
+ * `true` unambiguously means a master exists; a legacy boolean `false` is
+ * ambiguous (older mains returned it for both "none" and "check failed"),
+ * so it fails closed as `unknown` rather than opening setup.
+ * @param {unknown} value
+ * @returns {MasterBootstrapStatus}
+ */
+function decodeBootstrapStatus(value) {
+  if (value === true) return 'present'
+  if (value && typeof value === 'object') {
+    const status = /** @type {{status?: unknown}} */ (value).status
+    if (status === 'present' || status === 'available' || status === 'unknown') return status
+  }
+  return 'unknown'
+}
 
 /** @param {{onComplete: () => void}} props */
 export default function MasterSetup({ onComplete }) {
   const [checking, setChecking] = useState(true)
-  const [alreadyExists, setAlreadyExists] = useState(false)
+  const [bootstrapStatus, setBootstrapStatus] = useState(/** @type {MasterBootstrapStatus} */ ('unknown'))
+  const [checkAttempt, setCheckAttempt] = useState(0)
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -16,13 +35,21 @@ export default function MasterSetup({ onComplete }) {
   const [showConfirm, setShowConfirm] = useState(false)
 
   useEffect(() => {
-    // admin:exists is backed by masterAdminExists(), which returns a boolean;
-    // the catch path also returns false in the main handler.
-    window.api.admin.exists().then((exists) => {
-      setAlreadyExists(/** @type {boolean} */ (exists))
+    let cancelled = false
+    setChecking(true)
+    window.api.admin.exists().then((status) => {
+      if (cancelled) return
+      setBootstrapStatus(decodeBootstrapStatus(status))
       setChecking(false)
-    }).catch(() => setChecking(false))
-  }, [])
+    }).catch(() => {
+      if (cancelled) return
+      // A failed/offline check is unknown: setup stays closed (with retry
+      // and a working login path) instead of offering first-admin creation.
+      setBootstrapStatus('unknown')
+      setChecking(false)
+    })
+    return () => { cancelled = true }
+  }, [checkAttempt])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -38,7 +65,9 @@ export default function MasterSetup({ onComplete }) {
       if (res?.success) {
         onComplete()
       } else {
-        setError(res?.error || 'Setup failed. Please try again.')
+        const message = res?.error || 'Setup failed. Please try again.'
+        setError(message)
+        if (String(message).includes('already exists')) setBootstrapStatus('present')
       }
     } catch (err) {
       setError(err.message || 'Setup failed.')
@@ -54,7 +83,7 @@ export default function MasterSetup({ onComplete }) {
     )
   }
 
-  if (alreadyExists) {
+  if (bootstrapStatus === 'present') {
     return (
       <div className="min-h-screen bg-gray-950 flex items-center justify-center p-6">
         <div className="bg-gray-900 border border-gray-800 rounded-2xl p-10 text-center max-w-md">
@@ -69,6 +98,34 @@ export default function MasterSetup({ onComplete }) {
           >
             Go to Login
           </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (bootstrapStatus === 'unknown') {
+    return (
+      <div className="min-h-screen bg-gray-950 flex items-center justify-center p-6">
+        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-10 text-center max-w-md">
+          <Shield size={40} className="text-amber-400 mx-auto mb-4" />
+          <h1 className="text-xl font-bold text-white mb-2">Cannot Verify Master Admin Setup</h1>
+          <p className="text-gray-400 text-sm mb-6">
+            We could not confirm whether a Command Central master admin already exists, so setup stays closed. Check the connection and try again, or go to the regular login page.
+          </p>
+          <div className="space-y-3">
+            <button
+              onClick={() => setCheckAttempt((attempt) => attempt + 1)}
+              className="w-full bg-purple-600 hover:bg-purple-700 text-white py-2.5 rounded-lg font-medium transition-colors"
+            >
+              Check Again
+            </button>
+            <button
+              onClick={onComplete}
+              className="w-full bg-gray-800 hover:bg-gray-700 text-gray-200 py-2.5 rounded-lg font-medium transition-colors"
+            >
+              Go to Login
+            </button>
+          </div>
         </div>
       </div>
     )

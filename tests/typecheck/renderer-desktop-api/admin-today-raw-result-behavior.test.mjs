@@ -7,7 +7,10 @@ import test from 'node:test'
 const require = createRequire(import.meta.url)
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const currentPath = resolve(repo, 'src/renderer/src/components/AdminToday.jsx')
-const beforePath = resolve(repo, 'docs/engineering/typescript-migration/evidence/L02-preimages-workerA-2026-10-15/AdminToday-before-unknown-state-2026-10-15.jsx.txt')
+
+// CC06 contract: AdminToday is a ranked work list over the existing
+// getAdminToday task types. Failed/missing sources render as unavailable
+// (never zero); live work ranks immediate -> waiting/overdue -> upcoming.
 function findNodes(tree, predicate, found = []) {
   if (!tree || typeof tree !== 'object') return found
   if (predicate(tree)) found.push(tree)
@@ -15,56 +18,66 @@ function findNodes(tree, predicate, found = []) {
   for (const child of Array.isArray(children) ? children : [children]) findNodes(child, predicate, found)
   return found
 }
-function project(value) {
-  if (typeof value === 'function') return '[function]'
-  if (Array.isArray(value)) return value.map(project)
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, project(item)]))
-  return value
+function allText(tree) {
+  if (typeof tree === 'string') return tree
+  if (!tree || typeof tree !== 'object') return ''
+  const children = tree.props?.children
+  return (Array.isArray(children) ? children : [children]).map(allText).join(' ')
 }
-async function run(source, outcome, expand) {
-  const calls = [], states = [], icons = Object.fromEntries(['CalendarCheck', 'AlertTriangle', 'RefreshCw', 'ChevronRight', 'Receipt', 'Server', 'LifeBuoy', 'Users', 'Clock'].map((key) => [key, key]))
+
+let fixture = { data: null, error: null }
+function runCurrent() {
+  const states = []
   let index = 0
   const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' }
   const react = {
     useState(initial) { const slot = index++; if (!(slot in states)) states[slot] = initial; return [states[slot], (next) => { states[slot] = typeof next === 'function' ? next(states[slot]) : next }] },
     useEffect() {},
-    useCallback(fn) { return fn }
+    useCallback(fn) { return fn },
+    useMemo(fn) { return fn() },
+    useRef(initial) { return { current: initial } },
   }
+  const icons = new Proxy({}, { get: (_t, key) => String(key) })
+  const loadReal = (rel) => require(resolve(repo, rel))
   const mockRequire = (specifier) => {
     if (specifier === 'react') return react
     if (specifier === 'react/jsx-runtime') return jsx
     if (specifier === 'lucide-react') return icons
     if (specifier === './shared/ErrorNotice') return { ErrorNotice: 'ErrorNotice' }
+    if (specifier === '../utils/useScopedRead') return { useScopedRead: () => ({ data: fixture.data, error: fixture.error, loading: false, reload() {} }) }
+    if (specifier === './command-central/workList.js') return loadReal('src/renderer/src/components/command-central/workList.js')
+    if (specifier === '../../utils/commandCentralCards.js') return loadReal('src/renderer/src/utils/commandCentralCards.js')
+    if (specifier === '../../utils/adminMetrics.js') return loadReal('src/renderer/src/utils/adminMetrics.js')
     throw new Error(`Unexpected import: ${specifier}`)
   }
+  const source = readFileSync(currentPath, 'utf8')
   const code = require('esbuild').transformSync(source, { loader: 'jsx', format: 'cjs', target: 'es2022', jsx: 'automatic' }).code
   const module = { exports: {} }
-  const windowValue = { api: { admin: { getAdminToday: (...args) => { calls.push(args); return outcome.reject ? Promise.reject(outcome.value) : Promise.resolve(outcome.value) } } } }
-  new Function('require', 'module', 'exports', 'window', code)(mockRequire, module, module.exports, windowValue)
-  const render = () => { index = 0; return module.exports.default() }
-  try {
-    const initial = render()
-    await findNodes(initial, (node) => node.type === 'button')[0].props.onClick()
-    let tree = render()
-    if (expand) {
-      await findNodes(tree, (node) => node.type === 'button')[1].props.onClick()
-      tree = render()
-    }
-    return { exports: Object.keys(module.exports).sort(), calls, tree: project(tree), thrown: null }
-  } catch (error) {
-    return { exports: Object.keys(module.exports).sort(), calls, tree: null, thrown: { name: error?.name, message: error?.message } }
-  }
+  new Function('require', 'module', 'exports', 'window', code)(mockRequire, module, module.exports, { api: {} })
+  index = 0
+  return module.exports.default({})
 }
-test('actual AdminToday import preserves raw RPC result rendering, expansion, and rejection behavior', async () => {
-  const before = readFileSync(beforePath, 'utf8'), current = readFileSync(currentPath, 'utf8')
-  for (const [outcome, expand] of [
-    [{ value: { ok: true, summary: { overdue_bookings_count: 1, overdue_bookings_total: '40', failed_devices_count: 0, urgent_tickets_count: 0, lead_followups_count: 0 }, overdue_bookings: [{ booking_number: 7, lodge_name: 'Lodge', balance: '40', days_overdue: 2, payment_status: 'pending' }] } }, true],
-    [{ value: null }, false],
-    [{ value: 'raw scalar response' }, false],
-    [{ value: { overdue_bookings: 'malformed rows', summary: {} } }, true],
-    [{ value: { overdue_bookings: [null], summary: {} } }, true],
-    [{ reject: true, value: new Error('service unavailable') }, false]
-  ]) {
-    assert.deepEqual(await run(current, outcome, expand), await run(before, outcome, expand))
+
+test('AdminToday renders the CC06 ranked work list from verified data', () => {
+  fixture = {
+    data: {
+      summary: { overdue_bookings_count: 1, overdue_bookings_total: '40', failed_devices_count: 0, urgent_tickets_count: 0, lead_followups_count: 0 },
+      overdue_bookings: [{ booking_number: 7, lodge_name: 'Lodge', balance: '40', days_overdue: 2, payment_status: 'unpaid' }],
+      failed_devices: [], urgent_tickets: [], lead_followups: [], trials_ending: [], recent_payments: []
+    },
+    error: null
   }
+  const text = allText(runCurrent())
+  assert.match(text, /#7 — Lodge/)
+  assert.match(text, /Waiting \/ overdue/)
+})
+
+test('AdminToday shows unavailable (never zero) when the read failed or returned nothing', () => {
+  fixture = { data: null, error: null }
+  const emptyText = allText(runCurrent())
+  assert.match(emptyText, /unavailable/i)
+  fixture = { data: null, error: { message: 'service unavailable' } }
+  const errorText = allText(runCurrent())
+  assert.match(errorText, /could not be verified/)
+  assert.match(errorText, /unavailable — not counted as zero/)
 })

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { state } from '../state.js';
+import { buildSupabaseAuthClient } from './authClients.js';
 import { readAuthCache, upsertCachedUser } from './authCache.js';
 import { refreshCache } from './cacheRefresh.js';
 import { checkOnline } from './connectivity.js';
@@ -191,70 +192,185 @@ function isSupabaseAuthEmailAlreadyRegisteredError(error) {
   return /user already registered|email.+already.+(?:registered|exists)|duplicate.+(?:email|user)|already exists/i.test(message);
 }
 
-async function updateSupabaseAuthStaffUser(adminClient, authUserId, password, metadata) {
-  const { data, error } = await adminClient.auth.admin.updateUserById(authUserId, {
-    password,
-    email_confirm: true,
-    user_metadata: metadata
-  });
-  if (error) throw new Error(error.message || 'Could not update Supabase Auth password.');
-  return data?.user?.id || authUserId;
+async function getVerifiedLinkedSupabaseAuthUser(adminClient, authUserId, emailLower) {
+  const { data, error } = await adminClient.auth.admin.getUserById(authUserId);
+  if (error) throw new Error(error.message || 'Could not verify the linked Supabase Auth identity.');
+  const user = data?.user;
+  if (!user?.id || user.id !== authUserId || normalizeEmail(user.email) !== emailLower) return null;
+  if (!(user.email_confirmed_at || user.confirmed_at)) return null;
+  return user;
+}
+
+/**
+ * Prove that the operator controls an existing shared Supabase Auth identity
+ * before a new business membership is linked to it. The established sign-in
+ * flow is the ownership proof: the same email/password must authenticate the
+ * exact Auth user id. This never changes the shared password or metadata, so
+ * existing business access is preserved.
+ * @param {string} authUserId
+ * @param {string} emailLower
+ * @param {string} password
+ */
+async function verifyExistingSupabaseAuthIdentity(authUserId, emailLower, password) {
+  if (!authUserId || !emailLower || !password) return null;
+  try {
+    const authClient = buildSupabaseAuthClient();
+    const { data, error } = await authClient.auth.signInWithPassword({ email: emailLower, password });
+    if (error || !data?.user?.id) return null;
+    return data.user.id === authUserId ? data.user : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function ensureSupabaseAuthStaffUserReady(user, password, options = {}) {
   const adminClient = options.adminClient || state.adminDb;
   const lodgeId = normalizeLodgeId(options.lodgeId || user?.lodge_id || state.lodgeId);
   const emailLower = normalizeEmail(user?.email);
-  if (!state.isOnline || !adminClient || !emailLower || !password) return null;
-
-  const metadata = {
-    lodge_id: lodgeId || null,
-    app_user_id: user?.id || null,
-    app: 'boroko-bookings'
-  };
-
-  let authUserId = user?.auth_user_id || null;
-  if (!authUserId) {
-    const existingAuthUser = await findSupabaseAuthUserByEmail(adminClient, emailLower);
-    authUserId = existingAuthUser?.id || null;
+  const requireOwnership = options.requireOwnership === true;
+  if (!state.isOnline || !adminClient || !emailLower || !password) {
+    if (requireOwnership) {
+      throw createAppError(
+        'auth_identity_unverified',
+        'The cloud sign-in for this owner could not be verified right now. Check the internet connection and admin configuration, then retry setup.',
+        { email: emailLower, lodge_id: lodgeId }
+      );
+    }
+    return null;
   }
 
+  let authUserId = user?.auth_user_id || null;
   if (authUserId) {
-    authUserId = await updateSupabaseAuthStaffUser(adminClient, authUserId, password, metadata);
+    const verifiedLinkedUser = await getVerifiedLinkedSupabaseAuthUser(adminClient, authUserId, emailLower);
+    if (!verifiedLinkedUser) {
+      if (requireOwnership) {
+        throw createAppError(
+          'auth_identity_unverified',
+          'The linked cloud sign-in for this owner could not be verified. Sign in with the existing password for this email, then retry setup.',
+          { email: emailLower, lodge_id: lodgeId, auth_user_id: authUserId }
+        );
+      }
+      return null;
+    }
+    if (requireOwnership) {
+      // Matching a linked profile is not proof of ownership. Verify the exact
+      // owner's credentials through the established sign-in flow before any
+      // cloud company settings are written.
+      const ownerVerified = await verifyExistingSupabaseAuthIdentity(authUserId, emailLower, password);
+      if (!ownerVerified) {
+        throw createAppError(
+          'auth_identity_unverified',
+          'The cloud password for this owner could not be verified. Enter the existing password for this email, then retry setup.',
+          { email: emailLower, lodge_id: lodgeId, auth_user_id: authUserId }
+        );
+      }
+    }
   } else {
-    const { data, error } = await adminClient.auth.admin.createUser({
-      email: emailLower,
-      password,
-      email_confirm: true,
-      user_metadata: metadata
-    });
-    if (!error) {
-      authUserId = data?.user?.id || null;
-    } else if (isSupabaseAuthEmailAlreadyRegisteredError(error)) {
-      // Another setup may have created the Auth identity between our lookup
-      // and create call. Re-read, update it, and link this company profile
-      // instead of treating the shared email as a failed setup.
-      const existingAuthUser = await findSupabaseAuthUserByEmail(adminClient, emailLower);
-      if (!existingAuthUser?.id) {
+    // An email match alone is not proof that this business profile owns the
+    // shared Auth identity. Verify ownership through the established sign-in
+    // flow first; then link this business membership to that same identity
+    // without changing its shared password or existing business access.
+    const existingAuthUser = await findSupabaseAuthUserByEmail(adminClient, emailLower);
+    if (existingAuthUser?.id) {
+      const verifiedOwner = await verifyExistingSupabaseAuthIdentity(existingAuthUser.id, emailLower, password);
+      if (!verifiedOwner) {
+        if (requireOwnership) {
+          throw createAppError(
+            'auth_identity_unverified',
+            'This email already has a Tsa Bonno sign-in. Enter that existing password for this email so the new business can share the same sign-in, or use a different email address.',
+            { email: emailLower, lodge_id: lodgeId }
+          );
+        }
+        return null;
+      }
+      authUserId = existingAuthUser.id;
+    } else {
+      const metadata = {
+        lodge_id: lodgeId || null,
+        app_user_id: user?.id || null,
+        app: 'boroko-bookings'
+      };
+      const { data, error } = await adminClient.auth.admin.createUser({
+        email: emailLower,
+        password,
+        email_confirm: true,
+        user_metadata: metadata
+      });
+      if (!error) {
+        authUserId = data?.user?.id || null;
+      } else if (isSupabaseAuthEmailAlreadyRegisteredError(error)) {
+        // A concurrent identity creation is not ownership proof either.
+        if (requireOwnership) {
+          throw createAppError(
+            'auth_identity_unverified',
+            'This email already has a Tsa Bonno sign-in that could not be verified. Enter that existing password for this email, then retry setup.',
+            { email: emailLower, lodge_id: lodgeId }
+          );
+        }
+        return null;
+      } else {
         throw new Error(error.message || 'Could not create confirmed Supabase Auth user.');
       }
-      authUserId = await updateSupabaseAuthStaffUser(adminClient, existingAuthUser.id, password, metadata);
-    } else {
-      throw new Error(error.message || 'Could not create confirmed Supabase Auth user.');
     }
   }
 
   if (authUserId && user?.id && lodgeId && user.auth_user_id !== authUserId) {
-    const { error } = await adminClient
+    // One shared Auth identity may link to only one staff profile per business.
+    // Refuse a second link rather than silently sharing credentials across
+    // two scoped profiles.
+    const { data: alreadyLinked, error: alreadyLinkedError } = await adminClient
+      .from('users')
+      .select('id')
+      .eq('lodge_id', lodgeId)
+      .eq('auth_user_id', authUserId)
+      .maybeSingle();
+    if (alreadyLinkedError) throw new Error(alreadyLinkedError.message || 'Could not check the linked Supabase Auth identity.');
+    if (alreadyLinked?.id && alreadyLinked.id !== user.id) {
+      throw createAppError(
+        'auth_identity_already_linked',
+        'This email sign-in is already linked to another staff account in this business. Remove that link first or use a different email.',
+        { email: emailLower, lodge_id: lodgeId, auth_user_id: authUserId }
+      );
+    }
+    const { data: linkedProfile, error } = await adminClient
       .from('users')
       .update({ auth_user_id: authUserId })
       .eq('id', user.id)
-      .eq('lodge_id', lodgeId);
+      .eq('lodge_id', lodgeId)
+      .is('auth_user_id', null)
+      .select('id')
+      .maybeSingle();
     if (error) throw new Error(error.message || 'Could not link Supabase Auth user to staff profile.');
+    if (linkedProfile?.id !== user.id) throw new Error('This staff profile changed while its Auth identity was being linked. Refresh and verify the account before retrying.');
     upsertCachedUser({ ...user, auth_user_id: authUserId });
   }
 
+  if (requireOwnership && !authUserId) {
+    throw createAppError(
+      'auth_identity_unverified',
+      'The cloud sign-in for this owner could not be verified. Sign in with the existing password for this email, then retry setup.',
+      { email: emailLower, lodge_id: lodgeId }
+    );
+  }
+
   return authUserId;
+}
+
+/**
+ * Find this business's staff profile for an email. Used to resume an
+ * interrupted first-run setup without creating a duplicate owner.
+ * @param {string} email
+ */
+export async function findLodgeUserByEmail(email) {
+  const emailLower = normalizeEmail(email);
+  if (!emailLower) return null;
+  const users = state.isOnline ?
+    await getAllUsers() :
+    readCache('users').map(normalizeUserRecord).filter(Boolean);
+  return users.find((candidate) =>
+    normalizeEmail(candidate?.email) === emailLower &&
+    normalizeLodgeId(candidate?.lodge_id) === normalizeLodgeId(state.lodgeId)
+  ) || null;
 }
 
 function isProtectedAdmin(user) {
@@ -429,7 +545,7 @@ export async function runAuthHealthCheck(email = '', options = {}) {
   return health;
 }
 
-export async function createUser(data) {
+export async function createUser(data, options = {}) {
   await requireStaffAdmin({ allowInitialSetup: true });
   const currentUsers = state.isOnline ? await getAllUsers() : readCache('users');
   await assertStarterUsersAccessLite({ data, hasExistingUsers: currentUsers.length > 0 });
@@ -519,7 +635,8 @@ export async function createUser(data) {
       if (state.adminDb) {
         await ensureSupabaseAuthStaffUserReady(
           { ...user, id: result.id, auth_user_id: null },
-          data.password
+          data.password,
+          { requireOwnership: options?.requireAuthIdentity === true }
         );
       } else {
         await createSupabaseAuthUserForStaff(emailLower, data.password);
@@ -531,6 +648,15 @@ export async function createUser(data) {
         user_id: result.id,
         message: authError?.message || 'unknown_error'
       });
+      // First-run setup must not report READY while the owner's cloud sign-in
+      // is unverified. Ordinary staff creation keeps its best-effort behaviour.
+      if (options?.requireAuthIdentity === true) {
+        throw createAppError(
+          authError?.code || 'auth_identity_unverified',
+          authError?.message || 'The staff account was created, but its cloud sign-in could not be verified. Enter the existing password for this email, then retry setup.',
+          { email: emailLower, lodge_id: state.lodgeId, user_id: result.id }
+        );
+      }
     }
     if (pwaAccess.requested) {
       const { data: pwaResult, error: pwaError } = await state.supabase.rpc('set_user_pwa_access', {

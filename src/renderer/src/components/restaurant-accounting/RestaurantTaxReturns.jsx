@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, FileCheck2, RefreshCw, Stamp } from 'lucide-react'
-import { useAccess } from '../../app-context'
+import { useAccess, useAuth } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
-import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, firstOfMonth, inputClass, labelClass, money, runIdempotent, today, unwrap } from './RestaurantAccountingUi'
+import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, firstOfMonth, inputClass, labelClass, money, runIdempotent, today, unwrap, useLocalAccountingScope } from './RestaurantAccountingUi'
+import { createBarLocalTaxReturnsApi } from './barLocalTaxReturnsApi.js'
 
-export default function RestaurantTaxReturns(){
+function HostedRestaurantTaxReturns(){
  const access=useAccess(),canManage=canAccessCapability(access,'accounting.manage'),canFile=canAccessCapability(access,'accounting.tax_file')
+ const local=useLocalAccountingScope()
+ const localReadiness=local.isLocalBar?(local.localScopeVerified?{error:'Tax working papers are not yet available on a local Bar. No cloud accounting request was made.'}:(local.localScopeError?{error:local.localScopeError}:null)):undefined
  const [accounts,setAccounts]=useState([]),[data,setData]=useState({configurations:[],working_papers:[]}),[adjustments,setAdjustments]=useState([])
  const [config,setConfig]=useState({jurisdictionCode:'BW',ruleVersion:'',effectiveFrom:today(),effectiveTo:'',outputTaxAccountId:'',inputTaxAccountId:''})
  const [period,setPeriod]=useState({periodStart:firstOfMonth(),periodEnd:today(),configurationId:''})
  const [adjustment,setAdjustment]=useState({businessDate:today(),adjustmentType:'adjustment',taxDirection:'output',taxCode:'',taxTreatment:'taxable',taxableBase:'0',taxAmount:'0',grossAmount:'0',sourceReference:'',evidenceRef:'',reason:''})
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[exportReturnId,setExportReturnId]=useState('')
- const load=useCallback(async()=>{setLoading(true);setError('');try{const[a,w,adj]=await Promise.all([accountingInvoke('getAccounts'),accountingInvoke('getTax'),accountingInvoke('getTaxAdjustments')]);setAccounts(unwrap(a,[]));setData(unwrap(w,{configurations:[],working_papers:[]}));setAdjustments(unwrap(adj,[]))}catch(e){setError(e.message)}finally{setLoading(false)}},[])
+ const load=useCallback(async()=>{setLoading(true);setError('');try{if(local.isLocalBar)throw new Error(local.localScopeError||'Tax working papers are not yet available on a local Bar. No cloud accounting request was made.');const[a,w,adj]=await Promise.all([accountingInvoke('getAccounts'),accountingInvoke('getTax'),accountingInvoke('getTaxAdjustments')]);setAccounts(unwrap(a,[]));setData(unwrap(w,{configurations:[],working_papers:[]}));setAdjustments(unwrap(adj,[]))}catch(e){setError(e.message)}finally{setLoading(false)}},[local.isLocalBar,local.localScopeError])
  useEffect(()=>{load()},[load])
  useEffect(()=>{if(!data.working_papers.some(r=>r.id===exportReturnId&&['approved','filed'].includes(r.status)))setExportReturnId(data.working_papers.find(r=>['approved','filed'].includes(r.status))?.id||'')},[data.working_papers,exportReturnId])
  const saveConfig=async(e)=>{e.preventDefault();setBusy('config');setError('');try{await accountingInvoke('setTaxConfig',config);setNotice('Versioned tax source mapping saved. This config records ledger sources; it does not implement or submit a statutory return.');await load()}catch(e2){setError(e2.message)}finally{setBusy('')}}
@@ -21,7 +24,7 @@ export default function RestaurantTaxReturns(){
  const approveAdjustment=async(id)=>{setBusy(`adjustment-approve:${id}`);setError('');try{await accountingInvoke('approveTaxAdjustment',id);setNotice('Tax adjustment approved and available to the next generated working paper.');await load()}catch(e){setError(e.message)}finally{setBusy('')}}
  const step=async(name,id)=>{setBusy(`${name}:${id}`);setError('');try{if(name==='review')await accountingInvoke('reviewTax',id);else if(name==='approve')await accountingInvoke('approveTax',id);else{const reference=window.prompt('Enter the authoritative tax-authority filing reference:');if(!reference)return;const notes=window.prompt('Filing notes (optional):')||'';await accountingInvoke('fileTax',id,reference,notes)}setNotice(name==='file'?'Filing evidence recorded. The application did not submit anything to the tax authority.':`Working paper ${name} step completed.`);await load()}catch(e){setError(e.message)}finally{setBusy('')}}
  const liabilities=accounts.filter(a=>a.is_active&&a.account_type==='liability'),assets=accounts.filter(a=>a.is_active&&a.account_type==='asset')
- return <AccountingPage title="Tax working papers" description="Generate ledger-derived tax working papers, review and approve immutable snapshots, then record authoritative external filing evidence." actions={<><label className="flex items-center gap-2 text-xs font-semibold text-slate-600">Approved return<select aria-label="Approved tax return to export" className="rounded-lg border border-slate-300 px-2 py-2" value={exportReturnId} onChange={e=>setExportReturnId(e.target.value)}><option value="">Select an approved or filed return</option>{data.working_papers.filter(r=>['approved','filed'].includes(r.status)).map(r=><option key={r.id} value={r.id}>{r.period_start}–{r.period_end} · {r.status}</option>)}</select></label><AccountingExportButton disabled={!exportReturnId} exportArgs={[{return_id:exportReturnId}]} fileName="tax-working-papers" exportOperation="exportTax" onError={setError}/><AccountingButton tone="secondary" onClick={load}><RefreshCw size={15}/>Refresh</AccountingButton></>}>
+ return <AccountingPage title="Tax working papers" description="Generate ledger-derived tax working papers, review and approve immutable snapshots, then record authoritative external filing evidence." localReadiness={localReadiness} actions={<><label className="flex items-center gap-2 text-xs font-semibold text-slate-600">Approved return<select aria-label="Approved tax return to export" className="rounded-lg border border-slate-300 px-2 py-2" value={exportReturnId} onChange={e=>setExportReturnId(e.target.value)}><option value="">Select an approved or filed return</option>{data.working_papers.filter(r=>['approved','filed'].includes(r.status)).map(r=><option key={r.id} value={r.id}>{r.period_start}–{r.period_end} · {r.status}</option>)}</select></label><AccountingExportButton disabled={!exportReturnId} exportArgs={[{return_id:exportReturnId}]} fileName="tax-working-papers" exportOperation="exportTax" onError={setError}/><AccountingButton tone="secondary" onClick={load}><RefreshCw size={15}/>Refresh</AccountingButton></>}>
   <AccountingNotice type="warning">This is a working-paper and evidence workflow. It does not calculate jurisdiction-specific tax law beyond configured ledger sources, and it never submits a return to a tax authority.</AccountingNotice>{error&&<AccountingNotice type="error">{error}</AccountingNotice>}{notice&&<AccountingNotice type="success">{notice}</AccountingNotice>}
   {loading?<AccountingLoading/>:<div className="space-y-4">
    <AccountingPanel title="Working papers">{data.working_papers.length===0?<EmptyState title="No tax working papers"/>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Period / rules</th><th className="text-right">Output tax</th><th className="text-right">Input tax</th><th className="text-right">Net payable</th><th>Status</th><th/></tr></thead><tbody>{data.working_papers.map(r=><tr key={r.id} className="border-b border-slate-100"><td className="py-2"><b>{r.period_start}–{r.period_end}</b><br/><small>{r.jurisdiction_code} · {r.rule_version}{r.amendment_of&&' · amendment'}</small></td><td className="text-right">{money(r.total_tax_collected)}</td><td className="text-right">{money(r.total_input_tax)}</td><td className="text-right font-bold">{money(r.net_tax_payable)}</td><td>{r.status}{r.filing_reference&&<><br/><small>{r.filing_reference}</small></>}</td><td className="text-right"><div className="flex justify-end gap-2">{canManage&&r.status==='draft'&&<AccountingButton busy={busy===`review:${r.id}`} onClick={()=>step('review',r.id)}><FileCheck2 size={13}/>Review</AccountingButton>}{canFile&&r.status==='reviewed'&&<AccountingButton busy={busy===`approve:${r.id}`} onClick={()=>step('approve',r.id)}><Check size={13}/>Approve</AccountingButton>}{canFile&&r.status==='approved'&&<AccountingButton tone="amber" busy={busy===`file:${r.id}`} onClick={()=>step('file',r.id)}><Stamp size={13}/>Record filing</AccountingButton>}{canManage&&r.status==='filed'&&!r.amendment_of&&<AccountingButton tone="secondary" busy={busy===`amend:${r.id}`} onClick={()=>amend(r.id)}>Amend</AccountingButton>}</div></td></tr>)}</tbody></table></div>}</AccountingPanel>
@@ -32,5 +35,54 @@ export default function RestaurantTaxReturns(){
    </div>
   </div>}
  </AccountingPage>
+}
+
+// Local Bar tax working papers (F20): scoped local adapter only. Preparing a
+// working paper records ledger-derived evidence on this Bar; it never files
+// or submits a return to any authority.
+function LocalBarTaxReturns(){
+ const access=useAccess(),canManage=canAccessCapability(access,'accounting.manage')
+ const local=useLocalAccountingScope()
+ const localApi=useMemo(()=>{ if(!local.localScopeVerified) return null; try{ return createBarLocalTaxReturnsApi(window.api.barLocal, local.localScope) }catch{ return null } },[local.localScopeVerified,local.localScopeKey])
+ const [codes,setCodes]=useState([]),[returns,setReturns]=useState([])
+ const [codeForm,setCodeForm]=useState({code:'',name:'',rate:'',active:true})
+ const [filingDrafts,setFilingDrafts]=useState({})
+ const [period,setPeriod]=useState(today().slice(0,7))
+ const [loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('')
+ const load=useCallback(async()=>{setLoading(true);setError('');try{local.requireLocalScope();if(!localApi)throw new Error('Local tax adapters are unavailable. Sign in again to this Bar; no cloud accounting request was made.');const loaded=await localApi.load();setCodes(loaded.codes);setReturns(loaded.returns)}catch(loadError){setError(loadError.message)}finally{setLoading(false)}},[localApi,local.localScopeKey])
+ useEffect(()=>{load()},[load])
+ const saveCode=async(e)=>{e.preventDefault();setBusy('code');setError('');try{const result=await localApi.submit('accounting.tax_code.upsert',{code:codeForm.code.trim(),name:codeForm.name.trim(),rate:codeForm.rate,active:codeForm.active},`tax-code:${codeForm.code.trim().toLowerCase()}`);if(result?.outcome!=='committed_local')throw new Error(result?.error?.message||'The tax code result is unresolved. Retry the same saved code before continuing.');setNotice('Tax code saved on this Bar.');await load()}catch(saveError){setError(saveError.message)}finally{setBusy('')}}
+ const prepare=async(e)=>{e.preventDefault();setBusy('prepare');setError('');try{const result=await localApi.submit('accounting.tax_return.prepare',{period},`tax-return:${period}`);if(result?.outcome!=='committed_local')throw new Error(result?.error?.message||'The tax working paper result is unresolved. Retry the same saved preparation before continuing.');setNotice('Tax working paper prepared from this Bar ledger. It is a draft on this device only — it does not file or submit a return anywhere.');await load()}catch(prepareError){setError(prepareError.message)}finally{setBusy('')}}
+ const recordFiling=async(r)=>{const reference=String(filingDrafts[r.id]||'').trim();if(!reference)return;setBusy(`filing:${r.id}`);setError('');try{const result=await localApi.submit('accounting.tax_return.record_filing',{return_id:r.id,filing_reference:reference,expected_revision:r.revision},`tax-filing:${r.id}`);if(result?.outcome!=='committed_local')throw new Error(result?.error?.message||'The filing-reference result is unresolved. Retry the same saved reference before continuing.');setNotice('Filing reference recorded on this Bar working paper. This local record does not claim the tax authority accepted a submission.');await load()}catch(filingError){setError(filingError.message)}finally{setBusy('')}}
+ return <AccountingPage title="Tax working papers" description="Ledger-derived draft working papers prepared on this Bar. Review them, then file with the authority outside this system." localReadiness={local.localReadiness} actions={<AccountingButton tone="secondary" onClick={load}><RefreshCw size={15}/>Refresh</AccountingButton>}>
+  <AccountingNotice type="warning">Local working papers are drafts stored on this Bar. This screen does not or submit a return to a tax authority.</AccountingNotice>
+  {error&&<AccountingNotice type="error">{error}</AccountingNotice>}{notice&&<AccountingNotice type="success">{notice}</AccountingNotice>}
+  {loading?<AccountingLoading/>:<div className="space-y-4">
+   <AccountingPanel title="Tax codes">{codes.length===0?<EmptyState title="No tax codes"/>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th>Code</th><th>Name</th><th className="text-right">Rate</th><th>Active</th></tr></thead><tbody>{codes.map(c=><tr key={c.id} className="border-b border-slate-100"><td className="py-2"><b>{c.code}</b></td><td>{c.name}</td><td className="text-right">{money(Number(c.rate)*100)}%</td><td>{c.active?'Yes':'No'}</td></tr>)}</tbody></table></div>}</AccountingPanel>
+   <AccountingPanel title="Prepared working papers (drafts)">{returns.length===0?<EmptyState title="No prepared working papers"/>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th>Period</th><th className="text-right">Output tax</th><th className="text-right">Input tax</th><th className="text-right">Net due</th><th>Status</th></tr></thead><tbody>{returns.map(r=><tr key={r.id} className="border-b border-slate-100"><td className="py-2"><b>{r.period}</b><br/><small>{r.period_start} – {r.period_end}</small></td><td className="text-right">{money(Number(r.output_tax))}</td><td className="text-right">{money(Number(r.input_tax))}</td><td className="text-right">{money(Number(r.net_due))}</td><td>{r.status}{r.filing_reference&&<><br/><small>Filing ref: {r.filing_reference}{r.filed_at?` · recorded ${String(r.filed_at).slice(0,10)}`:''}</small></>}</td><td>{canManage&&!r.filing_reference&&<span className="flex gap-1"><input aria-label={`Filing reference for ${r.period}`} className={inputClass} value={filingDrafts[r.id]||''} onChange={e=>setFilingDrafts(s=>({...s,[r.id]:e.target.value}))} placeholder="Filing reference"/><button type="button" disabled={busy===`filing:${r.id}`||!String(filingDrafts[r.id]||'').trim()} onClick={()=>void recordFiling(r)}>Record filing</button></span>}</td></tr>)}</tbody></table></div>}<p className="mt-2 text-xs text-slate-500">Filing happens with the tax authority outside this system. Recording a filing reference here only keeps local evidence of what was filed; it never claims the authority accepted a submission — record it in your own tax file.</p></AccountingPanel>
+   {canManage&&<div className="grid gap-4 xl:grid-cols-2">
+    <AccountingPanel title="Tax code" description="Versioned tax source rates used by preparations on this Bar.">
+     <form className="space-y-3" onSubmit={saveCode}>
+      <label className={labelClass}>Code<input required className={inputClass} value={codeForm.code} onChange={e=>setCodeForm({...codeForm,code:e.target.value})}/></label>
+      <label className={labelClass}>Name<input required className={inputClass} value={codeForm.name} onChange={e=>setCodeForm({...codeForm,name:e.target.value})}/></label>
+      <label className={labelClass}>Rate (0–1, e.g. 0.14)<input required type="number" min="0" max="1" step="0.0001" className={inputClass} value={codeForm.rate} onChange={e=>setCodeForm({...codeForm,rate:e.target.value})}/></label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={codeForm.active} onChange={e=>setCodeForm({...codeForm,active:e.target.checked})}/>Active</label>
+      <AccountingButton busy={busy==='code'} type="submit">Save tax code</AccountingButton>
+     </form>
+    </AccountingPanel>
+    <AccountingPanel title="Prepare working paper" description="Derives output/input tax for one month from posted journal tax lines on this Bar.">
+     <form className="space-y-3" onSubmit={prepare}>
+      <label className={labelClass}>Period (YYYY-MM)<input required pattern="^\d{4}-(0[1-9]|1[0-2])$" className={inputClass} value={period} onChange={e=>setPeriod(e.target.value)}/></label>
+      <AccountingButton busy={busy==='prepare'} type="submit">Prepare draft</AccountingButton>
+     </form>
+    </AccountingPanel>
+   </div>}
+  </div>}
+ </AccountingPage>
+}
+
+export default function RestaurantTaxReturns(){
+ const { user } = useAuth()
+ return user?.localAuthority===true?<LocalBarTaxReturns/>:<HostedRestaurantTaxReturns/>
 }
 

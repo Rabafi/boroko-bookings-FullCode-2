@@ -88,7 +88,7 @@ test('recovery package chooser is protected before opening a customer file dialo
   const block = handlerBlock(main, 'backup:recoveryChoosePackage')
   assert.match(block, /requireFreshCommandCentralReauth\(\)/)
   assert.match(block, /requireCapability\('command_central\.recovery\.manage'\)/)
-  assert.match(block, /dialog\.showOpenDialog/)
+  assert.match(block, /showOpenDialogForWindow/)
   assert.match(block, /extensions:\s*\['tbbackup'\]/)
 })
 
@@ -102,10 +102,10 @@ test('automation IPC always derives lodge scope from the active session', () => 
 
   const configure = handlerBlock(main, 'backup:automationConfigure')
   assert.match(configure, /stripRendererLodgeScope\(payload\)/)
-  assert.match(configure, /\.\.\.stripRendererLodgeScope\(payload\),\s*lodge_id:\s*lodgeId/)
+  assert.match(configure, /\.\.\.stripRendererLodgeScope\(payload\),\s*lodge_id:\s*(?:\/\*\*[^*]*\*\/\s*)?\(lodgeId\)/)
   const runNow = handlerBlock(main, 'backup:automationRunNow')
   assert.match(runNow, /stripRendererLodgeScope\(payload\)/)
-  assert.match(runNow, /\.\.\.stripRendererLodgeScope\(payload\),\s*lodgeId/)
+  assert.match(runNow, /\.\.\.stripRendererLodgeScope\(payload\),\s*lodgeId:/)
 })
 
 test('recovery operation responses are scrubbed before crossing IPC and verification is awaited', () => {
@@ -126,19 +126,19 @@ test('Starter automation uses a separate capability-gated folder picker', () => 
   const block = handlerBlock(main, 'backup:chooseStarterAutomationFolder')
   assert.match(block, /requireCapability\('backup\.starter_automation'\)/)
   assert.match(block, /requireCommercialFeature\('starter_backup_automation'/)
-  assert.match(block, /dialog\.showOpenDialog/)
+  assert.match(block, /showOpenDialogForWindow/)
   assert.match(block, /openDirectory/)
 })
 
 test('startup and periodic scheduling both evaluate due state and invoke the runner', () => {
   const main = source('src/main/index.js')
   const start = main.indexOf('let starterAutomationSchedulerRunning')
-  const end = main.indexOf('// -- Update IPC', start)
+  const end = main.indexOf("db.runScheduledFinancialValidation('startup')", start)
   assert.notEqual(start, -1, 'starter scheduler is wired in the main process')
   assert.notEqual(end, -1, 'starter scheduler has a bounded wiring block')
   const block = main.slice(start, end)
 
-  assert.match(block, /db\.evaluateAutomationDueAtStartup\(\)/)
+  assert.match(block, /db\.evaluateAutomationDueAtStartup\)+\(\)/)
   assert.match(block, /if\s*\(due\?\.due === true\)[\s\S]*db\.runStarterBackupAutomationOnce\(/)
   assert.match(block, /runStarterAutomationScheduler\('startup'\)/)
   assert.match(block, /runStarterAutomationScheduler\('periodic_or_reconnect'\)/)
@@ -189,7 +189,10 @@ test('Command Central exposes recovery navigation, disposable-target copy, and u
   const admin = source('src/renderer/src/components/AdminCentral.jsx')
   const recovery = source('src/renderer/src/components/StarterRecoveryWorkspace.jsx')
 
-  assert.match(admin, /id:\s*'recovery',\s*label:\s*'Data Recovery'/)
+  // CC03/CC05 alignment: navigation lives in destinations.js (Advanced group = 'starter-recovery' -> section 'recovery')
+  const destinations = source('src/renderer/src/components/command-central/destinations.js')
+  assert.match(destinations, /id:\s*'starter-recovery',\s*label:\s*'Starter recovery',\s*section:\s*'recovery'/)
+  assert.match(admin, /CC_ADVANCED_DESTINATIONS\.map/)
   assert.match(admin, /StarterRecoveryWorkspace/)
   assert.match(admin, /unlocked=\{reauthVerified\}/)
   assert.match(recovery, /Restore into a disposable recovery lodge/)

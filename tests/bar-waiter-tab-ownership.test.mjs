@@ -25,9 +25,10 @@ test('Bar tab mutation ownership is server-enforced and Bar-scoped', () => {
   assert.match(migration, /if not public\._pos_tab_is_bar_scope\(v_tab\.lodge_id\) then[\s\S]*update_pos_tab_status_unowned/)
 })
 
-test('Hold/Open Check forwards the main-held Till proof to the authoritative upsert', () => {  assert.match(terminal, /window\.api\?\.pos\?\.saveTab\?\.\(\{[\s\S]*waiter_id: \(verifiedOperator \|\| user\)\?\.id \|\| null,[\s\S]*shift_id: currentShift\.id/)
+test('Hold/Open Check forwards the main-held Till proof to the authoritative upsert', () => {  // R04: the serving-bound posApi replaces direct window.api.pos access.
+  assert.match(terminal, /posApi\?\.saveTab\?\.\(\{[\s\S]*waiter_id: \(verifiedOperator \|\| user\)\?\.id \|\| null,[\s\S]*shift_id: currentShift\.id/)
   assert.match(main, /if \(tillContext\.operatorProof\) payload\._operator_proof = tillContext\.operatorProof/)
-  assert.match(main, /const tillContext = await getTabMutationTillContext\(event, data \|\| \{\}\)[\s\S]*db\.savePosTab\(buildAuthoritativeTillPayload\(data, tillContext, 'tab'\)\)/)
+  assert.match(main, /const tillContext = await getTabMutationTillContext\(event, data \|\| \{\}\)[\s\S]*db\.savePosTab\(\/\*\* @type \{Parameters<typeof db\.savePosTab>\[0\]\} \*\/ \(buildAuthoritativeTillPayload\(data, tillContext, 'tab'\)\)\)/)
   assert.match(main, /if \(context\.shared && !context\.operatorProof\)[\s\S]*code: 'till_operator_proof_missing'/)
   assert.match(pos, /state\.supabase\.rpc\('upsert_pos_tab', \{ payload: operatorProof \? \{ \.\.\.row, _operator_proof: operatorProof \} : row \}\)/)
   assert.match(migration, /v_operator := public\._pos_operator_proof_staff\(v_operator_proof, v_lodge, v_outlet, v_shift, v_actor\)/)

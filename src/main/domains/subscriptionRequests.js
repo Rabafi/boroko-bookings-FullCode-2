@@ -1,5 +1,4 @@
 // @ts-check
-import { randomUUID } from 'crypto';
 import { state } from '../state.js';
 import { logActivity, dedupePromise, requireAdmin, refreshCache } from './infrastructure.js';
 import { normalizePlanName } from './subscriptionState.js';
@@ -181,9 +180,14 @@ async function _activateSubscriptionRequest(requestId, activatedBy = 'admin', ac
     throw new Error('Link this request to an existing license and lodge before activation.');
   }
 
+  const operationId = activationView?.operation_id || null;
+  if (!operationId) {
+    throw new Error('A stable operation ID is required before activation');
+  }
+
   const finalActivationPayload = {
     ...(activationPayload || {}),
-    operation_id: activationView?.operation_id || randomUUID(),
+    operation_id: operationId,
     request_id: requestId,
     license_id: licenseId,
     lodge_id: lodgeId,
@@ -195,8 +199,11 @@ async function _activateSubscriptionRequest(requestId, activatedBy = 'admin', ac
     activation_reason: activationView?.activation_reason || `Governed activation of subscription request ${requestId}`,
     activated_by: activatedBy || state.currentUser?.email || 'admin',
     related_request_id: requestId,
-    related_invoice_number: activationView?.related_invoice_number || (/** @type {SubscriptionRequestView | null | undefined} */ (requestView.invoice_payload))?.document_number || null,
-    activated_at: new Date().toISOString()
+    related_invoice_number: activationView?.related_invoice_number || (/** @type {SubscriptionRequestView | null | undefined} */ (requestView.invoice_payload))?.document_number || null
+    // No per-attempt activated_at here: the governed RPC sets activated_at
+    // authoritatively, and the operation claim hashes this payload — a fresh
+    // timestamp per call would make an identical retry look like key reuse
+    // with different input and break replay reconciliation (CC13).
   };
 
   const { data, error } = await db.rpc('admin_governed_activate_subscription_request', {
@@ -204,7 +211,10 @@ async function _activateSubscriptionRequest(requestId, activatedBy = 'admin', ac
   });
 
   if (error) throw new Error(error.message);
-  if (data?.success === false) throw new Error(data.error || 'Failed to activate request');
+  // Known refusal envelope: return it (instead of throwing) so the renderer
+  // can settle its frozen intent — no activation took effect. Thrown errors
+  // above remain ambiguous and must keep the caller's intent for retry.
+  if (data?.success === false) return data;
 
   await logAdminActivity(lodgeId, requestView.property_name || requestView.company_name || null, 'subscription_request_activated', {
     entity_type: 'subscription_package_request',

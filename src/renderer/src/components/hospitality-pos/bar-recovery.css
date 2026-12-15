@@ -1,0 +1,102 @@
+/* Scoped to the Local Bar recovery tab; Restaurant/Lodge panels are untouched. */
+.bar-recovery-page {
+  display: grid;
+  gap: 1rem;
+  color: #30252a;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.bar-recovery-overview,
+.bar-recovery-surface {
+  color: #30252a;
+  background: #fffaf6;
+  border: 1px solid #eadbd2;
+  border-radius: 1rem;
+  box-shadow: 0 1px 3px rgb(49 31 23 / 8%);
+}
+
+.bar-recovery-overview { padding: 1rem; }
+.bar-recovery-overview-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.bar-recovery-overview-heading h2 { margin: 0.1rem 0; color: #30252a; font-size: 1.15rem; font-weight: 750; }
+.bar-recovery-overview-heading p { margin: 0.2rem 0 0; color: #66575b; }
+.bar-recovery-eyebrow { color: #a8442d !important; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; }
+.bar-recovery-overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-top: 0.9rem; }
+.bar-recovery-overview-card { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 0.28rem; padding: 0.8rem; border: 1px solid #eee2dc; border-radius: 0.75rem; background: #fff; }
+.bar-recovery-overview-card > span { color: #66575b; font-size: 0.72rem; font-weight: 700; }
+.bar-recovery-overview-card strong { color: #30252a; font-size: 0.96rem; }
+.bar-recovery-overview-card small { color: #65595c; line-height: 1.45; overflow-wrap: anywhere; }
+
+.bar-recovery-surface { display: grid; gap: 0.85rem; padding: 1rem; background-color: #fffaf6 !important; color: #30252a !important; }
+.bar-recovery-surface :where(h1, h2, h3, strong, label, summary, p, li, small, span) { color: inherit; }
+.bar-recovery-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.bar-recovery-heading h2 { margin: 0; color: #30252a; font-size: 1.15rem; font-weight: 750; }
+.bar-recovery-heading p,
+.bar-recovery-help { margin: 0.25rem 0; color: #65595c !important; }
+.bar-recovery-heading-actions,
+.bar-recovery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.bar-recovery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.75rem; }
+.bar-recovery-list { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.bar-recovery-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: #30252a; }
+.bar-recovery-cloud,
+.bar-recovery-details,
+.bar-recovery-job,
+.bar-recovery-pending,
+.bar-recovery-alert { border: 1px solid #eadbd2; border-radius: 0.7rem; padding: 0.7rem; background: #fff; color: #30252a !important; }
+.bar-recovery-pending { border-color: #e9c98d; background: #fff8e8; }
+.bar-recovery-alert { border-color: #e3b2a9; background: #fff1ed; color: #782f23 !important; }
+.bar-recovery-job { border-color: #bddcc8; background: #f1faf3; }
+.bar-recovery-details { margin-block: 0.35rem; }
+.bar-recovery-details > summary { color: #77402f; font-weight: 700; cursor: pointer; }
+.bar-recovery-details[open] > summary { margin-bottom: 0.5rem; }
+.bar-recovery-coverage { display: grid; gap: 0.35rem; padding-left: 1.25rem; }
+.bar-recovery-label { display: grid; gap: 0.25rem; color: #30252a; font-weight: 650; }
+.bar-recovery-label input,
+.bar-recovery-label select,
+.bar-recovery-label textarea,
+.bar-recovery-surface :where(input, select, textarea) { min-width: 0; border: 1px solid #b8a9a3; border-radius: 0.5rem; background: #fff; color: #30252a; padding: 0.55rem 0.65rem; }
+.bar-recovery-surface :where(input, select, textarea):focus-visible,
+.bar-recovery-button:focus-visible { outline: 3px solid #e7a16c; outline-offset: 2px; }
+.bar-recovery-button { min-height: 2.35rem; border: 1px solid #b89a8d; border-radius: 0.55rem; background: #fff; color: #5e3529; padding: 0.45rem 0.75rem; font-weight: 700; cursor: pointer; }
+.bar-recovery-button--primary { border-color: #a9432c; background: #b94d32; color: #fff; }
+.bar-recovery-button:hover:not(:disabled) { filter: brightness(0.97); }
+.bar-recovery-button:disabled { cursor: not-allowed; opacity: 0.55; }
+
+.bar-recovery-summary.bar-recovery-protection { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; align-items: stretch; }
+.bar-recovery-summary.bar-recovery-incidents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; align-items: stretch; }
+.bar-recovery-card { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 0.35rem; padding: 0.8rem; border: 1px solid #eadbd2; border-radius: 0.75rem; background: #fff; }
+.bar-recovery-card > span { color: #66575b; font-size: 0.72rem; font-weight: 700; }
+.bar-recovery-card strong { color: #30252a; font-size: 0.96rem; }
+.bar-recovery-card small { color: #65595c; line-height: 1.45; overflow-wrap: anywhere; }
+.bar-recovery-card .bar-recovery-button { margin-top: auto; }
+.bar-recovery-section-title { margin: 0.2rem 0 0; color: #30252a; font-size: 1rem; font-weight: 750; }
+.bar-recovery-cloud-stage { display: grid; gap: 0.7rem; border: 1px solid #e9c98d; border-radius: 0.7rem; padding: 0.8rem; background: #fff8e8; color: #30252a !important; }
+.bar-recovery-cloud-stage h3:focus { outline: none; }
+.bar-recovery-cloud-stage h3:focus-visible { outline: 3px solid #e7a16c; outline-offset: 2px; }
+
+/* RS04 owner summary + RS01 audit dialog (scoped to the recovery tab). */
+.bar-recovery-owner-summary { display: grid; gap: 0.6rem; border: 1px solid #eadbd2; border-radius: 0.7rem; padding: 0.8rem; background: #fff; }
+.bar-recovery-owner-summary .bar-recovery-list > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.75rem; }
+.bar-recovery-owner-summary .bar-recovery-list strong { min-width: 11rem; }
+.bar-recovery-owner-summary .bar-recovery-list span { flex: 1 1 14rem; color: #65595c; overflow-wrap: anywhere; }
+.bar-recovery-emergency-link { display: inline-flex; align-items: center; text-decoration: none; }
+.bar-recovery-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; overflow-y: auto; background: rgb(43 26 20 / 55%); padding: 1rem; }
+.bar-recovery-dialog { display: grid; gap: 0.65rem; width: min(34rem, 100%); max-height: calc(100dvh - 2rem); overflow-y: auto; border: 1px solid #eadbd2; border-radius: 0.9rem; background: #fffaf6; color: #30252a; padding: 1rem; box-shadow: 0 18px 50px rgb(43 26 20 / 35%); }
+.bar-recovery-dialog textarea { width: 100%; min-height: 4.5rem; resize: vertical; }
+.bar-recovery-dialog :where(button, textarea):focus-visible { outline: 3px solid #e7a16c; outline-offset: 2px; }
+
+/* RS10 incident guidance: stacked what-happened/preserved/next-step rows. */
+.bar-recovery-guidance { display: grid; gap: 0.6rem; margin-block: 0.75rem; }
+.bar-recovery-guidance .bar-recovery-list > div { display: grid; gap: 0.15rem; border: 1px solid #eadbd2; border-radius: 0.7rem; padding: 0.7rem; background: #fff; }
+.bar-recovery-guidance .bar-recovery-list span { color: #65595c; line-height: 1.45; overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) {
+  .bar-recovery-summary.bar-recovery-protection { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .bar-recovery-summary.bar-recovery-protection, .bar-recovery-summary.bar-recovery-incidents { grid-template-columns: 1fr; }
+  .bar-recovery-overview-grid { grid-template-columns: 1fr; }
+  .bar-recovery-overview-heading,
+  .bar-recovery-heading { flex-direction: column; }
+}

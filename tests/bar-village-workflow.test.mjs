@@ -248,16 +248,25 @@ test('cash and close keeps the page calm and decisions on the card', () => {
   // labelled Report date and grouped with the report buttons.
   assert.match(cashClose, /Report date/)
   assert.match(cashClose, /aria-label="Daily report"/)
-  assert.doesNotMatch(cashClose, /Business date/)
+  // The picker stays "Report date"; the close-of-night snapshot additionally
+  // displays its own exact business_date as a value, never as a picker.
+  assert.match(cashClose, /<span>Business date<strong>\{closeReport\.business_date\}<\/strong><\/span>/)
+  assert.doesNotMatch(cashClose, /<label>Business date/)
   // One proof box per card (no second copy in a separate decision section),
   // and the decision form opens inside the same card that carries the numbers.
   assert.match(cashClose, /const deciding = reviewDraft\?\.submission\?\.id === submission\.id/)
-  assert.equal((cashClose.match(/<HposCashupProofs/g) || []).length, 1)
+  // One proof box per card at runtime: the personal review card picks its
+  // local-authority or hosted variant by ternary, and the close-of-night
+  // report has its own separate viewer.
+  assert.equal((cashClose.match(/<HposCashupProofs/g) || []).length, 3)
+  assert.match(cashClose, /isLocalBar \? <HposCashupProofs submissionId=\{submission\.id\} canUpload=\{submission\.status === 'submitted' && canCloseCashup\} localAuthority/)
+  assert.match(cashClose, /: <HposCashupProofs submissionId=\{submission\.id\} canUpload=\{submission\.status === 'submitted'\} \/>/)
   assert.doesNotMatch(cashClose, /Manager decision/)
   // Operator note reads first (above the figures), variance speaks Short/Over
   // once on the badge (no second signed figure in the decision form), and a
   // blocked Approve names its reason beside the button.
-  assert.ok(cashClose.indexOf('Operator note: {submission.notes}') < cashClose.indexOf('hpos-cashup-review-values'), 'operator note sits above the figures')
+  const personalReviewCard = cashClose.slice(cashClose.indexOf('pendingCashups.map((submission)'))
+  assert.ok(personalReviewCard.indexOf('Operator note: {submission.notes}') < personalReviewCard.indexOf('hpos-cashup-review-values'), 'operator note sits above the figures')
   assert.match(cashClose, /Approval needs expected and counted cash/)
 })
 

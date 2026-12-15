@@ -78,8 +78,8 @@ test('bar managers can maintain base stock without enabling the advanced invento
   assert.equal(canAccessCapability(access, 'inventory.manage'), true)
 
   const stock = read('src/renderer/src/components/hospitality-pos/HposStock.jsx')
-  assert.match(stock, /inventory\.createItem/)
-  assert.match(stock, /inventory\.adjustStock/)
+  assert.match(stock, /inventoryApi\.createItem/)
+  assert.match(stock, /inventoryApi\.adjustStock/)
   assert.match(stock, /crypto\.randomUUID\(\)/)
   assert.match(stock, /Physical count/)
   assert.doesNotMatch(stock, /navigate\(['"]\/restaurant\/inventory/)
@@ -94,7 +94,8 @@ test('Bar Manage explains the financial boundary of Basic and the add-ons needed
   assert.match(manageHub, /Accounting &amp; Workforce/)
   assert.match(manageHub, /To see purchases and P&amp;L/)
   assert.match(manageHub, /navigate\('\/settings\?tab=license'\)/)
-  assert.match(manageHub, /formatCommercialMoney\(addon\.annualPriceBwp\)/)
+  assert.match(manageHub, /getBarAddonDisplayPrice\(addon\)/)
+  assert.match(manageHub, /formatCommercialMoney\(addon\.displayPrice\.amount\)/)
   const groupsIndex = manageHub.indexOf('{groups.map((group)')
   const guideIndex = manageHub.indexOf('hpos-bar-package-guide')
   assert.ok(groupsIndex !== -1 && guideIndex !== -1 && groupsIndex < guideIndex, 'Plan-your-next-control guide must render after Manage groups so workspaces stay above the fold')
@@ -111,7 +112,8 @@ test('bar setup and products stay focused on a fourteen-stage drinks-and-simple-
   assert.equal(BAR_BASE_SETUP_STAGE_KEYS.length, 14)
   const readiness = read('src/renderer/src/components/hospitality-pos/HposSetupReadiness.jsx')
   assert.match(readiness, /const BAR_STAGES/)
-  assert.match(readiness, /barOnly \? BAR_STAGES : STAGES/)
+  assert.match(readiness, /const localBarMode = barOnly \|\| localAuthority/)
+  assert.match(readiness, /localBarMode \? BAR_STAGES : STAGES/)
   assert.match(readiness, /safe first sale/)
   assert.match(readiness, /staff_accounts/)
   assert.match(readiness, /staff_roles/)
@@ -178,7 +180,8 @@ test('Bar stock uses durable outlet UUIDs and new Bar companies receive one phys
   assert.match(outletMigration, /Backfill every existing Bar-mode company once/)
   assert.match(stock, /const isOutletId =/)
   assert.match(stock, /\.filter\(\(outlet\) => isOutletId\(outlet\?\.id\)\)/)
-  assert.match(stock, /const durableOutletId = isOutletId\(newItem\.outlet_id\)/)
+  assert.match(stock, /const durableOutletId = localAuthority/)
+  assert.match(stock, /isOutletId\(newItem\.outlet_id\) && outlets\.some/)
 })
 
 test('a physical Bar outlet receives an outlet-matched immutable catalogue before trading', () => {
@@ -256,9 +259,9 @@ test('Bar annual add-ons are collected in the first annual invoice as well as an
     propertyType: 'restaurant',
     trialAlreadyUsed: true
   })
-  assert.equal(quote.totals.total_due_now, 18500)
-  assert.equal(quote.totals.recurring_annual, 18500)
-  assert.deepEqual(quote.lines.filter((line) => line.line_type === 'addon').map((line) => line.amount_due_now), [3000, 6000, 5000])
+  assert.equal(quote.totals.total_due_now, 12500)
+  assert.equal(quote.totals.recurring_annual, 12500)
+  assert.deepEqual(quote.lines.filter((line) => line.line_type === 'addon').map((line) => line.amount_due_now), [2500, 3500, 2000])
 
   // Trial once per property: P0 due now but full annual still shown.
   const trialQuote = buildCommercialOfferSnapshot({
@@ -270,7 +273,7 @@ test('Bar annual add-ons are collected in the first annual invoice as well as an
     trialAlreadyUsed: false
   })
   assert.equal(trialQuote.totals.total_due_now, 0)
-  assert.equal(trialQuote.totals.recurring_annual, 18500)
+  assert.equal(trialQuote.totals.recurring_annual, 12500)
   assert.equal(trialQuote.trial.eligible, true)
 
   const migration = read('supabase/migrations/20260816090000_command_central_subscription_truth_hardening.sql')

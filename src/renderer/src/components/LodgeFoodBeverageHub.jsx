@@ -10,6 +10,7 @@ import HposFloorPlan from './hospitality-pos/HposFloorPlan'
 import FnbOutletContext from './fnb/FnbOutletContext'
 import FnbTodayView from './fnb/FnbTodayView'
 import FnbMenuAvailability from './fnb/FnbMenuAvailability'
+import FnbAddItem from './fnb/FnbAddItem'
 import FnbModulePanel from './fnb/FnbModulePanel'
 import FnbRoomService from './fnb/FnbRoomService'
 import FnbMealPlans from './fnb/FnbMealPlans'
@@ -19,12 +20,12 @@ import FnbDemandPlanning from './fnb/FnbDemandPlanning'
 import FnbConsolidatedReport from './fnb/FnbConsolidatedReport'
 import { useFnbModules } from '../hooks/useFnbModules'
 
-const DAILY_WORKSPACE_IDS = Object.freeze(['today', 'floor', 'kitchen', 'menu', 'more'])
+const DAILY_WORKSPACE_IDS = Object.freeze(['today', 'floor', 'kitchen', 'menu'])
 const WORKSPACES = Object.freeze([
   { id: 'today', label: 'Today', icon: Sparkles, description: 'Only what needs action right now.', capabilities: ['pos.view'], core: true },
   { id: 'floor', label: 'Tables', icon: LayoutGrid, description: 'Find a table or open bill, then start or resume it in the existing till.', capabilities: ['pos.manage'], core: true },
-  { id: 'kitchen', label: 'Kitchen tickets', icon: ChefHat, description: 'Work the live queue for the selected outlet.', capabilities: ['pos.manage', 'reports.view'], core: true },
-  { id: 'menu', label: 'Menu availability', icon: CookingPot, description: 'Find an item, see its status, and open it in the canonical Lodge menu.', capabilities: ['pos.menu_manage', 'inventory.manage'], core: true },
+  { id: 'kitchen', label: 'Kitchen tickets', icon: ChefHat, description: 'Work the live queue for the selected outlet.', capabilities: ['pos.view', 'pos.manage', 'reports.view'], core: true },
+  { id: 'menu', label: 'Menu', icon: CookingPot, description: 'Find an item, see its status, and open it in the canonical Lodge menu.', capabilities: ['pos.menu_manage', 'inventory.manage', 'pos.view'], core: true },
   { id: 'stock', label: 'Stock & purchasing', icon: PackageSearch, description: 'Use Lodge Inventory for stock control and the mature purchasing tools for orders, lots, and reorder suggestions.', capabilities: ['inventory.view', 'pos.manage'], core: true },
   { id: 'team', label: 'Outlet team', icon: UsersRound, description: 'Service shifts, roster, performance, tips, and accountability.', capabilities: ['pos.manage', 'staff.view', 'workforce_scheduling.view'], core: true },
   { id: 'close', workspace: 'finance', label: 'Cash & close', icon: WalletCards, description: 'Cash-up review, settlements, table deposits, and outlet close.', capabilities: ['pos.cashup', 'reports.view'], core: true },
@@ -40,7 +41,7 @@ const WORKSPACES = Object.freeze([
 
 const QUICK_ACTIONS = Object.freeze([
   { to: '/pos?from=food-beverage', label: 'New order', icon: ShoppingCart, capability: 'pos.manage', primary: true },
-  { to: '/pos?tab=cashup', label: 'Cash-up', icon: WalletCards, capability: 'pos.cashup' },
+  { to: '/food-beverage/close', label: 'Cash-up', icon: WalletCards, capability: 'pos.cashup' },
   { to: '/inventory?scope=food-beverage', label: 'Stock', icon: PackageSearch, capability: 'inventory.view' },
   { to: '/reports?tab=pos', label: 'Sales report', icon: BarChart3, capability: 'reports.view' }
 ])
@@ -164,6 +165,9 @@ export default function LodgeFoodBeverageHub() {
                   const to = item.to.startsWith('/inventory') ? inventoryLink : item.to.startsWith('/reports') ? reportsLink : (item.to.startsWith('/pos') || item.to.startsWith('/food-beverage')) ? withOutlet(item.to, outletId) : item.to
                   return <NavLink key={item.to} to={to} className={`${item.primary ? 'bb-btn-primary' : 'bb-btn-outline'} inline-flex min-h-11 items-center justify-center gap-2`}><Icon size={16} />{item.label}</NavLink>
                 })}
+                {canAccessCapability(access, 'pos.menu_manage') && (
+                  <NavLink to={withOutlet('/food-beverage/more', outletId)} className="bb-btn-outline inline-flex min-h-11 items-center justify-center gap-2"><FlaskConical size={16} />Setup</NavLink>
+                )}
               </div>
             </div>
           </div>
@@ -225,7 +229,13 @@ export default function LodgeFoodBeverageHub() {
       ) : selected.id === 'fnb-reports' ? (
         <div className="mx-auto max-w-[1600px] p-4 pt-3 md:p-6 md:pt-3"><FnbConsolidatedReport outletId={outletId} /></div>
       ) : selected.id === 'menu' ? (
-        <div className="mx-auto max-w-[1600px] p-4 pt-3 md:p-6 md:pt-3"><FnbMenuAvailability outletId={outletId} /></div>
+        <div className="mx-auto max-w-[1600px] p-4 pt-3 md:p-6 md:pt-3">
+          {searchParams.get('addItem') === '1'
+            ? <FnbAddItem outletId={outletId} />
+            : searchParams.get('edit')
+              ? <FnbAddItem outletId={outletId} editItemId={searchParams.get('edit')} />
+              : <FnbMenuAvailability outletId={outletId} />}
+        </div>
       ) : <RestaurantWorkspace workspace={selected.workspace || selected.id} context="property-outlet" theme="lodge" compactHeader outletId={outletId} fnbModules={preferenceMap} enabledTabs={selected.id === 'kitchen' ? ['live'] : null} returnTo={`/food-beverage/${selected.id}${outletId ? `?outlet=${encodeURIComponent(outletId)}` : ''}`} />}
       <div className="mx-auto max-w-[1600px] px-4 pb-6 md:px-6" />
     </div>

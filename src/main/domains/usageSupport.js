@@ -13,9 +13,12 @@ import {
 } from '../../shared/subscriptionPlans.js';
 
 /** @typedef {Record<string, unknown>} UsagePropertyView */
-/** @typedef {{isAbovePlan?: unknown, isBlocked?: unknown, isInGrace?: unknown, effectiveLimit?: unknown, used?: unknown}} UsageStatusView */
-/** @typedef {{targetMonthStatus?: UsageStatusView, combinedStatus?: UsageStatusView, creationMonthStatus?: UsageStatusView, isBlocked?: unknown}} UsageBookingAllowanceView */
-/** @typedef {{plan: string, limits: import('../../shared/subscriptionPlans.js').UsageLimits, usage: {monthlyBookings?: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}, source: string, statuses: {rooms?: UsageStatusView, users?: UsageStatusView, bookings?: UsageStatusView, bookingTargetMonth?: UsageStatusView, bookingCreationMonth?: UsageStatusView}, bookingAllowance: UsageBookingAllowanceView, recommendation: unknown, monthlyResetCopy: string, [field: string]: unknown}} UsageSummary */
+/**
+ * @typedef {import('../../shared/desktopIpcContracts.js').UsageLimitSummary & {
+ *   status?: import('../../shared/desktopIpcContracts.js').UsageLimitStatusSnapshot,
+ *   warning?: string
+ * }} UsageSummary
+ */
 
 /** @param {Date} [now] */
 export function getMonthWindowIso(now = new Date()) {
@@ -99,7 +102,7 @@ export function getCachedEntityUsageCounts({ targetMonthDate = new Date(), creat
   };
 }
 
-/** @param {string} plan @param {import('../../shared/subscriptionPlans.js').UsageLimits} limits @param {{monthlyBookings?: number, targetMonthBookings: number, creationMonthBookings: number, rooms: number, users: number}} usage @param {string} source @returns {UsageSummary} */
+/** @param {string} plan @param {import('../../shared/subscriptionPlans.js').UsageLimits} limits @param {UsageSummary['usage']} usage @param {'cache'|'remote'} source @returns {UsageSummary} */
 export function buildUsageSummary(plan, limits, usage, source) {
   const bookingAllowance = evaluateBookingCreationAllowance({
     plan,

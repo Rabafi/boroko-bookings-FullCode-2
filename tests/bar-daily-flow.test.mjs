@@ -33,7 +33,7 @@ test('wizard keeps Products and Stock as views over one flow', () => {
   assert.match(source, /never bulk-overwritten/)
   // Opening stock never replayed on edit.
   assert.match(source, /opening stock is never replayed/i)
-  assert.match(source, /opening_stock: editing \? 0/)
+  assert.match(source, /opening_stock: editing \|\| form\.stockChoice !== "create" \? 0/)
   // Early duplicate detection with recovery.
   assert.match(source, /Already exists/)
   assert.match(source, /Use existing product/)

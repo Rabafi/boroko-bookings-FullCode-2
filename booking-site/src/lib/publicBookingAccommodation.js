@@ -1,9 +1,13 @@
+// @ts-check
 import { computeStayTotal, isCampsitePriced, normalizeRateMode } from '../../../src/shared/accommodation.js'
 
 /** @typedef {{id: string, capacity_adults?: number|string|null, capacity_children?: number|string|null, max_tents?: number|string|null, max_vehicles?: number|string|null, max_occupancy?: number|string|null, total_price?: number|string|null, rate_per_night?: number|string|null, room_type?: unknown, room_number?: unknown, rate_mode?: unknown, accommodation_kind?: unknown}} PublicAccommodationUnitExpectedData */
 /** @typedef {{adults: number|string, children: number|string, tents: number|string, vehicles: number|string}} PublicAccommodationCountsExpectedData */
 /** @typedef {{room_id: string, adults: number, children: number, tents: number, vehicles: number}} PublicAccommodationLine */
 /** @typedef {{roomId: string, label: unknown, room_id: string, adults: number, children: number, tents: number, vehicles: number, total: number}} PublicAccommodationLineEstimate */
+/** @typedef {{adults: number|null, children: number|null, tents: number|null, vehicles: number|null, guests: number|null}} PublicAccommodationLimits */
+/** @typedef {{adults: number, children: number, tents: number, vehicles: number}} PublicAccommodationTotals */
+/** @typedef {{lines: PublicAccommodationLine[], lineEstimates: PublicAccommodationLineEstimate[], errors: string[], valid: boolean, estimate: number, limits: PublicAccommodationLimits, totals: PublicAccommodationTotals}} PublicAccommodationDraft */
 
 /** @param {unknown} value @param {string} label @param {string[]} errors @returns {number|null} */
 function readCount(value, label, errors) {
@@ -27,10 +31,14 @@ function readOptionalCap(value) {
 function sumCaps(caps) {
   return caps.some((cap) => cap === null)
     ? null
-    : caps.reduce((sum, cap) => sum + cap, 0)
+    : caps.reduce(
+      /** @param {number} sum @param {number|null} cap @returns {number} */
+      (sum, cap) => cap === null ? sum : sum + cap,
+      0
+    )
 }
 
-/** @param {PublicAccommodationUnitExpectedData} unit */
+/** @param {PublicAccommodationUnitExpectedData} unit @returns {{adults: number|null, children: number|null, tents: number|null, vehicles: number|null, priced: boolean, rateMode: 'site'|'person'|'tent'|'vehicle'|'composite'}} */
 function unitCaps(unit) {
   if (isCampsitePriced(unit)) {
     // Mirror the public SQL contract: a NULL capacity column is uncapped;
@@ -86,9 +94,10 @@ function estimateRoomTotal(unit, nights) {
  * the current public RPC. The aggregate property price remains `exclusiveTotal`.
  */
 /**
- * @param {unknown} units Route state and session values are not runtime-validated here.
+ * @param {PublicAccommodationUnitExpectedData[]} units Route state and session values are not runtime-validated here; this is the expected view supplied by the booking page.
  * @param {PublicAccommodationCountsExpectedData} form
  * @param {{nights?: number, fullLodge?: boolean, exclusiveTotal?: unknown}} [options]
+ * @returns {PublicAccommodationDraft}
  */
 export function buildPublicAccommodationDraft(units, form, {
   nights = 1,
@@ -96,9 +105,7 @@ export function buildPublicAccommodationDraft(units, form, {
   exclusiveTotal = 0
 } = {}) {
   // Existing array and id checks choose rows; this expected view does not validate their remaining fields.
-  const selected = /** @type {PublicAccommodationUnitExpectedData[]} */ (
-    Array.isArray(units) ? units.filter((unit) => unit?.id) : []
-  )
+  const selected = Array.isArray(units) ? units.filter((unit) => unit?.id) : []
   const allocationUnits = fullLodge ? selected.slice(0, 1) : selected
   /** @type {string[]} */
   const errors = []
@@ -110,9 +117,11 @@ export function buildPublicAccommodationDraft(units, form, {
 
   const limits = allocationUnits.map(unitCaps)
   const adultCaps = limits.map((limit) => limit.adults)
+  /** @type {number[]} */
   const minAdults = limits.map(() => 1)
   const pricedIndexes = limits.flatMap((limit, index) => limit.priced ? [index] : [])
   const roomIndexes = limits.flatMap((limit, index) => limit.priced ? [] : [index])
+  /** @type {number[]|null} */
   let adultsPerUnit = null
   const everyLineCanMeetMinimumAdults = adultCaps.every((cap) => cap === null || cap >= 1)
   if (adults !== null && adults >= allocationUnits.length && everyLineCanMeetMinimumAdults) {
@@ -142,6 +151,7 @@ export function buildPublicAccommodationDraft(units, form, {
   const childCaps = limits.map((limit, index) => limit.priced
     ? limit.children
     : (adultsPerUnit ? Math.max(0, (limit.adults ?? 0) - adultsPerUnit[index]) : limit.adults))
+  /** @type {number[]|null} */
   let childrenPerUnit = null
   if (children !== null) {
     const pricedChildCaps = pricedIndexes.map((index) => childCaps[index])
@@ -167,7 +177,9 @@ export function buildPublicAccommodationDraft(units, form, {
   }
 
   const pricedLimits = pricedIndexes.map((index) => limits[index])
+  /** @type {number[]} */
   const tentMinimums = pricedLimits.map((limit) => limit.rateMode === 'tent' ? 1 : 0)
+  /** @type {number[]} */
   const vehicleMinimums = pricedLimits.map((limit) => limit.rateMode === 'vehicle' ? 1 : 0)
   if (!pricedIndexes.length && tents !== null && tents > 0) {
     errors.push('Tents can only be included with a campsite-priced unit. Change the tent count to 0 for this room-only stay.')

@@ -22,7 +22,7 @@
     "release:minor": "node ./scripts/release.mjs minor",
     "release:major": "node ./scripts/release.mjs major",
     "release:publish": "node ./scripts/release.mjs publish",
-    "test": "node ./tests/legacy-pos-regression.test.mjs",
+    "test": "node ./tests/legacy-pos-regression.test.mjs && node --test ./tests/pos-hardware-adapter-f06.test.mjs",
     "db:probe": "node ./scripts/probe-database-contract.mjs"
   },
   "dependencies": {

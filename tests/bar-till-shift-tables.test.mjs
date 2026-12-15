@@ -29,7 +29,7 @@ test('Bar Till gates only the floor-table read; shift loading stays unconditiona
   // operator/outlet shift is never lost when tables are skipped.
   assert.match(
     terminal,
-    /window\.api\?\.pos\?\.getCurrentShift\?\.\(selectedOutlet\.id, shiftCashierId\)/,
+    /posApi\?\.getCurrentShift\?\.\(selectedOutlet\.id, shiftCashierId\)/,
   )
   // The outlet effect re-runs when the hospitality mode flips.
   assert.match(

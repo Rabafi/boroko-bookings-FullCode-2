@@ -21,6 +21,9 @@ test('admin may be the selected Bar Till operator without an owner-role override
 
 test('desktop shared Till actor allowlists remain admin-scoped', () => {
   assert.match(main, /const SHARED_TILL_ROLES = new Set\(\['manager', 'admin', 'supervisor', 'super_admin'\]\)/)
-  assert.match(terminal, /const sharedTerminalMode = \[[\s\S]*"manager"[\s\S]*"admin"[\s\S]*"supervisor"[\s\S]*"super_admin"/)
-  assert.doesNotMatch(terminal, /const sharedTerminalMode = \[[\s\S]*"owner"/)
+  // Local authority derives shared mode from the serving principal's
+  // pos.view/pos.manage capability; the hosted branch keeps the same four
+  // admin roles and still excludes owner.
+  assert.match(terminal, /const sharedTerminalMode = localAuthority[\s\S]*?\[["']manager["'], ["']admin["'], ["']supervisor["'], ["']super_admin["']\]\.includes\(/)
+  assert.doesNotMatch(terminal, /sharedTerminalMode[\s\S]{0,300}"owner"/)
 })

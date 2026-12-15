@@ -48,6 +48,7 @@ const Inventory = lazy(() => import('./pages/Inventory'))
 const Control = lazy(() => import('./pages/Control'))
 const PosSales = lazy(() => import('./pages/PosSales'))
 const RestaurantOwner = lazy(() => import('./pages/RestaurantOwner'))
+const BarOwnerProjection = lazy(() => import('./components/BarOwnerProjection'))
 const HotelFrontDesk = lazy(() => import('./pages/HotelFrontDesk'))
 const HotelFolios = lazy(() => import('./pages/HotelFolios'))
 const PropertyOperations = lazy(() => import('./pages/PropertyOperations'))
@@ -60,7 +61,22 @@ const Prepayments = lazy(() => import('./pages/Prepayments'))
 const HotelRevenue = lazy(() => import('./pages/HotelRevenue'))
 const RoomSupplies = lazy(() => import('./pages/RoomSupplies'))
 
-const ToastContext = createContext({ showToast: () => {} })
+/** @typedef {{title: string, message?: string, tone?: 'success'|'queued'|'error', duration?: number}} ToastInput */
+/** @typedef {{id: string, title: string, message: string, tone: 'success'|'queued'|'error'}} ToastNotification */
+/** @typedef {{showToast: (toast: ToastInput) => void}} ToastContextValue */
+/** @typedef {{id: string, title: string, message: string}} BroadcastBanner */
+/** @typedef {Record<string, unknown> & {sentAt?: string|null, updatedAt?: string|null, requestBody?: string|null, deskResponse?: string|null, requestStatus?: string|null, requestCategory?: string|null, requestId?: string|null, messages?: unknown}} PwaNotificationMeta */
+/** @typedef {{id: string, sourceKey: string, title: string, message: string, tone: string, category: string, href: string|null, meta: PwaNotificationMeta|null, createdAt: string, updatedAt: string, readAt: string|null, lodgeId?: unknown}} PwaNotification */
+/** @typedef {{latest?: PwaNotification, isNew?: boolean, frontDeskUpdated?: boolean}} PwaNotificationEvent */
+/** @typedef {{urgentOnly?: boolean, frontDeskReplies?: boolean, sound?: boolean, vibration?: boolean}} NotificationPreferences */
+/** @typedef {Event & {prompt: () => Promise<unknown>}} BeforeInstallPromptEvent */
+/** @typedef {{active: boolean, startX: number, startY: number, swiped: boolean, pointerId: number|null, offsetX?: number}} NotificationGesture */
+/** @typedef {{updatedAt?: string}} LastSyncExpectedView */
+/** @typedef {{id: unknown, current_stock: unknown, reorder_level: unknown}} InventoryStockExpectedView */
+/** Expected message property view only; notification message values remain unvalidated. */
+/** @typedef {Record<string, unknown> | (Function & Record<string, unknown>)} LastSupportMessageView */
+
+const ToastContext = createContext(/** @type {ToastContextValue} */ ({ showToast: () => {} }))
 
 function PageLoader() {
   return (
@@ -70,6 +86,7 @@ function PageLoader() {
   )
 }
 
+/** @type {ServiceWorkerRegistration|null} */
 let swRegistration = null
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -110,6 +127,7 @@ if ('serviceWorker' in navigator) {
   })
 }
 
+/** @param {string} base64String */
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
@@ -117,6 +135,7 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)))
 }
 
+/** @param {NonNullable<ReturnType<typeof useAuth>['user']>} user */
 async function subscribeToPush(user) {
   try {
     if (!swRegistration || !import.meta.env.VITE_VAPID_PUBLIC_KEY) return
@@ -126,7 +145,10 @@ async function subscribeToPush(user) {
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(import.meta.env.VITE_VAPID_PUBLIC_KEY)
     })
-    const json = subscription.toJSON()
+    // The subscription is produced by the VAPID-backed subscribe call above.
+    // This expected JSON view adds no runtime guard; missing keys still fail
+    // through these direct reads into the existing best-effort catch.
+    const json = /** @type {PushSubscriptionJSON & {keys: {p256dh: string, auth: string}}} */ (subscription.toJSON())
     await supabase.from('push_subscriptions').upsert({
       lodge_id: user.lodge_id,
       user_id: user.id,
@@ -139,6 +161,7 @@ async function subscribeToPush(user) {
   }
 }
 
+/** @param {NonNullable<ReturnType<typeof useAuth>['user']>} user */
 async function unsubscribeFromPush(user) {
   try {
     if (!swRegistration) return
@@ -151,6 +174,7 @@ async function unsubscribeFromPush(user) {
   }
 }
 
+/** @returns {[boolean, import('react').Dispatch<import('react').SetStateAction<boolean>>]} */
 function useDarkMode() {
   const [dark, setDark] = useState(() => {
     try {
@@ -179,19 +203,22 @@ function useDarkMode() {
 }
 
 function BroadcastBanners() {
-  const [banners, setBanners] = useState([])
+  const [banners, setBanners] = useState(/** @type {BroadcastBanner[]} */ ([]))
 
   useEffect(() => {
     let interval
     async function load() {
-      const dismissed = JSON.parse(sessionStorage.getItem('boroko_pwa_dismissed_broadcasts') || '[]')
+      const dismissed = /** @type {unknown[]} */ (JSON.parse(sessionStorage.getItem('boroko_pwa_dismissed_broadcasts') || '[]'))
       const now = new Date().toISOString()
       const { data } = await supabase
         .from('broadcasts')
         .select('id, title, message')
         .eq('is_active', true)
         .or(`expires_at.is.null,expires_at.gt.${now}`)
-      if (data) setBanners(data.filter((item) => !dismissed.includes(item.id)))
+      // The query selects these exact columns. This describes expected rows;
+      // it does not validate data returned by Supabase.
+      const rows = /** @type {BroadcastBanner[]|null} */ (data)
+      if (rows) setBanners(rows.filter((item) => !dismissed.includes(item.id)))
     }
     load()
     interval = setInterval(() => {
@@ -227,16 +254,19 @@ function BroadcastBanners() {
 }
 
 function PwaLifecyclePrompts() {
-  const [installPrompt, setInstallPrompt] = useState(null)
+  const [installPrompt, setInstallPrompt] = useState(/** @type {BeforeInstallPromptEvent | null} */ (null))
   const [updateState, setUpdateState] = useState(() => getAppUpdateSnapshot())
   const [dismissedInstall, setDismissedInstall] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     const unsubscribeUpdateState = subscribeToAppUpdate(setUpdateState)
+    /** @param {Event} event */
     const handleInstallPrompt = (event) => {
       event.preventDefault()
-      setInstallPrompt(event)
+      // `beforeinstallprompt` is a browser-specific event with `prompt()`;
+      // the event is not transformed or validated here.
+      setInstallPrompt(/** @type {BeforeInstallPromptEvent} */ (event))
       setDismissedInstall(false)
     }
     const handleInstalled = () => {
@@ -320,7 +350,10 @@ function PwaLifecyclePrompts() {
 function SyncBanner() {
   const { user } = useAuth()
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
-  const [queueCount, setQueueCount] = useState(() => user?.lodge_id ? getQueueStatus(user.lodge_id).count : 0)
+  // A well-formed offline queue is an array, so its length is numeric. The
+  // runtime intentionally leaves persisted queue JSON unvalidated.
+  /** @type {[number, import('react').Dispatch<import('react').SetStateAction<number>>]} */
+  const [queueCount, setQueueCount] = useState(() => user?.lodge_id ? /** @type {number} */ (getQueueStatus(user.lodge_id).count) : 0)
   const [unresolvedCount, setUnresolvedCount] = useState(() => {
     try {
       const health = user?.lodge_id ? getPwaQueueHealth(user.lodge_id) : null
@@ -336,9 +369,9 @@ function SyncBanner() {
 
     const refresh = () => {
       setOnline(navigator.onLine)
-      setQueueCount(getQueueStatus(user.lodge_id).count)
+      setQueueCount(/** @type {number} */ (getQueueStatus(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id).count))
       try {
-        const health = getPwaQueueHealth(user.lodge_id)
+        const health = getPwaQueueHealth(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id)
         setUnresolvedCount((health?.blockedCount || 0) + (health?.deadLetterCount || 0))
       } catch {
         // Health is best effort; the count above is the source of truth.
@@ -348,7 +381,7 @@ function SyncBanner() {
     const pushQueue = async () => {
       refresh()
       setSyncing(true)
-      await flushOfflineQueue(user.lodge_id).catch(() => {})
+      await flushOfflineQueue(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id).catch(() => {})
       setSyncing(false)
       refresh()
     }
@@ -392,6 +425,7 @@ function SyncBanner() {
   )
 }
 
+/** @param {{side?: 'desk'|'manager', label: string, meta?: string|null, time?: string|null, children: import('react').ReactNode, muted?: boolean}} props */
 function ConversationBubble({ side = 'desk', label, meta, time, children, muted = false }) {
   const isManager = side === 'manager'
   return (
@@ -408,9 +442,11 @@ function ConversationBubble({ side = 'desk', label, meta, time, children, muted 
   )
 }
 
+/** @param {{item: PwaNotification|null, onClose: () => void, onClear: (item: PwaNotification) => void}} props */
 function NotificationDetailSheet({ item, onClose, onClear }) {
   if (!item) return null
 
+  /** @param {unknown} value */
   const prettify = (value) => String(value || '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')
@@ -435,6 +471,8 @@ function NotificationDetailSheet({ item, onClose, onClear }) {
     : []
   const relatedHref = item.href || (isFrontDeskThread ? '/control' : '')
 
+  // Support-message IDs are strings in normal rows; this type-only key view
+  // keeps an unexpected runtime value unchanged instead of coercing it.
   return (
     <div className="fixed inset-0 z-[80] flex items-end bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div
@@ -457,11 +495,11 @@ function NotificationDetailSheet({ item, onClose, onClear }) {
           {threadMessages.length > 0 ? (
             threadMessages.map((message) => (
               <ConversationBubble
-                key={message.id}
+                key={/** @type {string | number} */ (message.id)}
                 side={supportMessageSide(message)}
                 label={supportSenderName(message)}
                 meta={supportSenderMeta(message)}
-                time={message.created_at}
+                time={/** @type {string | null | undefined} */ (message.created_at)}
               >
                 {message.body}
               </ConversationBubble>
@@ -517,9 +555,10 @@ function NotificationDetailSheet({ item, onClose, onClear }) {
   )
 }
 
+/** @param {{item: PwaNotification, onOpen: (item: PwaNotification) => void, onClear: (item: PwaNotification) => void}} props */
 function NotificationCard({ item, onOpen, onClear }) {
   const [dragX, setDragX] = useState(0)
-  const gestureRef = useRef({ active: false, startX: 0, startY: 0, swiped: false, pointerId: null })
+  const gestureRef = useRef(/** @type {NotificationGesture} */ ({ active: false, startX: 0, startY: 0, swiped: false, pointerId: null }))
   const isRead = Boolean(item.readAt)
   const toneClasses = item.tone === 'error'
     ? 'border-red-900 bg-red-950/45 text-red-100'
@@ -527,6 +566,7 @@ function NotificationCard({ item, onOpen, onClear }) {
       ? 'border-amber-900 bg-amber-950/45 text-amber-100'
       : 'border-blue-900 bg-blue-950/45 text-blue-100'
 
+  /** @param {import('react').PointerEvent<HTMLButtonElement>} event */
   const handlePointerDown = (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     gestureRef.current = {
@@ -540,6 +580,7 @@ function NotificationCard({ item, onOpen, onClear }) {
     event.currentTarget.setPointerCapture?.(event.pointerId)
   }
 
+  /** @param {import('react').PointerEvent<HTMLButtonElement>} event */
   const handlePointerMove = (event) => {
     if (!gestureRef.current.active) return
     const deltaX = event.clientX - gestureRef.current.startX
@@ -619,18 +660,23 @@ function NotificationCard({ item, onOpen, onClear }) {
   )
 }
 
+/** @param {{notificationCount: number, setNotificationCount: import('react').Dispatch<import('react').SetStateAction<number>>}} props */
 function NotificationCenter({ notificationCount, setNotificationCount }) {
   const { user } = useAuth()
+  // AuthenticatedApp is reachable only after AppShell has confirmed the session.
+  const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
   const { showToast } = useToast()
-  const [notifications, setNotifications] = useState([])
-  const lastAnnouncedRef = useRef(null)
+  const [notifications, setNotifications] = useState(/** @type {PwaNotification[]} */ ([]))
+  const lastAnnouncedRef = useRef(/** @type {string|null} */ (null))
   const readyRef = useRef(false)
-  const [activeNotification, setActiveNotification] = useState(null)
+  const [activeNotification, setActiveNotification] = useState(/** @type {PwaNotification | null} */ (null))
   const [sheetOpen, setSheetOpen] = useState(false)
 
   useEffect(() => {
     if (!user?.lodge_id) return undefined
-    const current = listPwaNotifications(user.lodge_id, 6)
+    // `upsertPwaNotification` stores this canonical record shape. This expected
+    // view does not validate the browser-persisted notification cache.
+    const current = /** @type {PwaNotification[]} */ (listPwaNotifications(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id, 6))
     const latestUnread = current.find((n) => !n.readAt && n.category !== 'frontDeskRequest')
     if (latestUnread) {
       lastAnnouncedRef.current = `${latestUnread.id}:${latestUnread.updatedAt || latestUnread.createdAt || ''}`
@@ -640,14 +686,18 @@ function NotificationCenter({ notificationCount, setNotificationCount }) {
 
   useEffect(() => {
     if (!user?.lodge_id) return undefined
+    /** @param {unknown} detail */
     const refresh = (detail) => {
-      const next = listPwaNotifications(user.lodge_id, 6)
+      const next = /** @type {PwaNotification[]} */ (listPwaNotifications(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id, 6))
       setNotifications(next)
-      setNotificationCount(getUnreadOperationalNotificationCount(user.lodge_id))
+      setNotificationCount(getUnreadOperationalNotificationCount(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id))
       if (!readyRef.current) return
-      const latest = detail?.latest
+      // The runtime event producer emits this shape; this assertion leaves
+      // arbitrary custom-event detail unvalidated.
+      const event = /** @type {PwaNotificationEvent|null|undefined} */ (detail)
+      const latest = event?.latest
       const announcementId = latest ? `${latest.id}:${latest.updatedAt || latest.createdAt || ''}` : ''
-      const isNewEvent = detail?.isNew || detail?.frontDeskUpdated
+      const isNewEvent = event?.isNew || event?.frontDeskUpdated
       if (
         latest &&
         isNewEvent &&
@@ -658,12 +708,15 @@ function NotificationCenter({ notificationCount, setNotificationCount }) {
         if (isFrontDesk) {
           const messages = latest.meta?.messages
           if (Array.isArray(messages) && messages.length > 0) {
-            const lastMsg = messages[messages.length - 1]
-            if (lastMsg?.sender_user_id && lastMsg.sender_user_id === user.id) return
-            if (supportMessageSide(lastMsg) === 'manager') return
+            const lastMsg = /** @type {unknown[]} */ (messages)[messages.length - 1]
+            const lastMessageRecord = /** @type {LastSupportMessageView | null | undefined} */ (lastMsg)
+            if (lastMessageRecord?.sender_user_id && lastMessageRecord.sender_user_id === /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).id) return
+            if (supportMessageSide(lastMessageRecord) === 'manager') return
           }
         }
-        const prefs = getNotificationSettings()
+        // The settings defaults describe boolean preferences; the setter stores
+        // caller data as-is. This expected view does not validate stored JSON.
+        const prefs = /** @type {NotificationPreferences} */ (getNotificationSettings())
         if (isFrontDesk && !prefs.frontDeskReplies) return
         const isUrgent = latest.tone === 'error' || latest.tone === 'warn'
         const vibrateType = isFrontDesk ? 'reply' : isUrgent ? 'urgent' : 'ordinary'
@@ -696,8 +749,9 @@ function NotificationCenter({ notificationCount, setNotificationCount }) {
     }
   }, [activeNotification, notifications])
 
+  /** @param {PwaNotification} item */
   const clearNotification = (item) => {
-    dismissPwaNotification(user.lodge_id, item.sourceKey || item.id)
+    dismissPwaNotification(authenticatedUser.lodge_id, item.sourceKey || item.id)
     if (activeNotification?.id === item.id) {
       setActiveNotification(null)
     }
@@ -750,7 +804,7 @@ function NotificationCenter({ notificationCount, setNotificationCount }) {
                     key={item.id}
                     item={item}
                     onOpen={(notification) => {
-                      markPwaNotificationRead(user.lodge_id, notification.id)
+                      markPwaNotificationRead(authenticatedUser.lodge_id, notification.id)
                       setActiveNotification(notification)
                     }}
                     onClear={clearNotification}
@@ -771,6 +825,7 @@ function NotificationCenter({ notificationCount, setNotificationCount }) {
   )
 }
 
+/** @param {{title?: string}} props */
 function LockedView({ title = 'Access Restricted' }) {
   return (
     <div className="min-h-[60vh] flex flex-col items-center justify-center px-6 text-center">
@@ -780,6 +835,7 @@ function LockedView({ title = 'Access Restricted' }) {
   )
 }
 
+/** @param {{toasts: ToastNotification[]}} props */
 function ToastViewport({ toasts }) {
   if (!toasts.length) return null
 
@@ -804,10 +860,12 @@ function ToastViewport({ toasts }) {
   )
 }
 
+/** @param {{children: import('react').ReactNode}} props */
 function ToastProvider({ children }) {
-  const [toasts, setToasts] = useState([])
+  const [toasts, setToasts] = useState(/** @type {ToastNotification[]} */ ([]))
 
   const showToast = useMemo(() => (
+    /** @param {ToastInput} param0 */
     ({ title, message = '', tone = 'success', duration = 2600 }) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       setToasts((current) => [...current, { id, title, message, tone }])
@@ -833,15 +891,19 @@ function GlobalStatusFooter() {
   const { user } = useAuth()
   const location = useLocation()
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine))
-  const [queueCount, setQueueCount] = useState(() => user?.lodge_id ? getQueueStatus(user.lodge_id).count : 0)
-  const [lastSync, setLastSync] = useState(() => user?.lodge_id ? getRuntimeMeta(user.lodge_id, 'last-sync', null) : null)
+  // This metadata is written by the queue flusher as an object with a numeric
+  // count and ISO timestamp; persisted cache metadata remains unvalidated.
+  /** @type {[number, import('react').Dispatch<import('react').SetStateAction<number>>]} */
+  const [queueCount, setQueueCount] = useState(() => user?.lodge_id ? /** @type {number} */ (getQueueStatus(user.lodge_id).count) : 0)
+  /** @type {[LastSyncExpectedView|null, import('react').Dispatch<import('react').SetStateAction<LastSyncExpectedView|null>>]} */
+  const [lastSync, setLastSync] = useState(() => user?.lodge_id ? /** @type {LastSyncExpectedView|null} */ (getRuntimeMeta(user.lodge_id, 'last-sync', null)) : null)
 
   useEffect(() => {
     if (!user?.lodge_id) return undefined
     const refresh = () => {
       setOnline(typeof navigator === 'undefined' ? true : navigator.onLine)
-      setQueueCount(getQueueStatus(user.lodge_id).count)
-      setLastSync(getRuntimeMeta(user.lodge_id, 'last-sync', null))
+      setQueueCount(/** @type {number} */ (getQueueStatus(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id).count))
+      setLastSync(/** @type {LastSyncExpectedView|null} */ (getRuntimeMeta(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user).lodge_id, 'last-sync', null)))
     }
     const unsubscribeQueue = subscribeRuntimeEvent('boroko:pwa-queue', refresh)
     const unsubscribeCache = subscribeRuntimeEvent('boroko:pwa-cache', refresh)
@@ -856,6 +918,7 @@ function GlobalStatusFooter() {
     }
   }, [user?.lodge_id])
 
+  /** @type {Record<string, string|undefined>} */
   const pageLabels = {
     '/': 'Home',
     '/bookings': 'Bookings',
@@ -884,6 +947,7 @@ function GlobalStatusFooter() {
   )
 }
 
+/** @param {{capability?: string, children: import('react').ReactNode}} props */
 function Guard({ capability, children }) {
   const { access, can } = useFeatures()
   if (capability && access && !can(capability)) return <LockedView />
@@ -902,13 +966,13 @@ function ManagerPwaPlanLocked() {
         <p className="text-xs uppercase tracking-[0.25em] text-purple-300">Pro Feature</p>
         <h1 className="text-2xl font-bold text-white mt-3">Manager mobile app locked</h1>
         <p className="text-sm text-gray-300 mt-3">
-          {user?.lodge_display_name || entitlement?.lodge_name || 'This lodge'} is not currently entitled to the manager mobile app.
+          {/** @type {string} */ (user?.lodge_display_name || entitlement?.lodge_name || 'This lodge')} is not currently entitled to the manager mobile app.
         </p>
         <p className="text-sm text-gray-400 mt-2">
           The manager mobile app sits inside the {proPlan.name} plan because {proPlan.pitch.toLowerCase()}.
         </p>
         <div className="rounded-2xl bg-purple-950/40 border border-purple-900/60 px-4 py-3 mt-5 text-sm text-purple-200">
-          Current plan: {normalizeSubscriptionPlan(entitlement?.plan || 'Starter')}
+          Current plan: {normalizeSubscriptionPlan(/** @type {string} */ (entitlement?.plan || 'Starter'))}
         </div>
         <button
           onClick={logout}
@@ -921,10 +985,11 @@ function ManagerPwaPlanLocked() {
   )
 }
 
+/** @param {{alertCount: number, dark: boolean, setAlertCount: import('react').Dispatch<import('react').SetStateAction<number>>, notificationCount: number, setNotificationCount: import('react').Dispatch<import('react').SetStateAction<number>>}} props */
 function AuthenticatedShell({ alertCount, dark, setAlertCount, notificationCount, setNotificationCount }) {
   const { user } = useAuth()
   const { entitlement, features, loading: entitlementLoading } = useFeatures()
-  const lastUserRef = useRef(null)
+  const lastUserRef = useRef(/** @type {ReturnType<typeof useAuth>['user']} */ (null))
 
   useEffect(() => {
     if (user) {
@@ -946,16 +1011,20 @@ function AuthenticatedShell({ alertCount, dark, setAlertCount, notificationCount
     const inventoryEnabled = Object.keys(features || {}).length === 0 || features?.inventory !== false
     const restaurantMode = isRestaurantProductFamily(user?.product_family)
 
+    /** @param {PromiseLike<{data: unknown, error: unknown}>} query @returns {Promise<InventoryStockExpectedView[]>} */
     const safeRows = async (query) => {
       try {
         const { data, error } = await query
         if (error) return []
-        return Array.isArray(data) ? data : []
+        // Callers select these exact inventory columns. This view leaves
+        // Supabase data unvalidated while avoiding a broad SDK `any`.
+        return Array.isArray(data) ? /** @type {InventoryStockExpectedView[]} */ (data) : []
       } catch {
         return []
       }
     }
 
+    /** @param {PromiseLike<{count: number|null, error: unknown}>} query */
     const safeCount = async (query) => {
       try {
         const { count, error } = await query
@@ -1042,11 +1111,14 @@ function AuthenticatedShell({ alertCount, dark, setAlertCount, notificationCount
   return <AuthenticatedApp alertCount={alertCount} dark={dark} setAlertCount={setAlertCount} notificationCount={notificationCount} setNotificationCount={setNotificationCount} />
 }
 
+/** @param {{alertCount: number, dark: boolean, setAlertCount: import('react').Dispatch<import('react').SetStateAction<number>>, notificationCount: number, setNotificationCount: import('react').Dispatch<import('react').SetStateAction<number>>}} props */
 function AuthenticatedApp({ alertCount, dark, setAlertCount, notificationCount, setNotificationCount }) {
   const { user } = useAuth()
-  const { features } = useFeatures()
+  const { features } = /** @type {{features: Record<string, unknown>}} */ (useFeatures())
   const { unreadCount: inboxUnreadCount } = useInbox()
-  const shell = getPwaShellConfig(user?.product_family)
+  // AppShell renders authenticated routes only after confirming a session user.
+  const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
+  const shell = getPwaShellConfig(authenticatedUser.product_family)
   const logoSrc = getPwaProductLogo(shell.productFamily, { light: dark })
 
   useEffect(() => {
@@ -1069,10 +1141,10 @@ function AuthenticatedApp({ alertCount, dark, setAlertCount, notificationCount, 
             <img src={logoSrc} alt={shell.brandTitle} className="max-h-full max-w-full object-contain" draggable="false" />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-white">{user.lodge_display_name || 'Manager'}</p>
+            <p className="truncate text-xs font-semibold text-white">{/** @type {string} */ (authenticatedUser.lodge_display_name || 'Manager')}</p>
             <p className="truncate text-[10px] text-gray-400">
-              {shell.productFamilyLabel || user.product_family_label}
-              {user.package_label ? ` · ${user.package_label}` : ''}
+              {/** @type {string} */ (shell.productFamilyLabel || authenticatedUser.product_family_label)}
+              {authenticatedUser.package_label ? ` · ${authenticatedUser.package_label}` : ''}
             </p>
           </div>
         </div>
@@ -1104,6 +1176,7 @@ function AuthenticatedApp({ alertCount, dark, setAlertCount, notificationCount, 
           <Route path="/inventory" element={<Suspense fallback={<PageLoader />}><Guard capability="inventory.view"><Inventory /></Guard></Suspense>} />
           <Route path="/pos" element={<Suspense fallback={<PageLoader />}><Guard capability="pos.reports"><PosSales /></Guard></Suspense>} />
           <Route path="/restaurant-owner" element={<ProductRouteGuard path="/restaurant-owner" productFamily={user?.product_family}><Suspense fallback={<PageLoader />}><RestaurantOwner /></Suspense></ProductRouteGuard>} />
+          <Route path="/bar-owner" element={<ProductRouteGuard path="/bar-owner" productFamily={user?.product_family}><Suspense fallback={<PageLoader />}><BarOwnerProjection /></Suspense></ProductRouteGuard>} />
           <Route path="/hotel-dashboard" element={<ProductRouteGuard path="/hotel-dashboard" productFamily={user?.product_family}><Suspense fallback={<PageLoader />}><HotelFrontDesk /></Suspense></ProductRouteGuard>} />
           <Route path="/folios" element={<ProductRouteGuard path="/folios" productFamily={user?.product_family}><Suspense fallback={<PageLoader />}><Guard capability="folios.view"><HotelFolios /></Guard></Suspense></ProductRouteGuard>} />
           <Route path="/calendar" element={<ProductRouteGuard path="/calendar" productFamily={user?.product_family}><Suspense fallback={<PageLoader />}><PropertyOperations mode="calendar" /></Suspense></ProductRouteGuard>} />
@@ -1130,11 +1203,12 @@ function AuthenticatedApp({ alertCount, dark, setAlertCount, notificationCount, 
   )
 }
 
+/** @param {{path: string, productFamily: string|null|undefined, children: import('react').ReactNode}} props */
 function ProductRouteGuard({ path, productFamily, children }) {
   const { user } = useAuth()
-  const { features, loading } = useFeatures()
+  const { features, loading } = /** @type {{features: Record<string, unknown>, loading: boolean}} */ (useFeatures())
   if (loading) return <PageLoader />
-  if (!isPwaRouteAllowed(path, productFamily, user?.hospitality_mode, features)) {
+  if (!isPwaRouteAllowed(path, productFamily, /** @type {string | null | undefined} */ (user?.hospitality_mode), features)) {
     return <Navigate to="/" replace />
   }
   return children
@@ -1190,6 +1264,7 @@ function AppShell() {
   )
 }
 
+/** @param {{lodgeId: string}} props */
 function DeviceHealthHeartbeat({ lodgeId }) {
   useEffect(() => {
     if (!lodgeId) return undefined

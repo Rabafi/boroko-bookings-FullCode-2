@@ -36,11 +36,11 @@ test('cash-up evidence never converts malformed money into zero or Balanced', ()
   const zero = getCashupEvidence({ expected_cash_drawer: 0, counted_by_method: { cash: 0 } })
   assert.deepEqual(zero, { expected: 0, counted: 0, complete: true, variance: 0 })
   assert.equal(cashupApprovalAllowed({ expected_cash_drawer: 0, counted_by_method: { cash: 0 } }), true)
-  assert.equal(formatRecordedMoney(0), 'P 0.00')
+  assert.equal(formatRecordedMoney(0), '0.00')
 
   const short = getCashupEvidence({ expected_cash_drawer: '10.00', counted_by_method: { cash: '9.995' } })
   assert.ok(Math.abs(short.variance + 0.005) < 1e-9)
-  assert.match(formatRecordedMoney(short.variance), /^P -?0\.01$/)
+  assert.match(formatRecordedMoney(short.variance), /^-?0\.01$/)
 })
 
 test('single stock validation distinguishes blank, non-finite, zero and receive constraints', () => {

@@ -1,0 +1,228 @@
+
+> tsa-bonno-hospitalityos@1.5.7 build
+> node ./scripts/product-app.mjs lodge-camp build
+
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 200 modules transformed.
+rendering chunks...
+[plugin vite:reporter] 
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackup.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackupAutomation.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/database.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackupAutomation.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterRecovery.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter] 
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterAudit.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackupAutomation.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/database.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter] 
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshQueueMerge.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshClient.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshLifecycle.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshServer.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter] 
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshStateSync.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshQueueMerge.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshServer.js, dynamic import will not move module into another chunk.
+
+out/lodge-camp/main/meshLifecycle-DzrVfdp5.js      5.25 kB
+out/lodge-camp/main/index.js                   4,158.24 kB
+✓ built in 51.12s
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 2 modules transformed.
+rendering chunks...
+out/lodge-camp/preload/index.mjs  113.10 kB
+✓ built in 279ms
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 2415 modules transformed.
+rendering chunks...
+../../out/lodge-camp/renderer/index.html                                                    2.67 kB
+../../out/lodge-camp/renderer/assets/tsa-bonno-hotelos-logo-light-B0qWLep3.png             33.60 kB
+../../out/lodge-camp/renderer/assets/tsa-bonno-lodgingos-logo-light-Clos4yRk.png           35.56 kB
+../../out/lodge-camp/renderer/assets/tsa-bonno-restaurant-bar-os-logo-light-DnRTBnOp.png   39.74 kB
+../../out/lodge-camp/renderer/assets/tsa-bonno-hotelos-logo-color-v-igh5RB.png             52.46 kB
+../../out/lodge-camp/renderer/assets/tsa-bonno-lodgingos-logo-color-CwAI4z2g.png           58.52 kB
+../../out/lodge-camp/renderer/assets/tsa-bonno-restaurant-bar-os-logo-color-nJlNzSJU.png   65.57 kB
+../../out/lodge-camp/renderer/assets/index-BxaewqaF.css                                   462.67 kB
+../../out/lodge-camp/renderer/assets/adminExport-BaKRbpKp.js                                0.42 kB
+../../out/lodge-camp/renderer/assets/adminApi-DxOJTDY6.js                                   0.58 kB
+../../out/lodge-camp/renderer/assets/localDate-b2hcwXOZ.js                                  0.64 kB
+../../out/lodge-camp/renderer/assets/transportUnpack-DzbUZmJQ.js                            0.87 kB
+../../out/lodge-camp/renderer/assets/archivedStock-DFbREY_R.js                              0.98 kB
+../../out/lodge-camp/renderer/assets/StatusBadge-DMMcS_Dx.js                                0.99 kB
+../../out/lodge-camp/renderer/assets/UsageLimitIndicator-CdyDi96k.js                        1.34 kB
+../../out/lodge-camp/renderer/assets/bookingFinancials-CbFZvWfS.js                          1.73 kB
+../../out/lodge-camp/renderer/assets/barLocalPagination-BTTgMnpo.js                         2.07 kB
+../../out/lodge-camp/renderer/assets/wasteSummary-DVkHyQlk.js                               2.15 kB
+../../out/lodge-camp/renderer/assets/DataViewToolbar-DMjPmpEN.js                            2.24 kB
+../../out/lodge-camp/renderer/assets/UpgradeNudgeBanner-B-XvsjRc.js                         2.29 kB
+../../out/lodge-camp/renderer/assets/paymentMethods-C4icfKge.js                             2.66 kB
+../../out/lodge-camp/renderer/assets/EnterpriseAddonPlaceholder-DPrIt2-z.js                 2.81 kB
+../../out/lodge-camp/renderer/assets/HorizontalScrollArea-DyV4Cl2Y.js                       3.23 kB
+../../out/lodge-camp/renderer/assets/tillSound-CqRXvixX.js                                  3.25 kB
+../../out/lodge-camp/renderer/assets/ConfirmDialog-BB1KLDyP.js                              3.45 kB
+../../out/lodge-camp/renderer/assets/barcodeScanner-b4pLRTJD.js                             4.37 kB
+../../out/lodge-camp/renderer/assets/subscriptionRequest-DiqMKQfK.js                        4.53 kB
+../../out/lodge-camp/renderer/assets/Welcome-CTv2Eoca.js                                    4.80 kB
+../../out/lodge-camp/renderer/assets/uiVocabulary-DbxMpUcB.js                               5.56 kB
+../../out/lodge-camp/renderer/assets/nativeStockApi-Bl_O98Z_.js                             5.98 kB
+../../out/lodge-camp/renderer/assets/supportThreads-BC-_ts3M.js                             6.02 kB
+../../out/lodge-camp/renderer/assets/GlobalSearch-G433_lnB.js                               6.43 kB
+../../out/lodge-camp/renderer/assets/RestaurantAlerts-X2EOg5kg.js                           6.93 kB
+../../out/lodge-camp/renderer/assets/dayUseReporting-BcxC_qvu.js                            7.04 kB
+../../out/lodge-camp/renderer/assets/cashupSubmission-C8vLQgjO.js                           8.08 kB
+../../out/lodge-camp/renderer/assets/RestaurantChecklists-DFTzvKS7.js                       8.49 kB
+../../out/lodge-camp/renderer/assets/HotelRolesConfig-DosgSmeE.js                           8.58 kB
+../../out/lodge-camp/renderer/assets/MasterSetup-CrkLA7GT.js                                8.95 kB
+../../out/lodge-camp/renderer/assets/posFinancialTruth-BI_oHpcN.js                          9.36 kB
+../../out/lodge-camp/renderer/assets/drawerPeriodSubmission-DvALk_AE.js                    10.20 kB
+../../out/lodge-camp/renderer/assets/HposAttendanceKiosk-59vbO9Zo.js                       10.30 kB
+../../out/lodge-camp/renderer/assets/HotelKpis-p7AQ6BXn.js                                 10.35 kB
+../../out/lodge-camp/renderer/assets/RestaurantShifts-BN1cOzuQ.js                          10.70 kB
+../../out/lodge-camp/renderer/assets/UsageUpgradePrompt-CRgeE8i7.js                        10.77 kB
+../../out/lodge-camp/renderer/assets/HposFloorPlan-BXZYWsDL.js                             11.30 kB
+../../out/lodge-camp/renderer/assets/RestaurantKitchenAnalytics-_V6Hkub2.js                11.30 kB
+../../out/lodge-camp/renderer/assets/AdminToday-PwRnwwYO.js                                11.43 kB
+../../out/lodge-camp/renderer/assets/HposSharedCashup-Dx8SLN9t.js                          11.56 kB
+../../out/lodge-camp/renderer/assets/RestaurantOwnerDigest-qnNz0r3C.js                     11.75 kB
+../../out/lodge-camp/renderer/assets/accommodation-D2WWZ8lP.js                             11.79 kB
+../../out/lodge-camp/renderer/assets/RestaurantCustomers-DDYbMTwV.js                       12.03 kB
+../../out/lodge-camp/renderer/assets/SurfaceIntelligence-0O1GhSm1.js                       12.33 kB
+../../out/lodge-camp/renderer/assets/RestaurantTables-QlZt7BLV.js                          12.39 kB
+../../out/lodge-camp/renderer/assets/AdvancedHousekeeping-CnpWszw5.js                      12.63 kB
+../../out/lodge-camp/renderer/assets/StaffProductivityPanel-CpdOnjii.js                    13.62 kB
+../../out/lodge-camp/renderer/assets/barLocalRestaurantStockApi-BdmrrJoQ.js                14.01 kB
+../../out/lodge-camp/renderer/assets/RestaurantKitchen-CJB1epyR.js                         14.45 kB
+../../out/lodge-camp/renderer/assets/RestaurantAccountingUi-DIxet1dm.js                    14.70 kB
+../../out/lodge-camp/renderer/assets/HposSetupReadiness-CMCWy15R.js                        14.85 kB
+../../out/lodge-camp/renderer/assets/RestaurantStaffPerformance-vuUIu8kx.js                15.03 kB
+../../out/lodge-camp/renderer/assets/RoomAttributes-DvJZRw--.js                            15.42 kB
+../../out/lodge-camp/renderer/assets/GuestPortalConfig-DIfDUcMO.js                         15.88 kB
+../../out/lodge-camp/renderer/assets/OfflineNotice-C5K7jsZK.js                             16.02 kB
+../../out/lodge-camp/renderer/assets/RestaurantMenu-BgdzScCB.js                            16.02 kB
+../../out/lodge-camp/renderer/assets/BulkActions-0oP2NYLy.js                               16.16 kB
+../../out/lodge-camp/renderer/assets/EarlyLateCheckout-BpTSEL-6.js                         16.26 kB
+../../out/lodge-camp/renderer/assets/RoomMoves-ClKTUftr.js                                 16.61 kB
+../../out/lodge-camp/renderer/assets/SystemHealth-DUg48Pml.js                              17.05 kB
+../../out/lodge-camp/renderer/assets/CancellationPolicies-DYUn8r0y.js                      17.27 kB
+../../out/lodge-camp/renderer/assets/propertyPresentation-DpM1qJ1_.js                      17.36 kB
+../../out/lodge-camp/renderer/assets/RestaurantPurchaseSuggestions-BD_T1yzF.js             17.58 kB
+../../out/lodge-camp/renderer/assets/RestaurantDailyClose-LUcN20Na.js                      17.62 kB
+../../out/lodge-camp/renderer/assets/hposCashupApi-C0nRswhr.js                             17.66 kB
+../../out/lodge-camp/renderer/assets/GroupOperations-BUv0U7o8.js                           18.01 kB
+../../out/lodge-camp/renderer/assets/CorporateBilling-BPSERGXm.js                          18.20 kB
+../../out/lodge-camp/renderer/assets/NightAuditEnterprise-BYK9rgeU.js                      18.22 kB
+../../out/lodge-camp/renderer/assets/BasicReports-BM7mLhQy.js                              18.30 kB
+../../out/lodge-camp/renderer/assets/RestaurantCashDrawer-b2t-bpaa.js                      18.36 kB
+../../out/lodge-camp/renderer/assets/FloorsSections-28Ns4xu6.js                            18.47 kB
+../../out/lodge-camp/renderer/assets/HposKitchen-BB-LT9kQ.js                               18.50 kB
+../../out/lodge-camp/renderer/assets/OperationsCompliance-DR-qPNQV.js                      18.85 kB
+../../out/lodge-camp/renderer/assets/CorporateAccounts-CJGcBmtD.js                         19.43 kB
+../../out/lodge-camp/renderer/assets/RateCalendar-CD8Z7BuJ.js                              19.56 kB
+../../out/lodge-camp/renderer/assets/HposCustomers-BUcHlDhy.js                             19.90 kB
+../../out/lodge-camp/renderer/assets/RevenueManager-BgEJGLpN.js                            19.97 kB
+../../out/lodge-camp/renderer/assets/RestaurantCombos-D5EYkCWT.js                          20.20 kB
+../../out/lodge-camp/renderer/assets/RestaurantRecipeVariance-CWal5sqI.js                  20.49 kB
+../../out/lodge-camp/renderer/assets/HposMyCashup-CZZDCKpD.js                              20.73 kB
+../../out/lodge-camp/renderer/assets/StarterRecoveryWorkspace-B-ThXvgK.js                  20.78 kB
+../../out/lodge-camp/renderer/assets/EnterpriseWorkflowWorkspace-3plxy_C4.js               21.08 kB
+../../out/lodge-camp/renderer/assets/ExecutiveCockpit-DfJjIzAp.js                          21.27 kB
+../../out/lodge-camp/renderer/assets/RoomTypes-DBJJ6zgg.js                                 21.42 kB
+../../out/lodge-camp/renderer/assets/POSReceipt-BPRpDZCJ.js                                21.80 kB
+../../out/lodge-camp/renderer/assets/HousekeepingCommandCenter-DViYtJUA.js                 21.95 kB
+../../out/lodge-camp/renderer/assets/PaymentGatewayConfig-OkswRkwE.js                      22.52 kB
+../../out/lodge-camp/renderer/assets/Notifications-BeewplLv.js                             22.65 kB
+../../out/lodge-camp/renderer/assets/PromoCodes-CBsqtAsX.js                                22.70 kB
+../../out/lodge-camp/renderer/assets/MultiPropertyDashboard-D0hngAZR.js                    23.04 kB
+../../out/lodge-camp/renderer/assets/RatePlans-Bkdgy55D.js                                 23.76 kB
+../../out/lodge-camp/renderer/assets/RestaurantPrepBatches-lBSnYQnm.js                     23.94 kB
+../../out/lodge-camp/renderer/assets/HposMySales-Bu6GER-2.js                               24.31 kB
+../../out/lodge-camp/renderer/assets/MaintenanceEnterprise-BkCZtlOB.js                     24.45 kB
+../../out/lodge-camp/renderer/assets/HposServiceReservations-B2lP6zsz.js                   24.62 kB
+../../out/lodge-camp/renderer/assets/AccountingDashboard-ejypQrLC.js                       24.84 kB
+../../out/lodge-camp/renderer/assets/RestaurantChartOfAccounts-C0oAec91.js                 25.20 kB
+../../out/lodge-camp/renderer/assets/Releases-D5EStgIx.js                                  25.35 kB
+../../out/lodge-camp/renderer/assets/HposTeam-CWU2vegX.js                                  26.08 kB
+../../out/lodge-camp/renderer/assets/Receipt-Bkt3yM2Q.js                                   26.35 kB
+../../out/lodge-camp/renderer/assets/RestaurantBalanceSheet-B34A5iSZ.js                    27.36 kB
+../../out/lodge-camp/renderer/assets/LodgeChooser-TrDxRW0N.js                              27.73 kB
+../../out/lodge-camp/renderer/assets/RestaurantInventoryLots-BuogAa2H.js                   27.90 kB
+../../out/lodge-camp/renderer/assets/HotelDashboard-CqSOFv-K.js                            27.92 kB
+../../out/lodge-camp/renderer/assets/HposManageHub-PojadiT9.js                             28.18 kB
+../../out/lodge-camp/renderer/assets/Fleet-C3kyZXlv.js                                     29.01 kB
+../../out/lodge-camp/renderer/assets/RestaurantGrowthControls-DwDh8SeH.js                  29.40 kB
+../../out/lodge-camp/renderer/assets/Client360-BAgrgzfs.js                                 29.52 kB
+../../out/lodge-camp/renderer/assets/HotelHome-D1x1IfQe.js                                 29.78 kB
+../../out/lodge-camp/renderer/assets/Calendar-lcU5HvHK.js                                  30.50 kB
+../../out/lodge-camp/renderer/assets/GuestCRM-A5L4efMM.js                                  31.23 kB
+../../out/lodge-camp/renderer/assets/RoomGrid-CIFBWXoL.js                                  31.27 kB
+../../out/lodge-camp/renderer/assets/ChannelManager-C59DwYsk.js                            31.34 kB
+../../out/lodge-camp/renderer/assets/AdvancedReports-CVbQRDyy.js                           31.42 kB
+../../out/lodge-camp/renderer/assets/BookingEngine-SrCQM5xf.js                             31.52 kB
+../../out/lodge-camp/renderer/assets/SubscriptionRequests-DmM_nB-R.js                      33.01 kB
+../../out/lodge-camp/renderer/assets/HposControl-D3-W-kKf.js                               33.29 kB
+../../out/lodge-camp/renderer/assets/NightAudit-BzQrVKLH.js                                33.37 kB
+../../out/lodge-camp/renderer/assets/RestaurantReservations-BPmqj8d9.js                    33.88 kB
+../../out/lodge-camp/renderer/assets/Guests-DnwL9bay.js                                    35.19 kB
+../../out/lodge-camp/renderer/assets/HotelLayout-CVDnn_qY.js                               35.48 kB
+../../out/lodge-camp/renderer/assets/Login-B5yEcHZ7.js                                     35.79 kB
+../../out/lodge-camp/renderer/assets/GuestMessaging-CgshuKUM.js                            36.27 kB
+../../out/lodge-camp/renderer/assets/StarterBackup-ByU7bqvf.js                             37.09 kB
+../../out/lodge-camp/renderer/assets/LocalBarHposShell-lM9KNBlt.js                         37.80 kB
+../../out/lodge-camp/renderer/assets/HposMyShift-CTQV-gG-.js                               38.65 kB
+../../out/lodge-camp/renderer/assets/RestaurantBudgets-CV7yxlae.js                         40.47 kB
+../../out/lodge-camp/renderer/assets/SubscriptionPackageBuilder-B1nYbxyE.js                41.99 kB
+../../out/lodge-camp/renderer/assets/RestaurantRecipes-bz8B4vPN.js                         42.43 kB
+../../out/lodge-camp/renderer/assets/HposSharedShiftClose-DhFiTl02.js                      42.47 kB
+../../out/lodge-camp/renderer/assets/RestaurantTaxReturns-CluaNjvt.js                      42.56 kB
+../../out/lodge-camp/renderer/assets/HposExpenses-T0IV3PSK.js                              42.58 kB
+../../out/lodge-camp/renderer/assets/RestaurantGeneralLedger-DsgMlq-N.js                   43.15 kB
+../../out/lodge-camp/renderer/assets/dates-Dd3WYdun.js                                     46.49 kB
+../../out/lodge-camp/renderer/assets/HposProductWizard-BPItFnyg.js                         46.52 kB
+../../out/lodge-camp/renderer/assets/RestaurantPayroll-C2-efI8w.js                         47.03 kB
+../../out/lodge-camp/renderer/assets/Expenses-DyHW3bOE.js                                  48.58 kB
+../../out/lodge-camp/renderer/assets/HposCashClose-CZFaQEBC.js                             50.64 kB
+../../out/lodge-camp/renderer/assets/CheckinWorkflow-R0GqilpA.js                           52.35 kB
+../../out/lodge-camp/renderer/assets/Setup-DeXBt7p-.js                                     56.13 kB
+../../out/lodge-camp/renderer/assets/MultiOutletPos-BeVZJbyC.js                            57.47 kB
+../../out/lodge-camp/renderer/assets/RestaurantStock-DJ24_S3a.js                           58.62 kB
+../../out/lodge-camp/renderer/assets/Folios-BarPu7IH.js                                    58.98 kB
+../../out/lodge-camp/renderer/assets/HposReports-U3iJqzY1.js                               59.70 kB
+../../out/lodge-camp/renderer/assets/Maintenance-CcrNkK9L.js                               61.40 kB
+../../out/lodge-camp/renderer/assets/RestaurantAccountingActivation-t2pr-PnQ.js            68.32 kB
+../../out/lodge-camp/renderer/assets/Housekeeping-ClyX_Y-G.js                              68.36 kB
+../../out/lodge-camp/renderer/assets/RestaurantBankReconciliation-39y4_G52.js              69.84 kB
+../../out/lodge-camp/renderer/assets/RestaurantPurchasing-CQZT5ruG.js                      71.86 kB
+../../out/lodge-camp/renderer/assets/StaffOperations-DIdJKs8B.js                           72.14 kB
+../../out/lodge-camp/renderer/assets/HposBusinessControl-BlNopGbf.js                       72.57 kB
+../../out/lodge-camp/renderer/assets/RestaurantAccountsPayable-BEWUeW5R.js                 73.53 kB
+../../out/lodge-camp/renderer/assets/SubscriptionAccessPanel-CHeQ5nY-.js                   74.81 kB
+../../out/lodge-camp/renderer/assets/HposOpenChecks-DlasDT1E.js                            74.86 kB
+../../out/lodge-camp/renderer/assets/Conference-BdwFShB8.js                                77.20 kB
+../../out/lodge-camp/renderer/assets/LicensingWorkbench-NS4xy8Vx.js                        80.71 kB
+../../out/lodge-camp/renderer/assets/Quotations-N1S3H0XE.js                                82.48 kB
+../../out/lodge-camp/renderer/assets/VenueManagement-DYsMVg4Q.js                           82.62 kB
+../../out/lodge-camp/renderer/assets/Prepayments-CtsX-ifI.js                               83.31 kB
+../../out/lodge-camp/renderer/assets/Rooms-DCHfJQG1.js                                     84.22 kB
+../../out/lodge-camp/renderer/assets/icons-jCUkLEg4.js                                     89.77 kB
+../../out/lodge-camp/renderer/assets/HposStock-ByLoQ6Df.js                                 93.01 kB
+../../out/lodge-camp/renderer/assets/AssetManagement-B7laAtiO.js                           94.15 kB
+../../out/lodge-camp/renderer/assets/HposLayout-DcSsb3Kj.js                                94.93 kB
+../../out/lodge-camp/renderer/assets/RoomSupplies-LEvK0DfT.js                             102.14 kB
+../../out/lodge-camp/renderer/assets/RestaurantWorkspace-ONT_maEa.js                      103.90 kB
+../../out/lodge-camp/renderer/assets/Dashboard-sU3B3R_d.js                                103.92 kB
+../../out/lodge-camp/renderer/assets/Inventory-D97OA8q3.js                                104.00 kB
+../../out/lodge-camp/renderer/assets/DataManagement-Dbi9WAxb.js                           106.68 kB
+../../out/lodge-camp/renderer/assets/Layout-DDz5Fi2K.js                                   110.35 kB
+../../out/lodge-camp/renderer/assets/Staff-CxEEYk_F.js                                    114.83 kB
+../../out/lodge-camp/renderer/assets/BookingInvoices-DLzIypZT.js                          116.42 kB
+../../out/lodge-camp/renderer/assets/HposMenu-DQ9Joyuo.js                                 119.45 kB
+../../out/lodge-camp/renderer/assets/HposSystemHealth-02gAApUx.js                         122.20 kB
+../../out/lodge-camp/renderer/assets/LodgeFoodBeverageHub-DTL1oPvC.js                     128.00 kB
+../../out/lodge-camp/renderer/assets/SystemHealthPanel-CorYQyfH.js                        145.70 kB
+../../out/lodge-camp/renderer/assets/OpsAi-B_QjrJGj.js                                    156.86 kB
+../../out/lodge-camp/renderer/assets/Reports-C8tHmJH9.js                                  159.57 kB
+../../out/lodge-camp/renderer/assets/Bookings-DsaGiSbD.js                                 164.51 kB
+../../out/lodge-camp/renderer/assets/Settings-p6vVFMNW.js                                 219.29 kB
+../../out/lodge-camp/renderer/assets/DayUse-DoId7JMB.js                                   224.75 kB
+../../out/lodge-camp/renderer/assets/AdminCentral-DMEk69ET.js                             317.80 kB
+../../out/lodge-camp/renderer/assets/HposTerminal-SVRE7pe7.js                             371.56 kB
+../../out/lodge-camp/renderer/assets/POS-nAkHbQ8W.js                                      375.82 kB
+../../out/lodge-camp/renderer/assets/index-CXxvLXDq.js                                    592.01 kB
+../../out/lodge-camp/renderer/assets/react-vendor-o2uhzPFp.js                             629.45 kB
+✓ built in 49.99s

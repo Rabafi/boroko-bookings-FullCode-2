@@ -76,9 +76,11 @@ test('offline reads fail fast to cache and errors read human', () => {
   assert.match(pos, /withNetworkTimeout\(\s*\n?\s*state\.supabase\.rpc\('pos_get_safe_staff'/)
   assert.match(pos, /Unlock Till must never wait on a dead network/)
   // The preload bridge stays a dumb pipe (pinned by production guardrails);
-  // human wording lives in a shared helper applied at display points.
+  // human wording lives in a shared helper applied at display points. The
+  // dumb pipe now lives in the extracted preload transport factory.
   const preload = read('src/preload/index.js')
-  assert.match(preload, /const invoke = \(channel, \.\.\.args\) => ipcRenderer\.invoke\(channel, \.\.\.args\)/)
+  assert.match(preload, /const \{ invoke, onIpc \} = createPreloadTransport\(ipcRenderer\)/)
+  assert.match(read('src/preload/transport.js'), /const invoke = \(channel, \.\.\.args\) => ipcRenderer\.invoke\(channel, \.\.\.args\)/)
   assert.doesNotMatch(preload, /cleanInvokeError/)
   const helper = read('src/shared/transportErrors.js')
   assert.match(helper, /Error invoking remote method/)
@@ -123,7 +125,8 @@ test('Pool night adds every table in one tap', () => {
 test('low-stock badges load idle and never block selling', () => {
   const source = terminal()
   assert.match(source, /lowStockMap/)
-  assert.match(source, /window\.api\?\.inventory\?\.getLowStock\?\.\(\)/)
+  // R04: low-stock reads go through the serving-bound inventoryApi.
+  assert.match(source, /inventoryApi\?\.getLowStock\?\.\(\)/)
   assert.match(source, /Only \{lowStock\.qty\} \{lowStock\.unit\} left/)
   assert.match(source, /requestIdleCallback/)
 })

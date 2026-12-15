@@ -59,6 +59,24 @@ export async function getCollectionsQueue() {
   }
 }
 
+/**
+ * CC14 grouped aggregates (server-side by currency+product, exact minor
+ * units, billed/received/outstanding kept separate). Until the hosted
+ * RPC is deployed this fails closed with an explicit unavailable
+ * envelope — never fabricated zeros presented as complete.
+ * @param {number} [days]
+ */
+export async function getGroupedFinancialAggregates(days = 90) {
+  try {
+    const { data, error } = await adminRpc('cc_get_grouped_financial_aggregates', { p_window_days: days })
+    if (error) throw error
+    return data || { ok: false, error: 'Grouped financial aggregates returned no data', recurring: [], billed: [], received: [], outstanding: [] }
+  } catch (err) {
+    console.error('[Accounting] getGroupedFinancialAggregates error:', err)
+    return { ok: false, error: err.message, recurring: [], billed: [], received: [], outstanding: [] }
+  }
+}
+
 export async function getRevenueByMethod(days = 90) {
   try {
     const { data, error } = await adminRpc('app_get_revenue_by_method', { p_days: days })

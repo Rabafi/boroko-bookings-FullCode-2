@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Clock3, LayoutGrid, List, MapPinned, RefreshCw, Users } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { useAuth } from '../../app-context'
@@ -51,20 +51,38 @@ export default function HposFloorPlan({
   const localFloorApi = useMemo(() => localAuthority ? createLocalHposFloorApi(window.api.barLocal, { outletId }) : null, [localAuthority, outletId])
   const [tables, setTables] = useState([])
   const [viewMode, setViewMode] = useState('floor')
+  const activeOutletRef = useRef(outletId)
+  const latestRequestRef = useRef(0)
   const [loading, setLoading] = useState(true)
   const [actionError, setActionError] = useState('')
+  // Suspend previous rows when the outlet changes.
+  useEffect(() => {
+    setTables([])
+    setLoading(true)
+    activeOutletRef.current = outletId
+  }, [outletId])
+
   const loadTables = useCallback(async ({ quiet = false } = {}) => {
+    const requestId = ++latestRequestRef.current
+    const requestedOutlet = outletId
     if (!quiet) setLoading(true)
     setActionError('')
     try {
       const rows = localAuthority
         ? await localFloorApi.listTables()
-        : await window.api?.pos?.getTablesWithStatus?.(outletId || null)
+        : await window.api?.pos?.getTablesWithStatus?.(requestedOutlet || null)
+      if (requestId !== latestRequestRef.current) return
+      if (requestedOutlet !== activeOutletRef.current) return
       if (!Array.isArray(rows)) throw new Error('The floor table list could not be verified. Refresh before seating or opening a table.')
       setTables(rows)
     }
-    catch (error) { setActionError(error?.message || 'The live floor could not be refreshed.') }
-    finally { if (!quiet) setLoading(false) }
+    catch (error) {
+      if (requestId !== latestRequestRef.current) return
+      if (requestedOutlet !== activeOutletRef.current) return
+      setActionError(error?.message || 'The live floor could not be refreshed.')
+      setTables([])
+    }
+    finally { if (requestId === latestRequestRef.current) setLoading(false) }
   }, [outletId, localAuthority, localFloorApi])
 
   useEffect(() => {

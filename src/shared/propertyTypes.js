@@ -128,7 +128,7 @@ export function normalizePropertyType(propertyType) {
   if (raw === 'hotel') return 'hotel'
   if (raw === 'resort') return 'resort'
   if (raw === 'restaurant' || raw === 'pos_only') return 'restaurant'
-  if (raw === 'bar' || raw === 'bar_only' || raw === 'bar_pos') return 'bar'
+  if (raw === 'bar' || raw === 'bar_only' || raw === 'bar_pos' || raw === 'bar / bar pos' || raw === 'tavern') return 'bar'
   return 'lodge'
 }
 
@@ -186,8 +186,8 @@ export const HOSPITALITY_MODES = Object.freeze({
 
 /** @param {unknown} value */
 export function normalizeHospitalityMode(value) {
-  const raw = String(value || '').trim().toLowerCase()
-  return raw === HOSPITALITY_MODES.BAR_ONLY ? HOSPITALITY_MODES.BAR_ONLY : HOSPITALITY_MODES.RESTAURANT_BAR
+  const raw = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  return ['bar_only', 'bar_pos', 'bar', 'drinks_only'].includes(raw) ? HOSPITALITY_MODES.BAR_ONLY : HOSPITALITY_MODES.RESTAURANT_BAR
 }
 
 /** @param {unknown} settingsOrProfile */
@@ -222,7 +222,7 @@ export function getExplicitHospitalityMode(settingsOrProfile) {
     try { source = JSON.parse(source) } catch { source = {} }
   }
   const fields = recordFields(source)
-  const raw = fields.hospitality_mode || root.hospitality_mode || root.operating_mode
+  const raw = fields.hospitality_mode || root.hospitality_mode || root.operating_mode || root.operatingMode
   if (raw == null || String(raw).trim() === '') return null
   return normalizeHospitalityMode(raw)
 }

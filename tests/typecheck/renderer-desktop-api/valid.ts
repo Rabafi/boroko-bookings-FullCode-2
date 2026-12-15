@@ -2,6 +2,37 @@ import type { DesktopApi, AuthLoginResult, InventoryItemsReadStatus, ProductInfo
 
 declare const api: DesktopApi;
 
+type UsageSnapshotResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'usage:getSnapshot'>;
+declare const usageSnapshotResult: UsageSnapshotResult;
+if ('error' in usageSnapshotResult) {
+  const usageError: unknown = usageSnapshotResult.error;
+  void usageError;
+} else {
+  const usageSource: 'cache'|'remote' = usageSnapshotResult.source;
+  const usageLimits: import('../../../src/shared/subscriptionPlans.js').UsageLimits = usageSnapshotResult.limits;
+  void usageSource;
+  void usageLimits;
+}
+declare const syncStatusContract: import('../../../src/shared/desktopIpcContracts.js').SyncStatusSnapshot;
+if ('mesh' in syncStatusContract && syncStatusContract.mesh) {
+  const meshPeerCount: number = syncStatusContract.mesh.peerCount;
+  void meshPeerCount;
+}
+
+type RetryFailedResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'sync:retryFailed'>;
+const retryFailedResult: RetryFailedResult = { success: true, retried: 2, remaining: 1 };
+type PosDiscardResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'pos:discardLocalVoidRecord'>;
+const resolvedVoidResult: PosDiscardResult = { success: true, resolved: 'synced', overrideId: 'override-1' };
+const discardedVoidResult: PosDiscardResult = { success: true, discarded: 'override-2', disposition: 'orphan', orderId: null };
+type BookingRefundResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'bookings:refund'>;
+type BookingRefundSuccess = import('../../../src/shared/desktopIpcContracts.js').BookingRefundSuccessResult;
+const offlineBookingRefund: BookingRefundSuccess = { success: true, offline: true, pending_approval: true, booking_id: 'booking-1', request_id: 'refund-request-1', request: null, refund_amount: 75, retained_amount: 25, retained_percent: 25, method: 'bank_transfer', proof_reference: 'receipt-1', notes: '' };
+const approvedBookingRefund: BookingRefundSuccess = { success: true, booking_id: 'booking-1', refund_amount: 75, retained_amount: 25, retained_percent: 25, approved_by: null, approved_by_name: null, credit_transfer: false, credit_entry_id: null, credit_balance: null };
+const mappedBookingRefund: BookingRefundResult = offlineBookingRefund;
+const bookingRefundFailure: BookingRefundResult = { success: false, error: 'Refund rejected' };
+type BookingRefundGroupResult = import('../../../src/shared/desktopIpcContracts.js').DesktopIpcResult<'bookings:refundGroup'>;
+const groupedBookingRefund: BookingRefundGroupResult = { success: true, group_id: 'group-1', invoice_number: 'INV-1', refund_amount: 75, retained_amount: 25, results: [{ booking_id: 'booking-1', refund_amount: 75, retained_amount: 25, result: offlineBookingRefund }] };
+const groupedBookingRefundFailure: BookingRefundGroupResult = { success: false, error: 'Refund rejected' };
 const login: Promise<AuthLoginResult> = api.auth.login('operator@example.test', 'secret', null);
 const loginDefaultLodge: Promise<AuthLoginResult> = api.auth.login('operator@example.test', 'secret');
 const payment: Promise<unknown> = api.bookings.updatePayment('booking-1', 10, 'cash', 'payment-op-1');
@@ -28,6 +59,14 @@ const unsubscribe: () => unknown = api.sync.onStatusChanged((value) => value);
 const accountingCall = api.restaurantAccountingV2.invoke('getAccounts');
 const accounts: Promise<unknown> = accountingCall;
 
+void retryFailedResult;
+void resolvedVoidResult;
+void discardedVoidResult;
+void approvedBookingRefund;
+void mappedBookingRefund;
+void bookingRefundFailure;
+void groupedBookingRefund;
+void groupedBookingRefundFailure;
 void login;
 void loginDefaultLodge;
 void payment;

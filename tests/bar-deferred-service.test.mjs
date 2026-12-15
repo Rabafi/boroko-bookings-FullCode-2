@@ -78,5 +78,10 @@ test('cash-up proof uses the session-bound Storage client and fails closed witho
   assert.match(migration, /if v_lodge is distinct from public\.app_current_lodge_id\(\) then return false/)
   assert.match(migration, /exception when others then\s*return false/)
   assert.match(proofs, /Durable cash-up proof storage is unavailable\. No cash-up record was changed\./)
-  assert.doesNotMatch(proofs, /file_base64|local_path|createObjectURL|data:/i)
+  assert.doesNotMatch(proofs, /file_base64|local_path|data:/i)
+  // Local proof viewing decodes the verified bytes in memory (SHA-256 checked
+  // before opening) and revokes the object URL — never a persisted data: URL.
+  assert.match(proofs, /cashup\.proof_content/)
+  assert.match(proofs, /URL\.createObjectURL\(new Blob\(\[bytes\]/)
+  assert.match(proofs, /URL\.revokeObjectURL\(url\)/)
 })

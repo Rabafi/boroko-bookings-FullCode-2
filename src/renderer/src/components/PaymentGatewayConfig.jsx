@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Plus, Pencil, RefreshCw, Check, X, AlertTriangle, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import { Modal } from './shared/Modal'
 import { ErrorNotice } from './shared/ErrorNotice'
+import { decodePaymentDashboardResult, decodeProviderConfigResult, decodeVerificationResult } from '../utils/managedSetup'
 
 const PROVIDERS = [
   { key: 'dpo', label: 'DPO' },
@@ -36,8 +37,15 @@ const emptyForm = {
   allowed_payment_methods: ['card', 'mobile_money']
 }
 
-/** @param {{lodgeId?: string | null}} props */
-export default function PaymentGatewayConfig({ lodgeId = null }) {
+/**
+ * CC22: when mounted from Command Central (`commandCentral`), the lodge is
+ * an explicit authorised target. The verification path carries no lodge, so
+ * the generic sandbox signature check is DISABLED there pending a scoped
+ * validation contract; ordinary settings-route callers (no lodgeId) keep
+ * the generic sandbox check, labelled as such.
+ * @param {{lodgeId?: string | null, commandCentral?: boolean}} props
+ */
+export default function PaymentGatewayConfig({ lodgeId = null, commandCentral = false }) {
   const [configs, setConfigs] = useState(/** @type {unknown[]} */ ([]))
   const [dashboard, setDashboard] = useState(/** @type {unknown} */ ({ recent_transactions: [], pending_transactions: [], failed_transactions: [] }))
   const [loading, setLoading] = useState(true)
@@ -57,35 +65,62 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
     payload: '{"event_id":"sandbox_event","status":"completed","amount":1,"currency":"BWP"}',
     timestamp: ''
   })
+  // CC22 per-read failure state, appended after the legacy hooks above.
+  // Provider config and dashboard decode separately so one failure never
+  // hides or fabricates the other (CC22-B).
+  const [providersError, setProvidersError] = useState('')
+  const [dashboardError, setDashboardError] = useState('')
+  const [loadSeq] = useState(() => ({ value: 0 }))
 
   const load = useCallback(async () => {
+    const sequence = ++loadSeq.value
     setLoading(true)
     setError('')
+    // A target change clears provider, verification and modal state
+    // synchronously, before any read can land for the new target.
+    setProvidersError('')
+    setDashboardError('')
+    setTestResult(null)
+    setShowModal(false)
+    setEditing(null)
+    setForm(emptyForm)
+    setShowSecrets({})
+    setSignatureTest((current) => ({ ...current, provider: '', signature: '', timestamp: '' }))
     try {
-      const [configResult, dashData] = await Promise.all([
+      const settled = await Promise.allSettled([
         window.api.payments.getProviderConfig(null, lodgeId),
         window.api.payments.getPaymentDashboard(lodgeId)
       ])
+      if (loadSeq.value !== sequence) return
+      const rejectionMessage = (/** @type {PromiseSettledResult<unknown>} */ entry) =>
+        entry.status === 'rejected' ? (entry.reason?.message || 'Request failed') : ''
       // The main handler returns the `{ data, error }` wrapper and the domain
-      // helper array-checks RPC data. Cached row contents remain unvalidated.
+      // helper array-checks RPC data.
+      const configResult = settled[0].status === 'fulfilled' ? settled[0].value : undefined
       const providerResult = configResult
       const configData = Array.isArray(providerResult) ? /** @type {unknown[]} */ (providerResult) : providerResult?.data
-      setConfigs(Array.isArray(configData) ? configData : [])
-      if (Array.isArray(configData) && configData.length > 0) {
+      const decodedProviders = decodeProviderConfigResult(providerResult, rejectionMessage(settled[0]))
+      setConfigs(decodedProviders.ok ? decodedProviders.configs : [])
+      setProvidersError(decodedProviders.ok ? '' : decodedProviders.error)
+      if (decodedProviders.ok && Array.isArray(configData) && configData.length > 0) {
         setSignatureTest((current) => current.provider ? current : ({ ...current, provider: configData[0].provider || '' }))
       }
-      // RPC/cache JSON is not validated here; this local shape mirrors the
-      // get_payment_dashboard SQL object consumed by the existing UI.
+      // Dashboard state keeps the raw RPC/cache object (the view guards each
+      // list); its failure is decoded and reported separately above.
+      const dashData = settled[1].status === 'fulfilled' ? settled[1].value : undefined
       const dashboardExpectation = dashData
+      const decodedDashboard = decodePaymentDashboardResult(dashboardExpectation, rejectionMessage(settled[1]))
       setDashboard(dashboardExpectation || { recent_transactions: [], pending_transactions: [], failed_transactions: [] })
-    } catch (err) {
-      setError(/** @type {Error} */ (err)?.message || 'Failed to load payment config')
+      setDashboardError(decodedDashboard.ok ? '' : decodedDashboard.error)
     } finally {
-      setLoading(false)
+      if (loadSeq.value === sequence) setLoading(false)
     }
-  }, [lodgeId])
+  }, [lodgeId, loadSeq])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { loadSeq.value += 1 }
+  }, [load, loadSeq])
 
   useEffect(() => {
     if (!success) return
@@ -122,8 +157,13 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
     setSaving(true)
     setError('')
     try {
-      await window.api.payments.saveProviderConfig(form, lodgeId)
+      const result = await window.api.payments.saveProviderConfig(form, lodgeId)
+      if (result && typeof result === 'object' && (Reflect.get(result, 'success') === false || Reflect.get(result, 'ok') === false)) {
+        throw new Error(Reflect.get(result, 'error') || 'Failed to save config')
+      }
       setShowModal(false)
+      setForm(emptyForm)
+      setShowSecrets({})
       setSuccess('Payment config saved')
       load()
     } catch (err) {
@@ -136,30 +176,43 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
   const handleVerifySignature = async () => {
     setTestResult(null)
     setError('')
+    // CC22: the verification path does not carry the selected lodge, so in
+    // Command Central it is disabled pending a scoped validation contract.
+    // A generic sandbox pass must never satisfy this company's readiness.
+    if (commandCentral) { setError('Target-scoped verification is unavailable pending a scoped validation contract. No verification was sent.'); return }
     if (!signatureTest.provider) { setError('Provider is required'); return }
     if (!signatureTest.signature.trim()) { setError('Webhook signature is required'); return }
     try {
-      // SQL returns a JSON object with `verified` and a `reason` or `provider`;
-      // the RPC payload is not runtime-validated by this consumer.
       const result = await window.api.payments.verifyWebhookSignature(
         signatureTest.provider,
         signatureTest.signature.trim(),
         signatureTest.payload,
         signatureTest.timestamp || null
       )
-      setTestResult(result)
-      if (result?.verified) setSuccess('Webhook signature verified')
+      // Only display-safe fields enter state; raw results (and any secret
+      // material) are never echoed back to the form or a log.
+      setTestResult(decodeVerificationResult(result))
+      if (result?.verified === true) setSuccess('Webhook signature verified')
     } catch (err) {
       setError(/** @type {Error} */ (err)?.message || 'Signature verification failed')
     }
   }
+
+  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm); setShowSecrets({}) }
 
   if (loading) return <div className="flex items-center justify-center h-64"><RefreshCw className="animate-spin w-6 h-6 text-gray-400" /></div>
 
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold">Payment Gateway Configuration</h1>
+        <div>
+          <h1 className="text-2xl font-bold">Payment Gateway Configuration</h1>
+          {commandCentral && (
+            <p className="mt-1 text-sm text-gray-500">
+              Prerequisites: authorised target company selected explicitly; credentials are entered only in the save form and never echoed back. Blockers: target-scoped verification is unavailable pending a scoped contract (below).
+            </p>
+          )}
+        </div>
         <button onClick={openAdd} className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 flex items-center gap-1"><Plus className="w-4 h-4" />Add Provider</button>
       </div>
 
@@ -172,7 +225,13 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
             <h3 className="font-semibold">Configured Providers</h3>
           </div>
           <div className="p-4 space-y-3">
-            {configs.length === 0 ? (
+            {providersError ? (
+              <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+                <p>Provider configuration could not be loaded: {providersError}</p>
+                <p className="mt-1 text-xs">Known settings are not shown while this read has failed.</p>
+                <button onClick={() => load()} className="mt-2 px-3 py-1 bg-white border rounded-lg text-xs hover:bg-red-100">Retry provider configuration</button>
+              </div>
+            ) : configs.length === 0 ? (
               <div className="text-gray-500 text-sm">No payment providers configured</div>
             ) : configs.map(c => (
               <div key={c.id} className="flex items-center justify-between p-3 border rounded-lg">
@@ -195,7 +254,13 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
             <h3 className="font-semibold">Recent Transactions</h3>
           </div>
           <div className="p-4">
-            {(!Array.isArray(dashboard.recent_transactions) || dashboard.recent_transactions.length === 0) ? (
+            {dashboardError ? (
+              <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+                <p>Payment dashboard could not be loaded: {dashboardError}</p>
+                <p className="mt-1 text-xs">Provider settings above are unaffected; transaction figures are unknown, not zero.</p>
+                <button onClick={() => load()} className="mt-2 px-3 py-1 bg-white border rounded-lg text-xs hover:bg-red-100">Retry dashboard</button>
+              </div>
+            ) : (!Array.isArray(dashboard.recent_transactions) || dashboard.recent_transactions.length === 0) ? (
               <div className="text-gray-500 text-sm">No transactions yet</div>
             ) : (
               <div className="space-y-2">
@@ -238,34 +303,43 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
 
         <div className="bg-white rounded-xl border">
           <div className="p-4 border-b">
-            <h3 className="font-semibold">Webhook Signature Check</h3>
+            <h3 className="font-semibold">{commandCentral ? 'Generic Sandbox Signature Check' : 'Webhook Signature Check'}</h3>
           </div>
           <div className="p-4 space-y-3">
-            <p className="text-sm text-gray-500">Verify a sandbox provider signature without creating a payment or settling a booking.</p>
+            {commandCentral ? (
+              <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                <p>Disabled for the selected company pending a scoped validation contract. This verification path does not carry the selected lodge, so it cannot confirm this company&apos;s provider configuration.</p>
+                <p className="mt-1 text-xs">Verify a sandbox provider signature without creating a payment or settling a booking — generic sandbox checks only, never target readiness.</p>
+              </div>
+            ) : (
+              <p className="text-sm text-gray-500">Generic sandbox check only: verify a sandbox provider signature without creating a payment or settling a booking. This is not tied to a specific business configuration.</p>
+            )}
             <div>
               <label className="block text-sm font-medium mb-1">Provider</label>
-              <select value={signatureTest.provider} onChange={e => setSignatureTest({ ...signatureTest, provider: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm">
+              <select disabled={commandCentral} value={signatureTest.provider} onChange={e => setSignatureTest({ ...signatureTest, provider: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm disabled:opacity-50">
                 <option value="">Select...</option>
                 {configs.map(c => <option key={c.id || c.provider} value={c.provider}>{c.label || c.provider}</option>)}
               </select>
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Signature</label>
-              <input value={signatureTest.signature} onChange={e => setSignatureTest({ ...signatureTest, signature: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="provider signature" />
+              <input disabled={commandCentral} value={signatureTest.signature} onChange={e => setSignatureTest({ ...signatureTest, signature: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm disabled:opacity-50" placeholder="provider signature" />
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Timestamp</label>
-              <input value={signatureTest.timestamp} onChange={e => setSignatureTest({ ...signatureTest, timestamp: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="optional provider timestamp" />
+              <input disabled={commandCentral} value={signatureTest.timestamp} onChange={e => setSignatureTest({ ...signatureTest, timestamp: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm disabled:opacity-50" placeholder="optional provider timestamp" />
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Payload</label>
-              <textarea value={signatureTest.payload} onChange={e => setSignatureTest({ ...signatureTest, payload: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm min-h-[90px] font-mono" />
+              <textarea disabled={commandCentral} value={signatureTest.payload} onChange={e => setSignatureTest({ ...signatureTest, payload: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm min-h-[90px] font-mono disabled:opacity-50" />
             </div>
-            <button onClick={handleVerifySignature} className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm hover:bg-purple-700 flex items-center gap-1"><ShieldCheck className="w-4 h-4" />Verify Signature</button>
+            <button onClick={handleVerifySignature} disabled={commandCentral} className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1"><ShieldCheck className="w-4 h-4" />Verify Signature</button>
             {testResult && (
-              <div className="p-3 bg-green-50 border rounded-lg text-sm">
-                <div className="font-medium text-green-800">Verification Result</div>
-                <pre className="text-xs text-green-700 mt-1 overflow-auto">{JSON.stringify(testResult, null, 2)}</pre>
+              <div className={`p-3 border rounded-lg text-sm ${testResult.verified ? 'bg-green-50' : 'bg-amber-50'}`}>
+                <div className={`font-medium ${testResult.verified ? 'text-green-800' : 'text-amber-800'}`}>Verification Result: {testResult.verified ? 'verified' : 'not verified'}</div>
+                {testResult.provider && <div className="text-xs mt-1">Provider: {testResult.provider}</div>}
+                {testResult.reason && <div className="text-xs mt-1">{testResult.reason}</div>}
+                <div className="text-xs mt-1 text-gray-500">Generic sandbox result only — it does not confirm a business provider configuration.</div>
               </div>
             )}
           </div>
@@ -273,7 +347,7 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
       </div>
 
       {showModal && (
-        <Modal title={editing ? 'Edit Provider' : 'Add Provider'} onClose={() => setShowModal(false)}>
+        <Modal title={editing ? 'Edit Provider' : 'Add Provider'} onClose={closeModal}>
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div><label className="block text-sm font-medium mb-1">Provider</label>
@@ -310,7 +384,7 @@ export default function PaymentGatewayConfig({ lodgeId = null }) {
                 <input value={form.country} onChange={e => setForm({ ...form, country: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="BW" /></div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 text-sm border rounded-lg hover:bg-gray-50">Cancel</button>
+              <button type="button" onClick={closeModal} className="px-4 py-2 text-sm border rounded-lg hover:bg-gray-50">Cancel</button>
               <button type="submit" disabled={saving} className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">{saving ? 'Saving...' : 'Save'}</button>
             </div>
           </form>

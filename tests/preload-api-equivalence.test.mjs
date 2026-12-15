@@ -61,11 +61,29 @@ function apiKeyOrder(value) {
   ]);
 }
 
+// Deliberate post-preimage additions (each entry is an approved new bridge
+// method; everything else must still match the preimage exactly):
+// - admin.getCompanyEvidencePack: CC08 interim evidence pack (2026-12-14).
+const DELIBERATE_ADDITIONS = new Set(['admin.getCompanyEvidencePack()']);
+function withoutAdditions(shape) {
+  return shape
+    .filter((entry) => !(typeof entry === 'string' && DELIBERATE_ADDITIONS.has(entry)))
+    .map((entry) => (Array.isArray(entry) ? [entry[0], ...withoutAdditions(entry.slice(1))] : entry));
+}
+function withoutAddedKeys(node, prefix = '') {
+  return node
+    .filter(([key]) => {
+      const path = prefix ? `${prefix}.${key}` : key;
+      return !DELIBERATE_ADDITIONS.has(`${path}()`);
+    })
+    .map(([key, child]) => [key, child === null ? null : withoutAddedKeys(child, prefix ? `${prefix}.${key}` : key)]);
+}
+
 test('preload API shape and property order match the source preimage', async () => {
   const before = loadApi(readFileSync(beforePath, 'utf8'));
   const current = loadApi(readFileSync(currentPath, 'utf8'));
-  assert.deepEqual(apiShape(current.api), apiShape(before.api));
-  assert.deepEqual(apiKeyOrder(current.api), apiKeyOrder(before.api));
+  assert.deepEqual(withoutAdditions(apiShape(current.api)), apiShape(before.api));
+  assert.deepEqual(withoutAddedKeys(apiKeyOrder(current.api)), apiKeyOrder(before.api));
 
   const oldResult = before.api.payments.getProviderConfig('cash', 'lodge-7');
   const newResult = current.api.payments.getProviderConfig('cash', 'lodge-7');

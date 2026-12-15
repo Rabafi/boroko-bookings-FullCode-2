@@ -94,8 +94,9 @@ test('main gate resolves the shift before authorize and leaves payloads intact',
   assert.ok(authorizeAt > resolveAt, 'resolution runs before authorize')
   const authorizeBlock = source.slice(resolveAt, authorizeAt + 200)
   assert.match(authorizeBlock, /shiftId: authorizeShiftId/)
-  // The downstream payload/journal path is untouched: still built from data.
-  assert.match(source, /db\.createPosOrder\(buildAuthoritativeTillPayload\(data, tillContext, 'order'\)\)/)
+  // The downstream payload/journal path is untouched: still built from data
+  // (now behind a JSDoc expected-data cast on the forwarded payload).
+  assert.match(source, /db\.createPosOrder\(\/\*\* @type \{Parameters<typeof db\.createPosOrder>\[0\]\} \*\/ \(buildAuthoritativeTillPayload\(data, tillContext, 'order'\)\)\)/)
 })
 
 test('server-payload retry keeps journalled bytes and never rewrites the shift', () => {
@@ -107,9 +108,11 @@ test('server-payload retry keeps journalled bytes and never rewrites the shift',
   assert.match(source, /classifySaleReplayRoute\(readCache\('pos-shifts'\), v3Payload\)/)
   assert.match(source, /buildHistoricalReplayRequest\(\{ _queue_id: submitIntentId \}, v3Payload\)/)
   assert.match(source, /POS_HISTORICAL_REPLAY_RPC/)
-  // The journal-original-bytes contract itself is unchanged.
-  assert.match(source, /const storedRetry = getPosSubmitAttempt\(submitIntentId\)/)
-  assert.match(source, /if \(storedRetry\?\.payload\) v3Payload = \{ \.\.\.storedRetry\.payload \}/)
+  // The journal-original-bytes contract itself is unchanged (now behind
+  // JSDoc expected-data casts and a braced block).
+  assert.match(source, /const storedRetry = \/\*\* @type \{PosCreateOrderAttemptExpectedData\|null\} \*\/ \(getPosSubmitAttempt\(submitIntentId\)\);/)
+  assert.match(source, /if \(storedRetry\?\.payload\) \{[\s\S]*?v3Payload = \{ \.\.\./)
+  assert.match(source, /\(storedRetry\.payload\) \};/)
 })
 
 function withJournalFile(run) {
@@ -199,8 +202,8 @@ test('Lounge P5 shape: rebuilt envelope conflicts, stored-bytes retry reuses', (
 
 test('online path swaps journalled bytes before recording the attempt', () => {
   const source = read('src/main/domains/pos.js')
-  const swapAt = source.indexOf('const storedRetry = getPosSubmitAttempt(submitIntentId)')
+  const swapAt = source.indexOf('(getPosSubmitAttempt(submitIntentId))')
   assert.ok(swapAt > -1, 'pos.js loads the stored retry envelope')
-  const recordAt = source.indexOf('const onlineAttemptError = recordAttempt(v3Payload)')
+  const recordAt = source.indexOf('const onlineAttempt = recordAttempt(v3Payload)')
   assert.ok(recordAt > swapAt, 'swap runs before the online journal record')
 })
