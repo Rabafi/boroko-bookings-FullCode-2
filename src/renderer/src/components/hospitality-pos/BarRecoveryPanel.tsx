@@ -220,13 +220,6 @@ export default function BarRecoveryPanel({
     }).catch(() => { if (active) setFailoverState(null) })
     return () => { active = false }
   }, [])
-  const [promotePassword, setPromotePassword] = useState('')
-  const [promoteReason, setPromoteReason] = useState('')
-  const [promoteConfirm, setPromoteConfirm] = useState('')
-  const [promoteAcknowledged, setPromoteAcknowledged] = useState(false)
-  const [promoteBusy, setPromoteBusy] = useState(false)
-  const [promoteError, setPromoteError] = useState('')
-  const [promoteNotice, setPromoteNotice] = useState('')
   const [lastEnrollmentState, setLastEnrollmentState] = useState<'Enrollment pending' | 'Catching up' | 'Current' | 'Unavailable' | 'Seed verified · Windows service registration pending' | 'Seed verified' | ''>('')
   const [timelineLimit, setTimelineLimit] = useState(RECOVERY_TIMELINE_PAGE_SIZE)
   // Exact enrolled standby identity (application_name) + scope + verification
@@ -1514,22 +1507,6 @@ export default function BarRecoveryPanel({
     }
   }
 
-  const forcePromoteThisComputer = async () => {
-    if (promoteBusy) return
-    setPromoteBusy(true); setPromoteError(''); setPromoteNotice('')
-    try {
-      const result = record(await window.api.barLocal.forcePromoteStandby({
-        password: promotePassword, reason: promoteReason.trim(), confirm: promoteConfirm.trim()
-      }))
-      setPromotePassword(''); setPromoteConfirm(''); setPromoteAcknowledged(false)
-      setPromoteNotice(result.ok === true
-        ? 'This computer is now the main server. Reconnect every till to it before trading.'
-        : 'Promotion was not confirmed. Keep every server stopped for trading and read the status below.')
-      await refreshReplication()
-    } catch (error) {
-      setPromoteError(error instanceof Error ? error.message : 'Promotion failed.')
-    } finally { setPromoteBusy(false) }
-  }
 
   return <section className="bar-recovery-surface" aria-label="Local encrypted recovery">
     {error && <p role="alert" className="bar-recovery-alert">{error}</p>}
@@ -1737,15 +1714,6 @@ export default function BarRecoveryPanel({
         <summary>Advanced · Owner: make this computer the main server (manual recovery only — automatic takeover not qualified)</summary>
         <p role="alert" className="bar-recovery-alert"><strong>Unavailable in this build.</strong> Forced promotion is turned off until a verified fence proof proves the old server and its storage cannot write. An owner confirmation alone cannot prove that, so this computer will not promote itself from this screen.</p>
         <p className="bar-recovery-help">Keeping an old server powered on - even disconnected - while this copy also trades could accept the same sales twice and lose money. Until a qualified fencing provider is provisioned, keep every server stopped for trading when the main server is lost, and use the verified planned replacement path (which fences the old primary over a verified connection before promoting) or an approved recovery provider. A returning old computer must be isolated before it can write; it is never assumed fenced without proof.</p>
-        <div className="mt-3 grid gap-2">
-          <label>Owner password<input type="password" value={promotePassword} onChange={event => setPromotePassword(event.target.value)} autoComplete="current-password" disabled /></label>
-          <label>Reason<input value={promoteReason} onChange={event => setPromoteReason(event.target.value)} maxLength={500} placeholder="e.g. Main server motherboard failed; PC powered off" disabled /></label>
-          <label>Type PROMOTE to confirm<input value={promoteConfirm} onChange={event => setPromoteConfirm(event.target.value)} disabled /></label>
-          <label><input type="checkbox" checked={promoteAcknowledged} onChange={event => setPromoteAcknowledged(event.target.checked)} disabled /> I confirm the old main server is powered off and disconnected, and I accept that unrecovered sales may be lost.</label>
-          <button type="button" className="bar-recovery-button" disabled aria-disabled="true" title="Unavailable until a verified fence proof for the old server is provisioned" onClick={() => void forcePromoteThisComputer()}>Unavailable — verified fence proof required</button>
-        </div>
-        {promoteError && <p role="alert" className="bar-recovery-alert">{promoteError}</p>}
-        {promoteNotice && <p role="status" className="bar-recovery-pending">{promoteNotice}</p>}
       </details>
       <p className="bar-recovery-help">Standby enrollment alone does not qualify safe takeover. Till reconnection, Supabase recovery and shutdown upload remain separate.</p>
     </details>
