@@ -25,8 +25,8 @@ const SERVICE_FUNCTIONS = [
   'service_revoke_device',
   'service_revoke_session',
   'service_session',
-  'service_set_entitlement',
-  'service_staff'
+  'service_staff',
+  'service_install_signed_entitlement', 'service_license_status', 'service_assert_trading_license', 'service_migration_info', 'service_owner_email_change', 'service_register_device_journal_key', 'service_staff_id_by_name', 'service_staff_pin_verifiers', 'service_staff_roster', 'service_list_device_recovery_checkpoints', 'service_store_device_recovery_checkpoint', 'service_support_snapshot_evidence', 'service_allocate_support_snapshot_revision', 'service_create_support_snapshot', 'service_latest_support_snapshot'
   , 'service_owner_credential', 'service_owner_credential_by_staff', 'service_owner_password_change', 'service_owner_password_recover', 'service_create_owner_session'
 ]
 
@@ -35,7 +35,27 @@ const SERVICE_FUNCTIONS = [
 const FAILOVER_FUNCTIONS = [
   'service_failover_status',
   'service_failover_fence',
-  'service_failover_promote'
+  'service_failover_promote_offline_candidate',
+  'service_failover_promote_witness'
+]
+const RECOVERY_CUTOFF_FUNCTIONS = [
+  'service_cloud_recovery_cutoff_ack',
+  'service_cloud_recovery_cutoff_ack_direct',
+  'service_cloud_recovery_cutoff_count',
+  'service_cloud_recovery_cutoff_enqueue_desktop_quit',
+  'service_cloud_recovery_cutoff_enqueue_shutdown',
+  'service_cloud_recovery_cutoff_mark',
+  'service_cloud_recovery_cutoff_next',
+  'service_cloud_recovery_cutoff_read',
+  'service_cloud_recovery_schedule_cas',
+  'service_cloud_recovery_schedule_read'
+]
+const REPORT_FUNCTIONS = [
+  'close_of_night_report',
+  'query_business_profile',
+  'query_cashier_promotions',
+  'slow_movers_report',
+  'stock_lot_balances_report'
 ]
 const CLOUD_SYNC_FUNCTIONS = [
   'cloud_sync_worker_config',
@@ -58,6 +78,8 @@ function expectedAllowlist() {
     'query_dispatch',
     ...SERVICE_FUNCTIONS,
     ...FAILOVER_FUNCTIONS,
+    ...RECOVERY_CUTOFF_FUNCTIONS,
+    ...REPORT_FUNCTIONS,
     ...CLOUD_SYNC_FUNCTIONS,
     ...Object.values(COMMAND_FUNCTIONS).map((name) => name.replace(/^bar_local\./, ''))
   ])
@@ -155,6 +177,7 @@ test('runtime allowlist is exact, excludes helpers, and still commits financial 
     shift_id: shiftId,
     items: [{ product_id: productId, quantity: '1' }],
     discount_amount: '1.00',
+    discount_percent: '10.0000',
     discount_reason: 'Runtime privilege regression',
     tip_amount: '0',
     tenders: [{ method: 'cash', amount: '9.00', tendered: '10.00' }]

@@ -31,10 +31,16 @@ test('duplicate sale GL journals block close until a verified offset resolution 
   // Simulate a pre-0225 duplicate: a second balanced pos.sale journal for
   // the same sale (the original F01 anomaly).
   const fakeDuplicate = async () => {
+    const operationId = randomUUID()
+    await h.migrator.query(
+      `INSERT INTO bar_local.operations (operation_id, authority_id, authority_epoch, business_id, outlet_id, device_id, actor_staff_id, command, payload_hash, payload, status)
+       VALUES ($1, $2, 1, $3, $4, $5, $6, 'accounting.journal.post', $7, '{}'::jsonb, 'committed')`,
+      [operationId, h.authorityId, h.businessId, h.outletId, h.deviceId, h.ownerStaffId, sha256Json({ fixture: 'duplicate-sale-gl' })]
+    )
     const inserted = await h.migrator.query(
       `INSERT INTO bar_local.journal_entries (business_id, entry_date, period, memo, source_type, source_id, operation_id)
        VALUES ($1, $2::date, $3, 'Legacy duplicate posting', 'pos.sale', $4, $5) RETURNING id`,
-      [h.businessId, date, period, saleId, randomUUID()]
+      [h.businessId, date, period, saleId, operationId]
     )
     const dupId = inserted.rows[0].id
     await h.migrator.query(

@@ -105,7 +105,7 @@ test('chart accounts are versioned and protect posted financial meaning', async 
   assert.equal(audit.rows[3].after.active, false)
 })
 
-test('A1 pin: parent_id/description are unsupported by the local chart contract and never round-trip', async (t) => {
+test('A1 pin: parent_id key stays unsupported while parent_code/description round-trip (0271)', async (t) => {
   const h = await createHarness(t, { entitlementFeatures: ['bar_accounting_workforce'] })
   const managerToken = h.managerTokenHash
 
@@ -114,29 +114,31 @@ test('A1 pin: parent_id/description are unsupported by the local chart contract 
   }), { tokenHash: managerToken })
   assert.equal(parent.ok, true, JSON.stringify(parent.error))
 
-  // DB-direct dispatch (the service registry validator rejects these keys
-  // before dispatch): the SQL function has no parent/description columns,
-  // so nothing about a parent can be read back. This is precisely why the
-  // Local Bar UI hides both fields and the adapter refuses them explicitly.
+  // DB-direct dispatch (the service registry validator rejects the legacy
+  // parent_id key before dispatch): 0271 stores parent_code + description.
+  // The parent_id key is still not a contract field and never round-trips;
+  // description does, and parent_code is the stored/read-back parent key.
   const child = await h.callWith(h.runtime, 'cmd_accounting_account_upsert', accountEnvelope(h, {
     code: '1100', name: 'Child asset', type: 'asset', parent_id: '1000', description: 'Child of parent'
   }), { tokenHash: managerToken })
   assert.equal(child.ok, true, JSON.stringify(child.error))
   assert.equal('parent_id' in child.result, false)
   assert.equal('parentId' in child.result, false)
-  assert.equal('description' in child.result, false)
+  assert.equal(child.result.description, 'Child of parent')
 
   const list = await h.query('accounting.accounts.list', { include_inactive: true, search: 'child' })
   assert.equal(list.data.length, 1)
   assert.equal(list.data[0].account_code, '1100')
   assert.equal('parent_id' in list.data[0], false)
   assert.equal('parentId' in list.data[0], false)
-  assert.equal('description' in list.data[0], false)
+  assert.equal(list.data[0].description, 'Child of parent')
+  assert.equal('parent_code' in list.data[0], true)
+  assert.equal(list.data[0].parent_code, null)
 
   const columns = await h.migrator.query(
     `SELECT count(*)::int AS n FROM information_schema.columns
       WHERE table_schema = 'bar_local' AND table_name = 'accounting_accounts'
         AND column_name IN ('parent_id', 'parent_code', 'description')`
   )
-  assert.equal(columns.rows[0].n, 0, 'local chart has no parent/description storage')
+  assert.equal(columns.rows[0].n, 2, 'local chart stores parent_code + description (0271), never parent_id')
 })

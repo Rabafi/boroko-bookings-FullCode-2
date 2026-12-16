@@ -72,11 +72,11 @@ async function insertLegacyReturn(h, { saleId, lineId, quantity }) {
   await h.migrator.query(
     `INSERT INTO bar_local.sale_lines
        (sale_id, line_number, product_id, name_snapshot, sku_snapshot, quantity, unit_price, tax_rate,
-        line_subtotal, line_discount, line_tax, line_total, notes, operation_id)
-     VALUES ($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Historical pre-allocation return',$12)`,
+        line_subtotal, line_discount, line_tax, line_total, notes, operation_id, original_sale_line_id)
+     VALUES ($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Historical pre-allocation return',$12,$13)`,
     [returnSaleId, originalLine.product_id, originalLine.name_snapshot, originalLine.sku_snapshot,
      -returnQty, originalLine.unit_price, originalLine.tax_rate,
-     -gross, -discount, -tax, -(round2(gross - discount + tax)), operationId]
+     -gross, -discount, -tax, -(round2(gross - discount + tax)), operationId, lineId]
   )
 
   const tenderTotal = originalTenders.reduce((sum, tender) => sum + Number(tender.amount), 0)

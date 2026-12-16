@@ -51,7 +51,10 @@ test('stock, credit, vouchers and settings stay consistent locally', async (t) =
   })
   const refusedSale = await h.call('cmd_sale_commit', insufficient)
   assert.equal(refusedSale.ok, false)
-  assert.equal(refusedSale.error.code, 'INSUFFICIENT_STOCK')
+  // The 0259 claim quote guard refuses before execution when no quote can be
+  // bound (an oversell cannot be quoted), so the refusal surfaces there;
+  // either way the sale never commits and the replay below stays refused.
+  assert.equal(refusedSale.error.code, 'SALE_QUOTE_REQUIRED')
   const refusedReplay = await h.call('cmd_sale_commit', insufficient)
   assert.equal(refusedReplay.replayed, true)
   assert.equal(refusedReplay.outcome, 'refused')
