@@ -116,7 +116,7 @@ export async function createSupportSnapshot(
       throw new Error('This Bar authority has not been commissioned yet.')
     }
     const revisionResult = await client.query(
-      'SELECT COALESCE(max(revision), 0) + 1 AS next_revision FROM bar_local.support_snapshots WHERE authority_id = $1',
+      'SELECT bar_local.service_allocate_support_snapshot_revision($1) AS next_revision',
       [evidence.authority_id]
     )
     const revision = Number(revisionResult.rows[0]?.next_revision)
@@ -124,9 +124,8 @@ export async function createSupportSnapshot(
     const snapshot = buildSupportSnapshotPayload(evidence, revision, recoveryLatestCreatedAt, config.service.version)
     const payloadHash = sha256Hex(canonicalJson(snapshot))
     await client.query(
-      `INSERT INTO bar_local.support_snapshots (authority_id, business_id, revision, generation, payload, payload_hash, complete)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, true)`,
-      [evidence.authority_id, evidence.business_id, revision, intOrNull(evidence.generation), JSON.stringify(snapshot), payloadHash]
+      'SELECT bar_local.service_create_support_snapshot($1::jsonb, $2) AS stored',
+      [JSON.stringify(snapshot), payloadHash]
     )
     await client.query('COMMIT')
     return { revision, payload_hash: payloadHash, snapshot }
@@ -141,13 +140,8 @@ export async function createSupportSnapshot(
 export async function getLatestSupportSnapshot(
   pool: Pool
 ): Promise<{ revision: number; payload_hash: string; created_at: string; snapshot: Record<string, unknown> } | null> {
-  const result = await pool.query(
-    `SELECT revision, payload_hash, payload, created_at
-       FROM bar_local.support_snapshots
-      ORDER BY revision DESC
-      LIMIT 1`
-  )
-  const row = result.rows[0] as { revision: number | string; payload_hash: string; payload: Record<string, unknown>; created_at: Date | string } | undefined
+  const result = await pool.query('SELECT bar_local.service_latest_support_snapshot() AS snapshot')
+  const row = result.rows[0]?.snapshot as { revision: number | string; payload_hash: string; payload: Record<string, unknown>; created_at: Date | string } | null | undefined
   if (!row) return null
   const recomputed = sha256Hex(canonicalJson(row.payload))
   if (recomputed !== row.payload_hash) {
