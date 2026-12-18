@@ -10,6 +10,57 @@ function checksumOf(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
+// F27 (2026-12-18): supported-predecessor checksum admission. A recorded
+// checksum is accepted when it matches the current package file in ANY
+// line-ending form (install machines stage CRLF or LF working trees, and
+// the recorded form depends on the staging machine), or when it matches a
+// verified predecessor blob for a file whose bytes were repaired on
+// 2026-12-15 (consolidation 492196ef / repair 435489c3). Predecessor hashes
+// below are SHA-256 of the git blobs at 345d6291 (0003/0062/0129 lineage)
+// and 3385c41d (0209/0245/0246 lineage), LF and CRLF forms. Anything else
+// still fails closed; recorded history is never rewritten. Semantic drift
+// between lineages is reconciled by forward migrations, not here.
+const PREDECESSOR_CHECKSUMS = new Map([
+  ['0003_identity.sql', [
+    'a0763681a6d9f4536e7c6109387a8eecffea0bda8edd86eebd405509bb7a5a79',
+    '46e71b396d3ce3d365968cdde6c231ecd21349c073d25e28c4e0d93c7df6d777',
+    '8b9c2d1d22dc8bd29c814e4e26b50477655db14c300774651cd515216801e8a3',
+    'f94518b53c310202fe8f18d92d66f274e4134eedb9c319d2e129ad6e779fd35b'
+  ]],
+  ['0062_remaining_tip_void.sql', [
+    'aeca4ee9bc1abfda412583e82b5327c7525ebf51d91e2f41fd3d146d67c22435',
+    '5bb35a528a16da43c51c716525ecc090f5761b23c732734bbef49230d424f4f5'
+  ]],
+  ['0129_local_period_close_parity.sql', [
+    'dfe2113d572975ad99f0c0f62cd0cd3241bcec23fb3d1c861700298aab937ded',
+    '265afcf92bc5504647b6754f22b049f4213ac1fc626f0906e4cfd106a3857710'
+  ]],
+  ['0209_period_close_parity_and_allowlist_repair.sql', [
+    '1037951a6a1fcc63cf9721a3efb1aa39bd116b0901f3026ee54d2b8b3755dcc5',
+    'ea4798e9daeec934d73e7d842e2e6014c0f81cb2bcb27d9d1ca85fdc599cd93b'
+  ]],
+  ['0245_tip_only_void.sql', [
+    '3e1d4089987e4f3dbf09206bc2bc38cd7304f213d47255bbcc97ba92ba02cc87',
+    'db6f9cf81560d754f8fe8b67dfe3f9b439e5ddd6f7b79a970d4e5a9cb329c325'
+  ]],
+  ['0246_tip_only_void_before_guard.sql', [
+    '68e5c3e1891540f87fa56137288125dc811eb80d47d32807fabbebb7ffa40d5a',
+    'ea3e6dd8c9e71cc85cd00cb8e9ce60b9785f17dc2c0a05428ecba6719604e86e'
+  ]]
+])
+
+/** Every recorded checksum this package accepts for one migration file. */
+export function acceptedMigrationChecksums(fileName, text) {
+  const lf = text.replace(/\r\n/g, '\n')
+  const accepted = new Set([
+    checksumOf(text),
+    checksumOf(lf),
+    checksumOf(lf.replace(/\n/g, '\r\n'))
+  ])
+  for (const predecessor of PREDECESSOR_CHECKSUMS.get(fileName) ?? []) accepted.add(predecessor)
+  return accepted
+}
+
 export async function listMigrations() {
   const entries = await readdir(MIGRATIONS_DIR, { withFileTypes: true })
   return entries
@@ -56,7 +107,7 @@ async function runMigrationsLocked(client, { log }) {
     }
     for (const row of history.rows) {
       const sql = await readFile(path.join(MIGRATIONS_DIR, row.version), 'utf8')
-      if (checksumOf(sql) !== row.checksum) {
+      if (!acceptedMigrationChecksums(row.version, sql).has(row.checksum)) {
         throw new Error(`Migration checksum mismatch for ${row.version}. The local database was built from different bytes.`)
       }
     }
@@ -70,7 +121,7 @@ async function runMigrationsLocked(client, { log }) {
     if (hasTable) {
       const existing = await client.query('SELECT checksum FROM bar_local.schema_migrations WHERE version = $1', [fileName])
       if (existing.rowCount) {
-        if (existing.rows[0].checksum !== checksum) {
+        if (!acceptedMigrationChecksums(fileName, sql).has(existing.rows[0].checksum)) {
           throw new Error(`Migration checksum mismatch for ${fileName}. The local database was built from different bytes.`)
         }
         completed++

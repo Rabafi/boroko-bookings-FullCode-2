@@ -11,7 +11,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { listMigrations, runMigrations, seedSetupSecret } from './lib/migrate.mjs'
+import { acceptedMigrationChecksums, listMigrations, runMigrations, seedSetupSecret } from './lib/migrate.mjs'
 import { hasPopulatedTestGuard } from './lib/provision-policy.mjs'
 
 const { Client } = pg
@@ -254,15 +254,11 @@ async function readMarker(client) {
   return result.rows[0] || null
 }
 
-function checksumOf(text) {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
 async function assertAppliedMigrationsMatch(client) {
   const local = new Map()
   for (const fileName of await listMigrations()) {
     const sql = await readFile(path.join(MIGRATIONS_DIR, fileName), 'utf8')
-    local.set(fileName, checksumOf(sql))
+    local.set(fileName, acceptedMigrationChecksums(fileName, sql))
   }
   let rows
   try {
@@ -278,7 +274,7 @@ async function assertAppliedMigrationsMatch(client) {
     if (!expected) {
       throw new ProvisionError(`The existing database contains migration ${row.version}, which is not present in this release. Refusing to downgrade or adopt a newer schema.`)
     }
-    if (expected !== row.checksum) {
+    if (!expected.has(row.checksum)) {
       throw new ProvisionError(`Migration checksum mismatch for ${row.version}. The existing database was built from different bytes.`)
     }
   }
