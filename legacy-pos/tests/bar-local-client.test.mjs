@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { createServer } from 'http';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { IntentJournal, classifyLegacyWorkItem, operationPayloadHash } from '../src/main/bar-local/intents.js';
 import {
   ALLOWED_COMMANDS,
@@ -218,7 +219,9 @@ test('Legacy event feed is authenticated, outlet scoped, and requires a safe cur
   } finally { env.cleanup(); }
 });
 
-test('Legacy client allowlist covers every required command and query', () => {
+test('Legacy client allowlist covers required workflows and matches the central registry exactly', async () => {
+  const root = dirname(fileURLToPath(import.meta.url));
+  const { COMMANDS, QUERIES } = await import(pathToFileURL(join(root, '..', '..', 'packages', 'bar-contracts', 'dist', 'index.js')).href);
   const commands = `
     sale.commit sale.return sale.void sale.correct_after_close tab.open tab.add tab.settle tab.transfer tab.split tab.merge
     shift.open shift.close drawer.movement cashup.submit cashup.review cashup.reopen cashup.handover stock.receive
@@ -227,7 +230,7 @@ test('Legacy client allowlist covers every required command and query', () => {
     catalogue.upsert catalogue.bar_product.save catalogue.stock_item.save catalogue.availability.set expense.create expense.void accounting.account.upsert
     control.checklist.start control.checklist.item.set control.incident.log control.incident.resolve
     workforce.shift.schedule workforce.shift.cancel workforce.clock.in workforce.clock.out staff.create
-    staff.status settings.update accounting.journal.post accounting.period.close
+    staff.status settings.update accounting.journal.post accounting.period_close.close
     catalogue.modifier_group.upsert catalogue.modifier_option.upsert catalogue.product_modifier.set
     catalogue.recipe.set promotion.upsert loyalty.program.upsert loyalty.account.enrol loyalty.points.earn
     loyalty.points.redeem loyalty.points.adjust workforce.tip.allocate workforce.tip.payout
@@ -247,10 +250,20 @@ test('Legacy client allowlist covers every required command and query', () => {
     suppliers.list support.reports.list tab.get tabs.list vouchers.list workforce.attendance.current
     workforce.attendance.list workforce.roster workforce.tip_payouts
   `.trim().split(/\s+/);
-  assert.equal(ALLOWED_COMMANDS.size, commands.length);
-  assert.equal(ALLOWED_QUERIES.size, queries.length);
+  // Reviewed 2026-12-18 (F28): the Legacy allowlist mirrors the full central
+  // registry exactly (153 commands / 96 queries, handshake-pinned in both
+  // clients). The lists above pin the workflows the Legacy UI itself
+  // requires; registry/allowlist additions must be reviewed together.
+  assert.equal(ALLOWED_COMMANDS.size, 153);
+  assert.equal(ALLOWED_QUERIES.size, 96);
   for (const command of commands) assert.equal(ALLOWED_COMMANDS.has(command), true, command);
   for (const query of queries) assert.equal(ALLOWED_QUERIES.has(query), true, query);
+  const registryCommands = Object.keys(COMMANDS);
+  const registryQueries = Object.keys(QUERIES);
+  assert.equal(registryCommands.length, ALLOWED_COMMANDS.size);
+  assert.equal(registryQueries.length, ALLOWED_QUERIES.size);
+  for (const name of ALLOWED_COMMANDS) assert.equal(registryCommands.includes(name), true, name);
+  for (const name of ALLOWED_QUERIES) assert.equal(registryQueries.includes(name), true, name);
 });
 
 test('Legacy client refuses unregistered commands and queries before any service call', async () => {

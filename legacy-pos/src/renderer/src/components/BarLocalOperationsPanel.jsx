@@ -671,10 +671,38 @@ export default function BarLocalOperationsPanel({ section, onCommand, busy, pend
   };
 
   /** @param {import('react').FormEvent<HTMLFormElement>} event */
-  const closePeriod = (event) => {
+  const closePeriod = async (event) => {
     event.preventDefault();
     if (!MONTH_VALUE.test(periodDraft.period)) { setError('Enter the accounting period as YYYY-MM.'); return; }
-    void approveAndRun('accounting.period.close', { period: periodDraft.period }, periodDraft.pin, () => setPeriodDraft((draft) => ({ ...draft, pin: '' })));
+    const period = periodDraft.period;
+    try {
+      // Prepare + read back the checklist, then close against its exact
+      // version/hash with manager approval (mirrors the Modern finance
+      // workspace). The close contract refuses a bare period: it requires
+      // expected_version and checklist_hash from the prepared checklist.
+      await run('accounting.period_close.prepare', { period });
+      const close = /** @type {{period?: string, version?: number, checklist?: {checklist_hash?: string} | null, current_assessment?: {period?: string, ready?: boolean, checklist_hash?: string, blockers?: Array<{code?: string, message?: string}>} | null}} */ (await query('accounting.period_close.checklist', { period }));
+      const assessment = close?.current_assessment;
+      const preparedHash = close?.checklist?.checklist_hash;
+      const ready = close?.period === period
+        && Number.isSafeInteger(close?.version) && /** @type {number} */ (close?.version) >= 1
+        && Boolean(assessment) && assessment?.period === period && assessment?.ready === true
+        && Array.isArray(assessment?.blockers) && assessment.blockers.length === 0
+        && typeof preparedHash === 'string' && preparedHash === assessment?.checklist_hash
+        && /^[a-f0-9]{64}$/i.test(preparedHash);
+      if (!ready) {
+        const blockers = Array.isArray(assessment?.blockers) ? assessment.blockers : [];
+        setError(blockers.length
+          ? `Period ${period} cannot be closed yet: ${blockers.map((b) => b?.message || b?.code || 'blocker').join('; ')}`
+          : 'The prepared period checklist is incomplete. Refresh the period before approving close.');
+        return;
+      }
+      await approveAndRun('accounting.period_close.close', {
+        period, expected_version: close.version, checklist_hash: preparedHash
+      }, periodDraft.pin, () => setPeriodDraft((draft) => ({ ...draft, pin: '' })));
+    } catch (cause) {
+      setError(getMessage(cause));
+    }
   };
 
   /** @param {import('react').FormEvent<HTMLFormElement>} event */

@@ -28,9 +28,9 @@ export function installLegacyBarLocalIpcFence(ipcMain, runtime) {
   });
 }
 
-const PROFILE_FILE = 'authority.bin';
+export const PROFILE_FILE = 'authority.bin';
 const CREDENTIAL_FILE = 'device-credential.bin';
-const PROVISIONING_FILE = 'provisioning.bin';
+export const PROVISIONING_FILE = 'provisioning.bin';
 const JOURNAL_FILE = 'intents.jsonl';
 const RECOVERY_EXPORT_HOLD_FILE = 'recovery-export-hold.bin';
 const RECOVERY_CHECKPOINT_FILE = 'recovery-checkpoint.bin';

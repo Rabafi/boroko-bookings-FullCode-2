@@ -48,7 +48,7 @@ import {
   resolveLegacyQueuePayload
 } from './storage/secureQueueSecrets.js';
 import { createLegacyMeshController } from './mesh/legacyMesh.js';
-import { LegacyBarLocalRuntime } from './bar-local/runtime.js';
+import { installLegacyBarLocalIpcFence, LegacyBarLocalRuntime, PROFILE_FILE, PROVISIONING_FILE } from './bar-local/runtime.js';
 import { printVerifiedLocalBarReceipt } from './bar-local/receiptPrinter.js';
 
 const { autoUpdater } = autoUpdaterPkg;
@@ -3710,14 +3710,32 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
 // handlers are the only path from the renderer to it. Construction is lazy
 // (first local call, after app ready) so cloud-mode startups that never touch
 // a local Bar pay no profile/journal load. The IPC fence
-// (installLegacyBarLocalIpcFence) is intentionally not installed here yet: it
-// wraps every handler and needs its own rendered startup proof.
+// (installLegacyBarLocalIpcFence) is installed in whenReady BEFORE any
+// handler registration: once this till is committed to a local Bar
+// authority, every non-local channel is refused LOCAL_WORKSPACE_NOT_ROUTED
+// instead of silently reaching cloud or mesh paths (F28).
 let barLocalRuntime = null;
 function getBarLocalRuntime() {
   if (!barLocalRuntime) {
     barLocalRuntime = new LegacyBarLocalRuntime({ userDataPath: app.getPath('userData'), safeStorage });
   }
   return barLocalRuntime;
+}
+
+function barLocalFenceStatus() {
+  // Fence status without forcing runtime construction on pure-cloud tills:
+  // only a saved local profile/provisioning marker means this device has
+  // committed to a local authority. Anything else constructs the runtime
+  // and defers to its own status (including corrupt-profile refusal).
+  if (!barLocalRuntime) {
+    const userDataPath = app.getPath('userData');
+    const committed = fs.existsSync(path.join(userDataPath, PROFILE_FILE))
+      || fs.existsSync(path.join(userDataPath, PROVISIONING_FILE));
+    if (!committed) {
+      return { authority_mode: 'cloud', workspace_choice_required: false, provisioning: false, restart_required: false };
+    }
+  }
+  return getBarLocalRuntime().status();
 }
 
 function registerLegacyBarLocalIpc() {
@@ -3791,6 +3809,7 @@ app.whenReady().then(() => {
   if (supabaseConfig?.url && supabaseConfig?.key) {
     initSupabase(supabaseConfig.url, supabaseConfig.key);
   }
+  installLegacyBarLocalIpcFence(ipcMain, { status: barLocalFenceStatus });
   registerIpcHandlers();
   registerLegacyBarLocalIpc();
   createWindow();

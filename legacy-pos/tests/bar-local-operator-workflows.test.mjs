@@ -17,6 +17,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const workspace = readFileSync(join(root, '../src/renderer/src/screens/BarLocalWorkspace.jsx'), 'utf8');
 const operations = readFileSync(join(root, '../src/renderer/src/components/BarLocalOperationsPanel.jsx'), 'utf8');
 const tenderEditor = readFileSync(join(root, '../src/renderer/src/components/bar-local/BarLocalTenderEditor.jsx'), 'utf8');
+const mainIndex = readFileSync(join(root, '../src/main/index.js'), 'utf8');
 
 test('legacy tender money conversion round-trips exact minor units', () => {
   assert.equal(moneyToCents('11.46'), 1146);
@@ -106,7 +107,9 @@ test('legacy tender rows are bounded and preserve a single row', () => {
 test('legacy sale commit uses evaluated tenders instead of a hardcoded cash tender', () => {
   assert.doesNotMatch(workspace, /tenders: \[\{ method: 'cash', amount: formatBarLocalMoney\(total\)/);
   assert.doesNotMatch(workspace, /Settle tab with cash/);
-  assert.match(workspace, /tenders: saleTenderEvaluation\.tenders/);
+  assert.match(workspace, /tenders: tenderEvaluation\.tenders/);
+  assert.match(workspace, /evaluateTenders\(\{ totalCents: fresh\.total_cents/);
+  assert.match(workspace, /fresh\.quote_hash !== currentSaleQuote\.quote_hash/);
   assert.match(workspace, /BarLocalTenderEditor totalCents=\{saleTotalCents \?\? 0\}/);
   assert.match(workspace, /tenders: evaluation\.tenders/);
   assert.match(workspace, /saleTenderEvaluation\.error/);
@@ -122,8 +125,29 @@ test('legacy tab transfer, split, merge and settle use manager approval and regi
   assert.match(workspace, /approveAndRunTabCommand\('tab\.merge', \{/);
   assert.match(workspace, /source_expected_version: selectedTab\.version/);
   assert.match(workspace, /target_expected_version: target\.version/);
-  assert.match(workspace, /requestApproval\(command, payload, pin, \{ operationId \}\)/);
+  assert.match(workspace, /requestBarLocalApprovalExpected\(command, payload, pin, \{ operationId \}\)/);
+  assert.match(workspace, /requestApproval\(command, payload, pin, options\)/);
+  assert.match(workspace, /approval_id: approval\.approval_id/);
   assert.match(workspace, /command === 'tab\.settle'\) return 'Tab settled/);
+});
+
+test('legacy startup installs the local IPC fence before registering cloud handlers', () => {
+  const fenceAt = mainIndex.indexOf('installLegacyBarLocalIpcFence(ipcMain');
+  const cloudAt = mainIndex.indexOf('registerIpcHandlers();');
+  const localAt = mainIndex.indexOf('registerLegacyBarLocalIpc();');
+  assert.ok(fenceAt > 0, 'fence install call present');
+  assert.ok(cloudAt > fenceAt, 'fence installed before cloud handlers');
+  assert.ok(localAt > fenceAt, 'fence installed before local handlers');
+  assert.match(mainIndex, /authority_mode: 'cloud', workspace_choice_required: false, provisioning: false, restart_required: false/);
+});
+
+test('legacy period close prepares, reads the checklist and closes by version and hash', () => {
+  assert.doesNotMatch(operations, /accounting\.period\.close'/);
+  assert.match(operations, /accounting\.period_close\.prepare/);
+  assert.match(operations, /accounting\.period_close\.checklist/);
+  assert.match(operations, /accounting\.period_close\.close/);
+  assert.match(operations, /expected_version: close\.version/);
+  assert.match(operations, /checklist_hash: preparedHash/);
 });
 
 test('legacy stock operations are exposed through the operations panel with approvals and reasons', () => {
