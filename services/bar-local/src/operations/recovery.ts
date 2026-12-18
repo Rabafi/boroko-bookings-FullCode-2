@@ -324,6 +324,117 @@ async function writeDrillCleanupRecord(drillRoot: string, record: Record<string,
   await rename(tmp, file)
 }
 
+export interface PostmasterPidIdentity {
+  pid: number
+  dataDir: string
+  startEpoch: number
+  port: number
+}
+
+/** Parse postmaster.pid (pid / data dir / start epoch / port lines). */
+export function parsePostmasterPid(text: string): PostmasterPidIdentity | null {
+  const lines = text.split(/\r?\n/)
+  const pid = Number(lines[0])
+  const startEpoch = Number(lines[2])
+  const port = Number(lines[3])
+  if (!Number.isSafeInteger(pid) || pid < 1 || !lines[1]
+    || !Number.isSafeInteger(startEpoch) || startEpoch < 1
+    || !Number.isSafeInteger(port) || port < 1) return null
+  return { pid, dataDir: lines[1], startEpoch, port }
+}
+
+/**
+ * Cleanup-record identity (V13 + 2026-12-18): run id, canonical paths, port
+ * and start time must agree with this exact drill directory; the optional
+ * system_identifier / postmaster fields, when present, must be sane.
+ */
+export function drillCleanupRecordValid(record: unknown, name: string, drillRoot: string, data: string): boolean {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false
+  const r = record as Record<string, unknown>
+  const sysOk = r.system_identifier === undefined
+    || (typeof r.system_identifier === 'string' && /^\d{1,30}$/.test(r.system_identifier))
+  const pmOk = (r.postmaster_pid === undefined
+      || (Number.isSafeInteger(Number(r.postmaster_pid)) && Number(r.postmaster_pid) >= 1))
+    && (r.postmaster_start_epoch === undefined
+      || (Number.isSafeInteger(Number(r.postmaster_start_epoch)) && Number(r.postmaster_start_epoch) > 0))
+  return r.run_id === name
+    && typeof r.drill_root === 'string'
+    && path.resolve(r.drill_root).toLowerCase() === path.resolve(drillRoot).toLowerCase()
+    && typeof r.data === 'string'
+    && path.resolve(r.data).toLowerCase() === path.resolve(data).toLowerCase()
+    && Number.isSafeInteger(Number(r.port))
+    && Number(r.port) > 0
+    && typeof r.started_at === 'string'
+    && Number.isFinite(Date.parse(r.started_at))
+    && sysOk && pmOk
+}
+
+/**
+ * A parsed postmaster.pid matches the cleanup record when data dir and
+ * port agree and either the recorded postmaster pid + start epoch match
+ * exactly (records written after this hardening) or, for legacy records,
+ * the postmaster started no earlier than five minutes before the drill
+ * start. Anything else is an unproven identity: never stop or delete.
+ */
+export function postmasterIdentityMatches(record: Record<string, unknown>, parsed: PostmasterPidIdentity, data: string): boolean {
+  if (path.resolve(parsed.dataDir).toLowerCase() !== path.resolve(data).toLowerCase()) return false
+  if (parsed.port !== Number(record.port)) return false
+  if (record.postmaster_pid !== undefined) {
+    return parsed.pid === Number(record.postmaster_pid)
+      && record.postmaster_start_epoch !== undefined
+      && parsed.startEpoch === Number(record.postmaster_start_epoch)
+  }
+  const startedMs = Date.parse(String(record.started_at))
+  return Number.isFinite(startedMs) && parsed.startEpoch * 1000 >= startedMs - 300_000
+}
+
+async function captureToolOutput(binaryPath: string, args: string[], timeout = 30000): Promise<string> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn(binaryPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`${path.basename(binaryPath)} timed out`)) }, timeout)
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += String(chunk)
+      if (out.length > 65536) child.kill('SIGKILL')
+    })
+    child.once('error', error => { clearTimeout(timer); reject(error) })
+    child.once('close', code => {
+      clearTimeout(timer)
+      if (code === 0) resolve(out)
+      else reject(new Error(`${path.basename(binaryPath)} failed (${code})`))
+    })
+  })
+}
+
+/** Cluster system identifier of a data directory, via pg_controldata. */
+async function drillSystemIdentifier(config: ServiceConfig, data: string): Promise<string> {
+  const text = await captureToolOutput(binary(config, 'pg_controldata'), ['-D', data])
+  const match = /Database system identifier:\s*(\d+)/.exec(text)
+  if (!match) throw new Error('pg_controldata output did not contain a system identifier.')
+  return match[1]
+}
+
+/** The recorded pid must still be a PostgreSQL postmaster image (PID-reuse guard). */
+async function assertProcessIsPostgres(pid: number): Promise<void> {
+  if (process.platform === 'win32') {
+    const out = await captureToolOutput('tasklist.exe', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], 15000).catch(() => '')
+    const first = out.split(/\r?\n/).find(line => line.trim().length > 0) ?? ''
+    const name = (first.split(',')[0] ?? '').replace(/^"|"$/g, '')
+    if (!/^postgres(\.exe)?$/i.test(name)) {
+      throw new Error(`Refusing to stop an abandoned recovery drill process ${pid}: it is not a PostgreSQL postmaster (image "${name || 'unknown'}"). Inspect it manually before retrying.`)
+    }
+    return
+  }
+  if (process.platform === 'linux') {
+    const comm = (await readFile(`/proc/${pid}/comm`, 'utf8').catch(() => '')).trim()
+    if (!/^postgres$/i.test(comm)) {
+      throw new Error(`Refusing to stop an abandoned recovery drill process ${pid}: it is not a PostgreSQL postmaster (comm "${comm || 'unknown'}"). Inspect it manually before retrying.`)
+    }
+    return
+  }
+  throw new Error('Refusing to stop an abandoned recovery drill on this platform: process identity cannot be proven. Inspect it manually before retrying.')
+}
+
 /**
  * V13 containment: reclaim abandoned drill clones left by a dead worker.
  * Only identity-proven drills are touched: canonical drill root, data dir
@@ -337,6 +448,16 @@ async function reconcileAbandonedDrills(config: ServiceConfig, root: string) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   })
+  let liveSystemIdentifier: string | null = null
+  const expectedSystemIdentifier = async (candidate: Record<string, unknown> | null): Promise<string> => {
+    if (typeof candidate?.system_identifier === 'string' && /^\d{1,30}$/.test(candidate.system_identifier)) return candidate.system_identifier
+    if (liveSystemIdentifier === null) {
+      const live = await admin(config)
+      try { liveSystemIdentifier = String((await live.query('SELECT system_identifier::text AS id FROM pg_control_system()')).rows[0]?.id ?? '') }
+      finally { await live.end() }
+    }
+    return liveSystemIdentifier
+  }
   for (const name of names) {
     if (!/^drill-[a-f0-9-]{36}$/i.test(name)) continue
     const drillRoot = path.join(root, name)
@@ -352,17 +473,7 @@ async function reconcileAbandonedDrills(config: ServiceConfig, root: string) {
     // drill dir (run_id), canonical root/data paths, a port and a sane
     // start time. Missing or inconsistent evidence refuses visibly and
     // leaves the data untouched for an administrator.
-    const recordValid = record !== null
-      && typeof record === 'object'
-      && record.run_id === name
-      && typeof record.drill_root === 'string'
-      && path.resolve(record.drill_root).toLowerCase() === path.resolve(drillRoot).toLowerCase()
-      && typeof record.data === 'string'
-      && path.resolve(record.data).toLowerCase() === path.resolve(data).toLowerCase()
-      && Number.isSafeInteger(Number(record.port))
-      && Number(record.port) > 0
-      && typeof record.started_at === 'string'
-      && Number.isFinite(Date.parse(record.started_at))
+    const recordValid = drillCleanupRecordValid(record, name, drillRoot, data)
     if (record?.state === 'completed') {
       if (!recordValid) throw new Error(`An abandoned recovery drill at ${drillRoot} has an unproven cleanup record. Keep it private and have an administrator inspect it before retrying.`)
       if (dataInfo) {
@@ -370,6 +481,11 @@ async function reconcileAbandonedDrills(config: ServiceConfig, root: string) {
         if (!owned || dataInfo.isSymbolicLink() || !dataInfo.isDirectory()
           || (await realpath(data)).toLowerCase() !== path.resolve(data).toLowerCase()) {
           throw new Error(`An abandoned recovery drill at ${drillRoot} has an unproven path identity. Keep it private and have an administrator inspect it before retrying.`)
+        }
+        const expectedCompletedId = await expectedSystemIdentifier(record)
+        const actualCompletedId = await drillSystemIdentifier(config, data).catch(() => '')
+        if (!expectedCompletedId || actualCompletedId !== expectedCompletedId) {
+          throw new Error(`Refusing to delete an abandoned recovery drill at ${drillRoot} whose database identity does not match its cleanup record. Inspect it manually before retrying; nothing was deleted.`)
         }
         await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
       }
@@ -384,28 +500,40 @@ async function reconcileAbandonedDrills(config: ServiceConfig, root: string) {
       || (await realpath(data)).toLowerCase() !== path.resolve(data).toLowerCase()) {
       throw new Error(`An abandoned recovery drill at ${drillRoot} has an unproven path identity. Keep it private and have an administrator inspect it before retrying.`)
     }
+    // Database identity first: never stop or delete a clone whose cluster
+    // system identifier does not match the cleanup record (or the live
+    // cluster for legacy records written before this binding existed).
+    const expectedId = await expectedSystemIdentifier(record)
+    const actualId = await drillSystemIdentifier(config, data).catch(() => '')
+    if (!expectedId || actualId !== expectedId) {
+      throw new Error(`Refusing to touch an abandoned recovery drill at ${drillRoot} whose database identity does not match its cleanup record. Inspect it manually before retrying; nothing was stopped or deleted.`)
+    }
     const pidFile = path.join(data, 'postmaster.pid')
     if (await lstat(pidFile).then(() => true, () => false)) {
-      const identity = (await readFile(pidFile, 'utf8')).split(/\r?\n/)
-      const recordedPort = Number(record?.port)
-      const recordedPid = Number(identity[0])
-      if (path.resolve(identity[1] ?? '').toLowerCase() !== path.resolve(data).toLowerCase()
-        || !Number.isSafeInteger(recordedPid) || recordedPid < 1
-        || Number(identity[3]) !== recordedPort) {
+      const parsed = parsePostmasterPid(await readFile(pidFile, 'utf8'))
+      if (!parsed || !record || !postmasterIdentityMatches(record, parsed, data)) {
         throw new Error(`Refusing to stop an abandoned recovery drill at ${drillRoot} whose process identity does not match its cleanup record. Inspect it manually before retrying.`)
       }
-      await tool(binary(config, 'pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], process.env, 60000)
-      // Confirm exit before any deletion: poll the recorded pid until ESRCH.
-      const deadline = Date.now() + 10000
-      let exited = false
-      while (Date.now() < deadline) {
-        try { process.kill(recordedPid, 0) } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ESRCH') { exited = true; break }
-          throw error
-        }
-        await new Promise((resolve) => setTimeout(resolve, 250))
+      let alive = false
+      try { process.kill(parsed.pid, 0); alive = true } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
       }
-      if (!exited) throw new Error(`Refusing to delete an abandoned recovery drill at ${drillRoot} whose PostgreSQL process (pid ${recordedPid}) is still present after stop. Inspect it manually before retrying.`)
+      if (alive) {
+        // PID-reuse guard: the recorded pid must still be a postmaster.
+        await assertProcessIsPostgres(parsed.pid)
+        await tool(binary(config, 'pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], process.env, 60000)
+        // Confirm exit before any deletion: poll the recorded pid until ESRCH.
+        const deadline = Date.now() + 10000
+        let exited = false
+        while (Date.now() < deadline) {
+          try { process.kill(parsed.pid, 0) } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ESRCH') { exited = true; break }
+            throw error
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250))
+        }
+        if (!exited) throw new Error(`Refusing to delete an abandoned recovery drill at ${drillRoot} whose PostgreSQL process (pid ${parsed.pid}) is still present after stop. Inspect it manually before retrying.`)
+      }
     }
     await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
     await writeDrillCleanupRecord(drillRoot, {
@@ -760,6 +888,7 @@ export async function runPointInTimeDrill(config: ServiceConfig, id: string, tar
   const release = await lock(root, config)
   const drillRoot = path.join(root, `drill-${randomUUID()}`)
   let reportToSave: (Record<string, unknown> & { cleanup: { cluster_stopped: boolean; data_removed: boolean; message?: string }; signature: string }) | null = null
+  let cleanupRecord: Record<string, unknown> | null = null
   let port: number
   let recoveryManifest: RecoveryManifest
   const data = path.join(drillRoot, 'data')
@@ -791,14 +920,16 @@ export async function runPointInTimeDrill(config: ServiceConfig, id: string, tar
     port = await unusedPort()
     // V13: persist the cleanup record BEFORE materializing the clone, so a
     // crash at any later point leaves identity-proven reclaim evidence.
-    await writeDrillCleanupRecord(drillRoot, {
+    cleanupRecord = {
       run_id: path.basename(drillRoot),
       drill_root: path.resolve(drillRoot),
       data: path.resolve(data),
       port,
+      system_identifier: currentSystemIdentifier,
       started_at: new Date().toISOString(),
       state: 'started'
-    })
+    }
+    await writeDrillCleanupRecord(drillRoot, cleanupRecord)
   } catch (error) {
     try { await release() } catch { /* preserve the original setup error */ }
     throw error
@@ -833,6 +964,15 @@ export async function runPointInTimeDrill(config: ServiceConfig, id: string, tar
     }
     drillPhase(paused ? 'pause:reached' : 'pause:timeout')
     if (!paused || !client) throw new Error('The requested recovery point was not reached. Missing WAL or a recovery target without a later archived commit must not be treated as a successful restore.')
+    // Bind the live postmaster identity into the cleanup record so an
+    // abandoned-clone reclaim can prove pid + start epoch exactly.
+    try {
+      const parsed = parsePostmasterPid(await readFile(path.join(data, 'postmaster.pid'), 'utf8'))
+      if (parsed && cleanupRecord) {
+        cleanupRecord = { ...cleanupRecord, postmaster_pid: parsed.pid, postmaster_start_epoch: parsed.startEpoch }
+        await writeDrillCleanupRecord(drillRoot, cleanupRecord)
+      }
+    } catch { /* enrichment is best-effort; the legacy start-window check still applies */ }
     try {
       const verification = await verifyRestoredDatabase({ query: async (sql, params) => client!.query(sql, params ? [...params] : undefined) }, { readOnlySnapshot: true, migrationsDir: config.backup.migrationsDir, expectedMigrationOwner: 'bar_local_migrator', runtimeRole: config.db.user, runtimeHost: '127.0.0.1', runtimePort: port, runtimeDatabase: config.db.database, runtimeUser: config.db.user, runtimePassword: config.db.password })
       drillPhase('verify:start')
