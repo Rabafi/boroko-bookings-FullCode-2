@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { acceptedMigrationChecksums } from '../scripts/lib/migrate.mjs'
+import { acceptedMigrationChecksums, validateMigrationHistory } from '../scripts/lib/migrate.mjs'
 
 const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex')
 
@@ -24,6 +24,21 @@ test('rejects tampered content and unknown hashes', () => {
   const tampered = LF_TEXT.replace('VALUES (1)', 'VALUES (2)')
   assert.equal(acceptedMigrationChecksums('0004_example.sql', LF_TEXT).has(sha256(tampered)), false)
   assert.equal(acceptedMigrationChecksums('0004_example.sql', LF_TEXT).has('0'.repeat(64)), false)
+})
+
+test('history validation admits exact prefixes and the verified lineage-A gaps', () => {
+  const files = ['0001_schema.sql', '0002_core.sql', '0003_identity.sql', '0004_sales.sql', '0062_remaining_tip_void.sql', '0071_support_report_history.sql', '0129_local_period_close_parity.sql', '0272_last.sql', '0273_next.sql']
+  assert.deepEqual([...validateMigrationHistory(files, [])], [])
+  assert.deepEqual([...validateMigrationHistory(files, ['0001_schema.sql', '0002_core.sql'])], [])
+  const gaps = validateMigrationHistory(files, ['0001_schema.sql', '0003_identity.sql', '0004_sales.sql', '0272_last.sql'])
+  assert.deepEqual([...gaps].sort(), ['0002_core.sql', '0062_remaining_tip_void.sql', '0071_support_report_history.sql', '0129_local_period_close_parity.sql'])
+})
+
+test('history validation refuses unknown gaps, disorder and foreign migrations', () => {
+  const files = ['0001_schema.sql', '0009_unrelated.sql', '0010_next.sql']
+  assert.throws(() => validateMigrationHistory(files, ['0001_schema.sql', '0010_next.sql']), /Migration history gap/)
+  assert.throws(() => validateMigrationHistory(files, ['0010_next.sql', '0001_schema.sql']), /out of order/)
+  assert.throws(() => validateMigrationHistory(files, ['9999_foreign.sql']), /Migration history mismatch/)
 })
 
 test('admits verified predecessor blobs only for their own repaired files', () => {

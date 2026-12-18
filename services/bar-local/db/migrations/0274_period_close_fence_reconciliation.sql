@@ -21,6 +21,12 @@
 -- the s/sum(v2.tip) form; predecessor 0245 installs the v_original form
 -- of the same guard, and 0246 both lineages install the identical
 -- p_mark_void line guard). The DO block fails closed on any other shape.
+--
+-- Repair note (2026-12-18, pre-release): no installed database has
+-- applied 0274 (disposable test clusters only). The closures sync below
+-- is guarded by table existence so lineage-A predecessors (no 0129
+-- closures table yet) pass through 0274 unharmed; 0275 creates the
+-- closures world and seeds it on those databases.
 
 DO $migration$
 DECLARE
@@ -51,6 +57,9 @@ $migration$;
 CREATE OR REPLACE FUNCTION bar_local.sync_period_closures_from_global()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, bar_local AS $$
 BEGIN
+  IF to_regclass('bar_local.accounting_period_closures') IS NULL THEN
+    RETURN NEW;
+  END IF;
   IF NEW.status = 'closed' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'closed') THEN
     INSERT INTO bar_local.accounting_period_closures
       (business_id, outlet_id, period, status, version, closed_by, closed_at, close_operation_id, updated_at)
@@ -88,18 +97,25 @@ CREATE TRIGGER accounting_periods_sync_closures
   FOR EACH ROW EXECUTE FUNCTION bar_local.sync_period_closures_from_global();
 
 -- Backfill periods closed before this migration (parity close wrote no
--- closures rows): fence them now, idempotently.
-INSERT INTO bar_local.accounting_period_closures
-  (business_id, outlet_id, period, status, version, closed_by, closed_at, close_operation_id, updated_at)
-SELECT o.business_id, o.id, p.period, 'closed', 1, p.closed_by, p.closed_at, p.operation_id, now()
-  FROM bar_local.accounting_periods p
-  JOIN bar_local.authority a ON a.singleton
-  JOIN bar_local.outlets o ON o.business_id = a.business_id
- WHERE p.status = 'closed'
-ON CONFLICT (business_id, outlet_id, period) DO UPDATE
-   SET status = 'closed',
-       closed_by = EXCLUDED.closed_by,
-       closed_at = EXCLUDED.closed_at,
-       close_operation_id = EXCLUDED.close_operation_id,
-       updated_at = now()
- WHERE bar_local.accounting_period_closures.status <> 'closed';
+-- closures rows): fence them now, idempotently. Skipped when the
+-- closures table does not exist yet (lineage-A predecessors; 0275 seeds).
+DO $migration$
+BEGIN
+  IF to_regclass('bar_local.accounting_period_closures') IS NOT NULL THEN
+    INSERT INTO bar_local.accounting_period_closures
+      (business_id, outlet_id, period, status, version, closed_by, closed_at, close_operation_id, updated_at)
+    SELECT o.business_id, o.id, p.period, 'closed', 1, p.closed_by, p.closed_at, p.operation_id, now()
+      FROM bar_local.accounting_periods p
+      JOIN bar_local.authority a ON a.singleton
+      JOIN bar_local.outlets o ON o.business_id = a.business_id
+     WHERE p.status = 'closed'
+    ON CONFLICT (business_id, outlet_id, period) DO UPDATE
+       SET status = 'closed',
+           closed_by = EXCLUDED.closed_by,
+           closed_at = EXCLUDED.closed_at,
+           close_operation_id = EXCLUDED.close_operation_id,
+           updated_at = now()
+     WHERE bar_local.accounting_period_closures.status <> 'closed';
+  END IF;
+END;
+$migration$;

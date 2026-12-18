@@ -49,6 +49,48 @@ const PREDECESSOR_CHECKSUMS = new Map([
   ]]
 ])
 
+// F27 (2026-12-18): the one verified predecessor lineage (dumped from the
+// preserved pre-0273 cluster) whose applied history lacks these five files
+// because its own chain created the same objects through other files.
+// Admission requires every applied checksum to verify (above) AND every
+// absent earlier file to be in this set; 0275 reconciles the effective
+// schema. Any other gap still refuses fail-closed.
+export const ADMITTED_LINEAGE_GAPS = new Set([
+  '0002_core.sql',
+  '0027_return_conservation.sql',
+  '0062_remaining_tip_void.sql',
+  '0071_support_report_history.sql',
+  '0129_local_period_close_parity.sql'
+])
+
+/**
+ * Validate applied history against the ordered package list. Returns the
+ * admitted lineage gaps (package files before the last applied migration
+ * that this lineage never applied). Throws on any other history shape.
+ */
+export function validateMigrationHistory(fileNames, appliedVersions) {
+  const indexOf = new Map(fileNames.map((fileName, index) => [fileName, index]))
+  const missing = appliedVersions.filter((version) => !indexOf.has(version))
+  if (missing.length > 0) {
+    throw new Error(`Migration history mismatch: this database has applied migrations that are not in this package (${missing.join(', ')}). Refusing to start; use the matching service package or a reviewed adoption.`)
+  }
+  let last = -1
+  for (const version of appliedVersions) {
+    const index = indexOf.get(version)
+    if (index <= last) {
+      throw new Error(`Migration history gap: applied migration ${version} is out of order in this package. Refusing to apply a partial history; use a reviewed adoption.`)
+    }
+    last = index
+  }
+  const applied = new Set(appliedVersions)
+  const gaps = fileNames.slice(0, last + 1).filter((fileName) => !applied.has(fileName))
+  const unknown = gaps.filter((fileName) => !ADMITTED_LINEAGE_GAPS.has(fileName))
+  if (unknown.length > 0) {
+    throw new Error(`Migration history gap: applied migration ${appliedVersions[appliedVersions.length - 1]} follows a missing earlier migration in this package (${unknown.join(', ')}). Refusing to apply a partial history; use a reviewed adoption.`)
+  }
+  return new Set(gaps)
+}
+
 /** Every recorded checksum this package accepts for one migration file. */
 export function acceptedMigrationChecksums(fileName, text) {
   const lf = text.replace(/\r\n/g, '\n')
@@ -89,27 +131,24 @@ async function runMigrationsLocked(client, { log }) {
   const applied = []
   const files = await listMigrations()
   // F27: validate the complete applied history BEFORE applying anything.
-  // The applied set must be an exact prefix of this package's ordered set
-  // with matching checksums — a database ahead of the package, a missing
-  // applied file, or a gap must refuse instead of partially upgrading.
+  // The applied set must be an ordered subsequence of this package with
+  // matching checksums; the only tolerated absences are the verified
+  // predecessor-lineage gaps reconciled by 0275. A database ahead of the
+  // package, an unknown gap, or a checksum mismatch refuses instead of
+  // partially upgrading.
+  let admittedGaps = new Set()
   if (await migrationsTableExists(client)) {
     const history = await client.query('SELECT version, checksum FROM bar_local.schema_migrations ORDER BY version')
     const appliedVersions = history.rows.map((row) => row.version)
-    const fileSet = new Set(files)
-    const missing = appliedVersions.filter((version) => !fileSet.has(version))
-    if (missing.length > 0) {
-      throw new Error(`Migration history mismatch: this database has applied migrations that are not in this package (${missing.join(', ')}). Refusing to start; use the matching service package or a reviewed adoption.`)
-    }
-    for (let i = 0; i < appliedVersions.length; i += 1) {
-      if (appliedVersions[i] !== files[i]) {
-        throw new Error(`Migration history gap: applied migration ${appliedVersions[i]} follows a missing earlier migration in this package. Refusing to apply a partial history; use a reviewed adoption.`)
-      }
-    }
+    admittedGaps = validateMigrationHistory(files, appliedVersions)
     for (const row of history.rows) {
       const sql = await readFile(path.join(MIGRATIONS_DIR, row.version), 'utf8')
       if (!acceptedMigrationChecksums(row.version, sql).has(row.checksum)) {
         throw new Error(`Migration checksum mismatch for ${row.version}. The local database was built from different bytes.`)
       }
+    }
+    if (admittedGaps.size > 0) {
+      log(`admitting verified predecessor lineage gaps: ${[...admittedGaps].join(', ')} (reconciled by 0275)`)
     }
   }
   let completed = 0
@@ -127,6 +166,14 @@ async function runMigrationsLocked(client, { log }) {
         completed++
         continue
       }
+    }
+    if (admittedGaps.has(fileName)) {
+      // Verified predecessor lineage never applied this file; its objects
+      // arrived through that lineage's own chain and 0275 reconciles any
+      // residue. Applying the fresh-chain file here would collide.
+      log(`skipping admitted lineage gap ${fileName} (reconciled by 0275)`)
+      completed++
+      continue
     }
     log(`applying ${fileName}`)
     reportSetupProgress(`Applying database migration ${fileName}`, completed, files.length)
