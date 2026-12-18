@@ -103,6 +103,25 @@ test('period close parity: prepare, checklist, independently approved close and 
   const afterClose = await query({ period })
   assert.equal(afterClose.body.data.status, 'closed')
 
+  // 0274: parity close syncs every outlet's closures row, and the scoped
+  // journal fence refuses postings into the closed period.
+  const closures = await h.migrator.query(
+    "SELECT outlet_id, status FROM bar_local.accounting_period_closures WHERE period=$1 ORDER BY outlet_id", [period])
+  assert.equal(closures.rows.length, 2, JSON.stringify(closures.rows))
+  assert.ok(closures.rows.every((row) => row.status === 'closed'), JSON.stringify(closures.rows))
+
+  const fenceOperationId = randomUUID()
+  await h.migrator.query(
+    `INSERT INTO bar_local.operations (operation_id, authority_id, authority_epoch, business_id, outlet_id, device_id, actor_staff_id, command, payload_hash, payload, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'accounting.manual.post', encode(sha256(convert_to('fence-probe','UTF8')),'hex'), '{}'::jsonb, 'committed')`,
+    [fenceOperationId, s.authority_id, s.authority_epoch, s.business_id, s.outlet_id, s.device_id, login.body.staff.staff_id || login.body.staff.id])
+  await assert.rejects(
+    h.migrator.query(
+      `INSERT INTO bar_local.journal_entries (business_id, entry_date, period, memo, source_type, operation_id)
+       VALUES ($1,'2026-11-10',$2,'Fence probe','period_close_fence',$3)`,
+      [s.business_id, period, fenceOperationId]),
+    (error) => /PERIOD_LOCKED/.test(error.detail || error.message || ''))
+
   // Reopen with approval, exact version and an audited reason.
   const reopenPayload = { period, expected_version: closedVersion, reason: 'Synthetic correction window' }
   const reopenOperationId = randomUUID()
@@ -112,6 +131,20 @@ test('period close parity: prepare, checklist, independently approved close and 
   const row = (await h.migrator.query("SELECT status, checklist FROM bar_local.accounting_periods WHERE period=$1", [period])).rows[0]
   assert.equal(row.status, 'open')
   assert.equal(row.checklist, null)
+
+  // 0274: reopen releases the fence for every outlet again.
+  const closuresAfter = await h.migrator.query(
+    "SELECT status FROM bar_local.accounting_period_closures WHERE period=$1", [period])
+  assert.ok(closuresAfter.rows.length > 0 && closuresAfter.rows.every((entry) => entry.status === 'open'), JSON.stringify(closuresAfter.rows))
+  const reopenFenceOperationId = randomUUID()
+  await h.migrator.query(
+    `INSERT INTO bar_local.operations (operation_id, authority_id, authority_epoch, business_id, outlet_id, device_id, actor_staff_id, command, payload_hash, payload, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'accounting.manual.post', encode(sha256(convert_to('fence-probe-reopened','UTF8')),'hex'), '{}'::jsonb, 'committed')`,
+    [reopenFenceOperationId, s.authority_id, s.authority_epoch, s.business_id, s.outlet_id, s.device_id, login.body.staff.staff_id || login.body.staff.id])
+  await h.migrator.query(
+    `INSERT INTO bar_local.journal_entries (business_id, entry_date, period, memo, source_type, operation_id)
+     VALUES ($1,'2026-11-10',$2,'Fence probe after reopen','period_close_fence',$3)`,
+    [s.business_id, period, reopenFenceOperationId])
   const audit = await h.migrator.query("SELECT count(*)::int AS n FROM bar_local.audit_log WHERE action IN ('accounting.period_close.prepared','accounting.period_close.closed','accounting.period_close.reopened')")
   assert.ok(audit.rows[0].n >= 3, `expected period-close audit rows, got ${audit.rows[0].n}`)
 })
