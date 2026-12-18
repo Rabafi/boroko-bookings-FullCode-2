@@ -53,6 +53,8 @@ counts alone.
 12. `20261215128000_command_central_bar_support_snapshots.sql` (CC08)
 13. `20261215130000_command_central_release_fingerprint_binding.sql` (CC20)
 14. `20261215131000_bar_entitlement_link_binding.sql` (§4 delivery identity; Edge must ship with it)
+15. `20261215133000_bar_entitlement_delivery_link_revalidation.sql` (§3/V02: reserve/finalize revalidate current owner link; finalize binds device+authority — Edge must ship with it, digest contract 2 includes supported_features)
+16. `20261215134000_command_central_device_push_acknowledgement.sql` (CC19: requested/acknowledged/installed evidence; restates the push receipt keys from #11)
 
 Each must ship with its desktop build; every desktop consumer fails closed
 (unavailable envelope / refused action, drafts kept) while its contract is
