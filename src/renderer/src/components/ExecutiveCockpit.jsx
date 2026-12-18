@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { BarChart3, TrendingUp, TrendingDown, AlertTriangle, Clock, DollarSign, Users, Server, LifeBuoy, Bell, Building2, Rocket, CheckCircle, XCircle, ArrowUpRight } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
-import { groupAmountsByCurrency, recurringLinesText, summarizeLicenseRecurring } from '../utils/adminMetrics'
+import { buildScopedComparison, currencyMinorScale, groupAmountsByCurrency, minorToDecimalString, parseMoneyAmount, recurringLinesText, summarizeLicenseRecurring } from '../utils/adminMetrics'
 import { summarizeLeads } from '../utils/commandCentralCards'
 
 /** @param {string|number|null|undefined} dt */
@@ -65,7 +65,7 @@ function MiniBar({ label, current, max, color = 'bg-purple-500' }) {
  * @typedef {{lodge_id: string|null, subscription_plan: string, is_active: boolean|null}} ExecutiveLicenseExpectedView
  * @typedef {{status: string|null, priority: string|null}} ExecutiveTicketExpectedView
  * @typedef {{lodge_id: string|null, created_at: string}} ExecutiveActivityExpectedView
- * @typedef {{status: string, amount: unknown, paid_date?: string|null, updated_at?: string|null}} ExecutiveInvoiceExpectedView
+ * @typedef {{status: string, amount: unknown, currency?: string|null, paid_date?: string|null, updated_at?: string|null}} ExecutiveInvoiceExpectedView
  * @typedef {{date?: string|null, created_at?: string|null, amount: unknown}} ExecutiveExpenseExpectedView
  * @typedef {{status: string}} ExecutiveLeadExpectedView
  * @typedef {{leads?: ExecutiveLeadExpectedView[]}} ExecutiveLeadEnvelopeExpectedView
@@ -151,6 +151,49 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
   const recurring = summarizeLicenseRecurring(licenses)
   const invoicedGrouped = groupAmountsByCurrency(invoices, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
   const expensesGrouped = groupAmountsByCurrency(expenses, { amountOf: (r) => r.amount, currencyOf: (r) => r.currency })
+
+  // W14c scoped comparison: last COMPLETE month of paid-invoice receipts vs
+  // the median of earlier complete months, per declared currency. Months
+  // with no paid invoices are absent coverage (never zero), amounts parse
+  // exactly, and buildScopedComparison suppresses (renders nothing) until
+  // at least four comparable prior months exist — no fabricated delta.
+  const paidComparisonMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1)
+  const paidComparisonMonthKey = `${paidComparisonMonth.getFullYear()}-${String(paidComparisonMonth.getMonth() + 1).padStart(2, '0')}`
+  const paidComparisons = (() => {
+    /** @type {Map<string, Map<string, bigint>>} */
+    const byCurrency = new Map()
+    for (const inv of invoices) {
+      if (inv.status !== 'paid') continue
+      const code = typeof inv.currency === 'string' ? inv.currency.trim().toUpperCase() : ''
+      if (!/^[A-Z]{3}$/.test(code)) continue
+      const parsed = parseMoneyAmount(inv.amount, code)
+      if (!parsed.ok) continue
+      const when = new Date(inv.paid_date || inv.updated_at || '')
+      if (!Number.isFinite(when.getTime())) continue
+      const key = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, '0')}`
+      if (!byCurrency.has(code)) byCurrency.set(code, new Map())
+      const months = byCurrency.get(code)
+      months.set(key, (months.get(key) ?? 0n) + parsed.minor)
+    }
+    /** @type {ReturnType<typeof buildScopedComparison>[]} */
+    const compared = []
+    for (const [code, months] of byCurrency) {
+      const scale = currencyMinorScale(code)
+      if (scale === null) continue
+      const currentMinor = months.get(paidComparisonMonthKey)
+      if (currentMinor === undefined) continue
+      const baselineKeys = [...months.keys()].filter((k) => k < paidComparisonMonthKey).sort()
+      const comparison = buildScopedComparison({
+        current: minorToDecimalString(currentMinor, scale),
+        baselineValues: baselineKeys.map((k) => minorToDecimalString(months.get(k) ?? 0n, scale)),
+        currency: code,
+        baselineCurrencies: baselineKeys.map(() => code)
+      })
+      if (comparison.status === 'compared') compared.push(comparison)
+    }
+    return compared
+  })()
+  const paidComparisonMonthLabel = paidComparisonMonth.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
 
   // ── Support metrics ──────────────────────────────────────────────────────
   const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'in_progress')
@@ -275,6 +318,9 @@ export default function ExecutiveCockpit({ companies, licenses, tickets, activit
             </div>
           </div>
           <p className="text-[10px] text-gray-500 mt-2">Paid receipts (30d, dated flow — not MRR): {moneyLinesText(paidReceiptsGrouped)}</p>
+          {paidComparisons.map((c) => (
+            <p key={c.currency} className="text-[10px] text-gray-400 mt-1">Paid invoices {c.currency} {paidComparisonMonthLabel}: {c.direction} {c.delta} ({c.deltaPct}%) vs prior-month median {c.median}</p>
+          ))}
         </div>
 
         {/* Support & Activity */}

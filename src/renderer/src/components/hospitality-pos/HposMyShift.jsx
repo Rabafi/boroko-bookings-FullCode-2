@@ -12,6 +12,7 @@ import { createLocalHposMyShiftApi } from './bar-local/hposMyShiftApi.js'
 import { useSelfHealingRetry } from '../../utils/selfHealingRetry'
 import { createLocalHposOpenChecksApi } from './bar-local/hposOpenChecksApi'
 import { deriveSurfaceWorkAction } from './bar-local/workAction.js'
+import BarLocalWorkActionBanner from './bar-local/BarLocalWorkActionBanner.jsx'
 import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js'
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -652,6 +653,7 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
     />
     {error && <div ref={errorAnchorRef} tabIndex={-1} data-testid="my-shift-error-anchor"><HposNotice tone="error">{error}</HposNotice></div>}
     {notice && <HposNotice>{notice}</HposNotice>}
+    {workAction && <BarLocalWorkActionBanner decision={workAction} />}
     {!barOnly && canManagePos && !loading && dailyOpening?.status !== 'completed' && <section className="hpos-shift-readiness-reminder"><ClipboardList size={20}/><div><strong>{dailyOpening ? 'Opening checklist still has work to complete' : 'Opening checklist has not been started today'}</strong><p>Check service readiness before the shift begins. This reminder does not block an urgent operational start.</p></div><HposButton onClick={() => { window.location.hash = '/hpos/control' }}>Open checks</HposButton></section>}
     <section className="hpos-my-shift-card">
       <div className="hpos-my-shift-status">
