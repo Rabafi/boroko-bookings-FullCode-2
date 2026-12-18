@@ -18,12 +18,15 @@ const SCOPE = Object.freeze({
   owner_eligible: true
 })
 
+const FEATURES = Object.freeze(['bar_stock_purchasing_pro', 'bar_accounting_workforce', 'bar_growth_multi_outlet'])
+
 function makeCoordinator(overrides = {}) {
   const state = { current: null, saves: 0 }
   let now = 1_700_000_000_000
   const calls = { refresh: 0 }
   const coordinator = createEntitlementDeliveryCoordinator({
     getScope: () => overrides.scope === undefined ? SCOPE : overrides.scope,
+    supportedFeatures: overrides.supportedFeatures ?? [...FEATURES],
     getPolicy: async () => overrides.policy ?? 'full',
     refresh: overrides.refresh ?? (async () => {
       calls.refresh += 1
@@ -49,8 +52,21 @@ test('delivery ID is deterministic from business+authority+device scope (stable 
   assert.equal(entitlementDeliveryId(SCOPE), entitlementDeliveryId(SCOPE))
   assert.notEqual(entitlementDeliveryId({ ...SCOPE, device_id: '44444444-4444-4444-8444-444444444444' }), first)
   assert.notEqual(entitlementDeliveryId({ ...SCOPE, authority_epoch: 4 }), first)
-  assert.match(entitlementRequestDigest(SCOPE), /^[a-f0-9]{64}$/)
-  assert.equal(entitlementRequestDigest(SCOPE), entitlementRequestDigest({ ...SCOPE }))
+  assert.match(entitlementRequestDigest(SCOPE, FEATURES), /^[a-f0-9]{64}$/)
+  assert.equal(entitlementRequestDigest(SCOPE, FEATURES), entitlementRequestDigest({ ...SCOPE }, FEATURES))
+  // §3/V02: the digest binds the exact supported-feature closure — order and
+  // duplicates canonicalize away, any real change mints a different digest.
+  assert.equal(
+    entitlementRequestDigest(SCOPE, [...FEATURES].reverse()),
+    entitlementRequestDigest(SCOPE, FEATURES)
+  )
+  assert.notEqual(
+    entitlementRequestDigest(SCOPE, [...FEATURES, 'bar_extra_feature']),
+    entitlementRequestDigest(SCOPE, FEATURES)
+  )
+  assert.throws(() => entitlementRequestDigest(SCOPE, []), { code: 'WRONG_AUTHORITY' })
+  assert.throws(() => entitlementRequestDigest(SCOPE, ['']), { code: 'WRONG_AUTHORITY' })
+  assert.throws(() => entitlementRequestDigest(SCOPE, undefined), { code: 'WRONG_AUTHORITY' })
 })
 
 test('manual successes reuse the same delivery ID and persist nonsecret outcome', async () => {
@@ -167,6 +183,16 @@ test('changed terms mint a superseding attempt delivery instead of rebinding the
   // Base record is preserved untouched (never rebound to new terms).
   assert.equal(h.state.current.deliveries[id].request_digest, '0'.repeat(64))
   assert.equal(h.state.current.deliveries[second.delivery_id].base_delivery_id, id)
+})
+
+test('invalid supported features fail closed with zero refresh calls', async () => {
+  const h = makeCoordinator({ supportedFeatures: [] })
+  const scheduled = await h.coordinator.runScheduled()
+  assert.equal(scheduled.status, 'failed')
+  assert.equal(scheduled.reason, 'invalid_delivery_identity')
+  assert.equal(h.calls.refresh, 0)
+  await assert.rejects(h.coordinator.runManual(), { code: 'WRONG_AUTHORITY' })
+  assert.equal(h.calls.refresh, 0)
 })
 
 test('missing scope performs no refresh', async () => {

@@ -106,15 +106,32 @@ export function entitlementDeliveryIdForAttempt(scope, requestDigest, supersedes
   })}`))
 }
 
+/**
+ * Canonical supported-feature list for the digest: the service sends its
+ * ENTITLEMENT_FEATURES verbatim, so the digest binds the exact feature
+ * closure (sorted, de-duplicated) — a changed feature set is a changed
+ * request intent and must mint a new delivery, never silently rebind.
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+export function canonicalEntitlementFeatures(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 500
+    || value.some((item) => typeof item !== 'string' || item.length === 0 || item.length > 80)) {
+    throw new BarLocalAdapterError('WRONG_AUTHORITY', 'Licence delivery needs the exact supported feature list this Bar can issue.')
+  }
+  return [...new Set(value)].sort()
+}
+
 /** Canonical digest of the delivery request intent for one scope. */
-export function entitlementRequestDigest(scope) {
+export function entitlementRequestDigest(scope, supportedFeatures) {
   const valid = validScope(scope)
   if (!valid) throw new BarLocalAdapterError('WRONG_AUTHORITY', 'Licence delivery needs the exact local Bar, authority and device scope.')
   return sha256Hex(canonicalJson({
     ...valid,
+    supported_features: canonicalEntitlementFeatures(supportedFeatures),
     purpose: 'licence_delivery',
     action: 'sync_entitlement_grant',
-    contract: 1
+    contract: 2
   }))
 }
 
@@ -127,6 +144,7 @@ export function entitlementRequestDigest(scope) {
 /**
  * @param {{
  *   getScope: () => unknown,
+ *   supportedFeatures: readonly string[],
  *   getPolicy: () => Promise<string> | string,
  *   refresh: (identity: { delivery_id: string, request_digest: string, scope: Record<string, unknown> }) => Promise<unknown>,
  *   store: EntitlementDeliveryStore,
@@ -189,7 +207,7 @@ export function createEntitlementDeliveryCoordinator(deps) {
    */
   function resolveAttempt(scope) {
     const baseId = entitlementDeliveryId(scope)
-    const requestDigest = entitlementRequestDigest(scope)
+    const requestDigest = entitlementRequestDigest(scope, deps.supportedFeatures)
     const prior = latestForScope(loadState(), baseId)
     if (!prior) return { deliveryId: baseId, baseId, requestDigest, generation: 0, prior: null, superseded: false }
     const priorGeneration = Number.isSafeInteger(prior.generation) ? /** @type {number} */ (prior.generation) : 0
@@ -245,7 +263,16 @@ export function createEntitlementDeliveryCoordinator(deps) {
     if (!eligible) return { status: 'skipped', reason: 'not_owner_eligible', scope }
     const policy = await deps.getPolicy()
     if (policy !== 'full' && policy !== 'licence_only') return { status: 'skipped', reason: 'policy_off', scope }
-    const resolved = resolveAttempt(scope)
+    /** @type {ReturnType<typeof resolveAttempt>} */
+    let resolved
+    try {
+      resolved = resolveAttempt(scope)
+    } catch (error) {
+      // Invalid delivery identity (e.g. no feature closure configured):
+      // fail closed with zero network calls; the verified grant is untouched.
+      deps.logger?.warn?.('[BarLocal] Licence delivery identity is invalid; no refresh was started.', { code: /** @type {{code?: string}} */ (error)?.code })
+      return { status: 'failed', reason: 'invalid_delivery_identity', scope, error }
+    }
     const deliveryId = resolved.deliveryId
     const requestDigest = resolved.requestDigest
     // Due/backoff gates apply to the resolved attempt's own prior record;

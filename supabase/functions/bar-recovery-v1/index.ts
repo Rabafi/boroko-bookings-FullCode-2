@@ -899,6 +899,9 @@ async function signAndPublishGrant(
     ? rpc<JsonRecord | null>(admin, 'bar_entitlement_delivery_finalize_v2', {
         p_delivery_id: delivery.deliveryId,
         p_request_digest: delivery.requestDigest,
+        p_device_id: delivery.deviceId,
+        p_authority_id: delivery.authorityId,
+        p_authority_epoch: delivery.authorityEpoch,
         p_business_id: businessId, p_version: version,
         p_terms_digest: reservation.terms_digest, p_key_id: keyId, p_grant_document: grant
       })
@@ -1033,9 +1036,10 @@ async function syncEntitlementGrantV2(ctx: AuthContext, body: JsonRecord): Promi
     authority_id: scope.authority_id.toLowerCase(),
     authority_epoch: scope.authority_epoch,
     device_id: (body.device_id as string).toLowerCase(),
+    supported_features: [...supported].sort(),
     purpose: 'licence_delivery',
     action: 'sync_entitlement_grant',
-    contract: 1
+    contract: 2
   }))
   if (expectedDigest !== (body.request_digest as string).toLowerCase()) {
     fail(400, 'entitlement_request_invalid', 'The licence delivery digest does not match this Bar, authority and device.')

@@ -7,6 +7,7 @@ import { createModernBarLocalAdapter, openIntentJournal } from './index.js'
 import { canonicalJson, hashCanonical, payloadHashForEnvelope } from './intents.js'
 import { createHttpTransport, createPublicBarRecoveryClient } from './client.js'
 import { createEntitlementDeliveryCoordinator } from './entitlementDelivery.js'
+import { ENTITLEMENT_FEATURES } from '../../../services/bar-local/dist/operations/entitlementGrants.js'
 import { registerLocalBarModeDetector } from '../barNetworkPolicy.js'
 import {
   downloadCloudRecoveryPackage,
@@ -3070,6 +3071,7 @@ export class BarLocalElectronRuntime {
     const file = join(this.root, 'entitlement-delivery.json')
     return createEntitlementDeliveryCoordinator({
       getScope: () => this.#entitlementDeliveryScope(),
+      supportedFeatures: [...ENTITLEMENT_FEATURES],
       getPolicy: () => this.networkPolicy(),
       // §2 completion: the coordinator's stable delivery identity is passed
       // through verbatim — client validates shape, service re-derives the

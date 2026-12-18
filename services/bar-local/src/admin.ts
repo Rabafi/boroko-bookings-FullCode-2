@@ -1053,7 +1053,8 @@ export function assertNetworkPurpose(
 /**
  * §2 licence delivery identity. The Main coordinator mints a stable
  * delivery_id per scoped attempt plus a canonical request_digest over
- * {business, authority, epoch, device, purpose, action, contract}. The
+ * {business, authority, epoch, device, supported_features, purpose, action,
+ * contract}. The
  * service RECOMPUTES that digest from its authoritative scope + the
  * session device and refuses any mismatch before any owner-session or
  * Edge traffic — the delivered intent can never drift from the Bar that
@@ -1065,16 +1066,18 @@ const ENTITLEMENT_DELIVERY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-
 const ENTITLEMENT_DELIVERY_DIGEST_RE = /^[0-9a-f]{64}$/
 
 export function expectedEntitlementRequestDigest(
-  scope: CloudRecoveryScopeV1 & { device_id: string }
+  scope: CloudRecoveryScopeV1 & { device_id: string },
+  supportedFeatures: readonly string[] = ENTITLEMENT_FEATURES
 ): string {
   return createHash('sha256').update(canonicalJson({
     business_id: scope.business_id.toLowerCase(),
     authority_id: scope.authority_id.toLowerCase(),
     authority_epoch: scope.authority_epoch,
     device_id: scope.device_id.toLowerCase(),
+    supported_features: [...new Set(supportedFeatures)].sort(),
     purpose: 'licence_delivery',
     action: 'sync_entitlement_grant',
-    contract: 1
+    contract: 2
   }), 'utf8').digest('hex')
 }
 
@@ -2557,7 +2560,7 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
           authority_id: authority.authority_id, authority_epoch: Number(authority.authority_epoch) }
         // Recompute the canonical digest from THIS scope + session device:
         // a digest minted for another Bar/authority/epoch/device refuses.
-        if (expectedEntitlementRequestDigest({ ...scope, device_id: auth.deviceId }) !== requestDigest) {
+        if (expectedEntitlementRequestDigest({ ...scope, device_id: auth.deviceId }, [...ENTITLEMENT_FEATURES]) !== requestDigest) {
           throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'The licence delivery digest does not match this Bar, authority and device. No licence refresh was started.', { httpStatus: 400 })
         }
         const owner = await options.cloudRecoverySessions.getVerifiedOwnerSession(scope)
