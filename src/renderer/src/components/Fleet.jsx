@@ -580,7 +580,7 @@ function PushTab() {
         targets: draft.targets
       })
       if (!result || result.ok === false) {
-        setPushError(typeof result?.error === 'string' ? result.error : 'Scoped device push was not confirmed. Nothing is assumed delivered.')
+        setPushError(typeof result?.error === 'string' ? result.error : 'Scoped device push was not confirmed. Nothing is assumed queued.')
         return
       }
       setConfirmDraft(null)
@@ -588,11 +588,11 @@ function PushTab() {
       setPushMessage('')
       setPushReason('')
       setSelectedKeys([])
-      const delivered = Number(result.delivered_count || 0)
+      const requested = Number(result.requested_count || 0)
       const refused = Array.isArray(result.refused) ? result.refused : []
-      setPushNotice(`Update notice for v${draft.version}: delivered to ${delivered} device(s)${refused.length ? `, refused ${refused.length} (${refused.map((entry) => `${entry.device_id}: ${entry.reason}`).join('; ')})` : ''}. A delivered notice is not a verified installation.`)
+      setPushNotice(`Update notice for v${draft.version}: queued for ${requested} device(s)${refused.length ? `, refused ${refused.length} (${refused.map((entry) => `${entry.device_id}: ${entry.reason}`).join('; ')})` : ''}. Queued is not delivered and not a verified installation; the device must acknowledge receipt and report installation separately.`)
     } catch (error) {
-      setPushError(error?.message || 'Scoped device push could not be confirmed. Nothing is assumed delivered.')
+      setPushError(error?.message || 'Scoped device push could not be confirmed. Nothing is assumed queued.')
     } finally {
       pushPendingRef.current = false
       setPushing(false)

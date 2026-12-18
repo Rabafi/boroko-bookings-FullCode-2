@@ -417,6 +417,22 @@ test('CC19 scoped device push: immutable request/receipt, stale targets refused,
   assert.match(sql, /interval '30 days'/)
   assert.match(sql, /NO_ELIGIBLE_TARGETS/)
   assert.match(sql, /revoke all on table public\.cc_device_push_requests from public, anon, authenticated/)
+  // 2026-12-18 successor: insertion is 'requested', never 'delivered';
+  // acknowledged/installed are separate immutable device evidence.
+  const ackSql = read('supabase/migrations/20261215134000_command_central_device_push_acknowledgement.sql')
+  assert.match(ackSql, /create table if not exists public\.cc_device_push_acknowledgements/)
+  assert.match(ackSql, /create or replace function public\.cc_device_push_ack\(/)
+  assert.match(ackSql, /create or replace function public\.cc_device_push_report_installed\(/)
+  assert.match(ackSql, /create or replace function public\.cc_device_push_target_states\(/)
+  assert.match(ackSql, /'requested_count'/)
+  assert.match(ackSql, /push_target_mismatch/)
+  assert.match(ackSql, /push_not_acknowledged/)
+  assert.match(ackSql, /install_conflict/)
+  assert.match(ackSql, /bar_recovery_owner_links/)
+  assert.doesNotMatch(ackSql, /delivered_count/)
+  const fleet = read('src/renderer/src/components/Fleet.jsx')
+  assert.match(fleet, /requested_count/)
+  assert.doesNotMatch(fleet, /delivered_count/)
   // The legacy broadcast now refuses and inserts nothing.
   const retire = sql.slice(sql.indexOf('create or replace function public.app_push_update_notification'))
   assert.match(retire, /UNSCOPED_PUSH_DISABLED/)
