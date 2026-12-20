@@ -339,8 +339,8 @@ export default function RestaurantInventoryLots() {
     event.preventDefault(); setSaving(true); setMessage('')
     try {
       if (localAuthority) {
-        if (!localStockApi) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
-        await localStockApi.inventory.registerLot(window.localStorage, {
+        if (!localReportApi || localReportApi.error) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
+        await localReportApi.registerLot(window.localStorage, {
           product_id: lot.inventory_item_id, lot_code: lot.lot_code,
           quantity: lot.received_quantity, unit_cost: lot.unit_cost,
           expires_on: lot.expires_on, sale_eligible: lot.sale_eligible === true,
@@ -358,8 +358,8 @@ export default function RestaurantInventoryLots() {
       setMessageTone('success'); setMessage('Lot registered. Stock is unchanged; this records its batch and expiry traceability.')
       await load({ preserveMessage: true })
     } catch (error) {
-      if (localAuthority && localStockApi) {
-        try { setPendingLotRegistration(localStockApi.inventory.pendingLotRegistration(window.localStorage)) } catch {}
+      if (localAuthority && localReportApi) {
+        try { setPendingLotRegistration(localReportApi.pendingLotRegistration(window.localStorage)) } catch {}
       }
       setMessageTone('error'); setMessage((/** @type {InventoryLotErrorExpectedView} */ (error)).message || 'Could not register lot.')
     }
@@ -375,8 +375,8 @@ export default function RestaurantInventoryLots() {
     event.preventDefault(); setSaving(true); setMessage('')
     try {
       if (localAuthority) {
-        if (!localStockApi) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
-        const result = await localStockApi.inventory.correctLotExpiry(window.localStorage, {
+        if (!localReportApi || localReportApi.error) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
+        const result = await localReportApi.correctLotExpiry(window.localStorage, {
           lot_id: /** @type {InventoryExpiryLotExpectedView} */ (editingLot).lot_id, expected_version: /** @type {InventoryExpiryLotExpectedView} */ (editingLot).version,
           expires_on: expiryForm.expires_on, reason: expiryForm.reason
         }, expiryForm.manager_pin)
@@ -393,8 +393,8 @@ export default function RestaurantInventoryLots() {
       setEditingLot(null); setMessageTone('success'); setMessage(result?.unchanged ? 'Expiry date was already correct.' : 'Expiry date corrected and the reason was recorded for audit.')
       await load({ preserveMessage: true })
     } catch (error) {
-      if (localAuthority && localStockApi) {
-        try { setPendingExpiryCorrection(localStockApi.inventory.pendingExpiryCorrection(window.localStorage)) } catch {}
+      if (localAuthority && localReportApi) {
+        try { setPendingExpiryCorrection(localReportApi.pendingExpiryCorrection(window.localStorage)) } catch {}
       }
       setMessageTone('error'); setMessage((/** @type {InventoryLotErrorExpectedView} */ (error)).message || 'Could not correct the expiry date.')
     }
@@ -413,8 +413,8 @@ export default function RestaurantInventoryLots() {
     setSaving(true); setWriteOffError(''); setMessage('')
     try {
       if (localAuthority) {
-        if (!localStockApi) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
-        await localStockApi.inventory.writeOffLot(window.localStorage, {
+        if (!localReportApi || localReportApi.error) throw new Error('The local Stock Pro scope could not be verified. Sign in again before continuing.')
+        await localReportApi.writeOffLot(window.localStorage, {
           lot_id: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).lot_id, product_id: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).inventory_item_id,
           expected_version: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).version, quantity: writeOffForm.quantity,
           reason: writeOffForm.reason, remaining_quantity: /** @type {InventoryExpiryLotExpectedView} */ (writingOffLot).remaining_quantity,

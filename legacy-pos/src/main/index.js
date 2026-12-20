@@ -43,6 +43,7 @@ import {
   appendFinancialJournalEvent,
   rebuildFinancialQueueFromJournal
 } from './storage/financialJournal.js';
+import { selectTrustedCompany } from './companyLogin.js';
 import {
   protectLegacyQueuePayload,
   resolveLegacyQueuePayload
