@@ -154,7 +154,7 @@ export default function Dashboard() {
           ])
       // Snapshot and cached booking payloads are expected views, not runtime
       // validation. The existing API may return persisted JSON from cache.
-      const dashboardView = /** @type {DashboardView | null} */ (snapshot)
+      const dashboardView = /** @type {DashboardView | null} */ (snapshotResult)
       setData(dashboardView)
       if (restaurantMode && dashboardView?.posError) setLoadError(dashboardView.posError)
       setBookings(Array.isArray(bookingRows) ? /** @type {DashboardBookingRow[]} */ (bookingRows) : [])

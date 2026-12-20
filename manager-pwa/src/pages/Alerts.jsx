@@ -97,6 +97,7 @@ export default function Alerts({ onCountChange }) {
   // App routes render this page inside the authenticated shell. This expected
   // session view preserves the existing direct lodge_id reads.
   const user = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (useAuth().user)
+  const manager = user
   const { isEnabled } = useFeatures()
   const { showToast } = useToast()
   const [searchParams, setSearchParams] = useSearchParams()

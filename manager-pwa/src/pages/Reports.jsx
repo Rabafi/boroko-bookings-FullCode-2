@@ -210,6 +210,7 @@ function LodgingReports() {
   const [lastUpdated, setLastUpdated] = useState(/** @type {string | null} */ (null))
   const [loadError, setLoadError] = useState('')
   const [usage, setUsage] = useState(/** @type {ReportsUsageView} */ ({ monthlyBookings: 0, rooms: 0, users: 0, plan: 'Starter' }))
+  const [usageComplete, setUsageComplete] = useState(false)
   const lodgeId = authenticatedUser.lodge_id
   // Server product_family on the session is authoritative.
   const restaurantMode = isRestaurantProductFamily(authenticatedUser.product_family)
@@ -244,6 +245,7 @@ function LodgingReports() {
         users: Array.isArray(staff) ? staff.length : 0,
         plan
       })
+      setUsageComplete([bookings, rooms, staff].every(Array.isArray))
       // writeCacheEntry stores updatedAt as an ISO string. readCacheEntry also
       // accepts legacy/untrusted cache JSON, which remains unvalidated here.
       const cacheEntry = /** @type {{updatedAt?: string}|null} */ (readCacheEntry(lodgeId, 'reports_snapshot', null))

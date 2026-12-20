@@ -55,6 +55,11 @@ function normalizeFilter(value) {
   return FILTERS.some(([id]) => id === value) ? /** @type {BookingFilter} */ (value) : 'today'
 }
 
+/** @param {BookingExpectedView} booking @param {string} search */
+function matchesGuest(booking, search) {
+  return (booking.guest_name || '').toLowerCase().includes(search.trim().toLowerCase())
+}
+
 /** @param {BookingExpectedView} booking @param {BookingFilter} filter @param {string} today @returns {boolean} */
 function matchesFilter(booking, filter, today) {
   const status = booking.status || ''
@@ -86,6 +91,9 @@ function getBookingGroup(booking, today, tomorrow) {
 }
 
 const GROUP_ORDER = ['Overdue', 'Today', 'Tomorrow', 'Upcoming', 'In-house', 'Earlier']
+
+const CALENDAR_DAYS = 7
+const CALENDAR_GRID = 'grid grid-cols-[5rem_repeat(7,minmax(0,1fr))] gap-1'
 
 /** @param {{compact?: boolean}} props */
 function FrontDeskNotice({ compact = false }) {
@@ -248,14 +256,9 @@ function CalendarView({ bookings, rooms, search, today, weekStart, onChangeWeek,
               {rooms.map((room) => {
                 const { stays, laneCount } = layoutRoomStays(roomStays.get(String(room.id)) || [], dates)
                 return (
-                  <div
-                    key={index}
-                    onClick={() => onSelectBooking(activeBooking)}
-                    style={{ gridColumn: `span ${span}` }}
-                    className="z-0"
-                  >
-                    <div className={`cursor-pointer h-full rounded-xl px-2 py-1 flex items-center hover:opacity-80 ${STATUS_COLOR[/** @type {keyof typeof STATUS_COLOR} */ (activeBooking.status)] || 'bg-blue-900/50 text-blue-300'}`}>
-                      <span className="text-[11px] font-semibold truncate block">{activeBooking.guest_name || 'Guest'}</span>
+                  <div key={room.id} className={CALENDAR_GRID} style={{ gridTemplateRows: `repeat(${laneCount}, minmax(44px, auto))` }}>
+                    <div className="sticky left-0 z-10 flex items-center rounded-lg bg-gray-800 px-2 text-sm font-medium text-white" style={{ gridColumn: 1, gridRow: `span ${laneCount}` }}>
+                      {room.room_number}
                     </div>
                     {dates.map((date, index) => (
                       <div key={date} aria-hidden="true" className={`rounded-md border border-gray-800 ${date === today ? 'bg-emerald-950/50' : 'bg-gray-900'}`} style={{ gridColumn: index + 2, gridRow: `1 / span ${laneCount}` }} />
@@ -335,40 +338,40 @@ export default function Bookings() {
   const [loadError, setLoadError] = useState('')
   const [lastUpdated, setLastUpdated] = useState(/** @type {string|null} */ (null))
   const [selected, setSelected] = useState(/** @type {BookingExpectedView|null} */ (null))
-  const today = new Date().toISOString().slice(0, 10)
+  const [roomError, setRoomError] = useState('')
+  const [updatedAt, setUpdatedAt] = useState(/** @type {{bookings: string|null, rooms: string|null}} */ ({ bookings: null, rooms: null }))
+  const requestVersion = useRef(0)
+  const today = businessDate()
   const tomorrow = addDaysKey(today, 1)
+  const requestedWeek = searchParams.get('week') || ''
+  const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(requestedWeek) && isValid(parseISO(requestedWeek)) && requestedWeek <= '9999-12-24' ? requestedWeek : today
+  const viewError = loadError || (view === 'calendar' ? roomError : '')
   const load = useCallback(async (forceFresh = false) => {
     const version = ++requestVersion.current
     setLoading(true)
     setLoadError('')
-    try {
-      const [bookingRows, roomRows] = await Promise.all([
-        listBookings((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => []),
-        listRooms((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id).catch(() => [])
-      ])
-      // API cache payloads remain unvalidated; these are expected consumer
-      // views over the existing list rows, with no additional filtering.
-      setBookings(/** @type {BookingExpectedView[]} */ (bookingRows || []))
-      setRooms((/** @type {BookingRoomExpectedView[]} */ (roomRows || [])).map((room) => ({ id: room.id, room_number: room.room_number })))
-      const cacheTimes = [
-        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'bookings', null)))?.updatedAt,
-        (/** @type {{updatedAt?: string|null}|null|undefined} */ (readCacheEntry((/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id, 'rooms', null)))?.updatedAt
-      ].filter(Boolean).sort()
-      setLastUpdated(cacheTimes.at(-1) || null)
-    } catch (error) {
-      setLoadError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'Bookings could not load.')
+    setRoomError('')
+    const [bookingResult, roomResult] = await Promise.allSettled([
+      listBookings(user.lodge_id, { forceFresh }),
+      listRooms(user.lodge_id, { forceFresh })
+    ])
+    if (version !== requestVersion.current) return
+    if (bookingResult.status === 'fulfilled' && Array.isArray(bookingResult.value)) {
+      setBookings(/** @type {BookingExpectedView[]} */ (bookingResult.value))
+    } else {
+      setLoadError('Bookings could not load. Check your connection and refresh.')
     }
     if (roomResult.status === 'fulfilled' && Array.isArray(roomResult.value)) {
-      setRooms(/** @type {BookingRoomExpectedView[]} */ (roomResult.value))
+      setRooms(/** @type {BookingRoomExpectedView[]} */ (roomResult.value).map((room) => ({ id: room.id, room_number: room.room_number })))
     } else {
       setRoomError('Calendar rooms could not load. Refresh or open List to see bookings.')
     }
-    setUpdatedAt({
-      bookings: (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'bookings', null)))?.updatedAt || null,
-      rooms: (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'rooms', null)))?.updatedAt || null
-    })
+    const bookingsUpdatedAt = (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'bookings', null)))?.updatedAt || null
+    const roomsUpdatedAt = (/** @type {{updatedAt?: string|null}|null} */ (readCacheEntry(user.lodge_id, 'rooms', null)))?.updatedAt || null
+    setUpdatedAt({ bookings: bookingsUpdatedAt, rooms: roomsUpdatedAt })
+    setLastUpdated([bookingsUpdatedAt, roomsUpdatedAt].filter(Boolean).sort().at(-1) || null)
     setLoading(false)
-  }, [(/** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)).lodge_id])
+  }, [user.lodge_id])
 
   useEffect(() => {
     load()

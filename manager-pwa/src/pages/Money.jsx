@@ -115,6 +115,7 @@ function LodgingMoney() {
   // The App's authenticated route renders this page only with a session user;
   // the assertion preserves the existing direct property reads below.
   const user = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (useAuth().user)
+  const manager = user
   const { showToast } = useToast()
   const [searchParams] = useSearchParams()
   const [loading, setLoading] = useState(true)

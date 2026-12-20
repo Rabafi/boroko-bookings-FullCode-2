@@ -1119,7 +1119,7 @@ function AuthenticatedApp({ alertCount, dark, setAlertCount, notificationCount, 
   const { unreadCount: inboxUnreadCount } = useInbox()
   // AppShell renders authenticated routes only after confirming a session user.
   const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
-  const shell = getPwaShellConfig(authenticatedUser.product_family)
+  const shell = getPwaAuthenticatedShellConfig(authenticatedUser.product_family, authenticatedUser.hospitality_mode)
   const logoSrc = getPwaProductLogo(shell.productFamily, { light: dark })
 
   useEffect(() => {

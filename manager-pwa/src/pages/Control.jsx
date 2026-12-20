@@ -174,6 +174,9 @@ export default function Control() {
   const { user } = useAuth()
   // Authenticated routes are rendered by AppShell only after session confirmation.
   const authenticatedUser = /** @type {NonNullable<ReturnType<typeof useAuth>['user']>} */ (user)
+  const manager = authenticatedUser
+  const barOnly = manager.product_family === 'hospitality_pos' && String(manager.hospitality_mode || '').toLowerCase() === 'bar_only'
+  const supportTeam = barOnly ? 'Bar support' : 'Front desk'
   const { features } = useFeatures()
   const { showToast } = useToast()
   // InboxProvider filters fetched rows with isFrontDeskConversation and the shared
