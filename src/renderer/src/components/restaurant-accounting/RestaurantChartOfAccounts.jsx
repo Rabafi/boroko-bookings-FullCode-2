@@ -35,6 +35,8 @@ export default function RestaurantChartOfAccounts() {
   const [account, setAccount] = useState(blankAccount)
   const [opening, setOpening] = useState(blankOpening)
   const [openingEvidence, setOpeningEvidence] = useState('')
+  const [pendingLocal, setPendingLocal] = useState(/** @type {LocalAccountingPendingIntentExpectedView|null} */ (null))
+  const [editingAccount, setEditingAccount] = useState(/** @type {RestaurantAccountReadView|null} */ (null))
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -43,11 +45,12 @@ export default function RestaurantChartOfAccounts() {
         local.requireLocalScope()
         if (!localApi) throw new Error('Local accounting adapters are unavailable. Sign in again to this Bar; no cloud accounting request was made.')
         setAccounts(await localApi.list(true))
+        setPendingLocal(localApi.hasPending(window.localStorage))
       } else {
         setAccounts(unwrap(await accountingInvoke('getAccounts'), []).map(row => ({ ...row, balance: row.balance ?? row.ledger_balance ?? 0 })))
       }
     }
-    catch (e) { setError(e.message) }
+    catch (e) { setError(e.message); if (local.isLocalBar && localApi) setPendingLocal(localApi.hasPending(window.localStorage)) }
     finally { setLoading(false) }
   }, [local.isLocalBar, localApi])
   useEffect(() => { load() }, [load])
@@ -64,12 +67,12 @@ export default function RestaurantChartOfAccounts() {
       if (local.isLocalBar) {
         local.requireLocalScope()
         if (!localApi) throw new Error('Local accounting adapters are unavailable. Sign in again to this Bar.')
-        await localApi.save(window.localStorage, { code: account.code, name: account.name, type: account.accountType, active: true, parent_code: account.parentId || null, description: account.description || null })
+        await localApi.save(window.localStorage, { code: account.code, name: account.name, type: account.accountType, active: editingAccount ? editingAccount.is_active : true, parent_code: account.parentId || null, description: account.description || null, ...(editingAccount ? { expected_version: editingAccount.version } : {}) })
       } else {
         await accountingInvoke('createAccount', { ...account, parentId: account.parentId || null })
       }
-      setAccount(blankAccount); setNotice('Account created. No balance was invented; opening value must be posted as a dated journal below.'); await load()
-    } catch (e) { setError(e.message) } finally { setBusy('') }
+      setAccount(blankAccount); setEditingAccount(null); setNotice(editingAccount ? 'Account changes were saved. Posted history remains unchanged.' : 'Account created. No balance was invented; opening value must be posted as a dated journal below.'); await load()
+    } catch (e) { setError(e.message); if (local.isLocalBar && localApi) setPendingLocal(localApi.hasPending(window.localStorage)) } finally { setBusy('') }
   }
   /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const postOpening = async (event) => {
@@ -100,7 +103,7 @@ export default function RestaurantChartOfAccounts() {
         setNotice('Opening balance posted as a balanced, immutable journal.')
       }
       setOpening(blankOpening); setOpeningEvidence(''); await load()
-    } catch (e) { setError(e.message) } finally { setBusy('') }
+    } catch (e) { setError(e.message); if (local.isLocalBar && localApi) setPendingLocal(localApi.hasPending(window.localStorage)) } finally { setBusy('') }
   }
   const seed = async () => {
     setBusy('seed'); setError(''); setNotice('')
@@ -115,7 +118,7 @@ export default function RestaurantChartOfAccounts() {
       }
       await load()
     }
-    catch (e) { setError(e.message) } finally { setBusy('') }
+    catch (e) { setError(e.message); if (local.isLocalBar && localApi) setPendingLocal(localApi.hasPending(window.localStorage)) } finally { setBusy('') }
   }
   /** @param {RestaurantAccountReadView} item @param {string} classification */
   const classify = async (item, classification) => {
@@ -129,7 +132,7 @@ export default function RestaurantChartOfAccounts() {
         await accountingInvoke('setCashFlow', item.id, classification)
       }
       setNotice('Cash-flow classification saved.'); await load()
-    } catch (e) { setError(e.message) } finally { setBusy('') }
+    } catch (e) { setError(e.message); if (local.isLocalBar && localApi) setPendingLocal(localApi.hasPending(window.localStorage)) } finally { setBusy('') }
   }
 
   /** @param {RestaurantAccountReadView} item */
@@ -145,7 +148,7 @@ export default function RestaurantChartOfAccounts() {
         await accountingInvoke('deleteAccount', item.id)
       }
       await load()
-    } catch (e) { setError(e.message) } finally { setBusy('') }
+    } catch (e) { setError(e.message); if (local.isLocalBar && localApi) setPendingLocal(localApi.hasPending(window.localStorage)) } finally { setBusy('') }
   }
 
   return <AccountingPage title="Chart of accounts" description="Create the business-scoped account structure used by every accounting workflow. Posted history remains immutable when an account is deactivated." localReadiness={local.localReadiness} actions={<>{/* A1/export: no governed local export contract exists for the chart
@@ -160,7 +163,7 @@ export default function RestaurantChartOfAccounts() {
       <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
         <AccountingPanel title="Accounts" actions={canManage && <AccountingButton tone="secondary" busy={busy==='seed'} disabled={Boolean(pendingLocal)} onClick={seed}><Sparkles size={15}/>Seed defaults</AccountingButton>}>
           {accounts.length === 0 ? <EmptyState title="No accounts configured" description="Seed the standard chart or create the first account."/> :
-            <div className="space-y-5">{grouped.map(([type, rows]) => rows.length > 0 && <div key={type}><h3 className="mb-2 text-xs font-black uppercase tracking-wider text-slate-500">{type}</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Code</th><th>Name</th><th className="text-right">Balance</th><th>Status</th><th/></tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-b border-slate-100"><td className="py-2 font-mono font-bold">{row.code}</td><td>{row.name}{row.parent_code && <><br/><small className="text-slate-400">Parent {row.parent_code}</small></>}{row.description && <><br/><small className="text-slate-400">{row.description}</small></>}</td><td className="text-right font-semibold">{money(row.balance)}</td><td>{row.is_active ? 'Active' : 'Inactive'}</td><td className="text-right">{canManage && row.is_active && <div className="flex justify-end gap-2"><select aria-label={`Cash-flow classification for ${row.name}`} className="rounded border border-slate-200 px-2 py-1 text-xs" value={row.cash_flow_classification||''} onChange={e=>classify(row,e.target.value)}><option value="">Cash-flow class</option>{row.account_type==='asset'&&<option value="cash">cash</option>}<option value="operating">operating</option><option value="investing">investing</option><option value="financing">financing</option></select><button className="text-xs font-bold text-rose-700" disabled={busy===row.id} onClick={()=>deactivate(row)}>Deactivate</button></div>}</td></tr>)}</tbody></table></div></div>)}</div>}
+            <div className="space-y-5">{grouped.map(([type, rows]) => rows.length > 0 && <div key={type}><h3 className="mb-2 text-xs font-black uppercase tracking-wider text-slate-500">{type}</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Code</th><th>Name</th><th className="text-right">Balance</th><th>Status</th><th/></tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-b border-slate-100"><td className="py-2 font-mono font-bold">{row.code}</td><td>{row.name}{row.parent_code && <><br/><small className="text-slate-400">Parent {row.parent_code}</small></>}{row.description && <><br/><small className="text-slate-400">{row.description}</small></>}</td><td className="text-right font-semibold">{money(row.balance)}</td><td>{row.is_active ? 'Active' : 'Inactive'}</td><td className="text-right">{canManage && row.is_active && <div className="flex justify-end gap-2">{local.isLocalBar && <button className="text-xs font-bold text-slate-600" onClick={()=>{setEditingAccount(row); setAccount({code:row.code,name:row.name,accountType:row.account_type,parentId:row.parent_code||'',description:row.description||''})}}>Edit</button>}<select aria-label={`Cash-flow classification for ${row.name}`} className="rounded border border-slate-200 px-2 py-1 text-xs" value={row.cash_flow_classification||''} onChange={e=>classify(row,e.target.value)}><option value="">Cash-flow class</option>{row.account_type==='asset'&&<option value="cash">cash</option>}<option value="operating">operating</option><option value="investing">investing</option><option value="financing">financing</option></select><button className="text-xs font-bold text-rose-700" disabled={busy===row.id} onClick={()=>deactivate(row)}>Deactivate</button></div>}</td></tr>)}</tbody></table></div></div>)}</div>}
         </AccountingPanel>
         <div className="space-y-4">
           <AccountingPanel title={editingAccount ? 'Edit account' : 'Create account'} description="Account codes are unique within this company. Posted journal history prevents changing an account’s financial type.">
@@ -172,7 +175,7 @@ export default function RestaurantChartOfAccounts() {
                   parent values are account codes; hosted are account ids). */}
               <label className={labelClass}>Parent (optional)<select className={inputClass} value={account.parentId} onChange={e=>setAccount({...account,parentId:e.target.value})}><option value="">None</option>{accounts.filter(a=>a.is_active).map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label>
               <label className={labelClass}>Description<textarea className={inputClass} value={account.description} onChange={e=>setAccount({...account,description:e.target.value})}/></label>
-              <AccountingButton busy={busy==='create'} type="submit"><Plus size={15}/>Create account</AccountingButton>
+              <AccountingButton busy={busy==='create'} type="submit"><Plus size={15}/>{editingAccount ? 'Save changes' : 'Create account'}</AccountingButton>{editingAccount && <AccountingButton type="button" tone="secondary" onClick={()=>{setEditingAccount(null); setAccount(blankAccount)}}>Cancel edit</AccountingButton>}
             </form>}
           </AccountingPanel>
           <AccountingPanel title="Post opening balance" description="Creates a dated double-entry journal against equity.">

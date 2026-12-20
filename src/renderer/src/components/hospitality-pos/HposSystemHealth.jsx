@@ -81,6 +81,7 @@ import { parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
 /** @typedef {import('../../../../shared/desktopIpcContracts.js').SyncStatusSnapshot|HposEmptySyncStatusFallback|null} HposSyncStatusState */
 /** @typedef {import('../../../../shared/desktopIpcContracts.js').SyncDetailsResult|HposEmptySyncDetailsFallback|null} HposSyncDetailsState */
 /** @typedef {import('../../../../shared/desktopIpcContracts.js').PosHardwareSettingsResult|HposHardwareEditorDraft} HposHardwareState */
+/** @typedef {import('../../app-context.jsx').SettingsRowView & {business_id?: unknown, businessId?: unknown, outletId?: unknown, device_id?: unknown}} HposHealthSettingsReadView */
 
 /** Expected UI projection only; the assertion does not validate persisted row content. Selected leaves remain unknown. */
 /** @typedef {Record<string, unknown> & {_queue_id?: unknown, id?: unknown, action?: unknown, event_type?: unknown, type?: unknown, scope?: unknown, operation?: unknown, severity?: unknown, level?: unknown}} PosHealthRowProjection */
@@ -108,6 +109,10 @@ const issueTime = (ts) => {
   // The caller's row projection expects a timestamp scalar; invalid date values
   // still follow the existing Date behavior and this does not validate dates.
   try { return new Date(ts).toLocaleString('en-GB'); } catch { return ts; }
+};
+/** @param {string} value */
+const localDate = (value) => {
+  try { return new Date(value).toLocaleDateString('en-GB'); } catch { return value; }
 };
 
 /** @param {unknown} value @returns {Record<string, unknown>} */
@@ -647,6 +652,9 @@ export default function HposSystemHealth() {
   const { user } = useAuth();
   const barOnly = isBarOnlyMode(settings);
   const localBar = (/** @type {({authority_mode?:unknown}|null|undefined)} */ (settings))?.authority_mode === 'bar_local' || user?.localAuthority === true;
+  const healthSettings = /** @type {HposHealthSettingsReadView | null | undefined} */ (settings);
+  const localBarAuthority = localBar;
+  const dataManagementMode = localBarAuthority && searchParams.get('source') === 'data-management';
   // On a local Bar the device preferences live in the Bar's own database, not
   // in the desktop settings cache. The local adapter binds every read/write to
   // the signed-in business, outlet and POS computer.
@@ -662,6 +670,9 @@ export default function HposSystemHealth() {
   }, [localBar, settings]);
   // Version of the local device-preference row last read; a save must carry it.
   const localDeviceVersionRef = useRef(0);
+  const [pendingDevicePreferenceSave, setPendingDevicePreferenceSave] = useState(() => {
+    try { return Boolean(localDeviceApi?.pending()); } catch { return false; }
+  });
   const readHardwareFresh = useCallback(async () => {
     if (localDeviceApi) {
       const record = await localDeviceApi.load();
@@ -1193,6 +1204,7 @@ export default function HposSystemHealth() {
       if (localDeviceApi) {
         const saved = await localDeviceApi.save({ settings: next, expectedVersion: localDeviceVersionRef.current });
         localDeviceVersionRef.current = saved.version;
+        setPendingDevicePreferenceSave(false);
         setHardware((current) => ({ ...current, ...saved.settings }));
         setNotice(successMessage || 'Device settings saved to this Bar.');
         return;
@@ -1204,12 +1216,34 @@ export default function HposSystemHealth() {
       setNotice(successMessage || 'POS device settings saved on this computer.');
     } catch (saveError) {
       setError(/** @type {string} */ ((/** @type {HposCaughtErrorExpectedView|null|undefined} */ (saveError))?.message || 'Device settings could not be saved.'));
+      if (localDeviceApi) {
+        try { setPendingDevicePreferenceSave(Boolean(localDeviceApi.pending())); } catch { /* keep the save error visible */ }
+      }
     } finally {
       setRunning(false);
     }
   };
 
   const saveHardware = async () => saveHardwareWith(hardware);
+
+  const recoverDevicePreferenceSave = async () => {
+    setRunning(true);
+    setError('');
+    setNotice('');
+    try {
+      const deviceApi = localDeviceApi || createLocalHposDevicePreferencesApi(window.api?.barLocal, { outletId: String(settings?.outlet_id || '') });
+      const saved = await deviceApi.retryPending();
+      if (!saved) throw new Error('No saved device preference operation is waiting for recovery. Refresh the device settings.');
+      setHardware((current) => ({ ...current, ...saved.settings }));
+      localDeviceVersionRef.current = saved.version;
+      setPendingDevicePreferenceSave(false);
+      setNotice('The exact saved device preference request is confirmed. Physical equipment remains untested.');
+    } catch (recoveryError) {
+      setError(/** @type {string} */ ((/** @type {{message?: string}|null|undefined} */ (recoveryError))?.message || 'The saved device change is still unresolved. Keep it and retry the same recovery action.'));
+    } finally {
+      setRunning(false);
+    }
+  };
 
   /** @param {'bar'|'kitchen'|'customer'} kind @returns {'display_bar_display_id'|'display_kitchen_display_id'|'display_customer_display_id'} */
   const pinFieldForKind = (kind) => kind === 'bar'

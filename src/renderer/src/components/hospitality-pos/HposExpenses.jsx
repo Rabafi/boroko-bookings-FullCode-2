@@ -42,6 +42,15 @@ export default function HposExpenses() {
   const [expenseAccountCode, setExpenseAccountCode] = useState('');
   const [paymentAccountCode, setPaymentAccountCode] = useState('');
   const [accountOptions, setAccountOptions] = useState({ expense: [], payment: [] });
+  const expenseAccounts = accountOptions.expense;
+  const paymentAccounts = accountOptions.payment;
+  const [localDraft, setLocalDraft] = useState({ date: today(), category: CATEGORIES[0], description: '', amount: '', expense_account_code: '', payment_account_code: '', reference: '' });
+  const [pendingLocalExpense, setPendingLocalExpense] = useState(() => readPendingExpenseIntent(window.localStorage));
+  const [pendingLocalVoid, setPendingLocalVoid] = useState(() => readPendingExpenseVoidIntent(window.localStorage));
+  const [voidDraft, setVoidDraft] = useState(() => {
+    const pending = readPendingExpenseVoidIntent(window.localStorage);
+    return pending ? { expense_id: String(pending.payload.expense_id), expected_version: String(pending.payload.expected_version), reason: String(pending.payload.reason || ''), pin: '' } : null;
+  });
   useEffect(() => {
     if (!localAuthority) return undefined;
     let active = true;
@@ -51,7 +60,7 @@ export default function HposExpenses() {
         const valid = rows.filter((row) => row && typeof row.account_code === 'string' && typeof row.name === 'string'
           && typeof row.type === 'string' && row.active !== false);
         if (!active) return;
-        setAccountOptions({ expense: valid.filter((row) => row.type === 'expense'), payment: valid.filter((row) => row.type === 'asset') });
+        setAccountOptions({ expense: valid.filter((row) => row.type === 'expense'), payment: valid.filter((row) => ['asset', 'liability'].includes(row.type)) });
       } catch (accountsError) {
         if (active) setError(accountsError?.message || 'The chart of accounts could not be loaded.');
       }
