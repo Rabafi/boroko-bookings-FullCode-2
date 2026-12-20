@@ -1,16 +1,27 @@
 // @ts-check
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, RefreshCw, ShieldCheck, WalletCards, XCircle } from 'lucide-react'
+import { ArrowDownToLine, Banknote, CheckCircle2, HandCoins, RefreshCw, ShieldCheck, WalletCards, XCircle } from 'lucide-react'
 import { useAuth, useSettings } from '../../app-context'
 import { HposButton, HposNotice } from './HposUi'
 import { ErrorNotice } from '../shared/ErrorNotice'
-import { clearDrawerSubmissionRound, getDrawerSubmissionRound } from '../../utils/drawerPeriodSubmission'
+import { clearDrawerAttemptKey, clearDrawerSubmissionRound, drawerAttemptFingerprint, getDrawerAttemptKey, getDrawerSubmissionRound } from '../../utils/drawerPeriodSubmission'
 import { createLocalHposDrawerApi } from './bar-local/hposDrawerApi'
 import { createLocalHposOpenChecksApi } from './bar-local/hposOpenChecksApi'
 import { deriveDrawerCloseBlockers } from './bar-local/drawerCloseBlockers'
 import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js'
 
 const money = (value, currency) => `${currency} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+// Stable retry keys per drawer attempt (same contract as Drawer Movements):
+// an identical retry after an ambiguous timeout reuses the same idempotency
+// key; a changed intent rotates to a fresh key.
+function resolveDrawerAttemptKey(scope, keyPrefix, intent) {
+  const attempt = getDrawerAttemptKey({ scope, keyPrefix, fingerprint: drawerAttemptFingerprint(intent) })
+  if (attempt.error || !attempt.durable || !attempt.key) {
+    throw new Error(attempt.error || 'The retry key could not be durably saved. The server call was not sent.')
+  }
+  return attempt.key
+}
 
 const MOVEMENT_LABELS = {
   drop_to_safe: 'Drop to safe',
@@ -49,6 +60,7 @@ export default function HposDrawerClose({ outletId }) {
   const localScopeKey = [lodgeId, outletId, user?.id || '', settings?.device_id || ''].join('|')
   const currentLocalScopeKey = useRef(localScopeKey)
   currentLocalScopeKey.current = localScopeKey
+  const drawerApi = () => createLocalHposDrawerApi(window.api.barLocal, { businessId: lodgeId, outletId, actorId: user?.id, deviceId: settings?.device_id })
   const [state, setState] = useState(null)
   const [stateScopeKey, setStateScopeKey] = useState('')
   const [loading, setLoading] = useState(true)
@@ -66,6 +78,13 @@ export default function HposDrawerClose({ outletId }) {
   // verified zero. The server re-checks the same blockers at submit.
   const [closeChecks, setCloseChecks] = useState({ openTabState: 'unknown', openTabCount: 0, openShiftState: 'unknown', openShiftCount: 0 })
   const [closeChecksScopeKey, setCloseChecksScopeKey] = useState('')
+  const [movementType, setMovementType] = useState('drop_to_safe')
+  const [movementAmount, setMovementAmount] = useState('')
+  const [movementReason, setMovementReason] = useState('')
+  const [handoverCount, setHandoverCount] = useState('')
+  const [handoverNote, setHandoverNote] = useState('')
+  const [operatorPin, setOperatorPin] = useState('')
+  const [recoveryPins, setRecoveryPins] = useState(/** @type {Record<string, string>} */ ({}))
 
   const refresh = useCallback(async () => {
     if (!outletId) { setState(null); setLoading(false); return }
@@ -145,6 +164,8 @@ export default function HposDrawerClose({ outletId }) {
   const movements = Array.isArray(scopedState?.movements) ? scopedState.movements : []
   const counts = Array.isArray(scopedState?.counts) ? scopedState.counts : []
   const localPendingActions = isLocalBar && Array.isArray(scopedState?.pendingActions) ? scopedState.pendingActions : []
+  const pendingActions = localPendingActions
+  const hasPendingActions = pendingActions.length > 0
   const closeChecksCurrent = !isLocalBar || closeChecksScopeKey === localScopeKey
   const closeEvaluation = deriveDrawerCloseBlockers({
     savedActionPending: localPendingActions.length > 0,
@@ -157,12 +178,12 @@ export default function HposDrawerClose({ outletId }) {
   const recounting = period?.status === 'rejected'
 
   const retrySavedDrawerAction = async (action) => {
-    if (!localAuthority || !localApi || !action || action.command === 'drawer.period.handover' || saving) return
+    if (!isLocalBar || !action || action.command === 'drawer.period.handover' || saving) return
     setSaving(true)
     setError('')
     setNotice('')
     try {
-      await localApi.recoverSavedAction({
+      await drawerApi().recoverSavedAction({
         key: action.key,
         pin: String(recoveryPins[action.key] || '').trim(),
         approverStaffId: user?.id || null
@@ -177,6 +198,120 @@ export default function HposDrawerClose({ outletId }) {
       setRecoveryPins((current) => ({ ...current, [action.key]: '' }))
       setSaving(false)
     }
+  }
+
+  const requireOperatorPin = () => {
+    if (!/^\d{4,12}$/.test(operatorPin)) {
+      setError('Enter the operator’s own 4–12 digit Staff PIN here. The local authority verifies it against this exact movement or count.')
+      return false
+    }
+    return true
+  }
+
+  const openPeriod = async () => {
+    if (saving) return
+    if (handoverCount === '' || !Number.isFinite(Number(handoverCount)) || Number(handoverCount) < 0) {
+      setError('Count the starting change and enter it before opening the drawer (0.00 starts empty).')
+      return
+    }
+    setSaving(true); setError(''); setNotice('')
+    try {
+      if (isLocalBar) {
+        await drawerApi().openDrawer({ openingFloat: handoverCount, notes: handoverNote.trim() || null })
+      } else {
+        const scope = `drawer-open:${outletId}`
+        const key = resolveDrawerAttemptKey(scope, 'pos-drawer-open', {
+          lodge_id: lodgeId, outlet_id: outletId, opening_float: Number(handoverCount), notes: handoverNote.trim() || null
+        })
+        const result = await window.api?.pos?.openDrawerPeriod?.({
+          outlet_id: outletId, opening_float: Number(handoverCount), notes: handoverNote.trim() || null, idempotency_key: key
+        })
+        if (!result?.success) throw new Error(result?.error || 'Could not open the drawer period.')
+        clearDrawerAttemptKey({ scope })
+      }
+      setHandoverCount(''); setHandoverNote('')
+      setNotice('Drawer period opened. Record drops, paid-outs and handover counts here through the day.')
+      await refresh()
+    } catch (cause) {
+      const message = cause?.message || 'Could not open the drawer period.'
+      if (isLocalBar) { try { await refresh() } catch { /* keep exact-operation error visible */ } }
+      setError(message)
+    } finally { setSaving(false) }
+  }
+
+  const recordMovement = async () => {
+    if (!period || saving) return
+    if (movementAmount === '' || !Number.isFinite(Number(movementAmount)) || Number(movementAmount) <= 0) {
+      setError('Enter the amount of cash moved.')
+      return
+    }
+    if (movementType === 'paid_out' && !movementReason.trim()) { setError('Say what the paid-out cash was for.'); return }
+    if (!requireOperatorPin()) return
+    setSaving(true); setError(''); setNotice('')
+    try {
+      if (isLocalBar) {
+        await drawerApi().recordMovement({
+          periodId: period.id, movementType, amountValue: movementAmount,
+          notes: movementReason.trim() || null, operatorStaffId: user?.id, pin: operatorPin
+        })
+      } else {
+        const scope = `cash-movement:${period.id}`
+        const key = resolveDrawerAttemptKey(scope, 'pos-cash-movement', {
+          lodge_id: lodgeId, outlet_id: outletId, period_id: period.id,
+          movement_type: movementType, amount: Number(movementAmount), notes: movementReason.trim() || null
+        })
+        const result = await window.api?.pos?.recordCashMovement?.({
+          outlet_id: outletId, movement_type: movementType, amount: Number(movementAmount),
+          notes: movementReason.trim() || null, pin: operatorPin, idempotency_key: key
+        })
+        if (!result?.success) throw new Error(result?.error || 'Could not record the cash movement.')
+        clearDrawerAttemptKey({ scope })
+      }
+      setMovementAmount(''); setMovementReason(''); setOperatorPin('')
+      setNotice(`${MOVEMENT_LABELS[movementType] || 'Movement'} recorded in the shared drawer.`)
+      await refresh()
+    } catch (cause) {
+      const message = cause?.message || 'Could not record the cash movement.'
+      if (isLocalBar) { try { await refresh() } catch { /* keep exact-operation error visible */ } }
+      setError(message)
+    } finally { setOperatorPin(''); setSaving(false) }
+  }
+
+  const recordHandover = async () => {
+    if (!period || saving) return
+    if (handoverCount === '' || !Number.isFinite(Number(handoverCount)) || Number(handoverCount) < 0) {
+      setError('Count the drawer and enter what is in it.')
+      return
+    }
+    if (!requireOperatorPin()) return
+    setSaving(true); setError(''); setNotice('')
+    try {
+      if (isLocalBar) {
+        await drawerApi().recordHandoverCount({
+          periodId: period.id, countedCash: handoverCount,
+          notes: handoverNote.trim() || null, operatorStaffId: user?.id, pin: operatorPin
+        })
+      } else {
+        const scope = `cash-count:${period.id}`
+        const key = resolveDrawerAttemptKey(scope, 'pos-cash-count', {
+          lodge_id: lodgeId, period_id: period.id, count_type: 'handover',
+          counted_cash: Number(handoverCount), notes: handoverNote.trim() || null
+        })
+        const result = await window.api?.pos?.recordCashCount?.({
+          period_id: period.id, count_type: 'handover',
+          counted_cash: Number(handoverCount), notes: handoverNote.trim() || null, pin: operatorPin, idempotency_key: key
+        })
+        if (!result?.success) throw new Error(result?.error || 'Could not record the handover count.')
+        clearDrawerAttemptKey({ scope })
+      }
+      setHandoverCount(''); setHandoverNote(''); setOperatorPin('')
+      setNotice('Handover count recorded. This count changes no balances — it narrows any later variance to a time window.')
+      await refresh()
+    } catch (cause) {
+      const message = cause?.message || 'Could not record the handover count.'
+      if (isLocalBar) { try { await refresh() } catch { /* keep exact-operation error visible */ } }
+      setError(message)
+    } finally { setOperatorPin(''); setSaving(false) }
   }
 
   const submit = async () => {
