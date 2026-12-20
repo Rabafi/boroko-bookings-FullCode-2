@@ -48,6 +48,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
   const { login } = useAuth()
   const { activeProfile, profiles, createDraftProfile } = useProfiles()
   const { settings } = useSettings()
+  const localBarAuthority = localAuthority || settings?.authority_mode === 'bar_local'
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -221,7 +222,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
           // early return bypasses the main try/finally below. Carry the business
           // selected for THIS attempt into the offline shortcut; main requires an
           // exact matching saved session for that business.
-          await handleOpenSavedSession(selectedLodgeId)
+          await handleOpenSavedSession(selectedLodgeId, true)
           return
         }
       }
@@ -321,7 +322,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
     }
   }
 
-  const handleOpenSavedSession = async (selectedLodgeId = null) => {
+  const handleOpenSavedSession = async (selectedLodgeId = null, alreadyLocked = false) => {
     if (localAuthority) return;
     setError('')
     setWarning('')
@@ -346,6 +347,10 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
     if (!targetBusinessId) {
       setError('Choose the business for this saved offline session. No exact matching saved session can be opened.')
       return
+    }
+    if (!alreadyLocked) {
+      if (loading || loginInFlightRef.current) return
+      loginInFlightRef.current = true
     }
     setLoading(true)
     try {
@@ -589,12 +594,6 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
             >
               {IS_HOSPITALITY_POS ? 'Back to Welcome or choose a business' : 'Back to Welcome'}
             </button>
-          </div>
-        )}
-
-        {initialLoginNotice && (
-          <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
-            {initialLoginNotice}
           </div>
         )}
 

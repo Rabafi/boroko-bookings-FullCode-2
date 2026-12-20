@@ -6,6 +6,7 @@ import { productLogoLight } from '../assets/productLogos'
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
+import { projectBarChooserProfiles } from '../../../shared/barLocalChooser'
 import SavedLocalBarLoginChoice from './hospitality-pos/SavedLocalBarLoginChoice'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
