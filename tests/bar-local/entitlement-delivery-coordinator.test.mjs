@@ -28,9 +28,9 @@ function makeCoordinator(overrides = {}) {
     getScope: () => overrides.scope === undefined ? SCOPE : overrides.scope,
     supportedFeatures: overrides.supportedFeatures ?? [...FEATURES],
     getPolicy: async () => overrides.policy ?? 'full',
-    refresh: overrides.refresh ?? (async () => {
+    refresh: overrides.refresh ?? (async (identity) => {
       calls.refresh += 1
-      return { ok: true, entitlement: { version: 7 } }
+      return { ok: true, delivery_id: identity.delivery_id, request_digest: identity.request_digest, entitlement: { version: 7 } }
     }),
     store: {
       load: () => state.current === null ? null : JSON.parse(JSON.stringify(state.current)),
@@ -69,7 +69,7 @@ test('delivery ID is deterministic from business+authority+device scope (stable 
   assert.throws(() => entitlementRequestDigest(SCOPE, undefined), { code: 'WRONG_AUTHORITY' })
 })
 
-test('manual successes reuse the same delivery ID and persist nonsecret outcome', async () => {
+test('manual successes persist nonsecret outcome; a later independent check mints a fresh identity (NEXT-13)', async () => {
   const h = makeCoordinator()
   const one = await h.coordinator.runManual()
   assert.equal(one.ok, true)
@@ -77,7 +77,10 @@ test('manual successes reuse the same delivery ID and persist nonsecret outcome'
   assert.equal(one.delivery_id, entitlementDeliveryId(SCOPE))
   h.advance(60_000)
   const two = await h.coordinator.runManual()
-  assert.equal(two.delivery_id, one.delivery_id)
+  assert.equal(two.ok, true, JSON.stringify(two))
+  // Post-success checks are independent deliveries (issuer replays the
+  // signed grant when terms are unchanged); unresolved retries reuse theirs.
+  assert.notEqual(two.delivery_id, one.delivery_id)
   assert.equal(h.calls.refresh, 2)
   const persisted = h.state.current.deliveries[one.delivery_id]
   assert.equal(persisted.last_outcome, 'installed')
@@ -111,7 +114,7 @@ test('single-flight: concurrent scheduled + manual attempts share one refresh', 
   const gate = new Promise((resolve) => { release = resolve })
   let refreshCalls = 0
   const h = makeCoordinator({
-    refresh: async () => { refreshCalls += 1; await gate; return { ok: true } }
+    refresh: async (identity) => { refreshCalls += 1; await gate; return { ok: true, delivery_id: identity.delivery_id, request_digest: identity.request_digest } }
   })
   const scheduledPromise = h.coordinator.runScheduled()
   const manualPromise = h.coordinator.runManual()
@@ -163,7 +166,7 @@ test('changed terms mint a superseding attempt delivery instead of rebinding the
   const h = makeCoordinator({
     refresh: async (identity) => {
       seen.push(identity)
-      return { ok: true, entitlement: { version: 7 } }
+      return { ok: true, delivery_id: identity.delivery_id, request_digest: identity.request_digest, entitlement: { version: 7 } }
     }
   })
   const first = await h.coordinator.runManual()
@@ -193,6 +196,49 @@ test('invalid supported features fail closed with zero refresh calls', async () 
   assert.equal(h.calls.refresh, 0)
   await assert.rejects(h.coordinator.runManual(), { code: 'WRONG_AUTHORITY' })
   assert.equal(h.calls.refresh, 0)
+})
+
+test('NEXT-13: independent check after terminal success mints a fresh delivery identity', async () => {
+  const h = makeCoordinator()
+  const first = await h.coordinator.runManual()
+  assert.equal(first.ok, true)
+  h.advance(60_000)
+  const second = await h.coordinator.runManual()
+  assert.equal(second.ok, true, JSON.stringify(second))
+  assert.notEqual(second.delivery_id, first.delivery_id)
+  assert.equal(h.state.current.deliveries[second.delivery_id].generation, 1)
+  assert.equal(h.state.current.deliveries[second.delivery_id].base_delivery_id, first.delivery_id)
+  // The successful prior record is preserved untouched.
+  assert.equal(h.state.current.deliveries[first.delivery_id].last_outcome, 'installed')
+})
+
+test('NEXT-13: intent is persisted pending before dispatch and resumed after a lost reply', async () => {
+  let observedDuringDispatch = null
+  const h = makeCoordinator({
+    refresh: async (identity) => {
+      const persisted = h.state.current?.deliveries?.[identity.delivery_id]
+      observedDuringDispatch = persisted ? { ...persisted } : null
+      throw Object.assign(new Error('response lost'), { code: 'SERVICE_UNAVAILABLE' })
+    }
+  })
+  const failed = await h.coordinator.runScheduled()
+  assert.equal(failed.status, 'failed')
+  assert.equal(observedDuringDispatch?.last_outcome, 'pending')
+  assert.equal(observedDuringDispatch?.request_digest, failed.request_digest)
+})
+
+test('NEXT-13: missing or wrong echo never marks the attempt installed', async () => {
+  const missingEcho = makeCoordinator({ refresh: async () => ({ ok: true, entitlement: { version: 7 } }) })
+  const missing = await missingEcho.coordinator.runScheduled()
+  assert.equal(missing.status, 'failed')
+  assert.equal(missingEcho.state.current.deliveries[missing.delivery_id].last_outcome, 'failed')
+
+  const wrongDigest = makeCoordinator({
+    refresh: async (identity) => ({ ok: true, delivery_id: identity.delivery_id, request_digest: '0'.repeat(64), entitlement: { version: 7 } })
+  })
+  const wrong = await wrongDigest.coordinator.runScheduled()
+  assert.equal(wrong.status, 'failed')
+  assert.equal(wrongDigest.state.current.deliveries[wrong.delivery_id].last_outcome, 'failed')
 })
 
 test('missing scope performs no refresh', async () => {

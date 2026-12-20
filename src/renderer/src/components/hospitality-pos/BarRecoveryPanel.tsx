@@ -644,13 +644,13 @@ export default function BarRecoveryPanel({
         // §5 follow-up 1 (R18): recovery-account auth NEVER constructs a
         // Supabase client in the renderer. Sign-up/sign-in/verify/resend go
         // through the trusted Main path (cloudRecoverySignUp etc.), which
-        // enforces the encrypted-recovery purpose (full policy) and the
+        // enforces the licence-enrolment/full purpose gate and the
         // configured project origin in Main before any network call. This
         // read only explains a closed purpose; actions fail closed in
         // Main with the same reason.
         const accountAuthPolicy = typeof api.getNetworkPolicy === 'function' ? await api.getNetworkPolicy() : 'offline'
         if (requestId !== cloudRecoveryRequest.current) return
-        if (accountAuthPolicy !== 'full') {
+        if (accountAuthPolicy !== 'full' && accountAuthPolicy !== 'licence_only') {
           setRecoveryAuthError('Recovery-account sign-up/sign-in is disabled by this Bar network policy. Only Cloud Sync may use the internet on this Bar; use local backup/restore, or ask the owner to change the Main Server network policy.')
         }
       } else {

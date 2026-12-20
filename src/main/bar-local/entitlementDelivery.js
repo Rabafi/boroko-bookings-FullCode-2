@@ -228,6 +228,17 @@ export function createEntitlementDeliveryCoordinator(deps) {
         baseId, requestDigest, generation: priorGeneration + 1, prior, superseded: true
       }
     }
+    if (prior.last_outcome === 'installed' && priorDeliveryId) {
+      // NEXT-13 freshness: a verified terminal success ends this delivery's
+      // life. The next independent check mints a new attempt identity (the
+      // issuer replays the signed grant when terms are unchanged), while
+      // retries of an unknown outcome above keep reusing theirs. The prior
+      // record stays the due-gate basis (superseded stays false).
+      return {
+        deliveryId: entitlementDeliveryIdForAttempt(scope, requestDigest, `${priorDeliveryId}:${prior.last_success_at || prior.last_attempt_at || 'installed'}`),
+        baseId, requestDigest, generation: priorGeneration + 1, prior, superseded: false, freshCheck: true
+      }
+    }
     return {
       deliveryId: priorDeliveryId ?? baseId,
       baseId, requestDigest, generation: priorGeneration, prior, superseded: false
@@ -248,7 +259,9 @@ export function createEntitlementDeliveryCoordinator(deps) {
       last_success_at: outcome === 'installed' ? at : (typeof prior.last_success_at === 'string' ? prior.last_success_at : null),
       last_outcome: outcome,
       last_error_code: outcome === 'installed' ? null : errorCode,
-      consecutive_failures: outcome === 'installed' ? 0 : (Number.isSafeInteger(prior.consecutive_failures) ? /** @type {number} */ (prior.consecutive_failures) + 1 : 1)
+      consecutive_failures: outcome === 'installed' ? 0 : outcome === 'pending'
+        ? (Number.isSafeInteger(prior.consecutive_failures) ? /** @type {number} */ (prior.consecutive_failures) : 0)
+        : (Number.isSafeInteger(prior.consecutive_failures) ? /** @type {number} */ (prior.consecutive_failures) + 1 : 1)
     }
     state.deliveries[resolved.deliveryId] = next
     deps.store.save(state)
@@ -290,15 +303,23 @@ export function createEntitlementDeliveryCoordinator(deps) {
       }
     }
     try {
+      // NEXT-13: persist the scoped intent BEFORE dispatch. A crash or lost
+      // reply after this point resumes this exact delivery identity on the
+      // next attempt instead of minting a new one.
+      record(scope, resolved, 'pending', null)
       const result = await deps.refresh({ delivery_id: deliveryId, request_digest: requestDigest, scope })
-      // The receiver echoes the delivery it bound; a mismatched echo means
-      // this attempt did not install under our identity — refuse to record
-      // it as installed (the prior verified grant is unchanged either way).
-      const echoed = result && typeof result === 'object' && !Array.isArray(result)
+      // Complete echo proof (NEXT-13): the receiver must bind back BOTH the
+      // exact delivery identity and the request digest. A missing or
+      // mismatched echo never marks the attempt installed; the last verified
+      // grant is unchanged either way.
+      const echoedId = result && typeof result === 'object' && !Array.isArray(result)
         && typeof /** @type {Record<string, unknown>} */ (result).delivery_id === 'string'
-        ? /** @type {Record<string, unknown>} */ (result).delivery_id : null
-      if (echoed !== null && echoed.toLowerCase() !== deliveryId) {
-        throw new BarLocalAdapterError('ENTITLEMENT_DELIVERY_CONFLICT', 'The licence service bound this delivery to a different delivery identity. No new licence was assumed installed; retry to start a new delivery attempt.')
+        ? /** @type {Record<string, unknown>} */ (result).delivery_id.toLowerCase() : null
+      const echoedDigest = result && typeof result === 'object' && !Array.isArray(result)
+        && typeof /** @type {Record<string, unknown>} */ (result).request_digest === 'string'
+        ? /** @type {Record<string, unknown>} */ (result).request_digest.toLowerCase() : null
+      if (echoedId !== deliveryId || echoedDigest !== requestDigest) {
+        throw new BarLocalAdapterError('ENTITLEMENT_DELIVERY_CONFLICT', 'The licence service did not bind this delivery to the exact requested identity and digest. No new licence was assumed installed; the last verified grant is unchanged.')
       }
       record(scope, resolved, 'installed', null)
       // G1 subscription: notify Main so the renderer shell can re-resolve

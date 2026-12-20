@@ -3812,11 +3812,13 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     if (publicRecoverySession.project_origin !== publicBarRecovery.getProjectConfig().origin) {
       throw new BarLocalAdapterError('CLOUD_RECOVERY_PROJECT_MISMATCH', 'The saved recovery sign-in belongs to a different recovery project. Sign in again using this Bar’s configured recovery account.')
     }
-    // §5 item 1: refreshing the saved session POSTs to /auth/v1/token —
-    // encrypted-recovery purpose egress, allowed only under 'full'. A
+    // §5 item 1/NEXT-13: refreshing the saved session POSTs to /auth/v1/token.
+    // Token refresh is part of the licence enrolment purpose, so it is
+    // allowed under 'full' and 'licence_only'; encrypted-recovery package
+    // operations remain 'full'-only and are gated at their handlers. A
     // still-valid session needs no network and stays usable read-only via
     // the service routes, which enforce their own purpose gates.
-    if (publicRecoverySession.expires_at <= Date.now() + 30_000 && (await runtime.networkPolicy()) !== 'full') {
+    if (publicRecoverySession.expires_at <= Date.now() + 30_000 && !['full', 'licence_only'].includes(await runtime.networkPolicy())) {
       throw new BarLocalAdapterError('NETWORK_POLICY', 'Refreshing the recovery-account session over the internet is disabled by this Bar network policy. Local recovery paths remain available.')
     }
     if (publicRecoverySession.expires_at <= Date.now() + 30_000) {
@@ -3871,9 +3873,14 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     return { signed_in: true, email: signedIn.email, user_id: signedIn.user_id, project_origin: recoveryProject.origin }
   }
   const assertRecoveryAuthRequest = async (request) => {
-    // Encrypted-recovery purpose gate (§5 item 1): recovery-account auth is
-    // external network use allowed only under a full network policy.
-    if ((await runtime.networkPolicy()) !== 'full') {
+    // NEXT-13 licence enrolment purpose: recovery-account auth (sign-up /
+    // sign-in / verify / resend) is the account-to-business link step for
+    // licence delivery, so it is allowed under 'full' and 'licence_only'.
+    // Encrypted-recovery package operations stay 'full'-only (gated at the
+    // download handler); reporting remains service-purpose-gated. No other
+    // purpose is widened by the session existing.
+    const policy = await runtime.networkPolicy()
+    if (policy !== 'full' && policy !== 'licence_only') {
       throw new BarLocalAdapterError('NETWORK_POLICY', 'Recovery-account sign-in over the internet is disabled by this Bar network policy. Only Cloud Sync may use the internet; use the local recovery paths instead.')
     }
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
@@ -4033,6 +4040,9 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
         downloaded = await readDownloadedCloudRecoveryPackage(packageDirectory, cloudScope, ownedTrust)
       } else {
         const project = publicBarRecovery.getProjectConfig()
+        if ((await runtime.networkPolicy()) !== 'full') {
+          throw new BarLocalAdapterError('NETWORK_POLICY', 'Downloading encrypted recovery packages requires Full Cloud Sync on this Bar. Licence connection and local recovery paths remain available.')
+        }
         downloaded = await downloadCloudRecoveryPackage({
           projectOrigin: project.origin,
           publishableKey: project.key,

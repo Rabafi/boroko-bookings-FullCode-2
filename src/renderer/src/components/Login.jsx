@@ -7,6 +7,7 @@ import { productLogoColor } from '../assets/productLogos'
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 import { isBarOnlyMode } from '../../../shared/propertyTypes'
 import { getUiVocabulary } from '../../../shared/uiVocabulary'
+import { consumeCloudSyncIntent } from '../../../shared/cloudSyncIntent.js'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
 import DatabaseRecoveryPanel from './hospitality-pos/DatabaseRecoveryPanel'
@@ -245,6 +246,19 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
             if (consumeLocalSetupNotice) {
               try { await window.api.barLocal.consumePostSetupNotice() } catch { /* The notice stays pending for the next sign-in; entry is never blocked. */ }
               onLocalSetupNoticeConsumed?.()
+            }
+            // NEXT-13: resume the wizard's Cloud Sync choice on owner login
+            // even when Setup Readiness is skipped. Identity is verified
+            // (installation + business + authority generation) before the
+            // intent is consumed; staff sign-ins never consume it.
+            if (String(res?.session?.staff?.role || '').toLowerCase() === 'owner') {
+              const syncIntent = consumeCloudSyncIntent(window.localStorage, {
+                businessId: String(res?.session?.business_id || ''),
+                authorityId: String(res?.session?.authority_id || ''),
+                authorityEpoch: Number.isSafeInteger(res?.session?.authority_epoch) ? res.session.authority_epoch : null
+              })
+              if (syncIntent?.kind === 'account') { navigate('/hpos/system-health?tab=recovery', { replace: true }); return }
+              if (syncIntent?.kind === 'import') { navigate('/settings', { replace: true }); return }
             }
             navigate('/hpos/pos', { replace: true })
           } else {

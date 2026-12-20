@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx'
 import { SUPPORTED_MARKET_CURRENCIES, assertSupportedMarketCurrency } from '../../../../shared/marketProfiles.js'
+import { recordCloudSyncIntent } from '../../../shared/cloudSyncIntent.js'
 
 const api = () => window.api?.barLocal
 const isRecord = (value) => value && typeof value === 'object' && !Array.isArray(value)
@@ -185,14 +186,13 @@ export default function BarMainServerSetupWizard({ status, onBack }) {
   // route, which shows Login while there is no session.
   // V04: the owner's Cloud Sync choice must survive the sign-in navigation
   // and be consumed once after correct local owner login (readiness).
-  const recordCloudSyncIntent = (kind) => {
-    try {
-      localStorage.setItem('bar-cloud-sync-intent', JSON.stringify({
-        kind,
-        at: Date.now(),
-        businessId: String(status?.business_id || status?.business?.id || '')
-      }))
-    } catch { /* storage unavailable: sign-in still proceeds, intent is dropped */ }
+  const persistCloudSyncIntent = (kind) => {
+    recordCloudSyncIntent(window.localStorage, {
+      kind,
+      businessId: String(status?.business_id || status?.business?.id || ''),
+      authorityId: String(status?.authority_id || ''),
+      authorityEpoch: Number.isSafeInteger(status?.authority_epoch) ? status.authority_epoch : null
+    })
   }
 
   const openBarSignIn = async () => {
@@ -273,9 +273,9 @@ export default function BarMainServerSetupWizard({ status, onBack }) {
           {setup?.available === true && phase === 'complete' && <BarCloudSyncSetupTask
             businessName={form.business_name || prefill.business_name || profile.company_name || ''}
             businessId={String(status?.business_id || status?.business?.id || '')}
-            onOpenAccountSetup={() => { recordCloudSyncIntent('account'); void openBarSignIn() }}
-            onImportLicence={() => { recordCloudSyncIntent('import'); void openBarSignIn() }}
-            onContinueOffline={() => { recordCloudSyncIntent('defer'); void openBarSignIn() }}
+            onOpenAccountSetup={() => { persistCloudSyncIntent('account'); void openBarSignIn() }}
+            onImportLicence={() => { persistCloudSyncIntent('import'); void openBarSignIn() }}
+            onContinueOffline={() => { persistCloudSyncIntent('defer'); void openBarSignIn() }}
           />}
         </>}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">

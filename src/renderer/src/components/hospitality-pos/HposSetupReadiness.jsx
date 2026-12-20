@@ -6,6 +6,7 @@ import { HposButton, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
 import { useAuth, useSettings } from '../../app-context';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import { parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
+import { consumeCloudSyncIntent } from '../../../shared/cloudSyncIntent.js';
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx';
 
 const STAGES = [
@@ -517,13 +518,10 @@ export default function HposSetupReadiness() {
   // local owner login, resuming the exact step the owner chose.
   useEffect(() => {
     if (!localOwner) return
-    let intent = null
-    try {
-      const raw = localStorage.getItem('bar-cloud-sync-intent')
-      if (raw) { intent = JSON.parse(raw); localStorage.removeItem('bar-cloud-sync-intent') }
-    } catch { intent = null }
-    if (!intent || typeof intent !== 'object') return
-    if (intent.businessId && businessId && intent.businessId !== businessId) return
+    // Verify installation+business binding BEFORE consuming (NEXT-13):
+    // a foreign business keeps its intent for its own owner login.
+    const intent = consumeCloudSyncIntent(window.localStorage, { businessId })
+    if (!intent) return
     if (intent.kind === 'account') navigate('/hpos/system-health?tab=recovery')
     else if (intent.kind === 'import') navigate('/settings')
     // 'defer': the setup task's own persisted stage already shows deferred.
