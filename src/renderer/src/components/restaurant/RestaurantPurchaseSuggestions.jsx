@@ -231,18 +231,6 @@ export default function RestaurantPurchaseSuggestions() {
     catch (err) { if (localAuthority && scopeAtStart !== currentScopeKey.current) return; if (localAuthority) { try { setPendingOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {} }; setMessageTone('error'); setMessage(err?.message || 'Could not create the purchase order.') }
     finally { setSaving(false) }
   }
-  const retryPendingPurchase = async () => {
-    try {
-      setSaving(true); setMessage('')
-      await createBarLocalPurchasingApi(window.api?.barLocal, localScope).retry(window.localStorage)
-      setPendingPurchase(null); setMessageTone('success'); setMessage('The saved local purchasing operation was confirmed. Refreshing stock suggestions.')
-      await loadSuggestions({ preserveMessage: true })
-    } catch (err) {
-      try { setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage)) } catch {}
-      setMessageTone('error'); setMessage(err?.message || 'The saved purchasing operation remains unresolved.')
-    } finally { setSaving(false) }
-  }
-
   const retryPending = async () => {
     if (!pendingOperation || !localPurchasingApi) return
     const scopeAtStart = localScopeKey

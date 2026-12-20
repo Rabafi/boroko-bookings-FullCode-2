@@ -1,7 +1,8 @@
 // @ts-check
 import { useMemo, useState, useEffect, useRef } from 'react'
 import { AlertTriangle, CheckCircle2, ClipboardList, Download, Mail, Pencil, Plus, RefreshCw, Trash2, Truck, X } from 'lucide-react'
-import { useAuth, useSettings } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
+import { canAccessCapability } from '../../../../shared/accessControl'
 import { createBarLocalRestaurantStockApi } from './barLocalRestaurantStockApi'
 import { createBarLocalPurchasingApi } from './barLocalPurchasingApi'
 
@@ -32,6 +33,9 @@ export default function RestaurantPurchasing() {
     try { return createBarLocalPurchasingApi(window.api?.barLocal, localScope) }
     catch (error) { return { error } }
   }, [localAuthority, localScope])
+  const access = useAccess()
+  const canManageLocal = canAccessCapability(access, 'inventory.manage')
+  const canApproveLocal = canAccessCapability(access, 'inventory.approve')
   const currency = settings?.currency || 'P'
   const [suppliers, setSuppliers] = useState(/** @type {PurchasingSupplierExpectedView[]} */ ([]))
   const [inventoryItems, setInventoryItems] = useState(/** @type {PurchasingInventoryItemExpectedView[]} */ ([]))
@@ -58,6 +62,12 @@ export default function RestaurantPurchasing() {
   const [pendingLocalOperation, setPendingLocalOperation] = useState(null)
   const [receiptForm, setReceiptForm] = useState({ supplier_reference: '', lines: {} })
   const [receiptConversions, setReceiptConversions] = useState(null)
+  const [receiptLines, setReceiptLines] = useState(/** @type {{id:string; quantity:string; receipt_unit:'base'|'case'; expected_conversion_version:number|null; lot_code:string; expires_on:string}[]} */ ([]))
+  const [receiptConversionError, setReceiptConversionError] = useState('')
+  const [receiptSnapshotVerified, setReceiptSnapshotVerified] = useState(false)
+  const [loadingReceiptConversions, setLoadingReceiptConversions] = useState(false)
+  const [supplierReference, setSupplierReference] = useState('')
+  const [managerPin, setManagerPin] = useState('')
   const [localReceiptHistory, setLocalReceiptHistory] = useState([])
 
   useEffect(() => {
@@ -155,7 +165,7 @@ export default function RestaurantPurchasing() {
         setNotice(`${supplierForm.name.trim()} was saved in the local Bar supplier list.`)
         await loadData()
       } catch (err) {
-        setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage))
+        try { setPendingLocalOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {}
         setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'Supplier could not be saved locally.')
       } finally { setSaving(false) }
       return
@@ -215,7 +225,7 @@ export default function RestaurantPurchasing() {
         setNotice('The manager-approved purchase order was created in the local Bar database. Receive the goods only after they arrive.')
         await loadData()
       } catch (err) {
-        setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage))
+        try { setPendingLocalOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {}
         setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'Purchase order could not be created locally.')
       } finally { setSaving(false); setManagerPin('') }
       return
@@ -363,7 +373,7 @@ export default function RestaurantPurchasing() {
       setCancellingOrder(null); setCancelReason(''); setManagerPin('')
       await loadData()
     } catch (err) {
-      setPendingPurchase(createBarLocalPurchasingApi(window.api?.barLocal, localScope).pending(window.localStorage))
+      try { setPendingLocalOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {}
       setError(/** @type {string} */ (/** @type {{message?: unknown}} */ (err)?.message) || 'The purchase order could not be cancelled locally.')
     } finally { setSaving(false); setManagerPin('') }
   }
@@ -578,7 +588,7 @@ export default function RestaurantPurchasing() {
                       <button type="button" disabled={actionOrderId === o.id} onClick={() => startReceipt(o)} className="rounded-lg bg-[#285f4b] px-3 py-2 text-xs font-extrabold text-white disabled:opacity-55">{actionOrderId === o.id ? 'Receiving…' : 'Receive goods'}</button>
                     )}
                     {localAuthority && canManageLocal && o.status === 'approved' && (
-                      <button type="button" disabled={saving || Boolean(pendingPurchase)} onClick={() => { setCancellingOrder(o); setCancelReason(''); setManagerPin(''); setError('') }} className="rounded-lg border border-[#e3b8ad] bg-white px-3 py-2 text-xs font-extrabold text-[#8b3027] disabled:opacity-55">Cancel order</button>
+                      <button type="button" disabled={saving || Boolean(pendingLocalOperation)} onClick={() => { setCancellingOrder(o); setCancelReason(''); setManagerPin(''); setError('') }} className="rounded-lg border border-[#e3b8ad] bg-white px-3 py-2 text-xs font-extrabold text-[#8b3027] disabled:opacity-55">Cancel order</button>
                     )}
                     {!localAuthority && o.status === 'received' && (
                       <button type="button" disabled={actionOrderId === o.id} onClick={() => startReceipt(o)} className="rounded-lg border border-[#9ccbb3] bg-[#eef8f2] px-3 py-2 text-xs font-extrabold text-[#17613f] disabled:opacity-55">{actionOrderId === o.id ? 'Checking…' : 'Verify receipt'}</button>

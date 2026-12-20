@@ -56,6 +56,12 @@ export default function RestaurantInventoryLots() {
   const [lossPeriod, setLossPeriod] = useState({ from: localDateKey(-13), to: localDateKey() })
   const [lossEvidence, setLossEvidence] = useState({ state: 'loading', countRows: [], recipeRows: [], preparationLosses: [], watermark: null, error: '' })
   const evidenceSequence = useRef(0)
+  const recipeRevision = useRef(0)
+  const [recipeVarianceRows, setRecipeVarianceRows] = useState([])
+  const [preparationLossRows, setPreparationLossRows] = useState([])
+  const [recipeVarianceLoaded, setRecipeVarianceLoaded] = useState(false)
+  const [recipeVarianceLoading, setRecipeVarianceLoading] = useState(false)
+  const [recipeVarianceError, setRecipeVarianceError] = useState('')
   const [editingConversion, setEditingConversion] = useState(null)
   const [conversionForm, setConversionForm] = useState({ base_per_bottle: '', bottles_per_case: '', base_per_pour: '', reason: '', manager_pin: '' })
   const [conversionError, setConversionError] = useState('')
@@ -424,8 +430,8 @@ export default function RestaurantInventoryLots() {
       await load({ preserveMessage: true })
     } catch (error) {
       const detail = (/** @type {InventoryLotErrorExpectedView} */ (error)).message || 'Could not write off the expired lot.'
-      if (localAuthority && localStockApi) {
-        try { setPendingLotWaste(localStockApi.inventory.pendingLotWaste(window.localStorage)) } catch {}
+      if (localAuthority && localReportApi) {
+        try { setPendingLotWaste(localReportApi.pendingLotWaste(window.localStorage)) } catch {}
       }
       setWriteOffError(detail); setMessageTone('error'); setMessage(detail)
     }
@@ -434,7 +440,7 @@ export default function RestaurantInventoryLots() {
   /** @param {InventoryExpiryLotExpectedView} row */
   const loadRecipeVariance = async () => {
     if (!localAuthority || recipeVarianceLoading) return
-    if (!localStockApi) { setRecipeVarianceError('Local outlet scope is unavailable. Sign in again before loading recipe evidence.'); return }
+    if (!localReportApi || localReportApi.error) { setRecipeVarianceError('Local outlet scope is unavailable. Sign in again before loading recipe evidence.'); return }
     const revision = ++recipeRevision.current
     const to = localBusinessDate || localDateKey()
     const fromDate = new Date(`${to}T00:00:00.000Z`)
@@ -442,7 +448,7 @@ export default function RestaurantInventoryLots() {
     fromDate.setUTCDate(fromDate.getUTCDate() - 29)
     setRecipeVarianceLoading(true); setRecipeVarianceError('')
     try {
-      const result = await localStockApi.inventory.getLiquorSalesLossReconciliation(fromDate.toISOString().slice(0, 10), to)
+      const result = await localReportApi.getLiquorSalesLossReconciliation(fromDate.toISOString().slice(0, 10), to)
       if (revision !== recipeRevision.current) return
       if (!Array.isArray(result.rows) || !Array.isArray(result.preparation_losses) || result.complete !== true || result.snapshot_watermark !== stockSnapshotWatermark) {
         throw new Error('The recipe and sales evidence is incomplete or does not match the displayed lot and count snapshot. Refresh before relying on it.')
