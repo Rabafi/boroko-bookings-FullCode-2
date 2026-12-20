@@ -135,6 +135,31 @@ export default function HposDrawerMovements({ outletId, staffId }) {
   // duplicate period). Retry silently until the read succeeds.
   useSelfHealingRetry({ active: readFailed && !saving, retry: () => refresh({ silent: true }) })
 
+  const pendingActions = localAuthority
+    ? (Array.isArray(state?.pendingActions) ? state.pendingActions : state?.pendingAction ? [state.pendingAction] : [])
+    : []
+  const hasPendingActions = pendingActions.length > 0
+  const pendingNeedsPin = (action) => Boolean(action && ['drawer.period.movement', 'drawer.period.count', 'drawer.period.review', 'drawer.period.handover'].includes(action.command) && !action.payload?.approval_id)
+
+  const retrySavedDrawerAction = async (action) => {
+    if (!localAuthority || !localApi || !action || action.command === 'drawer.period.handover' || saving) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await localApi.recoverSavedAction({ key: action.key, pin: String(recoveryPins[action.key] || '').trim(), approverStaffId: managerActorId })
+      setNotice('The original saved drawer action was confirmed. No new operation was created.')
+      await refresh()
+    } catch (recoveryError) {
+      const message = recoveryError?.message || 'The original drawer action remains unresolved. Keep its saved details and retry it.'
+      try { await refresh() } catch { /* retain the unresolved action message */ }
+      setError(message)
+    } finally {
+      setRecoveryPins((current) => ({ ...current, [action.key]: '' }))
+      setSaving(false)
+    }
+  }
+
   const requirePin = () => {
     if (!/^\d{4,12}$/.test(operatorPin)) {
       setError('Enter the operator’s own 4–12 digit Staff PIN here. The local authority verifies it against this exact movement or count.')
@@ -156,7 +181,8 @@ export default function HposDrawerMovements({ outletId, staffId }) {
     setError('')
     setNotice('')
     try {
-      if (localApi) {
+      if (localAuthority) {
+        if (!localApi) throw new Error('The local drawer service is not ready. Sign in again and refresh; no cloud movement was recorded.')
         await localApi.recordMovement({
           periodId: state.period.id, movementType, amountValue: amount,
           notes: reason.trim() || null, operatorStaffId: staffId || '', pin: operatorPin,
@@ -209,7 +235,8 @@ export default function HposDrawerMovements({ outletId, staffId }) {
     setError('')
     setNotice('')
     try {
-      if (localApi) {
+      if (localAuthority) {
+        if (!localApi) throw new Error('The local drawer service is not ready. Sign in again and refresh; no cloud count was recorded.')
         await localApi.recordHandoverCount({
           periodId: state.period.id, countedCash: handoverCount,
           notes: handoverNote.trim() || null, operatorStaffId: staffId || '', pin: operatorPin,
@@ -261,7 +288,8 @@ export default function HposDrawerMovements({ outletId, staffId }) {
     setError('')
     setNotice('')
     try {
-      if (localApi) {
+      if (localAuthority) {
+        if (!localApi) throw new Error('The local drawer service is not ready. Sign in again and refresh; no cloud drawer was opened.')
         await localApi.openDrawer({ openingFloat: handoverCount, notes: handoverNote.trim() || null })
         setHandoverCount('')
         setHandoverNote('')

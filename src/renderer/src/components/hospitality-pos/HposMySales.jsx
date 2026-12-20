@@ -1,7 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronRight, CircleDollarSign, Printer, ReceiptText, RefreshCw, Search } from 'lucide-react'
-import { useAuth, useSettings } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { createLocalHposMySalesApi } from './bar-local/hposMySalesApi.js'
 import { createHposSaleCorrectionApi } from './bar-local/hposSaleCorrectionApi.js'
 import { HposButton, HposEmptyState, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
@@ -85,6 +85,7 @@ const paymentLabel = (order = {}) => {
 export default function HposMySales() {
   const { settings } = useSettings()
   const { user } = useAuth()
+  const access = useAccess()
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
   const localSalesApi = useMemo(() => {
     if (!localAuthority || !settings?.outlet_id || !user?.id) return null
@@ -174,19 +175,19 @@ export default function HposMySales() {
       }
       const cached = await window.api?.pos?.getSharedTillHistory?.(start, end, { refresh: false })
       setOrders(cached?.orders || [])
-      setOrdersScopeKey(requestScopeKey)
+      setOrdersScopeKey(scopeKey)
       setReadCompleteness({ source: cached?.source || 'local_cache', complete: cached?.complete === true })
       setMessage('Showing this terminal’s saved sales. Checking for updates…')
       setLoading(false)
       try {
         const refreshed = /** @type {HposSharedTillHistoryExpectedView|null|undefined} */ (await window.api?.pos?.getSharedTillHistory?.(start, end, { refresh: true }))
-        if (!isCurrentRequest()) return
+        if (seq !== loadSeqRef.current) return
         setOrders(refreshed?.orders || cached?.orders || [])
-        setOrdersScopeKey(requestScopeKey)
+        setOrdersScopeKey(scopeKey)
         setReadCompleteness({ source: refreshed?.source || 'server', complete: refreshed?.complete === true })
         setMessage(refreshed?.refreshed ? 'Up to date with the server.' : 'Offline: showing this terminal’s saved sales.')
       } catch (refreshError) {
-        if (!isCurrentRequest()) return
+        if (seq !== loadSeqRef.current) return
         // A failed server refresh must never wipe the saved sales already on
         // screen: stay on this device's data with an offline note.
         setMessage('Offline: showing this terminal’s saved sales.')
@@ -194,7 +195,7 @@ export default function HposMySales() {
     } catch (loadError) {
       if (seq !== loadSeqRef.current) return
       setOrders([])
-      setOrdersScopeKey(requestScopeKey)
+      setOrdersScopeKey(scopeKey)
       setReadCompleteness({ source: 'error', complete: false })
       setError(loadError?.message || 'Unlock Till with your Staff PIN to view your sales.')
     } finally { if (seq === loadSeqRef.current) setLoading(false) }

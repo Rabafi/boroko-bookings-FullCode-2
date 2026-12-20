@@ -186,7 +186,7 @@ function MyStaffPinCard(props = {}) {
         <label style={{ display: 'grid', gap: '7px', color: '#613e36', fontSize: '13px', fontWeight: 800 }}><span>New PIN (4–{localAuthority ? 12 : 6} digits)</span><input type="password" inputMode="numeric" autoComplete="new-password" value={newPin} onChange={(event) => setNewPin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))} disabled={savingPin} placeholder="New PIN" style={{ minHeight: '48px', border: '1px solid rgba(104,66,74,.2)', borderRadius: '11px', background: '#fff', padding: '0 12px', fontSize: '18px', letterSpacing: '.14em', textAlign: 'center' }} /></label>
         <label style={{ display: 'grid', gap: '7px', color: '#613e36', fontSize: '13px', fontWeight: 800 }}><span>Confirm new PIN</span><input type="password" inputMode="numeric" autoComplete="new-password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))} disabled={savingPin} placeholder="Repeat new PIN" style={{ minHeight: '48px', border: '1px solid rgba(104,66,74,.2)', borderRadius: '11px', background: '#fff', padding: '0 12px', fontSize: '18px', letterSpacing: '.14em', textAlign: 'center' }} /></label>
       </div>
-      <HposButton tone="primary" type="submit" icon={KeyRound} disabled={savingPin || !newPin || !confirmPin || (hasPin !== false && !currentPin)}>{savingPin ? 'Saving…' : pendingPinOperationId ? 'Retry saved PIN change' : hasPin === false ? 'Set my PIN' : 'Change my PIN'}</HposButton>
+      <HposButton tone="primary" type="submit" icon={KeyRound} disabled={savingPin || !newPin || !confirmPin || (hasPin !== false && !currentPin)}>{savingPin ? 'Saving…' : savedPinChange?.operationId ? 'Retry saved PIN change' : hasPin === false ? 'Set my PIN' : 'Change my PIN'}</HposButton>
       <small style={{ color: '#7f6e76', fontSize: '11px', lineHeight: 1.5 }}>Your PIN is verified and stored by the local Bar service. PINs are never included in audit entries.</small>
     </form>
   </section>
@@ -249,6 +249,11 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
   // appears here. Every figure fails soft to Unavailable, never estimates.
   const [handover, setHandover] = useState(/** @type {MyShiftHandoverView|null} */ (null))
   const canHandoverWaste = canAccessCapability(access, 'inventory.view')
+  const canViewPos = canAccessCapability(access, 'pos.view')
+  const canManageAttendance = canAccessCapability(access, 'staff.manage')
+  const [attendancePending, setAttendancePending] = useState(/** @type {{command?: string, operation_id?: string, payload?: Record<string, unknown>}|null} */ (null))
+  const [attendancePin, setAttendancePin] = useState('')
+  const [attendanceError, setAttendanceError] = useState('')
 
   useEffect(() => {
     if (clearedScopeRef.current === localScopeKey) return
@@ -555,10 +560,11 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
     try {
       if (localAuthority) {
         if (!canViewPos) throw new Error('Your local POS permission could not be verified. No attendance change was sent.')
+        if (!localAttendanceApi) throw new Error('Your local attendance service is unavailable. Sign in again and refresh; nothing was sent.')
         if (cashupSubmission?.status === 'rejected') {
           throw new Error('A manager returned your Till cash-up. Correct and resubmit it in My Cash-up before clocking out.')
         }
-        const workforceApi = createLocalWorkforceAttendanceApi()
+        const workforceApi = localAttendanceApi
         await workforceApi.clockOutSelf(window.localStorage, attendance.id, { pin: attendancePin })
         setAttendance(null); setAttendancePin(''); setAttendanceState('verified')
         setAttendancePending(null)
@@ -572,17 +578,17 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
       setNotice('You are clocked out of attendance. Cash-up remains a separate Till reconciliation step.')
     } catch (clockOutError) {
       if (localAuthority && canViewPos) {
-        try { setAttendancePending(await createLocalWorkforceAttendanceApi().pending(window.localStorage)) } catch { /* preserve the visible error; protected recovery remains untouched */ }
+        try { setAttendancePending(localAttendanceApi ? await localAttendanceApi.pending(window.localStorage) : null) } catch { /* preserve the visible error; protected recovery remains untouched */ }
       }
       setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (clockOutError))?.message || 'Could not clock out. Refresh and retry the saved attendance operation.')
     } finally { setSaving(false) }
   }
 
   const clockInAttendance = async () => {
-    if (!localAuthority || !canViewPos || attendanceState !== 'verified' || attendance || saving) return
+    if (!localAuthority || !canViewPos || !localAttendanceApi || attendanceState !== 'verified' || attendance || saving) return
     setSaving(true); setError(''); setNotice('')
     try {
-      await createLocalWorkforceAttendanceApi().clockInSelf(window.localStorage, {
+      await localAttendanceApi.clockInSelf(window.localStorage, {
         pin: attendancePin,
         tradingShiftId: shift?.id || null
       })
@@ -591,22 +597,22 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
       setNotice('Your attendance was recorded by the local Bar database after your Staff PIN was verified.')
       await refresh(outletId)
     } catch (clockInError) {
-      try { setAttendancePending(await createLocalWorkforceAttendanceApi().pending(window.localStorage)) } catch { /* preserve the error and encrypted operation record */ }
+      try { setAttendancePending(localAttendanceApi ? await localAttendanceApi.pending(window.localStorage) : null) } catch { /* preserve the error and encrypted operation record */ }
       setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (clockInError))?.message || 'Could not clock in. Retry only the saved attendance operation.')
     } finally { setSaving(false) }
   }
 
   const retryAttendance = async () => {
-    if (!localAuthority || !canViewPos || !attendancePending || saving) return
+    if (!localAuthority || !canViewPos || !localAttendanceApi || !attendancePending || saving) return
     setSaving(true); setError(''); setNotice('')
     try {
-      const workforceApi = createLocalWorkforceAttendanceApi()
+      const workforceApi = localAttendanceApi
       await workforceApi.retry(window.localStorage, { pin: attendancePin, staffId: user?.id })
       setAttendancePending(null); setAttendancePin(''); setAttendanceState('verified')
       setNotice('The saved attendance operation was confirmed by the local Bar database.')
       await refresh(outletId)
     } catch (retryError) {
-      try { setAttendancePending(await createLocalWorkforceAttendanceApi().pending(window.localStorage)) } catch { /* leave protected recovery intact */ }
+      try { setAttendancePending(localAttendanceApi ? await localAttendanceApi.pending(window.localStorage) : null) } catch { /* leave protected recovery intact */ }
       setError((/** @type {CaughtErrorMessageReadView|null|undefined} */ (retryError))?.message || 'The saved attendance result is still unknown. Keep its exact details and retry again.')
     } finally { setSaving(false) }
   }

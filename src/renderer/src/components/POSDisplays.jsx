@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ArrowLeft, Check, Clock, Maximize, Minimize2, Monitor, RefreshCw, Utensils, X } from 'lucide-react'
-import { useSettings } from '../app-context'
+import { useAuth, useSettings } from '../app-context'
 import { isRestaurantOnly } from '../../../shared/propertyTypes'
 import { createLocalHposDisplaysApi } from './hospitality-pos/bar-local/hposDisplaysApi'
 
@@ -405,6 +405,7 @@ export function PrepDisplay({ station = 'kitchen' }) {
   const [lastConfirmedAt, setLastConfirmedAt] = useState(null)
   const [now, setNow] = useState(Date.now())
   const [busyId, setBusyId] = useState('')
+  const [boardError, setBoardError] = useState('')
   const ticketReadSequence = useRef(0)
   const isBar = station === 'bar'
   const title = isBar ? 'Bar board' : 'Kitchen board'
@@ -419,8 +420,10 @@ export function PrepDisplay({ station = 'kitchen' }) {
       setTickets(filterActiveTickets(rows || []))
       setRefreshFailures(0)
       setLastConfirmedAt(Date.now())
-    } catch {
+      if (requestId === ticketReadSequence.current) setBoardError('')
+    } catch (error) {
       setRefreshFailures((count) => count + 1)
+      if (requestId === ticketReadSequence.current) setBoardError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'The prep board could not be refreshed.')
     } finally {
       if (requestId === ticketReadSequence.current) setLoading(false)
     }
@@ -467,6 +470,8 @@ export function PrepDisplay({ station = 'kitchen' }) {
         ? await localDisplaysApi.setTicketStatus({ ticketId: ticket.id, status, version: ticket.version })
         : await window.api?.pos?.updateTicketStatus?.(ticket.id, status)
       if (result?.success !== false) await load()
+    } catch (error) {
+      setBoardError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'The ticket change could not be confirmed. Refresh and retry the same action.')
     } finally {
       setBusyId('')
     }
@@ -480,6 +485,11 @@ export function PrepDisplay({ station = 'kitchen' }) {
       onExit={() => navigate(exitPath, { replace: true })}
       right={<button type="button" onClick={load} className="inline-flex items-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black text-white hover:bg-white/20 sm:px-5"><RefreshCw size={16} /> Refresh</button>}
     >
+      {boardError ? (
+        <p role="alert" className="mb-4 rounded-2xl border border-red-300/40 bg-red-400/10 px-4 py-3 text-sm text-red-200">
+          {boardError}
+        </p>
+      ) : null}
       {refreshFailures >= 2 && (
         <p role="status" className="mb-4 rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
           Showing the last confirmed tickets{lastConfirmedAt ? ` from ${new Date(lastConfirmedAt).toLocaleTimeString()}` : ''} — refreshing is struggling, trying again automatically.
