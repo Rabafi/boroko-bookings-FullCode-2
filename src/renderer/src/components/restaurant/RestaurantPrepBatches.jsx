@@ -1,7 +1,7 @@
 // @ts-check
 import { useState, useEffect, useMemo } from 'react'
-import { Plus, X, FlaskConical, CheckCircle2, Clock } from 'lucide-react'
-import { useAuth, useSettings } from '../../app-context'
+import { Plus, X, FlaskConical, CheckCircle2, Clock, Pencil } from 'lucide-react'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
@@ -59,6 +59,7 @@ export default function RestaurantPrepBatches() {
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [postingId, setPostingId] = useState(/** @type {string | PrepBatchReadView | null} */ (null))
+  const [pendingLocal, setPendingLocal] = useState(/** @type {PendingPrepOperationReadView[]} */ ([]))
 
   useEffect(() => { loadData() }, [localAuthority, localApi])
 
@@ -71,6 +72,7 @@ export default function RestaurantPrepBatches() {
         setPrepItems(Array.isArray(loaded.prepItems) ? loaded.prepItems : [])
         setBatches(Array.isArray(loaded.batches) ? loaded.batches : [])
         setInventoryItems(Array.isArray(loaded.inventoryItems) ? loaded.inventoryItems : [])
+        refreshPendingLocal()
         return
       }
       const [pi, b, inv] = await Promise.allSettled([
@@ -116,8 +118,8 @@ export default function RestaurantPrepBatches() {
   }
 
   function refreshPendingLocal() {
-    if (!localAuthority) return
-    try { setPendingLocal(localApi().pending(window.localStorage)) } catch {}
+    if (!localAuthority || !localApi || localApi.error) return
+    try { setPendingLocal(localApi.pending(window.localStorage)) } catch {}
   }
 
   async function savePrepItem() {

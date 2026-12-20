@@ -1,5 +1,5 @@
 // @ts-check
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   ArchiveRestore,
@@ -93,6 +93,23 @@ export default function RestaurantStock() {
   const currentScopeKey = useRef(localScopeKey);
   currentScopeKey.current = localScopeKey;
   const loadSequence = useRef(0);
+  const [localOperations, setLocalOperations] = useState(/** @type {unknown[]} */ ([]));
+  const [localOperationsChecked, setLocalOperationsChecked] = useState(false);
+  const [localOperationsError, setLocalOperationsError] = useState('');
+  const refreshLocalOperations = useCallback(async () => {
+    if (!localAuthority) return;
+    try {
+      const operations = await window.api.barLocal.getOpenIntents();
+      if (!Array.isArray(operations)) throw new Error('Saved local stock operations could not be checked.');
+      setLocalOperations(operations);
+      setLocalOperationsError('');
+      setLocalOperationsChecked(true);
+    } catch (cause) {
+      setLocalOperationsChecked(false);
+      setLocalOperationsError((/** @type {{message?: string}|null|undefined} */ (cause))?.message || 'Saved local stock operations could not be checked. Open the original Stock page before changing inventory.');
+    }
+  }, [localAuthority]);
+  const localActionsBlocked = localAuthority && (!localOperationsChecked || Boolean(localOperationsError) || localOperations.length > 0);
   const localStockPro = useMemo(() => {
     if (!localAuthority) return null;
     try {
@@ -100,12 +117,12 @@ export default function RestaurantStock() {
         businessId: String(settings?.id || settings?.lodge_id || ""),
         outletId: String(settings?.outlet_id || ""),
         staffId: String(user?.id || ""),
-      });
+      }, { onMutation: refreshLocalOperations });
     } catch (error) {
       return { error };
     }
-  }, [localAuthority, settings?.id, settings?.lodge_id, settings?.outlet_id, user?.id]);
-  const canManageInventory = canAccessCapability(access, "inventory.manage");
+  }, [localAuthority, refreshLocalOperations, settings?.id, settings?.lodge_id, settings?.outlet_id, user?.id]);
+  const canManageInventory = canAccessCapability(access, "inventory.manage") && !localActionsBlocked;
   const currency = settings?.currency || "P";
   const [tab, setTab] = useState("stock");
   const [items, setItems] = useState(/** @type {RestaurantStockItemExpectedView[]} */ ([]));

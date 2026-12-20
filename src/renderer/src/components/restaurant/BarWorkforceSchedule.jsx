@@ -25,6 +25,8 @@ export default function BarWorkforceSchedule() {
   const { settings } = useSettings()
   const { user } = useAuth()
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
+  const access = useAccess()
+  const canManageLocal = canAccessCapability(access, 'staff.manage')
   const localScope = useMemo(() => ({
     businessId: String(settings?.id || settings?.lodge_id || user?.lodge_id || ''),
     outletId: String(settings?.outlet_id || ''),

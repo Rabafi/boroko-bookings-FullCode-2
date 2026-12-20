@@ -1,7 +1,7 @@
 // @ts-check
 import { useState, useEffect, useMemo } from 'react'
 import { AlertTriangle, CheckCircle2, TrendingUp, Search } from 'lucide-react'
-import { useAuth, useSettings } from '../../app-context'
+import { useAccess, useAuth, useSettings } from '../../app-context'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { createBarLocalStockProApi } from './barLocalStockProApi.js'
 import { unpackTransport } from '../../transportUnpack'
@@ -69,6 +69,11 @@ export default function RestaurantRecipeVariance() {
       if (typeof pos?.getRecipePreparationLosses !== 'function' || typeof pos?.getRecipePreparationLossIngredientSummary !== 'function') {
         throw new Error('This report needs the latest desktop update. Close every Tsa Bonno window and reopen the app, then try again.')
       }
+      const [data, losses, ingredients] = await Promise.all([
+        pos.getRecipeVarianceReport(startDate, endDate).then(unpackTransport),
+        pos.getRecipePreparationLosses(startDate, endDate).then(unpackTransport),
+        pos.getRecipePreparationLossIngredientSummary(startDate, endDate).then(unpackTransport)
+      ])
       const reportReady = Array.isArray(data) && data._source === 'server' && data._complete === true
       const lossesReady = Array.isArray(losses) && losses._source === 'server' && losses._complete === true
       const ingredientsReady = Array.isArray(ingredients) && ingredients._source === 'server' && ingredients._complete === true

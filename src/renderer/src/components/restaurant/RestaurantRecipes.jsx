@@ -2,7 +2,8 @@
 import { useMemo, useState, useEffect } from "react";
 import { useSearchParams } from "react-router";
 import { Plus, Pencil, Trash2, X } from "lucide-react";
-import { useAuth, useSettings } from "../../app-context";
+import { useAccess, useAuth, useSettings } from "../../app-context";
+import { canAccessCapability } from "../../../../shared/accessControl";
 import { ErrorNotice } from "../shared/ErrorNotice";
 import { createBarLocalRecipesApi } from "./barLocalRecipesApi";
 
