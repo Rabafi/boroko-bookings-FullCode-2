@@ -298,16 +298,9 @@ async function assertAuthenticatedLodgeMatchesCurrentProduct(lodgeId, user = nul
     throw unavailable;
   }
   const productId = getRuntimeProductId();
-  if (productId === 'hospitality-pos') {
-    const admission = await verifyCloudBarBusinessAdmission(lodgeId, /** @type {Record<string, unknown>} */ (data));
-    if (admission !== 'allowed') {
-      const blocked = new Error(admission === 'bar_only'
-        ? 'This business is classified for Bar-only operation. Cloud Bar sign-in is disabled; its business identity and queued work are preserved for an approved local transition and reconciliation.'
-        : 'The authenticated business and its POS package could not be verified. Cloud POS sign-in was stopped; its identity and queued work were preserved.')
-      /** @type {Error & {code?: string}} */ (blocked).code = admission === 'bar_only' ? 'BAR_LOCAL_AUTHORITY_REQUIRED' : 'BUSINESS_CLASSIFICATION_UNAVAILABLE'
-      throw blocked
-    }
-  }
+  // Hospitality POS returned above via verifyCloudPosBusinessAdmission
+  // (current contract: throws on bar-only/scope mismatch, null when the
+  // authoritative settings read is unavailable offline).
   if (isProductCompatiblePropertyType(productId, propertyType)) return;
   throw createProductMismatchError(productId, propertyType);
 }

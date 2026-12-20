@@ -12409,7 +12409,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('pos:getActiveEvents', async () => {
     try {
       await requireCapability('pos.view');
-      const lodgeId = getCurrentLodgeId();
+      const lodgeId = state.lodgeId;
       const { data, error } = await state.supabase
         .from('conference_bookings')
         .select('id, event_name, event_type, booking_date, start_time, end_time, status, amount_paid, total_amount, balance_due, currency')

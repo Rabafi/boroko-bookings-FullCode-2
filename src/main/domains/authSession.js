@@ -36,6 +36,7 @@ import {
 } from '../../shared/productIdentity.js';
 import { isLocalBarSetupRequest } from '../../shared/barLocalCompanySetup.js';
 import { getAuthoritativeTrialStatus } from './entitlements.js';
+import { MASTER_ADMIN_SESSION_MAX_AGE_MS } from '../commandCentralAuthorization.js';
 
 const HOSPITALITY_POS_PRODUCT_ID = 'hospitality-pos';
 
@@ -144,6 +145,13 @@ export async function verifyCloudPosBusinessAdmission(lodgeId, { user = state.cu
     commercial_package_key: entitlement?.commercial_package_key || settings.commercial_package_key || settings.package_key || null,
     verified_at: new Date().toISOString()
   };
+}
+
+function stopMeshAfterSessionChange() {
+  // Authentication may change while a signed mesh request or queue sync is
+  // awaiting I/O. The lifecycle and route guards also recheck scope, while
+  // this eagerly closes any listener that belonged to the old session.
+  import('./mesh/meshLifecycle.js').then((module) => module.shutdownMesh()).catch(() => {});
 }
 
 /** Cheap same-run fence after the authoritative cloud classification has been fetched. */

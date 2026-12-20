@@ -35,6 +35,9 @@ import {
 import { DAY_USE_CHARGE_POSTED, DAY_USE_CHARGE_QUEUED } from '../../shared/dayUseCharge.js'
 
 
+const DAY_USE_BOOKING_OWNED_TENDERS = new Set([DAY_USE_CHARGE_PENDING, DAY_USE_CHARGE_POSTED, DAY_USE_CHARGE_QUEUED].map((value) => value.toLowerCase()))
+const DAY_USE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
 const POOL_DAY_USE_LIST_SELECT = 'id, lodge_id, date, guest_name, phone, adults, children, fee_per_adult, fee_per_child, template_key, template_name, activity_type, includes_pool, includes_facility_access, includes_braai, status, start_time, end_time, duration_hours, pricing_mode, flat_fee, hourly_rate, package_name, package_fee, base_total, extras_total, extras, total, deposit_amount, balance_due, resource_key, resource_name, resource_type, service_notes, payment_method, notes, created_at, updated_at, created_by';
 
 /** Persisted cache/RPC row fields read by the day-use flows. These are expected-data views only; cache JSON and RPC results remain unvalidated. */

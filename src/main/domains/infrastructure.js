@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { clearPosSubmitAttempt, commitPosSubmitAttempt, reopenPosSubmitAttempt } from './posSubmitJournal.js';
@@ -1067,6 +1067,9 @@ async function _runSyncQueue() {
     // Recheck the selected Bar/Restaurant classification immediately before
     // dispatch; a profile change during a long drain must not reroute old work.
     if (getRuntimeProductId() === 'hospitality-pos') {
+      const posBusinessAdmission = await verifyCloudPosBusinessAdmission(normalizeLodgeId(state.lodgeId));
+      const replayActorId = String(state.currentUser?.id || '');
+      const replayLodgeId = normalizeLodgeId(state.lodgeId);
       assertCloudPosReplayContext(posBusinessAdmission, replayActorId, replayLodgeId);
     }
     if (item._parent_wait_count) delete item._parent_wait_count;

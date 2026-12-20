@@ -87,6 +87,11 @@ function addExpectedAmount(left, right) {
 /** @type {number|string} */
 const INITIAL_EXPECTED_AMOUNT = 0;
 
+/** @param {string|null|undefined} value @returns {string} */
+function reportObjectKey(value) {
+  return String(value);
+}
+
 async function getAllExpenses() {
   return getExpenses('2000-01-01', '2099-12-31')
 }

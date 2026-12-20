@@ -103,8 +103,6 @@
     "test:marketing-build": "npm run marketing:sites && node --test tests/marketing-site-build-regression.test.mjs tests/marketing-hotel-quote-boundary.test.mjs",
     "marketing:images": "node ./scripts/build-marketing-images.mjs",
     "marketing:brochure": "node ./scripts/build-marketing-brochure.mjs",
-    "audit:marketing-site": "node ./scripts/audit-marketing-site-pages.mjs",
-    "marketing:sites": "node ./scripts/build-marketing-sites.mjs",
     "postinstall": "electron-builder install-app-deps && node ./scripts/prune-chrono-locales.mjs",
     "db:push": "node ./scripts/db-push.mjs",
     "audit:financial-truth-cutover": "node ./scripts/financial-truth-cutover-audit.mjs",
@@ -171,14 +169,9 @@
     "test:typecheck:l01-guards": "node scripts/typecheck-l01-guards.mjs",
     "typecheck:l01:deno": "node scripts/typecheck-l01-deno.mjs",
     "typecheck:workspace": "node scripts/typecheck-workspace.mjs",
-    "typecheck:desktop-renderer-l03": "node scripts/typecheck-desktop-renderer-l03.mjs",
-    "typecheck:web-l03": "node scripts/typecheck-web-l03.mjs",
-    "typecheck:legacy-l03": "node scripts/typecheck-legacy-l03.mjs",
     "typecheck:bar-contracts": "npm --prefix packages/bar-contracts run typecheck",
     "typecheck:bar-local-service": "npm --prefix services/bar-local run typecheck",
     "bar-local:build": "npm --prefix services/bar-local run build",
-    "typecheck:bar-local-finance": "tsc --project tsconfig.typecheck-bar-local-finance.json --pretty false",
-    "typecheck:bar-local-storage": "tsc --project tsconfig.typecheck-bar-local-storage.json --pretty false",
     "release:discovery": "node scripts/release-discovery.mjs",
     "test:release-automation": "node --test tests/release-automation.test.mjs tests/release-gated-updater.test.mjs tests/release-discovery-service.test.mjs tests/release-automation-ipc.test.mjs tests/typecheck/renderer-desktop-api/releases-raw-boundary-behavior.test.mjs tests/release-safe-install.test.mjs tests/release-approve-artifact-renderer.test.mjs",
     "test:release-automation-disposable": "pwsh -File tests/release-automation-disposable-postgres.ps1"
@@ -227,7 +220,6 @@
     "vite": "^7.3.6"
   },
   "overrides": {
-    "js-yaml": "4.3.2",
     "undici": "7.30.2"
   },
   "build": {
