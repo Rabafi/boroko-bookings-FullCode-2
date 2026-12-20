@@ -246,6 +246,64 @@ export function parseDenominationCounts(rows) {
   return { ok: true, totalCents, rows: parsed }
 }
 
+/**
+ * Exact add/subtract calculator for cash counts (NEXT-11): decimal amounts
+ * with up to two places, + - and parentheses only. Returns minor units or
+ * null for anything else (multiplication/division, excess precision,
+ * malformed input, overflow). No expression evaluation of arbitrary code.
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+export function evaluateAddSubExpression(value) {
+  const text = String(value ?? '').trim()
+  if (!text || text.length > 200) return null
+  /** @type {Array<number|string>} */
+  const tokens = []
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === ' ' || ch === '\t') { i++; continue }
+    if (ch === '+' || ch === '-' || ch === '(' || ch === ')') { tokens.push(ch); i++; continue }
+    const match = /^\d+(?:\.\d{1,2})?/.exec(text.slice(i))
+    if (!match) return null
+    const cents = moneyToCents(match[0])
+    if (cents === null) return null
+    tokens.push(cents)
+    i += match[0].length
+  }
+  let pos = 0
+  const peek = () => tokens[pos]
+  function parseTerm() {
+    const tok = peek()
+    if (tok === '(') {
+      pos++
+      const inner = parseExpr()
+      if (inner === null || peek() !== ')') return null
+      pos++
+      return inner
+    }
+    if (tok === '-') { pos++; const v = parseTerm(); return v === null ? null : -v }
+    if (typeof tok === 'number') { pos++; return tok }
+    return null
+  }
+  function parseExpr() {
+    let total = parseTerm()
+    if (total === null) return null
+    while (peek() === '+' || peek() === '-') {
+      const op = tokens[pos++]
+      const rhs = parseTerm()
+      if (rhs === null) return null
+      total = op === '+' ? total + rhs : total - rhs
+      if (!Number.isSafeInteger(total)) return null
+    }
+    return total
+  }
+  const total = parseExpr()
+  if (total === null || pos !== tokens.length) return null
+  if (!Number.isSafeInteger(total) || Math.abs(total) > MAX_MONEY_CENTS) return null
+  return total
+}
+
 /** @param {unknown} value */
 export function displayMinor(value) {
   if (value === null || value === undefined || value === '') return '-'

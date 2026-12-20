@@ -1,5 +1,5 @@
 // @ts-check
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { centsToMoney, denominationRows, parseDenominationCounts } from './bar-local/tenderMath.js'
 
 /**
@@ -36,7 +36,7 @@ export default function DenominationCountInput({ currency, disabled = false, onT
       onTotalCents(null)
       return parsed
     }
-    const touched = parsed.rows.some((row) => row.count > 0)
+    const touched = nextCounts.some((text) => String(text || '').trim() !== '')
     onTotalCents(touched ? parsed.totalCents : null)
     return parsed
   }
@@ -45,12 +45,23 @@ export default function DenominationCountInput({ currency, disabled = false, onT
     denominationCents: row.denominationCents,
     countText: counts[index] ?? ''
   })))
+  // Re-emit on mount/controlled change so switching count modes away and
+  // back (which unmounts this input) restores the parent total from the
+  // preserved counts instead of stranding a visible-but-unsubmittable sum.
+  // Explicit zero rows count as touched, so a confirmed zero submits as 0.
+  useEffect(() => {
+    const touched = counts.some((text) => String(text || '').trim() !== '')
+    if (!touched || !parsed.ok) { onTotalCents(null); return }
+    onTotalCents(parsed.totalCents)
+    // parsed is derived from counts+presets; onTotalCents identity is unstable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts, presets])
   const populated = counts.some((text) => String(text || '').trim() !== '')
 
   return <div className="hpos-denom-count">
     <div className="hpos-denom-count-rows">
       {presets.map((row, index) => {
-        const countValue = Number(counts[index] || 0)
+        const countValue = /^\d+$/.test(String(counts[index] || '').trim()) ? Number(counts[index]) : 0
         const invalid = !parsed.ok && String(counts[index] || '').trim() !== '' && !/^\d+$/.test(String(counts[index]).trim())
         return <label key={row.denominationCents} className="hpos-denom-row">
           <span>{currency} {centsToMoney(row.denominationCents)}</span>
@@ -61,7 +72,7 @@ export default function DenominationCountInput({ currency, disabled = false, onT
             disabled={disabled}
             onChange={(event) => {
               const next = [...counts]
-              next[index] = event.target.value.replace(/[^\d]/g, '').slice(0, 9)
+              next[index] = event.target.value.slice(0, 9)
               applyCounts(next)
             }}
             placeholder="0"
@@ -83,7 +94,7 @@ export default function DenominationCountInput({ currency, disabled = false, onT
           denominationCents: row.denominationCents,
           countText: previous[index] ?? ''
         })))
-        onTotalCents(restored.ok && restored.rows.some((row) => row.count > 0) ? restored.totalCents : null)
+        onTotalCents(restored.ok && previous.some((text) => String(text || '').trim() !== '') ? restored.totalCents : null)
       }}>Undo</button>
       <button type="button" disabled={disabled || !populated} onClick={() => {
         if (window.confirm('Clear all denomination counts?')) applyCounts(presets.map(() => ''))
