@@ -1,5 +1,5 @@
 // @ts-check
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { WifiOff } from 'lucide-react'
 import { useAuth, useSettings } from '../../app-context'
 import { createLocalHposStationsApi } from '../hospitality-pos/bar-local/hposStationsApi.js'

@@ -30,7 +30,7 @@ import {
   snapshotReviewedEvidence
 } from '../../../../shared/accountingActivation'
 import {
-  AccountingButton, AccountingLoading, AccountingNotice, AccountingPanel, EmptyState,
+  AccountingButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState,
   accountingInvoke, inputClass, labelClass, runIdempotent, today, unwrap
 } from './RestaurantAccountingUi'
 import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'

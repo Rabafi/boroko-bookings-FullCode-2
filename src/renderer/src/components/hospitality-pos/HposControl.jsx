@@ -435,7 +435,6 @@ export default function HposControl() {
             )}
             {incidentModalOpen && (
               <IncidentLogModal
-                localApi={localControlApi}
                 onClose={() => setIncidentModalOpen(false)}
                 localApi={localApi}
                 onLogged={(created, outcome = 'created') => {
@@ -486,7 +485,7 @@ export default function HposControl() {
   );
 }
 
-function IncidentLogModal({ onClose, onLogged, onNotice, localApi }) {
+function IncidentLogModal({ onClose, onLogged, onNotice, localApi, onError }) {
   const [form, setForm] = useState({ title: '', incident_type: 'safety', description: '', severity: 'medium' });
   const [saving, setSaving] = useState(false);
   const [loadingRecovery, setLoadingRecovery] = useState(Boolean(localApi));

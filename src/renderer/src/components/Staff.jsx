@@ -934,6 +934,50 @@ function StaffMembers() {
     }
   }
 
+  const loadLocalStatusRecoveries = async () => {
+    const rows = await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).list()
+    setPendingLocalStatus(await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).listPendingStatusActions(rows))
+  }
+
+  const submitLocalStaffStatus = async (/** @type {React.FormEvent<HTMLFormElement>} */ event) => {
+    event.preventDefault()
+    if (!localAuthority || !localStaffApi || !statusTarget || statusSaving) return
+    setStatusSaving(true); setStatusError(''); setInviteNotice('')
+    try {
+      await localStaffApi.changeStatus({
+        targetStaffId: statusTarget.staff.id,
+        status: statusTarget.status,
+        reason: statusReason,
+        pin: statusPin
+      })
+      setInviteNotice(`${statusTarget.staff.name || 'Staff member'} is now ${STAFF_STATUS_LABELS[statusTarget.status].toLowerCase()}.`)
+      setStatusTarget(null); setStatusReason(''); setStatusPin('')
+      await load()
+    } catch (cause) {
+      setStatusError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The local status action remains saved for exact retry.')
+      try { await loadLocalStatusRecoveries() } catch { /* retain the exact submitted details and visible error */ }
+    } finally { setStatusSaving(false); setStatusPin('') }
+  }
+
+  const retryLocalStaffStatus = async (action) => {
+    if (!localAuthority || !localStaffApi || statusSaving) return
+    setStatusSaving(true); setStatusError(''); setInviteNotice('')
+    try {
+      await localStaffApi.retryStatus({
+        targetStaffId: action.target_staff_id,
+        pin: String(pendingStatusPins[action.operation_id] || '')
+      })
+      setInviteNotice(`${action.target_name || 'Staff member'} is now ${STAFF_STATUS_LABELS[action.payload.status].toLowerCase()}.`)
+      await load()
+    } catch (cause) {
+      setStatusError((/** @type {StaffCaughtErrorExpectedView} */ (cause))?.message || 'The saved local status action remains unresolved.')
+      try { await loadLocalStatusRecoveries() } catch { /* keep saved recovery visible until it can be verified */ }
+    } finally {
+      setPendingStatusPins((current) => ({ ...current, [action.operation_id]: '' }))
+      setStatusSaving(false)
+    }
+  }
+
   const setCapabilityOverride = (capability, value) => {
     setForm((current) => {
       const next = { ...(current.capability_overrides || {}) }
@@ -1087,6 +1131,15 @@ function StaffMembers() {
           const pwaEnabled = pwaEligible && staffUser.pwa_enabled === true
           const isSelf = staffUser.id === currentUser?.id
           const canManageThisStaff = canManageStaff && (!isLimitedStaffManager || isManagerManagedRole(snapshot.role))
+          const localOwner = String(currentUser?.role || '').toLowerCase() === 'owner'
+          const localOwnerOnlyRole = ['owner', 'manager', 'stock', 'finance'].includes(String(staffUser.role || '').toLowerCase())
+          const localActiveOwners = users.filter((row) => String(row.role || '').toLowerCase() === 'owner' && normalizeStaffStatus(row.status) === 'active').length
+          const localLastActiveOwner = String(staffUser.role || '').toLowerCase() === 'owner' && normalizeStaffStatus(staffUser.status) === 'active' && localActiveOwners <= 1
+          const canManageLocalStatus = canManageThisStaff && !isSelf && (localOwner || !localOwnerOnlyRole)
+          const localTargetRole = String(staffUser.role || '').toLowerCase()
+          const canManageLocalProfile = canManageThisStaff && !isSelf
+            && ['manager', 'cashier'].includes(localTargetRole)
+            && (localOwner || localTargetRole === 'cashier')
           const isLastAdmin = normalizeAppRole(staffUser.role) === 'admin' && ['active', 'suspended'].includes(normalizeStaffStatus(staffUser.status)) && adminCount <= 1
           const activitySummary = summarizeActivity(staffUser, localAuthority)
           // A local Bar's real permissions are the ones the local service

@@ -1059,7 +1059,21 @@ function RoomsTab() {
 
 function AvailabilityRulesTab() {
   const { settings } = useSettings()
+  const tabPropertyType = normalizePropertyType(settings?.property_type || settings?.business_type || 'lodge')
   const [rooms, setRooms] = useState(/** @type {RoomReadExpectedData[]} */ ([]))
+  const tabPresentation = useMemo(() => {
+    try {
+      return getPropertyPresentation({
+        propertyType: tabPropertyType,
+        accommodationMix: rooms,
+        operatingProfile: settings?.operating_profile
+      })
+    } catch {
+      return null
+    }
+  }, [tabPropertyType, rooms, settings?.operating_profile])
+  const unitSingular = tabPresentation?.inventoryLabelSingular || 'Room'
+  const unitPlural = tabPresentation?.unitNounPlural || 'Rooms'
   const [rateOverrides, setRateOverrides] = useState(/** @type {RoomRateOverrideExpectedView[]} */ ([]))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
