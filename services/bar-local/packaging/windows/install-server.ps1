@@ -944,10 +944,11 @@ try {
         BAR_LOCAL_RECOVERY_IMPORT_DIR = (Join-Path $DataDir 'recovery-import')
         BAR_LOCAL_LOG_DIR = $logDir
         BAR_LOCAL_NETWORK_ROLE = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_NETWORK_ROLE' -Default 'single_host')
-        # F42: new installs default to offline (no background internet egress);
-        # upgrades preserve the existing policy, defaulting to full only when
-        # none was ever recorded.
-        BAR_LOCAL_NETWORK_POLICY = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_NETWORK_POLICY' -Default $(if ($Upgrade) { 'full' } else { 'offline' }))
+        # F42/NEXT-02: new installs default to offline (no background internet
+        # egress); upgrades preserve the existing recorded policy, and when
+        # none was ever recorded the default is likewise offline — missing
+        # consent never widens egress.
+        BAR_LOCAL_NETWORK_POLICY = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_NETWORK_POLICY' -Default 'offline')
         BAR_LOCAL_REPLICATION_COORDINATOR = [string](Get-EnvValue -Values $existingEnvironment -Name 'BAR_LOCAL_REPLICATION_COORDINATOR' -Default 'manual')
     }
     # F26: carry forward every other existing service.env setting verbatim

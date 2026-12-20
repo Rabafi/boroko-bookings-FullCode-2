@@ -166,8 +166,9 @@ export interface ServiceConfig {
    * works); 'licence_only' permits only the licence-delivery transport
    * (owner consent scoped to licence sync alone); 'reporting_only'
    * permits only the reporting transport; 'full' permits all configured
-   * egress. Unset preserves 'full' for existing installations; the
-   * Windows installer writes an explicit policy for new installs.
+   * egress. Unset defaults to 'offline' (NEXT-02: missing or ambiguous
+   * consent never widens egress); the Windows installer writes an
+   * explicit policy for new installs and preserves recorded choices.
    */
   readonly networkPolicy: NetworkPolicy
   readonly backup: BackupSettings
@@ -428,17 +429,17 @@ export type NetworkPolicy = 'offline' | 'licence_only' | 'reporting_only' | 'ful
 const NETWORK_POLICIES: readonly NetworkPolicy[] = ['offline', 'licence_only', 'reporting_only', 'full']
 
 function networkPolicy(value: unknown): NetworkPolicy {
-  // §5 item 1 decision: the installer ALWAYS writes an explicit
-  // BAR_LOCAL_NETWORK_POLICY (install-server.ps1 — preserved value on
-  // upgrade, else fresh install 'offline' / upgrade 'full'), so an absent
-  // key can only occur in a non-installed dev context, where the historic
-  // 'full' default is retained deliberately. A key that is PRESENT but
-  // empty is a malformed env file (the installer never writes one) and
-  // must fail closed at load instead of silently widening egress to full.
+  // NEXT-02: the installer ALWAYS writes an explicit
+  // BAR_LOCAL_NETWORK_POLICY (install-server.ps1 — recorded value preserved
+  // on upgrade, else 'offline'), so an absent key can only occur in a
+  // non-installed dev context or a hand-edited env file. Missing consent
+  // defaults to 'offline' (no egress) rather than widening to 'full'. A key
+  // that is PRESENT but empty is a malformed env file (the installer never
+  // writes one) and must fail closed at load.
   if (value !== undefined && value !== null && String(value).trim() === '') {
     throw new Error(`BAR_LOCAL_NETWORK_POLICY must be one of: ${NETWORK_POLICIES.join(', ')}.`)
   }
-  const policy = text(value, 'full')
+  const policy = text(value, 'offline')
   if (!NETWORK_POLICIES.includes(policy as NetworkPolicy)) {
     throw new Error(`BAR_LOCAL_NETWORK_POLICY must be one of: ${NETWORK_POLICIES.join(', ')}.`)
   }

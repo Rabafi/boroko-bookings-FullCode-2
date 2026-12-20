@@ -93,16 +93,17 @@ test('service config: an explicitly present but empty network policy fails close
   )
 })
 
-test('service config: absent network policy keeps the installer-covered full default', () => {
+test('service config: absent network policy defaults offline (fail closed, NEXT-02)', () => {
   // The installer always writes an explicit BAR_LOCAL_NETWORK_POLICY
-  // (install-server.ps1: preserved value, else upgrade->full / fresh->offline),
-  // so absence can only occur in a non-installed dev context. Present-but-empty
+  // (install-server.ps1: recorded value preserved on upgrade, else offline),
+  // so absence can only occur in a non-installed dev context or a hand-edited
+  // env file, where missing consent must not widen egress. Present-but-empty
   // (above) is the malformed-file case and refuses to load.
   const config = loadConfig({
     BAR_LOCAL_DB_NAME: 'bar_local_policy_test',
     BAR_LOCAL_RUNTIME_PASSWORD: 'policy-test-password'
   })
-  assert.equal(config.networkPolicy, 'full')
+  assert.equal(config.networkPolicy, 'offline')
 })
 
 const GRANT = Object.freeze({

@@ -88,6 +88,12 @@ export function validateMigrationHistory(fileNames, appliedVersions) {
   if (unknown.length > 0) {
     throw new Error(`Migration history gap: applied migration ${appliedVersions[appliedVersions.length - 1]} follows a missing earlier migration in this package (${unknown.join(', ')}). Refusing to apply a partial history; use a reviewed adoption.`)
   }
+  // NEXT-03: only the complete dumped lineage-A history is proved (all five
+  // gaps together, effective schema reconciled by 0275). Partial subsets
+  // are different, unproved histories and must refuse before any mutation.
+  if (gaps.length > 0 && gaps.length !== ADMITTED_LINEAGE_GAPS.size) {
+    throw new Error(`Migration history gap: applied migration ${appliedVersions[appliedVersions.length - 1]} follows a partial predecessor-lineage gap set (${gaps.join(', ')}). Only the complete verified lineage is admitted; use a reviewed adoption.`)
+  }
   return new Set(gaps)
 }
 

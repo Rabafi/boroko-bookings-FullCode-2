@@ -27,11 +27,16 @@ test('rejects tampered content and unknown hashes', () => {
 })
 
 test('history validation admits exact prefixes and the verified lineage-A gaps', () => {
-  const files = ['0001_schema.sql', '0002_core.sql', '0003_identity.sql', '0004_sales.sql', '0062_remaining_tip_void.sql', '0071_support_report_history.sql', '0129_local_period_close_parity.sql', '0272_last.sql', '0273_next.sql']
+  const files = ['0001_schema.sql', '0002_core.sql', '0003_identity.sql', '0004_sales.sql', '0027_return_conservation.sql', '0062_remaining_tip_void.sql', '0071_support_report_history.sql', '0129_local_period_close_parity.sql', '0272_last.sql', '0273_next.sql']
   assert.deepEqual([...validateMigrationHistory(files, [])], [])
   assert.deepEqual([...validateMigrationHistory(files, ['0001_schema.sql', '0002_core.sql'])], [])
   const gaps = validateMigrationHistory(files, ['0001_schema.sql', '0003_identity.sql', '0004_sales.sql', '0272_last.sql'])
-  assert.deepEqual([...gaps].sort(), ['0002_core.sql', '0062_remaining_tip_void.sql', '0071_support_report_history.sql', '0129_local_period_close_parity.sql'])
+  assert.deepEqual([...gaps].sort(), ['0002_core.sql', '0027_return_conservation.sql', '0062_remaining_tip_void.sql', '0071_support_report_history.sql', '0129_local_period_close_parity.sql'])
+  // NEXT-03: partial subsets of the lineage gaps are unproved histories.
+  assert.throws(
+    () => validateMigrationHistory(files, ['0001_schema.sql', '0003_identity.sql', '0004_sales.sql', '0027_return_conservation.sql', '0272_last.sql']),
+    /Migration history gap/
+  )
 })
 
 test('history validation refuses unknown gaps, disorder and foreign migrations', () => {
