@@ -236,7 +236,7 @@ test('setup storage uses measured payload bytes and separates the install floor 
 
 test('bundled Windows install supplies a protected loopback admin URL for backups and update checkpoints', () => {
   const installer = readFileSync(join(process.cwd(), 'services/bar-local/packaging/windows/install-server.ps1'), 'utf8')
-  assert.match(installer, /BAR_LOCAL_ADMIN_DATABASE_URL\s*=\s*\('postgresql:\/\/'\s*\+\s*\[uri\]::EscapeDataString\(\$BootstrapUser\)/)
+  assert.match(installer, /BAR_LOCAL_ADMIN_DATABASE_URL\s*=.*Get-EnvValue.*'BAR_LOCAL_ADMIN_DATABASE_URL'.*-Default \('postgresql:\/\/'\s*\+\s*\[uri\]::EscapeDataString\(\$BootstrapUser\)/)
   assert.match(installer, /\+\s*'@127\.0\.0\.1:'\s*\+\s*\[string\]\$DbPort\s*\+\s*'\/'\s*\+\s*\[uri\]::EscapeDataString\(\$DbName\)\)/)
   assert.match(installer, /Set-SecretFileAcl\s+-Path\s+\$envFile\s+-ServiceAccount\s+\$ServiceAccount/)
   assert.doesNotMatch(installer, /Write-(?:Host|Note|Step).*BAR_LOCAL_ADMIN_DATABASE_URL/i)

@@ -32,7 +32,8 @@ async function startServer(moduleHandler, pageHtml = html) {
 
 test('Hospitality POS fallback uses the original Welcome colours and logo', { timeout: 120000 }, async () => {
   process.env.BOROKO_PRODUCT = 'hospitality-pos'
-  const config = (await import('../../electron.vite.config.js')).default
+  const exported = (await import('../../electron.vite.config.js')).default
+  const config = typeof exported === 'function' ? await exported({ command: 'build', mode: 'production' }) : exported
   const transform = config.renderer.plugins.find((plugin) => plugin.name === 'startup-product-style')
   const transformed = transform.transformIndexHtml(html)
   assert.match(transformed, /data-startup-product="hospitality-pos"/)
