@@ -46,6 +46,13 @@ export function runBarSuite({ files = [...collectBarTests(readdirSync(testsDir))
     log.error('No Bar regression tests found.')
     return 1
   }
+  // NEXT-01 gate: duplicate script keys or missing registered suites fail
+  // the run before any test executes.
+  const inventory = run(process.execPath, [join(testsDir, '..', 'scripts/check-test-inventory.mjs')], { cwd: join(testsDir, '..'), stdio: 'inherit', shell: false })
+  if (childProcessExitCode(inventory) !== 0) {
+    log.error('Test inventory check failed.')
+    return 1
+  }
   log.log(`Running ${files.length} Bar regression files...`)
   const result = run(process.execPath, ['--test', ...files.map((file) => join(testsDir, file))], {
     cwd: join(testsDir, '..'),

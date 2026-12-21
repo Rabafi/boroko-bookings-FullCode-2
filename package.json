@@ -60,6 +60,7 @@
     "test:bar-first-run": "node --test tests/bar-first-run.test.mjs tests/bar-cloud-read-scope.test.mjs",
     "test:bar": "node ./tests/run-bar-suite.mjs",
     "check:bindings": "node scripts/check-bindings.mjs",
+    "check:inventory": "node scripts/check-test-inventory.mjs",
     "test:bar-local-contracts": "npm --prefix packages/bar-contracts run build && node --test tests/bar-local/export-workflow-ui.test.mjs tests/bar-local/export-commit-group.test.mjs tests/bar-local/loyalty-program-query.test.mjs tests/bar-local/drawer-count-workflow.test.mjs tests/bar-local/stock-lot-expiry-workflow.test.mjs tests/bar-local/stock-pro-combo-contract.test.mjs tests/bar-local/multi-outlet-local-api.test.mjs",
     "test:bar-guides": "node ./tests/bar-guides-contract.test.mjs",
     "test:bar-guide-behavior": "node --test tests/bar-guide-behavior.test.mjs",
