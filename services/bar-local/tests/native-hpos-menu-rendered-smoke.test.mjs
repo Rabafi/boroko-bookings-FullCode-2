@@ -52,7 +52,12 @@ const runtime = {
       product.name = request.payload.name
       product.product_version += 1
     }
-    return { outcome: 'committed_local', result: {
+    return { outcome: 'committed_local', receipt: {
+      operation_id: request.operation_id,
+      authority_id: '33333333-3333-4333-8333-333333333333',
+      authority_epoch: 1,
+      commit_sequence: 8
+    }, result: {
       menu_item_id: request.payload.menu_item_id || 'new-product-id',
       inventory_item_id: request.payload.inventory_item_id || 'stock-id'
     } }
@@ -101,7 +106,7 @@ test('rendered original Hpos Menu reopens a direct-linked pack product through s
       { product_id: 'meal-id', sku: 'BAR-MEAL', name: 'Prepared meal', recipe_lines: [{ ingredient_product_id: 'stock-id', quantity: '0.25' }] }
     ], promotions: [] },
     outlet: { id: 'outlet-id', name: 'Main Bar', type: 'beverage' },
-    scope: { business_id: 'business-id', outlet_id: 'outlet-id' }, commands: []
+    scope: { business_id: 'business-id', outlet_id: 'outlet-id', actor_staff_id: 'actor', device_id: 'device', role: 'owner' }, commands: []
   }
   const browser = await chromium.launch({ headless: true, executablePath: browserExecutable })
   t.after(() => browser.close())
