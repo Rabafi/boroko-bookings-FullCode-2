@@ -51,7 +51,10 @@ test('S6 recipe variance: local Bar uses Stock Pro loadVariance, hosted keeps PO
   assert.match(variance, /loaded\.unsnapshottedSaleLines === 0 && loaded\.unvaluedPreparationLossLines === 0/)
   assert.match(variance, /setSourceComplete\(evidenceComplete\)/)
   // Local branch must not touch the hosted POS bridge.
-  const localBranch = variance.slice(variance.indexOf('if (localAuthority) {'), variance.indexOf("const pos = window.api?.pos"))
+  const localBranchStart = variance.indexOf('if (localAuthority) {')
+  const localBranchEnd = variance.indexOf("const pos = window.api?.pos", localBranchStart)
+  assert.ok(localBranchStart >= 0 && localBranchEnd > localBranchStart)
+  const localBranch = variance.slice(localBranchStart, localBranchEnd)
   assert.doesNotMatch(localBranch, /window\.api\?\.pos|getRecipeVarianceReport|getRecipePreparationLosses/)
   // Hosted branch unchanged, including the fail-closed source-completeness copy.
   assert.match(variance, /pos\.getRecipeVarianceReport\(startDate, endDate\)\.then\(unpackTransport\)/)
@@ -67,7 +70,8 @@ test('W1 workforce roster: local Bar uses workforce schedule adapter, hosted kee
   assert.match(roster, /requireLocalApi\(\)\.load\(window\.localStorage, weekStart, weekEnd\)/)
   assert.match(roster, /localApi\.schedule\(window\.localStorage/)
   assert.match(roster, /localApi\.cancel\(window\.localStorage/)
-  assert.match(roster, /requireLocalApi\(\)\.retry\(window\.localStorage\)/)
+  assert.match(roster, /localApi\.retry\(window\.localStorage\)/)
+  assert.match(roster, /requireLocalApi\(\)/)
   // Local schedule payload uses the workforce.shift.schedule contract shape.
   const localSchedule = roster.slice(roster.indexOf('localApi.schedule(window.localStorage'), roster.indexOf('window.api.staffScheduling.upsertSchedule'))
   assert.match(localSchedule, /staff_id: form\.staffId/)

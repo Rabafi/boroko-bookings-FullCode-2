@@ -161,7 +161,8 @@ test('local sign-in still submits only through barLocal.login', () => {
   const start = login.indexOf('const res = localAuthority')
   const end = login.indexOf('else if (!localAuthority && res?.code', start)
   const localSubmit = login.slice(start, end)
-  assert.match(localSubmit, /const res = localAuthority\s*\? await window\.api\.barLocal\.login\(\{ email, password \}\)/)
+  assert.match(localSubmit, /const res = localAuthority[\s\S]*?await window\.api\.barLocal\.login\(\{ email, password \}\)/)
+  assert.match(localSubmit, /await window\.api\.barLocal\.login\(\{ display_name: staffName\.trim\(\), pin: password \}\)/)
   assert.match(localSubmit, /if \(localAuthority \? Boolean\(res\?\.session\?\.staff && res\?\.session\?\.outlet_id\)/)
 })
 
