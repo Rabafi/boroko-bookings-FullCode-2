@@ -321,7 +321,7 @@ test('A2: listDrafts fails closed on scope drift, invalid rows, duplicates and b
   await assert.rejects(brokenPagination.listDrafts({}), /draft list is incomplete/)
 })
 
-test('A1: local chart save refuses parent/description by design and never silently drops them', async () => {
+test('A1: local chart save round-trips parent_code/description (0271) and omits absent keys', async () => {
   const commands = []
   const store = new Map()
   const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) }
@@ -330,13 +330,24 @@ test('A1: local chart save refuses parent/description by design and never silent
     async retryOperation() { throw new Error('unexpected retry') }
   }
   const api = createBarLocalAccountingApi(bridge, { businessId: '11111111-1111-4111-8111-111111111111', outletId: '22222222-2222-4222-8222-222222222222', staffId: '33333333-3333-4333-8333-333333333333' })
-  assert.throws(() => api.save(storage, { code: '1100', name: 'Child', type: 'asset', parentId: '1000' }), /not supported on a local Bar chart/)
-  assert.throws(() => api.save(storage, { code: '1100', name: 'Child', type: 'asset', description: 'some words' }), /not supported on a local Bar chart/)
-  assert.equal(commands.length, 0, 'unsupported fields must be refused before dispatch, not dropped')
-  await api.save(storage, { code: '1100', name: 'Child', type: 'asset', active: true })
+  // Explicit parent (hosted-style parentId) and description dispatch typed.
+  await api.save(storage, { code: '1100', name: 'Child', type: 'asset', parentId: '1000', description: 'some words' })
   assert.equal(commands.length, 1)
-  assert.deepEqual(Object.keys(commands[0].payload).sort(), ['active', 'code', 'name', 'type'])
+  assert.equal(commands[0].payload.parent_code, '1000')
+  assert.equal(commands[0].payload.description, 'some words')
   assert.equal('parent_id' in commands[0].payload, false)
   assert.equal('parentId' in commands[0].payload, false)
-  assert.equal('description' in commands[0].payload, false)
+  // Absent keys preserve stored values server-side: omitted from payload.
+  commands.length = 0
+  await api.save(storage, { code: '1100', name: 'Child', type: 'asset', active: true })
+  assert.deepEqual(Object.keys(commands[0].payload).sort(), ['active', 'code', 'name', 'type'])
+  // Explicit null clears; explicit empty description clears to null.
+  commands.length = 0
+  await api.save(storage, { code: '1100', name: 'Child', type: 'asset', parent_code: null, description: '' })
+  assert.equal(commands[0].payload.parent_code, null)
+  assert.equal(commands[0].payload.description, null)
+  // Client-side shape guard still refuses malformed parent codes pre-dispatch.
+  const dispatched = commands.length
+  assert.throws(() => api.save(storage, { code: '1100', name: 'Child', type: 'asset', parent_code: 'bad code!' }), /valid account code, name and type/)
+  assert.equal(commands.length, dispatched)
 })
