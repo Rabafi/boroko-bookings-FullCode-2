@@ -52,7 +52,7 @@ window.api = { barLocal: {
   }
 } }
 createRoot(document.getElementById('root')).render(
-  <SettingsContext.Provider value={{ settings: { authority_mode: 'bar_local', hospitality_mode: 'bar_only', currency: 'P' }, setSettings() {} }}>
+  <SettingsContext.Provider value={{ settings: { authority_mode: 'bar_local', hospitality_mode: 'bar_only', currency: 'P', outlet_id: f.outlet.id }, setSettings() {} }}>
     <AccessContext.Provider value={{ capabilities: { 'inventory.manage': true, 'inventory.view': true }, allowedOutletIds: null }}>
       <MemoryRouter><HposStock /></MemoryRouter>
     </AccessContext.Provider>
@@ -88,9 +88,9 @@ test('rendered original Hpos Stock recovers one saved count and requires a disti
   await page.getByLabel('Physical quantity on hand').fill('15')
   await page.getByLabel('Count note / reference').fill('Counted shelf')
   await page.getByRole('button', { name: 'Post count', exact: true }).click()
-  await page.getByRole('button', { name: 'Retry saved operation', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Check saved count', exact: true }).waitFor()
   assert.equal(await row.getByRole('button', { name: 'Receive', exact: true }).count(), 0, 'new actions stay fenced while the count result is unknown')
-  await page.getByRole('button', { name: 'Retry saved operation', exact: true }).click()
+  await page.getByRole('button', { name: 'Check saved count', exact: true }).click()
   await row.getByRole('button', { name: 'Waste', exact: true }).waitFor()
   await row.getByRole('button', { name: 'Waste', exact: true }).click()
   await page.getByLabel('Quantity wasted').fill('2')
