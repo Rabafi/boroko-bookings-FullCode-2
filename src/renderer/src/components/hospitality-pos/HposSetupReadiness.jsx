@@ -6,7 +6,7 @@ import { HposButton, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
 import { useAuth, useSettings } from '../../app-context';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import { parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
-import { consumeCloudSyncIntent } from '../../../shared/cloudSyncIntent.js';
+import { consumeCloudSyncIntent } from '../../../../shared/cloudSyncIntent.js';
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx';
 
 const STAGES = [

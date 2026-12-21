@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx'
 import { SUPPORTED_MARKET_CURRENCIES, assertSupportedMarketCurrency } from '../../../../shared/marketProfiles.js'
-import { recordCloudSyncIntent } from '../../../shared/cloudSyncIntent.js'
+import { recordCloudSyncIntent } from '../../../../shared/cloudSyncIntent.js'
 
 const api = () => window.api?.barLocal
 const isRecord = (value) => value && typeof value === 'object' && !Array.isArray(value)
