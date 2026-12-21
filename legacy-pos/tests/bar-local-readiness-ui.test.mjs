@@ -35,8 +35,11 @@ test('Legacy returns and voids refuse stale readiness before approval', () => {
   const returns = source.slice(source.indexOf('const submitReturn ='), source.indexOf('const submitSaleVoid ='));
   const voids = source.slice(source.indexOf('const submitSaleVoid ='), source.indexOf('const closeShift ='));
   for (const handler of [returns, voids]) {
-    assert.ok(handler.indexOf("getReadinessState(readiness) !== 'ready'") >= 0);
-    assert.ok(handler.indexOf('getReadinessState(readiness)') < handler.indexOf('requestApproval('));
+    const readinessAt = handler.indexOf("getReadinessState(readiness) !== 'ready'");
+    assert.ok(readinessAt >= 0);
+    const approvalAt = ['requestApproval(', 'requestBarLocalApprovalExpected(', 'approveAndRunTabCommand(']
+      .map((marker) => handler.indexOf(marker)).filter((index) => index >= 0);
+    assert.ok(approvalAt.length > 0 && readinessAt < Math.min(...approvalAt));
   }
   assert.doesNotMatch(source, /selectedSale\.status !== 'completed'[^\n]*!readiness\?\.ready/);
 });

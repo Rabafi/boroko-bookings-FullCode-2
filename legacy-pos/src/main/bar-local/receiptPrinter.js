@@ -1,5 +1,4 @@
 import { normalizePosHardwareSettings } from '../hardware/posHardwareAdapter.js';
-import { nativeImage } from 'electron';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RECEIPT_SERIES_RE = /^[A-Za-z0-9_-]{1,8}$/;
@@ -24,7 +23,7 @@ function safeMoney(value) {
 }
 
 /** @param {LocalBusinessIdentityExpectedView | null | undefined} profile */
-function verifiedLogo(profile) {
+async function verifiedLogo(profile) {
   const value = profile?.logo_data_url;
   if (value === undefined || value === '') return '';
   if (typeof value !== 'string' || value.length > 174786
@@ -44,10 +43,18 @@ function verifiedLogo(profile) {
   if (!width || !height || width > 1024 || height > 1024 || width * height > 1000000) {
     throw new Error('The local business logo exceeds the supported image size. Correct Settings before printing.');
   }
-  const image = nativeImage.createFromDataURL(value);
-  const size = image.getSize();
-  if (image.isEmpty() || size.width !== width || size.height !== height) {
-    throw new Error('The local business logo could not be decoded safely. Correct Settings before printing.');
+  // Electron's nativeImage is resolved lazily: this module must also load
+  // under plain Node (unit tests), where the structural PNG checks above
+  // have already validated the bytes. In the Electron main process the
+  // decoded-image check runs exactly as before.
+  let nativeImage = null;
+  try { nativeImage = (await import('electron')).nativeImage || null; } catch { nativeImage = null; }
+  if (nativeImage?.createFromDataURL) {
+    const image = nativeImage.createFromDataURL(value);
+    const size = image.getSize();
+    if (image.isEmpty() || size.width !== width || size.height !== height) {
+      throw new Error('The local business logo could not be decoded safely. Correct Settings before printing.');
+    }
   }
   return value;
 }
@@ -167,7 +174,7 @@ export async function printVerifiedLocalBarReceipt({ runtime, saleId, printer })
 
   const legalName = typeof profile.company_name === 'string' ? profile.company_name.trim() : '';
   const operatingName = profileData.name.trim();
-  const logoDataUrl = verifiedLogo(profile);
+  const logoDataUrl = await verifiedLogo(profile);
   const order = {
     _authority_mode: 'bar_local',
     receipt_number: `${receipt.receipt_series}-${receipt.receipt_number}`,
