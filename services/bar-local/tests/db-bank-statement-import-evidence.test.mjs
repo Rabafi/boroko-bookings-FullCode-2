@@ -17,7 +17,7 @@ const evidencePayload = (overrides = {}) => ({
 })
 
 test('evidence import certifies digest, balance chain and amounts inside the locked transaction', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const account = await h.call('cmd_accounting_account_upsert', h.envelope('accounting.account.upsert', { code: '1100', name: 'Synthetic bank asset', type: 'asset' }))
   assert.equal(account.ok, true, JSON.stringify(account.error))
   const created = await h.call('cmd_bank_account_upsert', h.envelope('accounting.bank_account.upsert', {

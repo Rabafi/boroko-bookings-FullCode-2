@@ -1,14 +1,12 @@
 /* global self, clients */
 
-const CACHE = 'boroko-manager-v4'
-const STATIC = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/favicon.svg'
-]
+// Production builds emit the exact asset list, including every lazy route.
+// A missing manifest prevents installation of an incomplete offline shell.
+importScripts('/offline-assets.js')
+const SHELL = self.__MANAGER_OFFLINE_SHELL__
+if (!SHELL || typeof SHELL.buildId !== 'string' || !Array.isArray(SHELL.assets)) throw new Error('Offline shell manifest is unavailable')
+const CACHE = `boroko-manager-shell-${SHELL.buildId}`
+const STATIC = new Set(SHELL.assets.filter(path => typeof path === 'string' && path.startsWith('/') && !path.startsWith('//')))
 const DEFAULT_NOTIFICATION_URL = '/#/alerts'
 const PUSH_DEDUPE_CACHE = 'boroko-manager-push-dedupe-v1'
 // Keep accepting the pre-rename default tag so queued push payloads dedupe safely.
@@ -70,43 +68,40 @@ function sanitizeNotificationUrl(value) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(STATIC)))
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([...STATIC])))
 })
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys().then((keys) =>
-    Promise.all(keys.filter((key) => !PERSISTENT_CACHES.has(key)).map((key) => caches.delete(key)))
+    Promise.all(keys.filter((key) => (key.startsWith('boroko-manager-shell-') || key.startsWith('boroko-manager-v'))
+      && !PERSISTENT_CACHES.has(key)).map((key) => caches.delete(key)))
   ))
   self.clients.claim()
 })
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match('/index.html'))
-    )
+  const url = new URL(event.request.url)
+  if (url.origin !== self.location.origin) {
+    // Preserve the Manager's explicit API failure contract without caching
+    // authenticated responses or retrying a request in the worker.
+    if (url.hostname === 'supabase.co' || url.hostname.endsWith('.supabase.co')) {
+      event.respondWith(fetch(event.request).catch(() => new Response('{"error":"offline"}', {
+        status: 503, statusText: 'Offline', headers: { 'Content-Type': 'application/json' }
+      })))
+    }
     return
   }
-
-  if (event.request.url.includes('supabase.co')) {
-    event.respondWith(fetch(event.request).catch(() => new Response('{"error":"offline"}', {
-      status: 503,
-      statusText: 'Offline',
-      headers: { 'Content-Type': 'application/json' }
-    })))
-  } else {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          const url = event.request.url
-          if (url.startsWith('http://') || url.startsWith('https://')) {
-            const clone = response.clone()
-            caches.open(CACHE).then((cache) => cache.put(event.request, clone)).catch(() => {})
-          }
-          return response
-        })
-        .catch(() => caches.match(event.request))
-    )
+  if (event.request.method !== 'GET') return
+  const missingShell = () => new Response('Offline shell unavailable. Reinstall it when connected.', { status: 503 })
+  if (event.request.mode === 'navigate') {
+    // Never contact a public host just to open the installed shell.
+    event.respondWith(caches.open(CACHE).then(async cache => (await cache.match('/index.html')) || missingShell()))
+    return
+  }
+  // Only immutable build assets enter the cache. API responses, owner data,
+  // tokens and requests to other origins are never stored by this worker.
+  if (STATIC.has(url.pathname) && !url.search) {
+    event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(url.pathname)) || missingShell()))
   }
 })
 
@@ -133,5 +128,12 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') {
     self.skipWaiting()
+  }
+  if (event.data?.type === 'GET_OFFLINE_SHELL_STATUS' && event.ports?.[0]) {
+    event.waitUntil((async () => {
+      const cache = await caches.open(CACHE)
+      const matches = await Promise.all([...STATIC].map(path => cache.match(path)))
+      event.ports[0].postMessage({ complete: matches.every(Boolean), buildId: SHELL.buildId, assetCount: STATIC.size })
+    })())
   }
 })

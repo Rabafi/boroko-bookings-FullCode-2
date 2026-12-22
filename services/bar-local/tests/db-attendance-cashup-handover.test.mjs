@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHarness, sha256Json } from './harness.mjs'
 
 async function fixture(t) {
-  const h = await createHarness(t, { managerCapabilities: ['pos.view', 'pos.manage', 'pos.cashup', 'staff.manage'], entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { managerCapabilities: ['pos.view', 'pos.manage', 'pos.cashup', 'staff.manage'], entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const shift = await h.openShift('25.00')
   const clockEnvelope = h.envelope('workforce.clock.in', { staff_id: h.ownerStaffId, trading_shift_id: shift })
   const clockHash = sha256Json(clockEnvelope.payload)

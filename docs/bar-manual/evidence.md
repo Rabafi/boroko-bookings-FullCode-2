@@ -1,5 +1,15 @@
 # Evidence register
 
+## 22 December reviewed cash briefing candidate
+
+S35 captures the Today component with fictional, scoped cash-up evidence. The rendered test verifies the visible difference and permission boundary. The raw and numbered annotated captures are review assets. PDF layout, approval, packaging and offline guide access remain pending. Reproduce the annotation with `node scripts/annotate-bar-cash-briefing.mjs`.
+
+## 22 December source review
+
+The revised manuscript and quick-start describe price checks, scan quantity, product templates and local licence recovery. Local fixture screenshots and test logs are in [the engineering evidence](../engineering/bar-master-2026-12-22/checkpoint.md). The price-check capture uses a minimal fictional harness and is not an approved customer screenshot. The styled product preview capture is also source evidence pending guide review.
+
+The approved PDF pair is unavailable in this checkout. Updated page layout, captions, guide packaging and offline open/save remain unqualified. Existing approval hashes are unchanged.
+
 Documented version: **1.5.7**  
 Review date: **06 October 2026**  
 Operating mode: **Bar**  
@@ -97,3 +107,11 @@ Approval remains open. V8R2-03, V10-SCOPE-01, V9-02 owner/cashier/bartender usab
 ## 2026-10-12 - candidate v11 behavior repair superseding result
 
 The earlier candidate v11 maintained behavior result of 34/38 is preserved in its failure report. After separate reproductions, the maintained npm run test:bar-guide-behavior gate passes 39/39 with zero failures/skips and exit 0. Logs and root-cause analysis are under docs/bar-manual/build/remediation-candidate-2026-10-12-v11/evidence/isolated-regressions-20261012/. The exact v11 PDFs, BAR-DOC-082 coverage row, attempt 7/11 screenshot rows, canonical PDFs and official manifest remain unchanged. This is not real Electron/operator or cashier package acceptance. Owner scope/usability, formal approval, package parity and offline Help & guides remain open.
+
+22 December 2026: Sales suggestions, alternative selection and briefing comparison instructions added to the manuscript. Fictional screenshots, visual PDF review and packaged offline verification remain open. See remediation-impact-2026-12-22-briefing-suggestions.md.
+
+22 December 2026: Candidate captures S31 and S32 were made with fictional isolated components and annotated with numbered callouts. S31 shows Today and Review sales. S32 shows the alternatives dialog. The captures are partial component views and await guide layout and approval. Reproduce with the two rendered tests and scripts/annotate-bar-review-captures.mjs.
+
+22 December 2026: Recurring expense review, payroll source changes and supplier credit-note review instructions were updated. The recurring workspace and recovery control require fictional captures, visual guide review and packaged offline qualification. The approved guide manifest remains unchanged. See remediation-impact-2026-12-22-accounting-review.md.
+
+22 December 2026: Candidate S33 shows the expanded four-weekday comparison with fictional records. Its raw and annotated images are in the 22 December engineering guide captures. The comparison requires matching recorded closed-shift windows and may be unavailable. The narrow-screen keyboard recovery check passed with forced colours and enlarged display. Independent usability, screen-reader, approved PDF and packaged guide checks remain open.

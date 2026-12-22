@@ -2,6 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { state } from '../state.js';
 import { MANAGER_RESET_PASSWORD_URL } from '../../shared/publicEndpoints.js';
+import { fetchHostedWorkspace } from '../barNetworkPolicy.js';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_KEY;
@@ -35,6 +36,7 @@ export function buildSupabaseClient(key, sessionToken = null) {
   // current createClient failure when the URL is actually absent.
   return createClient(/** @type {string} */ (SUPABASE_URL), key, {
     global: {
+      fetch: fetchHostedWorkspace,
       headers: token ? { 'x-boroko-session': token } : {}
     }
   });
@@ -43,6 +45,7 @@ export function buildSupabaseClient(key, sessionToken = null) {
 export function buildSupabaseAuthClient() {
   // Same configured URL/key contract as the existing main Supabase client.
   return createClient(/** @type {string} */ (SUPABASE_URL), /** @type {string} */ (SUPABASE_ANON_KEY), {
+    global: { fetch: fetchHostedWorkspace },
     auth: {
       persistSession: false,
       autoRefreshToken: false,

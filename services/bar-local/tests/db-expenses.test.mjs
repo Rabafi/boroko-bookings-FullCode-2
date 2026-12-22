@@ -21,7 +21,7 @@ function createEnvelope(h, amount = '150.00', overrides = {}) {
 }
 
 test('expenses post balanced journals and require approved append-only reversals', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type)

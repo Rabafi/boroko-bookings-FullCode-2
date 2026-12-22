@@ -1,87 +1,98 @@
 import { useContext, useEffect, useState } from 'react'
 import { useAccess, useAuth, useSettings } from '../app-context'
-import { BAR_POS_ADDON_CATALOG, resolveBarAddonState } from '../../../shared/commercialEntitlements'
+import { BAR_POS_ADDON_CATALOG } from '../../../shared/commercialEntitlements'
 import { isTrialAddonEnabled, setTrialAddonEnabled, TrialAddonContext } from '../utils/barTrialAddons'
+import { OWNER_ADDON_KEYS } from '../utils/barOwnerAddonPreferences'
 
-/**
- * Add-on toggles. During the trial every add-on exists; afterwards only the
- * bought ones. A basic package with no add-ons shows nothing. It is a display
- * preference, not an entitlement: the signed grant and local service decide.
- */
+// Pending requests retain their exact operation ID and payload across a restart.
+function readPending(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || 'null')
+    return value && OWNER_ADDON_KEYS.includes(value.payload?.addon_key)
+      && typeof value.payload?.enabled === 'boolean' && Number.isSafeInteger(value.payload?.expected_version)
+      && typeof value.operation_id === 'string' ? value : null
+  } catch { return null }
+}
+
 export default function BarTrialAddonToggles() {
   const { settings } = useSettings()
   const { user } = useAuth()
-  const canEdit = user?.role === 'owner'
   const access = useAccess()
   const { trialActive, businessId, license } = useContext(TrialAddonContext)
-  const [values, setValues] = useState({})
-  // Render every owned add-on — including ones currently turned off on this
-  // till — so an off switch stays reachable and can be turned back on (F13).
-  // enterprise_addons is the enabled list used for gating; owned_addons is
-  // the ownership list. Hosted shells without owned_addons fall back to
-  // enterprise_addons, which there already means owned.
-  const ownedSource = Array.isArray(access?.entitlement?.owned_addons)
-    ? access.entitlement.owned_addons
-    : access?.entitlement?.enterprise_addons
-  const owned = Array.isArray(ownedSource)
-    ? ownedSource.filter((key) => typeof key === 'string'
-      && BAR_POS_ADDON_CATALOG.some((addon) => addon.addonKey === key))
-    : []
-  // Bound to the verified owned add-on list (trial projection includes
-  // every add-on; a paid grant contributes only its installed bundles).
-  const visible = owned
-  const visibleKey = visible.join('|')
+  const [pending, setPending] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const storageKey = `bar-local:owner-addon-request:${businessId}:${user?.id || ''}`
+  const canEdit = user?.role === 'owner' && Boolean(businessId && user?.id)
+  const prefs = access?.entitlement?.addon_preferences
+  const owned = Array.isArray(access?.entitlement?.owned_addons) ? access.entitlement.owned_addons : []
+  const visible = OWNER_ADDON_KEYS.filter((key) => owned.includes(key))
 
-  useEffect(() => {
-    setValues(Object.fromEntries(visible.map((key) => [key, isTrialAddonEnabled(businessId, key)])))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessId, visibleKey])
+  useEffect(() => { setPending(readPending(storageKey)); setMessage('') }, [storageKey])
 
-  if (settings?.authority_mode !== 'bar_local' || visible.length === 0) return null
+  const submit = async (request) => {
+    if (!canEdit || busy) return
+    setBusy(true); setMessage('')
+    try {
+      // Refuse to submit if the recovery identity cannot be saved locally.
+      localStorage.setItem(storageKey, JSON.stringify(request))
+      setPending(request)
+      const response = await window.api.barLocal.command({ command: 'owner.addon.set', ...request })
+      if (response?.outcome === 'committed_local'
+        && response.result?.business_id === businessId && response.result?.addon_key === request.payload.addon_key
+        && response.result?.enabled === request.payload.enabled
+        && response.result?.version === request.payload.expected_version + 1) {
+        localStorage.removeItem(storageKey); setPending(null)
+        // Clear an older till-only hide after the authority has saved the choice.
+        setTrialAddonEnabled(businessId, request.payload.addon_key, true)
+        setMessage('The Bar’s add-on preference was saved.')
+      } else if (response?.outcome === 'refused') {
+        localStorage.removeItem(storageKey); setPending(null)
+        setTrialAddonEnabled(businessId, request.payload.addon_key, isTrialAddonEnabled(businessId, request.payload.addon_key))
+        setMessage(response.error?.message || 'The local authority refused this change. Review the current preference.')
+      } else {
+        setMessage('The outcome is unconfirmed. Retry the saved request before changing another preference.')
+      }
+    } catch (error) {
+      setMessage(`${error?.message || 'The local request could not be confirmed.'} Retry the saved request if one is shown.`)
+    } finally { setBusy(false) }
+  }
+
+  const change = (key, enabled) => {
+    if (!canEdit || pending || busy || !prefs?.[key] || !owned.includes(key)) return
+    void submit({ operation_id: crypto.randomUUID(), payload: {
+      addon_key: key, enabled, expected_version: prefs[key].version
+    } })
+  }
+
+  if (settings?.authority_mode !== 'bar_local' || (!visible.length && !pending)) return null
   return <div className="mt-4 rounded-xl border border-[#e5d9de] bg-white p-4">
     <h3 className="text-sm font-bold text-[#35242c]">{trialActive ? 'Add-ons included in your trial' : 'Your add-ons'}</h3>
-    {trialActive && <p className="mt-1 text-xs text-[#806d73]">
-      {typeof license?.days_remaining === 'number'
-        ? `${license.days_remaining} day${license.days_remaining === 1 ? '' : 's'} left in your trial`
-        : 'Trial active'}
-      {typeof license?.trial_expires_at === 'string'
-        ? ` · ends ${new Date(license.trial_expires_at).toLocaleDateString()}`
-        : ''}.
-    </p>}
-    <p className="mt-1 text-xs text-[#806d73]">Show on this till: turn an add-on off to hide its screens on this till only. Your licence is unchanged and no data is deleted.</p>
-    {!canEdit && <p className="mt-1 text-xs text-[#806d73]">Only the signed-in Bar owner can change these display preferences.</p>}
-    <div className="mt-3 grid gap-2"><fieldset disabled={!canEdit} className="grid gap-2 disabled:opacity-60 m-0 p-0 border-0">
-      {visible.map((key) => {
-        const addon = BAR_POS_ADDON_CATALOG.find((entry) => entry.addonKey === key)
-        const addonState = resolveBarAddonState({
-          addonKey: key,
-          trialActive: trialActive === true,
-          licenseState: license?.locked === true ? 'expired' : trialActive ? 'trial' : 'active',
-          scopeVerified: true,
-          isOwner: canEdit,
-          ownedKeys: new Set(owned),
-          enabledKeys: new Set(Array.isArray(access?.entitlement?.enterprise_addons) ? access.entitlement.enterprise_addons : []),
-          preferenceEnabled: (candidate) => isTrialAddonEnabled(businessId, candidate)
-        })
-        const dependencyReasons = addonState.reason === 'prerequisite-missing'
-          ? [`${BAR_POS_ADDON_CATALOG.find((entry) => entry.addonKey === addonState.blockedBy)?.displayName || addonState.blockedBy} is not included in your licence`]
-          : addonState.reason === 'prerequisite-hidden'
-            ? [`${BAR_POS_ADDON_CATALOG.find((entry) => entry.addonKey === addonState.blockedBy)?.displayName || addonState.blockedBy} is switched off on this till`]
-            : addonState.reason === 'expired'
-              ? ['Licence expired — renew in Subscription & Access']
-              : []
-        return <label key={key} className="flex items-start gap-2 text-sm text-[#5d464e]">
-          <input type="checkbox" checked={values[key] !== false} onChange={(event) => {
-            setTrialAddonEnabled(businessId, key, event.target.checked)
-            setValues((current) => ({ ...current, [key]: event.target.checked }))
-          }} />
-          <span>
-            <strong>{addon?.displayName || key}</strong>
-            {addon?.description && <span className="block text-xs text-[#806d73]">{addon.description}</span>}
-            {dependencyReasons.length > 0 && <span className="block text-xs text-[#806d73]">Needs {dependencyReasons.join('; ')}, so its screens stay hidden for now.</span>}
+    {trialActive && <p className="mt-1 text-xs text-[#806d73]">{typeof license?.days_remaining === 'number' ? `${license.days_remaining} days left in your trial` : 'Trial active'}</p>}
+    <p className="mt-1 text-xs text-[#806d73]">The owner can switch included add-ons on or off for this Bar. Your licence and existing records remain unchanged.</p>
+    {!canEdit && <p className="mt-1 text-xs text-[#806d73]">Only the signed-in Bar owner can change these preferences.</p>}
+    {!prefs && <p className="mt-1 text-xs text-[#806d73]">Preferences could not be verified. Reconnect to the local Bar service to refresh them.</p>}
+    <div className="mt-3 grid gap-2">{visible.map((key) => {
+      const addon = BAR_POS_ADDON_CATALOG.find((entry) => entry.addonKey === key)
+      const localOn = isTrialAddonEnabled(businessId, key)
+      const checked = prefs?.[key]?.enabled === true && localOn
+      const stockOff = key === 'bar_accounting_workforce' && (prefs?.bar_stock_purchasing_pro?.enabled !== true
+        || !isTrialAddonEnabled(businessId, 'bar_stock_purchasing_pro') || !owned.includes('bar_stock_purchasing_pro'))
+      return <div key={key}>
+        <label className="flex items-start gap-2 text-sm text-[#5d464e]">
+          <input type="checkbox" checked={checked} disabled={!canEdit || !prefs?.[key] || busy || Boolean(pending) || (stockOff && !checked)}
+            onChange={(event) => change(key, event.target.checked)} />
+          <span><strong>{addon?.displayName || key}</strong>
+            <span className="block text-xs text-[#806d73]">{addon?.description}</span>
+            {stockOff && <span className="block text-xs text-[#806d73]">Requires Stock &amp; Purchasing Pro.</span>}
           </span>
         </label>
-      })}
-    </fieldset></div>
+        {canEdit && prefs?.[key]?.enabled === true && !localOn && !pending && <button type="button" disabled={busy}
+          className="mt-1 text-xs underline" onClick={() => change(key, false)}>Save this till’s previous off choice for the Bar</button>}
+      </div>
+    })}</div>
+    {pending && canEdit && <button type="button" disabled={busy} className="mt-3 rounded border px-3 py-1 text-sm"
+      onClick={() => { void submit(pending) }}>{busy ? 'Saving…' : 'Retry saved request'}</button>}
+    {message && <p className="mt-2 text-xs text-[#5d464e]" role="status">{message}</p>}
   </div>
 }

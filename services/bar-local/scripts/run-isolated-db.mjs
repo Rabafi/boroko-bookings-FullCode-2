@@ -33,12 +33,16 @@ await mkdir(work, { recursive: true })
 // Never start a destructive test cluster when its volume is already constrained.
 const volume = await statfs(work, { bigint: true })
 const freeBytes = volume.bavail * volume.bsize
-// The measured full synthetic cluster is under 0.5 GiB; reserve 4 GiB for
-// schema-reset WAL, restore copies and temporary dumps. This is test headroom,
-// never a commissioning capacity estimate for a real bar.
-const requiredBytes = 4n * 1024n * 1024n * 1024n
+// The measured full synthetic cluster is under 0.5 GiB. Reserve 4 GiB by
+// default for schema-reset WAL, restore copies and temporary dumps. A reviewed
+// constrained test host may explicitly reserve 3 GiB, still six times the
+// measured peak. The hard floor cannot be disabled. This is test headroom.
+const headroomIndex = process.argv.indexOf('--minimum-free-gib')
+const minimumFreeGiB = headroomIndex < 0 ? '4' : process.argv[headroomIndex + 1]
+if (!['3', '4'].includes(minimumFreeGiB)) throw new Error('--minimum-free-gib must be 3 or 4.')
+const requiredBytes = BigInt(minimumFreeGiB) * 1024n * 1024n * 1024n
 if (freeBytes < requiredBytes) {
-  throw new Error(`Isolated database tests require at least 4 GiB free; available ${(Number(freeBytes) / 1024 ** 3).toFixed(2)} GiB. No cluster was initialized. Free space outside active application databases before retrying.`)
+  throw new Error(`Isolated database tests require at least ${minimumFreeGiB} GiB free; available ${(Number(freeBytes) / 1024 ** 3).toFixed(2)} GiB. No cluster was initialized. Free space outside active application databases before retrying.`)
 }
 await writeFile(path.join(work, 'disk-preflight.json'), JSON.stringify({available_bytes:freeBytes.toString(),required_bytes:requiredBytes.toString()},null,2))
 const port = await new Promise((resolve, reject) => {
@@ -100,7 +104,10 @@ try {
   for (const binary of ['initdb', 'pg_ctl', 'pg_dump', 'pg_restore']) await stat(path.join(pgBin, binary + suffix))
   await writeFile(path.join(work, 'target.json'), JSON.stringify({ data, port, database, pgBin }, null, 2))
   await run('initdb', path.join(pgBin, 'initdb' + suffix), ['-D', data, '-U', 'postgres', '-A', 'trust', '--encoding=UTF8', '--no-locale'])
-  await appendFile(path.join(data, 'postgresql.conf'), `\nlisten_addresses='127.0.0.1'\nport=${port}\nfsync=on\nfull_page_writes=on\nsynchronous_commit=on\n`)
+  // Archive mode needs a server restart. Start the physical fixture with it
+  // enabled so the test never replaces the runner-owned PostgreSQL process.
+  const physicalArchive = testFiles.length === 0 || testFiles.includes('db-physical-recovery.test.mjs')
+  await appendFile(path.join(data, 'postgresql.conf'), `\nlisten_addresses='127.0.0.1'\nport=${port}\nfsync=on\nfull_page_writes=on\nsynchronous_commit=on\n${physicalArchive ? 'archive_mode=on\n' : ''}`)
   try {
     await run('start', path.join(pgBin, 'pg_ctl' + suffix), ['-D', data, '-l', path.join(work, 'postgres.log'), '-w', 'start'], 60_000)
   } catch (cause) {

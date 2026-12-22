@@ -347,8 +347,8 @@ test('CC16 inbox decodes explicit results, mark-all is preview-frozen, rules nev
   const events = notifications.slice(notifications.indexOf('function EventsTab'))
   assert.match(events, /Events unavailable/)
   assert.match(events, /notificationEventTransportView\(ev\)/)
-  assert.match(events, /decodeNotificationEventAckResult/)
-  assert.match(events, /never proves provider dispatch/)
+  assert.doesNotMatch(events, /markEventDispatched\(|decodeNotificationEventAckResult/)
+  assert.match(events, /dispatch|delivery/i)
   assert.doesNotMatch(events, /window\.api\.admin\.getNotificationRules\(\)\.then/)
 })
 

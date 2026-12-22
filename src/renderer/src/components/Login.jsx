@@ -11,6 +11,7 @@ import { consumeCloudSyncIntent } from '../../../shared/cloudSyncIntent.js'
 import { HOTEL_CHROME } from './hotel/hotelChrome'
 import { ErrorNotice } from './shared/ErrorNotice'
 import DatabaseRecoveryPanel from './hospitality-pos/DatabaseRecoveryPanel'
+import SavedLocalBarLoginChoice from './hospitality-pos/SavedLocalBarLoginChoice'
 
 const BUILD_PRODUCT = getProductDefinition(getRuntimeProductId())
 const IS_HOSPITALITY_POS = BUILD_PRODUCT.id === 'hospitality-pos'
@@ -612,6 +613,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
         )}
 
         {localBarAuthority && initialLoginNotice && <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{initialLoginNotice}</div>}
+        {IS_HOSPITALITY_POS && !localBarAuthority && <SavedLocalBarLoginChoice />}
 
         <div
           className={`mb-5 rounded-2xl border px-4 py-3 text-sm ${
@@ -842,10 +844,11 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
 
         <p className="mt-3 text-center text-xs text-slate-400">
             {localBarAuthority
-            ? 'Sign in with your staff email and password for this local Bar. A manager can reset staff access from Team.'
+            ? (signInMode === 'staff' ? 'Sign in with your staff name and PIN for this local Bar. A manager can reset staff access from Team.' : 'Sign in with the owner email and password for this local Bar.')
             : `Use the email and password created for the selected ${BUSINESS_NOUN}. If a staff member still cannot sign in, a manager can reset access from Team.`}
         </p>
 
+        {localAuthority && <p className="mt-5 border-t border-slate-100 pt-4 text-[10px] text-slate-400">An administrator can check approved online releases or choose a signed offline package in Manage &gt; System Health after signing in.</p>}
         {!localAuthority && <div className="mt-5 border-t border-slate-100 pt-4">
           <div className="flex items-center justify-between">
             <button
@@ -871,7 +874,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
               <p className="text-sm font-bold text-blue-900">New version available!</p>
               <p className="text-xs text-blue-700 mt-1">Version {updateStatus.version} is ready to be installed.</p>
               {localBarAuthority ? (
-                <p className="mt-2 text-xs text-blue-700">Sign in, open Manage &gt; System Health, and install it with a manager authorisation. A signed offline package is verified locally; nothing is downloaded from a hosted feed.</p>
+                <p className="mt-2 text-xs text-blue-700">Sign in and open Manage &gt; System Health to review and install an approved signed update with manager authorisation.</p>
               ) : (
                 <button
                   onClick={handleInstallUpdate}
@@ -886,7 +889,7 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
           {!updateStatus.checking && !updateStatus.available && !updateStatus.error && updateStatus.version === '' && (
              <p className="mt-2 text-[10px] text-slate-400">
                {localBarAuthority
-                 ? 'Desktop updates use a signed offline package chosen by an administrator. Nothing is downloaded from a hosted release feed.'
+                 ? 'An administrator can check approved online releases or choose a signed offline package in Manage > System Health after signing in.'
                  : "Auto-updates run in the background. Use the button above to manually check if you're missing a version."}
              </p>
           )}

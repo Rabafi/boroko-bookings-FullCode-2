@@ -425,6 +425,7 @@ const api = {
   // renderer must never be able to invoke arbitrary IPC channel names.
   barLocal: {
     query: (name, filters = {}) => invoke('barLocal:query', name, filters),
+    dailyBriefing: () => invoke('barLocal:dailyBriefing'),
     command: (request) => invoke('barLocal:command', request),
     getOpenIntents: () => invoke('barLocal:getOpenIntents'),
     getOperation: (operationId) => invoke('barLocal:getOperation', operationId),
@@ -867,6 +868,10 @@ const api = {
     setup: (name, email, password) => invoke('admin:setup', name, email, password),
     getCompanies: (params) => invoke('admin:getCompanies', params),
     getCompanyEvidencePack: (lodgeId) => invoke('admin:getCompanyEvidencePack', lodgeId),
+    getLocalCompanySupportEvidence: (lodgeId) => invoke('admin:getLocalCompanySupportEvidence', lodgeId),
+    getLocalCompanySupportDraft: (lodgeId) => invoke('admin:getLocalCompanySupportDraft', lodgeId),
+    saveLocalCompanySupportDraft: (lodgeId, text, revision) => invoke('admin:saveLocalCompanySupportDraft', lodgeId, text, revision),
+    getCurrentLocalSupportEvidence: () => invoke('admin:getCurrentLocalSupportEvidence'),
     getLicenses: () => invoke('admin:getLicenses'),
     createLicense: (data) => invoke('admin:createLicense', data),
     issueSubscriptionContract: (payload) => invoke('admin:issueSubscriptionContract', payload),

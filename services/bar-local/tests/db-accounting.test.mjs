@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { createHarness, sha256Json } from './harness.mjs'
 
 test('accounting journals, trial balance, outbox and period locking stay authoritative', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const businessDate = new Date().toISOString().slice(0, 10)
   const period = businessDate.slice(0, 7)
 

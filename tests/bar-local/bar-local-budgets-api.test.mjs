@@ -44,6 +44,24 @@ test('local budget detail combines complete same-outlet journal actuals using no
   assert.equal(detail.lines[1].variance, '-20.00')
 })
 
+test('budget actuals and variance retain exact cents through large offsetting ledger sums', async () => {
+  const bridge = fixture()
+  const query = bridge.query.bind(bridge)
+  bridge.query = async (name, filters) => {
+    const result = await query(name, filters)
+    if (name === 'accounting.journal_entries') {
+      const debit = { account_code: '5000', debit: '999999999999.99', credit: '0.00' }
+      const credit = { account_code: '5000', debit: '0.00', credit: '999999999999.99' }
+      result.data[0].lines = [...Array(100).fill(debit), ...Array(100).fill(credit),
+        { account_code: '5000', debit: '0.01', credit: '0.00' }]
+    }
+    return result
+  }
+  const detail = await createBarLocalBudgetsApi(bridge, scope).loadBudget(budgetId)
+  assert.equal(detail.lines[1].actual_amount, '0.01')
+  assert.equal(detail.lines[1].variance, '-49.99')
+})
+
 test('local budget adapter refuses foreign scope, changing snapshots and invalid writes', async () => {
   await assert.rejects(createBarLocalBudgetsApi(fixture({ wrongScope: true }), scope).load(), /another Bar session/)
   await assert.rejects(createBarLocalBudgetsApi(fixture({ changingWatermark: true }), scope).load(), /changed while budgets were loading/)

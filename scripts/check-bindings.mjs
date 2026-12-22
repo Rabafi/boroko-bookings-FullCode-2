@@ -39,7 +39,7 @@ const GLOBALS = new Set([
   'Intl', 'TextEncoder', 'TextDecoder', 'DOMException', 'HTMLElement', 'Element', 'Atomics', 'BroadcastChannel', 'HTMLDetailsElement',
   'crypto', 'performance', 'btoa', 'atob', 'structuredClone', 'AbortController', 'AbortSignal',
   'DOMParser', 'XMLSerializer', 'Image', 'Audio', 'Notification', 'Worker', 'WebSocket',
-  'EventSource', 'caches', 'indexedDB', 'postMessage', 'origin', 'name', 'length',
+  'EventSource', 'MessageChannel', 'caches', 'indexedDB', 'postMessage', 'origin', 'name', 'length',
   'process', 'Buffer', '__dirname', '__filename', 'module', 'exports', 'require', 'global',
   '__TSA_BONNO_PRODUCT__', '__BOROKO_APP_VERSION__', '__BOROKO_APP_BUILD_ID__',
   // ECMAScript builtins (not lexical bindings)

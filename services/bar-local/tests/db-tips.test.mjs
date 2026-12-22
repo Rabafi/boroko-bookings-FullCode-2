@@ -19,7 +19,7 @@ function saleEnvelope(h, shiftId, productId, tipAmount, total) {
 }
 
 test('tips allocate against completed sales and payout reversals restore staff balances', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.seedShiftCatalogue()
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type) VALUES

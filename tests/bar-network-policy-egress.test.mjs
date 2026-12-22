@@ -14,6 +14,25 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { barNetworkPolicy, assertExternalNetworkAllowed, registerLocalBarModeDetector } = await import('../src/main/barNetworkPolicy.js')
+const { fetchHostedWorkspace } = await import('../src/main/barNetworkPolicy.js')
+
+test('hosted transport makes no request while local Bar is active', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => { calls++; return { status: 200 } }
+  let local = true
+  const unregister = registerLocalBarModeDetector(() => local)
+  try {
+    await assert.rejects(fetchHostedWorkspace('https://example.invalid'), { code: 'NETWORK_POLICY' })
+    assert.equal(calls, 0)
+    local = null
+    await assert.rejects(fetchHostedWorkspace('https://example.invalid'), { code: 'NETWORK_POLICY' })
+    assert.equal(calls, 0)
+    local = false
+    assert.equal((await fetchHostedWorkspace('https://example.invalid')).status, 200)
+    assert.equal(calls, 1)
+  } finally { unregister(); globalThis.fetch = originalFetch }
+})
 
 const saved = process.env.BAR_LOCAL_NETWORK_POLICY
 test.after(() => {
@@ -70,13 +89,15 @@ test('local Bar under full: nonsync (SMTP) blocked, sync purposes still allowed'
       (error) => error && error.code === 'NETWORK_POLICY',
       'local Bar must never send non-sync traffic, even under full'
     )
-    assert.doesNotThrow(() => assertExternalNetworkAllowed('sync'))
+    assert.throws(() => assertExternalNetworkAllowed('sync'), { code: 'NETWORK_POLICY' })
+    assert.throws(() => assertExternalNetworkAllowed('licence'), { code: 'NETWORK_POLICY' })
   } finally { unregister() }
 })
 
 test('licence_only permits the licence purpose but never recovery sync or nonsync', () => {
   process.env.BAR_LOCAL_NETWORK_POLICY = 'licence_only'
-  assert.doesNotThrow(() => assertExternalNetworkAllowed('licence'))
+  assert.doesNotThrow(() => assertExternalNetworkAllowed('licence', { localBarActive: false }))
+  assert.throws(() => assertExternalNetworkAllowed('licence', { localBarActive: true }), { code: 'NETWORK_POLICY' })
   assert.throws(
     () => assertExternalNetworkAllowed('sync'),
     (error) => error && error.code === 'NETWORK_POLICY',
@@ -99,14 +120,15 @@ test('SMTP transporter asserts the full-policy gate before creating a transporte
   assert.ok(send > -1 && transporterUse > send, 'sendReceiptEmail must send through the gated createTransporter')
 })
 
-test('service config and purpose transports recognize licence_only for the licence purpose only', () => {
+test('service config retains policy values while direct licence and recovery transports are closed', () => {
   const config = readFileSync(path.join(root, 'services/bar-local/src/config.ts'), 'utf8')
   assert.match(config, /export type NetworkPolicy = 'offline' \| 'licence_only' \| 'reporting_only' \| 'full'/)
   const admin = readFileSync(path.join(root, 'services/bar-local/src/admin.ts'), 'utf8')
-  assert.match(admin, /licence: \{ policies: \['licence_only', 'full'\], actions: \['sync_entitlement_grant'\] \}/)
-  assert.match(admin, /encrypted_recovery: \{\s*policies: \['full'\]/)
+  assert.match(admin, /licence: \{ policies: \[\] as readonly string\[\]/)
+  assert.match(admin, /encrypted_recovery: \{\s*policies: \[\] as readonly string\[\]/)
   const coordinator = readFileSync(path.join(root, 'src/main/bar-local/entitlementDelivery.js'), 'utf8')
   assert.match(coordinator, /policy !== 'full' && policy !== 'licence_only'/)
+  assert.match(coordinator, /publicTransportAvailable === false/)
 })
 
 test('Main Bar client network policy defaults closed until the service handshake proves it', () => {

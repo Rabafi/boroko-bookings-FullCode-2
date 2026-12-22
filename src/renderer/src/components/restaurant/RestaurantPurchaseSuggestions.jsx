@@ -25,8 +25,10 @@ export default function RestaurantPurchaseSuggestions() {
   const currentScopeKey = useRef(localScopeKey)
   currentScopeKey.current = localScopeKey
   const loadSequence = useRef(0)
+  const planningSequence = useRef(0)
+  const submitting = useRef(false)
   const localScope = useMemo(() => ({ businessId: String(settings?.id || settings?.lodge_id || ''), outletId: String(settings?.outlet_id || ''), staffId: String(user?.id || '') }), [settings?.id, settings?.lodge_id, settings?.outlet_id, user?.id])
-  const localStockApi = useMemo(() => { if (!localAuthority) return null; try { return createBarLocalRestaurantStockApi(window.api?.barLocal, localScope) } catch (error) { return { error } } }, [localAuthority, localScope])
+  const localStockApi = useMemo(() => { if (!localAuthority) return null; try { return createBarLocalRestaurantStockApi(window.api?.barLocal, localScope).inventory } catch (error) { return { error } } }, [localAuthority, localScope])
   const localPurchasingApi = useMemo(() => { if (!localAuthority) return null; try { return createBarLocalPurchasingApi(window.api?.barLocal, localScope) } catch (error) { return { error } } }, [localAuthority, localScope])
   const currency = settings?.currency || 'P'
   const [suggestions, setSuggestions] = useState([])
@@ -42,11 +44,13 @@ export default function RestaurantPurchaseSuggestions() {
   const [readState, setReadState] = useState(localAuthority ? 'loading' : 'not_applicable')
   const [managerPin, setManagerPin] = useState('')
   const [pendingOperation, setPendingOperation] = useState(null)
+  const [suggestionWatermark, setSuggestionWatermark] = useState(null)
   // Replenishment planner (W11): verified quantities snapshot + deliberate
   // per-product target/pack inputs. A planner inclusion feeds the W04
   // order with the planned quantity through the same bound contract.
   const [replenishment, setReplenishment] = useState(null)
   const [replenishmentError, setReplenishmentError] = useState('')
+  const [planningBalances, setPlanningBalances] = useState(null)
   const [horizonDays, setHorizonDays] = useState('14')
   const [planTargets, setPlanTargets] = useState({})
   const [planPacks, setPlanPacks] = useState({})
@@ -65,7 +69,7 @@ export default function RestaurantPurchaseSuggestions() {
   /** @param {any} row */
   const revisionKey = (row) => [row?.last_unit_cost ?? '', row?.suggested_quantity ?? '', row?.supplier_id ?? '', row?.product_version ?? '', row?.supplier_item_version ?? ''].join('|')
 
-  const loadSuggestions = async ({ preserveMessage = false } = {}) => {
+  const loadSuggestions = async ({ preserveMessage = false, resetSelection = false } = {}) => {
     const sequence = ++loadSequence.current
     const requestedScope = localScopeKey
     const isCurrent = () => sequence === loadSequence.current && requestedScope === currentScopeKey.current
@@ -73,6 +77,7 @@ export default function RestaurantPurchaseSuggestions() {
     try {
       let nextSuggestions
       let nextSuppliers
+      let nextWatermark = null
       if (localAuthority) {
         setReadState('loading')
         if (!localStockApi || localStockApi.error) throw localStockApi?.error || new Error('The authenticated local stock scope is unavailable.')
@@ -81,6 +86,7 @@ export default function RestaurantPurchaseSuggestions() {
         if (!isCurrent()) return
         if (snapshot?.complete !== true || !Array.isArray(snapshot.suggestions) || !Array.isArray(snapshot.suppliers)) throw new Error('The local suggestion snapshot is incomplete. Refresh before relying on the reorder list.')
         nextSuggestions = snapshot.suggestions; nextSuppliers = snapshot.suppliers
+        nextWatermark = snapshot.snapshot_watermark
         setPendingOperation(localPurchasingApi.pending(window.localStorage))
         setReadState('verified')
       } else {
@@ -98,44 +104,64 @@ export default function RestaurantPurchaseSuggestions() {
       const freshById = new Map(nextSuggestions.map((row) => [String(row.inventory_item_id), row]))
       const kept = []
       let dropped = 0
-      for (const id of selectedIds) {
+      for (const id of resetSelection ? [] : selectedIds) {
+        // Planned quantities depend on more than the reorder row revision.
+        if (Object.hasOwn(plannerQty, id)) { dropped += 1; continue }
         const fresh = freshById.get(id)
         const meta = selectionMetaRef.current.get(id)
         if (!fresh || !rowSelectable(fresh) || (meta !== undefined && meta !== revisionKey(fresh))) { dropped += 1; continue }
         kept.push(id)
       }
       setSuggestions(nextSuggestions); setSuppliers(nextSuppliers); setSelectedIds(kept)
-      setPlannerQty((current) => Object.fromEntries(Object.entries(current).filter(([id]) => kept.includes(id))))
+      setSuggestionWatermark(nextWatermark); setPlannerQty({})
       if (dropped > 0 && !preserveMessage) {
         setMessageTone('info')
         setMessage(`${dropped} previous selection${dropped === 1 ? '' : 's'} changed or disappeared after refresh and ${dropped === 1 ? 'was' : 'were'} removed. Review the list before ordering.`)
       }
     }
-    catch (err) { if (!isCurrent()) return; if (localAuthority) { setReadState('unavailable'); setSuggestions([]); setSuppliers([]); setSelectedIds([]); try { setPendingOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {} }; setMessageTone('error'); setMessage(err?.message || 'Could not load purchase suggestions.') } finally { if (isCurrent()) setLoading(false) }
+    catch (err) { if (!isCurrent()) return; if (localAuthority) { setReadState('unavailable'); setSuggestions([]); setSuppliers([]); setSelectedIds([]); setPlannerQty({}); setSuggestionWatermark(null); try { setPendingOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {} }; setMessageTone('error'); setMessage(err?.message || 'Could not load purchase suggestions.') } finally { if (isCurrent()) setLoading(false) }
   }
   useEffect(() => {
-    void loadSuggestions()
+    setSelectedIds([]); setPlannerQty({}); setPlanTargets({}); setPlanPacks({}); setManagerPin('')
+    setSuggestionWatermark(null); selectionMetaRef.current.clear()
+    void loadSuggestions({ resetSelection: true })
     return () => { loadSequence.current += 1 }
   }, [localScopeKey])
 
   const loadReplenishment = async (horizon) => {
     if (!localAuthority || !localStockApi || localStockApi.error) return
     const requestedScope = localScopeKey
+    const sequence = ++planningSequence.current
+    const isCurrent = () => requestedScope === currentScopeKey.current && sequence === planningSequence.current
+    const plannedIds = Object.keys(plannerQty)
+    if (plannedIds.length) {
+      setSelectedIds((ids) => ids.filter((id) => !plannedIds.includes(id)))
+      setPlannerQty({}); setMessageTone('info'); setMessage('Planned selections were cleared. Review the refreshed quantities before ordering.')
+    }
+    setReplenishment(null); setPlanningBalances(null); setReplenishmentError('')
     try {
       const snapshot = await localStockApi.getReplenishmentSnapshot(horizon)
-      if (requestedScope !== currentScopeKey.current) return
+      const balances = await localStockApi.getPlanningBalances(snapshot)
+      if (!isCurrent()) return
       setReplenishment(snapshot)
+      setPlanningBalances(balances)
       setReplenishmentError('')
     } catch (err) {
-      if (requestedScope !== currentScopeKey.current) return
+      if (!isCurrent()) return
       setReplenishment(null)
       setReplenishmentError(err?.message || 'The replenishment snapshot could not be verified.')
     }
   }
   useEffect(() => {
     void loadReplenishment(14)
+    return () => { planningSequence.current += 1 }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localScopeKey])
+
+  const refreshAll = () => {
+    void loadSuggestions()
+    if (localAuthority) void loadReplenishment(Number(horizonDays) || 14)
+  }
 
   const watchRows = useMemo(() => suggestions.filter((row) => rowKind(row) === 'watch'), [suggestions])
   const actionableRows = useMemo(() => suggestions.filter((row) => rowKind(row) !== 'watch'), [suggestions])
@@ -163,6 +189,7 @@ export default function RestaurantPurchaseSuggestions() {
     if (selectedIds.includes(id)) {
       setSelectedIds(selectedIds.filter((item) => item !== id))
       selectionMetaRef.current.delete(id)
+      setPlannerQty((current) => { const next = { ...current }; delete next[id]; return next })
       return
     }
     selectionMetaRef.current.set(id, revisionKey(row))
@@ -199,12 +226,26 @@ export default function RestaurantPurchaseSuggestions() {
     } finally { setSaving(false) }
   }
   const convertToPo = async () => {
+    if (submitting.current) return
     if (!selectedRows.length) { setMessageTone('error'); setMessage('Select suggestions with one preferred supplier before creating a purchase order.'); return }
     if (selectedSupplierIds.length !== 1) { setMessageTone('error'); setMessage('Selections span more than one supplier. Keep one supplier selected (the others stay saved) and create that order first.'); return }
     const scopeAtStart = localScopeKey
+    submitting.current = true
     setSaving(true); setMessage('')
     try {
       if (localAuthority) {
+        if (selectedRows.some((row) => Object.hasOwn(plannerQty, String(row.inventory_item_id)))) {
+          if (!replenishment || !planningBalances || suggestionWatermark !== replenishment.snapshot_watermark) {
+            throw new Error('The planned quantities are no longer verified. Refresh and review the selections.')
+          }
+          const freshPlan = await localStockApi.getReplenishmentSnapshot(replenishment.horizonDays)
+          if (scopeAtStart !== currentScopeKey.current || freshPlan.snapshot_watermark !== replenishment.snapshot_watermark
+            || freshPlan.businessDate !== replenishment.businessDate) {
+            throw new Error('Stock changed after planning. Refresh and review the quantities before ordering.')
+          }
+          await localStockApi.getPlanningBalances(freshPlan)
+          if (scopeAtStart !== currentScopeKey.current) throw new Error('The active Bar changed. Review the order in the current outlet.')
+        }
         if (selectedRows.some((row) => row.last_unit_cost == null)) throw new Error('A selected item has no verified unit cost. Record its current cost in Stock before creating an order.')
         if (selectedRows.some((row) => { const q = stockMicros(plannerQty[String(row.inventory_item_id)] ?? String(row.suggested_quantity ?? '')); return q === null || q <= 0n })) throw new Error('A selected quantity is invalid. Refresh the suggestion list before creating an order.')
         const supplier = suppliers.find((row) => row.id === selectedSupplierId)
@@ -229,7 +270,7 @@ export default function RestaurantPurchaseSuggestions() {
       await loadSuggestions({ preserveMessage: true })
     }
     catch (err) { if (localAuthority && scopeAtStart !== currentScopeKey.current) return; if (localAuthority) { try { setPendingOperation(localPurchasingApi?.pending(window.localStorage) || null) } catch {} }; setMessageTone('error'); setMessage(err?.message || 'Could not create the purchase order.') }
-    finally { setSaving(false) }
+    finally { submitting.current = false; setSaving(false) }
   }
   const retryPending = async () => {
     if (!pendingOperation || !localPurchasingApi) return
@@ -259,26 +300,35 @@ export default function RestaurantPurchaseSuggestions() {
     const pid = String(planRow.product_id)
     const targetText = String(planTargets[pid] ?? '').trim()
     const packText = String(planPacks[pid] ?? '').trim()
-    const targetMicros = targetText === ''
-      ? stockMicros(String(suggestionRow?.reorder_level ?? planRow.reorder_level ?? ''))
-      : stockMicros(targetText)
+    const balance = planningBalances?.get(pid)
+    const targetMicros = targetText === '' ? null : stockMicros(targetText)
     const packMicros = packText === '' ? null : stockMicros(packText)
+    const validInputs = targetMicros !== null && targetMicros >= 0n && packMicros !== null && packMicros > 0n
     const plan = computeReplenishmentPlan({
-      onHandMicros: stockMicros(String(planRow.on_hand ?? '')) ?? 0n,
-      targetMicros,
-      inboundConfirmedMicros: replenishment?.inboundState === 'known' ? (stockMicros(String(planRow.inbound_confirmed_units ?? '')) ?? 0n) : null,
-      netDemandMicros: stockMicros(String(planRow.net_demand_units ?? '')) ?? 0n,
-      tradingDays: Number(replenishment?.tradingDays || 0),
-      positiveDemandDays: Number(planRow.positive_demand_days || 0),
+      onHandMicros: balance?.usable ?? 0n,
+      targetMicros: balance && validInputs ? targetMicros : null,
+      inboundConfirmedMicros: balance?.inbound ?? null,
+      // The aggregate has no verified open-day calendar or stockout coverage.
+      netDemandMicros: 0n, tradingDays: 0, positiveDemandDays: 0,
       packMicros
     })
-    return { plan, pid, targetText, packText }
+    return { plan, pid, targetText, packText, balance }
+  }
+
+  const changePlanInput = (id, value, setter) => {
+    setter((current) => ({ ...current, [id]: value }))
+    if (Object.hasOwn(plannerQty, id)) {
+      setSelectedIds((ids) => ids.filter((item) => item !== id))
+      setPlannerQty((current) => { const next = { ...current }; delete next[id]; return next })
+      selectionMetaRef.current.delete(id)
+      setMessageTone('info'); setMessage('The planned quantity changed. Review and include the line again.')
+    }
   }
 
   /** @param {any} planRow @param {any} suggestionRow @param {bigint} orderedMicros */
   const togglePlannerInclusion = (planRow, suggestionRow, orderedMicros) => {
     const id = String(planRow.product_id)
-    if (selectedIds.includes(id)) {
+    if (Object.hasOwn(plannerQty, id)) {
       setSelectedIds(selectedIds.filter((item) => item !== id))
       selectionMetaRef.current.delete(id)
       setPlannerQty((current) => { const next = { ...current }; delete next[id]; return next })
@@ -286,16 +336,17 @@ export default function RestaurantPurchaseSuggestions() {
     }
     if (!suggestionRow || !rowSelectable(suggestionRow)) return
     selectionMetaRef.current.set(id, revisionKey(suggestionRow))
-    setSelectedIds([...selectedIds, id])
+    setSelectedIds((ids) => ids.includes(id) ? ids : [...ids, id])
     setPlannerQty((current) => ({ ...current, [id]: stockQuantityFromMicros(orderedMicros) }))
   }
 
   const selectedCount = selectedRows.length
   return <div className="mx-auto max-w-7xl py-2">
-    <section className="rounded-[22px] border border-[#49303a] bg-[linear-gradient(135deg,#30212a,#56323b)] p-5 text-white shadow-[0_12px_28px_rgba(58,33,44,.18)]"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-white/60">Inventory control</p><h1 className="mt-1 text-2xl font-black">Purchase Suggestions</h1><p className="mt-1 text-sm text-white/70">Turn verified reorder risk into supplier-specific purchase orders.</p></div><div className="flex flex-wrap items-center gap-2">{localAuthority && selectedCount > 0 && <label className="text-xs font-bold">Different manager’s PIN<input aria-label="Different manager approval PIN" autoComplete="off" type="password" inputMode="numeric" value={managerPin} onChange={(event)=>setManagerPin(event.target.value)} className="ml-2 rounded-lg border border-white/30 bg-white px-2 py-2 text-sm text-[#35242c]" /></label>}<button type="button" disabled={loading || saving} onClick={() => loadSuggestions()} className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2.5 text-sm font-extrabold disabled:opacity-50"><RefreshCw className={loading ? 'animate-spin' : ''} size={14}/> {loading ? 'Refreshing…' : 'Refresh'}</button>{selectedCount > 0 && <button type="button" disabled={saving || (localAuthority && !managerPin) || (localAuthority && Boolean(pendingOperation))} onClick={convertToPo} className="inline-flex items-center gap-1.5 rounded-xl bg-[#e8994e] px-3 py-2.5 text-sm font-extrabold text-[#2a1c23] disabled:opacity-50"><ShoppingCart size={15}/> {saving ? 'Creating…' : localAuthority ? `Create approved PO · ${selectedCount}` : `Create PO · ${selectedCount} item${selectedCount === 1 ? '' : 's'}`}</button>}</div></div></section>
+    <section className="rounded-[22px] border border-[#49303a] bg-[linear-gradient(135deg,#30212a,#56323b)] p-5 text-white shadow-[0_12px_28px_rgba(58,33,44,.18)]"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-white/60">Inventory control</p><h1 className="mt-1 text-2xl font-black">Purchase Suggestions</h1><p className="mt-1 text-sm text-white/70">Turn verified reorder risk into supplier-specific purchase orders.</p></div><div className="flex flex-wrap items-center gap-2">{localAuthority && selectedCount > 0 && <label className="text-xs font-bold">Different manager’s PIN<input aria-label="Different manager approval PIN" autoComplete="off" type="password" inputMode="numeric" value={managerPin} onChange={(event)=>setManagerPin(event.target.value)} className="ml-2 rounded-lg border border-white/30 bg-white px-2 py-2 text-sm text-[#35242c]" /></label>}<button type="button" disabled={loading || saving} onClick={refreshAll} className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2.5 text-sm font-extrabold disabled:opacity-50"><RefreshCw className={loading ? 'animate-spin' : ''} size={14}/> {loading ? 'Refreshing…' : 'Refresh'}</button>{selectedCount > 0 && <button type="button" disabled={saving || (localAuthority && !managerPin) || (localAuthority && Boolean(pendingOperation))} onClick={convertToPo} className="inline-flex items-center gap-1.5 rounded-xl bg-[#e8994e] px-3 py-2.5 text-sm font-extrabold text-[#2a1c23] disabled:opacity-50"><ShoppingCart size={15}/> {saving ? 'Creating…' : localAuthority ? `Create approved PO · ${selectedCount}` : `Create PO · ${selectedCount} item${selectedCount === 1 ? '' : 's'}`}</button>}</div></div></section>
     {message && <div role={messageTone === 'error' ? 'alert' : 'status'} className={`mt-4 rounded-xl border px-4 py-3 text-sm font-semibold ${messageTone === 'error' ? 'border-[#efb7aa] bg-[#fff0ed] text-[#8b3027]' : messageTone === 'success' ? 'border-[#a7d8bf] bg-[#eaf8f0] text-[#17613f]' : 'border-[#efd09e] bg-[#fff3df] text-[#794017]'}`}>{message}</div>}
     {pendingOperation && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#efc58d] bg-[#fff5e5] px-4 py-3 text-sm text-[#754313]">A saved purchasing operation has an uncertain result ({pendingOperation.operation_id}). Retry that exact operation before creating another.<button type="button" disabled={saving} onClick={retryPending} className="rounded-lg bg-[#e8994e] px-3 py-2 font-extrabold text-[#2a1c23]">{saving ? 'Checking…' : 'Retry saved operation'}</button></div>}
-    {loading ? <div className="py-20 text-center text-sm font-semibold text-[#806d73]">Reviewing reorder signals…</div> : localAuthority && readState !== 'verified' ? <div role="alert" className="mt-5 rounded-[22px] border border-[#efb7aa] bg-[#fff0ed] p-8 text-center text-sm font-semibold text-[#8b3027]">Local stock and supplier records are unavailable or unverified. Refresh before relying on totals or creating orders.</div> : !suggestions.length ? <div className="mt-5 rounded-[22px] border border-[#decfd0] bg-[#fffaf7] p-12 text-center shadow-[0_12px_28px_rgba(65,38,48,.08)]"><Package className="mx-auto mb-3 text-[#c8784c]" size={38}/><p className="text-lg font-black text-[#35242c]">No purchase suggestions</p><p className="mt-2 text-sm text-[#806d73]">{localAuthority ? 'The verified local stock snapshot has no active tracked items at or below their reorder points.' : 'All tracked items are currently above their reorder points.'}</p></div> : <>
+    {loading ? <div className="py-20 text-center text-sm font-semibold text-[#806d73]">Reviewing reorder signals…</div> : localAuthority && readState !== 'verified' ? <div role="alert" className="mt-5 rounded-[22px] border border-[#efb7aa] bg-[#fff0ed] p-8 text-center text-sm font-semibold text-[#8b3027]">Local stock and supplier records are unavailable or unverified. Refresh before relying on totals or creating orders.</div> : !suggestions.length && !localAuthority ? <div className="mt-5 rounded-[22px] border border-[#decfd0] bg-[#fffaf7] p-12 text-center shadow-[0_12px_28px_rgba(65,38,48,.08)]"><Package className="mx-auto mb-3 text-[#c8784c]" size={38}/><p className="text-lg font-black text-[#35242c]">No purchase suggestions</p><p className="mt-2 text-sm text-[#806d73]">All tracked items are currently above their reorder points.</p></div> : <>
+      {!suggestions.length && <p className="mt-5 rounded-xl bg-[#fffaf7] p-4 text-sm text-[#806d73]">No active tracked items are at or below their reorder points.</p>}
       <div className="mt-5 grid gap-3 sm:grid-cols-3">{[['Items to consider', actionableRows.length], ['Supplier groups', Object.keys(grouped).length], ['Selected estimate', `${formatCents(estimate.cents, currency)}${estimate.missingCosts ? ` (+${estimate.missingCosts} without cost)` : ''}`]].map(([label, value]) => <div key={label} className="rounded-2xl border border-[#decfd0] bg-[#fffaf7] p-4 shadow-[0_8px_18px_rgba(65,38,48,.06)]"><p className="text-[11px] font-extrabold uppercase tracking-[.1em] text-[#88727a]">{label}</p><strong className="mt-2 block text-2xl text-[#35242c]">{value}</strong></div>)}</div>
       <p className="mt-5 flex items-center gap-2 text-sm font-semibold text-[#765f67]"><AlertTriangle size={16} className="text-[#c8784c]"/> Select one supplier at a time; the app creates one auditable purchase order per supplier. Selections stay saved when you switch groups.</p>
       <div className="mt-4 space-y-4">{Object.entries(grouped).map(([supplier, rows]) => <section key={supplier} className="overflow-hidden rounded-[22px] border border-[#decfd0] bg-[#fffaf7] shadow-[0_10px_22px_rgba(65,38,48,.07)]"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eadedb] bg-[#f6eee9] px-5 py-4"><div><h2 className="font-black text-[#35242c]">{supplier}</h2><p className="text-xs text-[#806d73]">{rows.length} suggested item{rows.length === 1 ? '' : 's'}</p></div>{rows[0]?.supplier_id && <button type="button" onClick={() => selectGroup(rows)} className="rounded-lg border border-[#d9b59e] bg-white px-3 py-2 text-xs font-extrabold text-[#713f35]">Select this supplier</button>}</div>{!rows[0]?.supplier_id && <div className="flex gap-2 border-b border-[#f0d6b6] bg-[#fff3df] px-5 py-3 text-sm text-[#794017]"><Truck size={17} className="mt-0.5 shrink-0"/><span><strong>Supplier setup needed.</strong> Choose the supplier for each item below. Receiving future purchase orders will remember that choice automatically.</span></div>}<div className="divide-y divide-[#ecdfdc]">{rows.map((row) => { const checked = selectedIds.includes(String(row.inventory_item_id)); const selectable = rowSelectable(row); const problems = rowProblems(row); const qtyMicros = stockMicros(String(row.suggested_quantity ?? '')); const lineCents = qtyMicros === null ? null : lineEstimateCents(qtyMicros, row.last_unit_cost ?? null); return <div key={String(row.inventory_item_id)} className={`grid items-center gap-3 px-5 py-4 text-left transition sm:grid-cols-[auto_1fr_auto] ${checked ? 'bg-[#fff0df]' : 'hover:bg-[#fff8f3]'}`}><button type="button" aria-label={`Select ${row.inventory_item_name || 'inventory item'}`} onClick={() => toggle(row)} disabled={!selectable} className={`grid h-5 w-5 place-items-center rounded border disabled:cursor-not-allowed disabled:opacity-40 ${checked ? 'border-[#c8784c] bg-[#d87945]' : 'border-[#cdbfc0] bg-white'}`}>{checked && <span className="h-2 w-2 rounded-full bg-[#2a1c23]"/>}</button><button type="button" onClick={() => toggle(row)} disabled={!selectable} className="min-w-0 text-left disabled:cursor-default"><strong className="block text-sm text-[#35242c]">{row.inventory_item_name || 'Inventory item'}</strong><small className="mt-1 block text-xs text-[#806d73]">On hand {String(row.current_stock ?? '—')} {row.unit || ''} · reorder at {String(row.reorder_level ?? '—')} {row.unit || ''}</small>{problems.length > 0 && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">{problemText(row)}</small>}</button><div className="min-w-[180px] text-right"><strong className="block text-sm text-[#35242c]">Order {String(row.suggested_quantity ?? '—')} {row.unit || ''}</strong>{row.supplier_id ? <small className="mt-1 block text-xs text-[#806d73]">{lineCents !== null ? formatCents(lineCents, currency) : 'Cost needed'}</small> : suppliers.length ? <label className="mt-2 block text-left text-xs font-bold text-[#713f35]">Preferred supplier<select aria-label={`Preferred supplier for ${row.inventory_item_name || 'inventory item'}`} defaultValue="" disabled={saving} onChange={(event) => assignSupplier(row, event.target.value)} className="mt-1 block w-full rounded-lg border border-[#d9b59e] bg-white px-2 py-1.5 text-sm font-semibold text-[#35242c] disabled:opacity-50"><option value="" disabled>Choose supplier…</option>{suppliers.map((supplierOption) => <option key={supplierOption.id} value={supplierOption.id}>{supplierOption.name}</option>)}</select></label> : <small className="mt-1 block text-xs font-semibold text-[#8b3027]">Add a supplier in Purchasing first.</small>}{problems.includes('missing-cost') && <button type="button" onClick={() => navigate('/hpos/stock')} className="mt-1 block text-xs font-extrabold text-[#713f35] underline">Record cost in Stock</button>}</div></div>})}</div></section>)}</div>
@@ -304,7 +355,7 @@ export default function RestaurantPurchaseSuggestions() {
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#eadedb] bg-[#f6eee9] px-5 py-4">
             <div>
               <h2 className="font-black text-[#35242c]">Plan replenishment</h2>
-              <p className="text-xs text-[#806d73]">Demand from the previous 28 complete days. Planning never creates an order — include a line below and it joins the suggestion order above at the planned quantity.</p>
+              <p className="text-xs text-[#806d73]">Review reconciled usable stock and dated inbound. Enter a target and pack size to prepare a quantity for an existing reorder line. Forecasts need verified trading-day and stockout history.</p>
             </div>
             <label className="text-xs font-bold text-[#713f35]">Inbound horizon (days)
               <input aria-label="Inbound horizon days" inputMode="numeric" value={horizonDays} onChange={(event) => setHorizonDays(event.target.value.replace(/[^\d]/g, '').slice(0, 2))} className="ml-2 w-16 rounded-lg border border-[#d9b59e] bg-white px-2 py-1.5 text-sm text-[#35242c]" />
@@ -316,17 +367,17 @@ export default function RestaurantPurchaseSuggestions() {
           {replenishment && (
             <>
               <p className="px-5 py-3 text-xs text-[#806d73]">
-                Window {replenishment.windowStart} to {replenishment.windowEnd} · {replenishment.tradingDays} trading day{replenishment.tradingDays === 1 ? '' : 's'} · inbound horizon {replenishment.horizonDays} days.
-                {replenishment.inboundState === 'unknown' && <strong className="text-[#8b3027]"> No purchase-order history on this Bar — inbound is unknown, so no numeric recommendation is shown.</strong>}
+                Movement window {replenishment.windowStart} to {replenishment.windowEnd} · inbound horizon {replenishment.horizonDays} days.
+                {' · Open orders without a current delivery date require review.'}
               </p>
               <div className="divide-y divide-[#ecdfdc]">
                 {replenishment.rows.map((planRow) => {
                   const pid = String(planRow.product_id)
                   const suggestionRow = byId.get(pid)
-                  const { plan, targetText, packText } = planFor(planRow, suggestionRow)
-                  const included = selectedIds.includes(pid)
-                  const includable = Boolean(suggestionRow && rowSelectable(suggestionRow) && plan.orderedMicros !== null && plan.orderedMicros > 0n)
-                  const lots = Array.isArray(planRow.expiring_lots) ? planRow.expiring_lots : []
+                  const { plan, targetText, packText, balance } = planFor(planRow, suggestionRow)
+                  const included = Object.hasOwn(plannerQty, pid)
+                  const includable = Boolean(suggestionWatermark === replenishment.snapshot_watermark && suggestionRow && rowSelectable(suggestionRow) && plan.orderedMicros !== null && plan.orderedMicros > 0n)
+                  const lots = balance?.expiring || []
                   const costCents = plan.orderedMicros !== null && suggestionRow ? lineEstimateCents(plan.orderedMicros, suggestionRow.last_unit_cost ?? null) : null
                   return <div key={pid} className={`grid items-start gap-3 px-5 py-4 sm:grid-cols-[auto_1fr_auto] ${included ? 'bg-[#fff0df]' : ''}`}>
                     <input type="checkbox" aria-label={`Include ${planRow.name || 'item'} at planned quantity`} checked={included} disabled={!includable && !included}
@@ -334,34 +385,33 @@ export default function RestaurantPurchaseSuggestions() {
                     <div className="min-w-0">
                       <strong className="block text-sm text-[#35242c]">{planRow.name || 'Inventory item'} <small className="font-semibold text-[#806d73]">· on hand {stockQuantityFromMicros(stockMicros(String(planRow.on_hand ?? '')) ?? 0n)} {planRow.unit || ''}</small></strong>
                       <small className="mt-1 block text-xs text-[#806d73]">
-                        {plan.reliable && plan.daysCoverTenths !== null
-                          ? `${stockQuantityFromMicros(stockMicros(String(planRow.on_hand ?? '')) ?? 0n)} units · ${plan.meanDailyText}/day → ${(plan.daysCoverTenths / 10).toFixed(1)} trading days of cover`
-                          : plan.noRecordedSales ? 'No recorded sales in the window.' : 'Insufficient history for a forecast.'}
-                        {replenishment.inboundState === 'known' && ` · confirmed inbound ${stockQuantityFromMicros(stockMicros(String(planRow.inbound_confirmed_units ?? '')) ?? 0n)}${stockMicros(String(planRow.inbound_undated_units ?? '')) && stockMicros(String(planRow.inbound_undated_units)) > 0n ? ` (+${stockQuantityFromMicros(stockMicros(String(planRow.inbound_undated_units)))} undated/late for review)` : ''}`}
-                        {Number(planRow.held_units || 0) > 0 && ` · held lots ${stockQuantityFromMicros(stockMicros(String(planRow.held_units ?? '')) ?? 0n)}`}
+                        {balance ? `Usable ${stockQuantityFromMicros(balance.usable)} ${planRow.unit || ''} · excluded ${stockQuantityFromMicros(balance.unusable)}` : 'Balance or lot coverage unverified. Planning is unavailable.'}
+                        {' · Insufficient verified history for a forecast.'}
+                        {balance?.inbound != null ? ` · dated inbound ${stockQuantityFromMicros(balance.inbound)}` : ' · inbound date requires review'}
                       </small>
-                      {lots.length > 0 && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">Expiring soon (FEFO): {lots.map((lot) => `${lot.expires_on}: ${stockQuantityFromMicros(stockMicros(String(lot.remaining_quantity ?? '')) ?? 0n)}${lot.sale_eligible === false ? ' (held)' : ''}`).join(' · ')}</small>}
+                      {lots.length > 0 && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">Dated usable lots (FEFO): {lots.map((lot) => `${lot.expires_on}: ${stockQuantityFromMicros(lot.amount)}`).join(' · ')}</small>}
+                      {suggestionWatermark !== replenishment.snapshot_watermark && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">Stock changed. Refresh suggestions and planning before including a line.</small>}
                       {suggestionRow && rowProblems(suggestionRow).length > 0 && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">{problemText(suggestionRow)}</small>}
                       {!suggestionRow && plan.gapMicros !== null && plan.gapMicros > 0n && <small className="mt-1 block text-xs text-[#806d73]">Above its reorder point — planning only; order it from the reorder suggestions when it falls below.</small>}
                       <div className="mt-2 flex flex-wrap gap-3">
                         <label className="text-xs font-bold text-[#713f35]">Target {planRow.unit || ''}
-                          <input aria-label={`Target quantity for ${planRow.name || 'item'}`} inputMode="decimal" placeholder={`reorder ${stockQuantityFromMicros(stockMicros(String(planRow.reorder_level ?? '')) ?? 0n)}`} value={targetText} onChange={(event) => setPlanTargets((c) => ({ ...c, [pid]: event.target.value }))} className="ml-1 w-24 rounded-lg border border-[#d9b59e] bg-white px-2 py-1 text-sm text-[#35242c]" />
+                          <input aria-label={`Target quantity for ${planRow.name || 'item'}`} inputMode="decimal" placeholder="Enter target" value={targetText} onChange={(event) => changePlanInput(pid, event.target.value, setPlanTargets)} className="ml-1 w-24 rounded-lg border border-[#d9b59e] bg-white px-2 py-1 text-sm text-[#35242c]" />
                         </label>
-                        <label className="text-xs font-bold text-[#713f35]">Pack size {planRow.unit || ''} (optional)
-                          <input aria-label={`Pack size for ${planRow.name || 'item'}`} inputMode="decimal" value={packText} onChange={(event) => setPlanPacks((c) => ({ ...c, [pid]: event.target.value }))} className="ml-1 w-24 rounded-lg border border-[#d9b59e] bg-white px-2 py-1 text-sm text-[#35242c]" />
+                        <label className="text-xs font-bold text-[#713f35]">Confirmed pack size {planRow.unit || ''}
+                          <input aria-label={`Pack size for ${planRow.name || 'item'}`} inputMode="decimal" value={packText} onChange={(event) => changePlanInput(pid, event.target.value, setPlanPacks)} className="ml-1 w-24 rounded-lg border border-[#d9b59e] bg-white px-2 py-1 text-sm text-[#35242c]" />
                         </label>
                       </div>
                     </div>
                     <div className="min-w-[180px] text-right">
                       {plan.orderedMicros !== null ? (
                         <>
-                          <strong className="block text-sm text-[#35242c]">Order {stockQuantityFromMicros(plan.orderedMicros)} {planRow.unit || ''}{plan.packs !== null ? ` (${plan.packs} packs)` : ''}</strong>
+                          <strong className="block text-sm text-[#35242c]">Planned {stockQuantityFromMicros(plan.orderedMicros)} {planRow.unit || ''}{plan.packs !== null ? ` (${plan.packs} packs)` : ''}</strong>
                           <small className="mt-1 block text-xs text-[#806d73]">
                             need {stockQuantityFromMicros(plan.gapMicros)}{plan.surplusMicros !== null && plan.surplusMicros > 0n ? ` · surplus ${stockQuantityFromMicros(plan.surplusMicros)}` : ''}
                             {costCents !== null ? ` · est. ${formatCents(costCents, currency)}` : suggestionRow?.last_unit_cost == null ? ' · cost needed' : ''}
                           </small>
                         </>
-                      ) : <small className="text-xs font-semibold text-[#8b3027]">Enter a target to plan.</small>}
+                      ) : <small className="text-xs font-semibold text-[#8b3027]">Verified balance, inbound, target and pack size required.</small>}
                     </div>
                   </div>
                 })}

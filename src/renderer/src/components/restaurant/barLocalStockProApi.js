@@ -124,125 +124,50 @@ export function createBarLocalStockProApi(bridge, expectedScope) {
 
   return {
     async loadBlindCountLots() {
-      const [stock, lots, conversions] = await Promise.all([
-        completeList(bridge, 'stock.list', scope, { outlet_id: scope.outletId }),
-        completeList(bridge, 'stock.lot_balances', scope, { outlet_id: scope.outletId }),
-        completeList(bridge, 'stock.unit_conversions', scope, { outlet_id: scope.outletId })
-      ])
-      if (new Set([stock.watermark, lots.watermark, conversions.watermark]).size !== 1) {
-        throw new Error('Stock items, lots and bottle/pour factors changed while loading. Refresh before counting.')
+      const sheet = await completeList(bridge, 'stock.blind_count_sheet', scope, { outlet_id: scope.outletId })
+      const allowed = new Set(['lot_id','product_id','inventory_item_name','unit','lot_code','expires_on',
+        'expected_product_version','expected_stock_version','expected_lot_version','expected_conversion_version',
+        'count_uses_bottles','countable'])
+      for (const row of sheet.rows) {
+        if (Object.keys(row).some((key) => !allowed.has(key)) || !UUID.test(String(row.product_id || ''))
+          || !UUID.test(String(row.lot_id || '')) || !Number.isSafeInteger(row.expected_product_version)
+          || row.expected_product_version < 1 || !Number.isSafeInteger(row.expected_stock_version)
+          || row.expected_stock_version < 0 || !Number.isSafeInteger(row.expected_lot_version)
+          || row.expected_lot_version < 1 || typeof row.count_uses_bottles !== 'boolean'
+          || typeof row.countable !== 'boolean' || (row.expected_conversion_version !== null
+            && (!Number.isSafeInteger(row.expected_conversion_version) || row.expected_conversion_version < 1))
+          || row.count_uses_bottles !== (row.expected_conversion_version !== null)) {
+          throw new Error('The blind count sheet contains incomplete or unexpected fields. Refresh before counting.')
+        }
       }
-      const stockById = new Map(stock.rows.map((row) => [String(row.product_id || ''), row]))
-      const conversionsById = new Map(conversions.rows.map((row) => [String(row.product_id || ''), row]))
-      const rows = lots.rows.map((lot) => {
-        const productId = String(lot.product_id || '')
-        const item = stockById.get(productId)
-        const conversion = conversionsById.get(productId)
-        if (!item || !conversion || !UUID.test(productId) || !UUID.test(String(lot.lot_id || ''))
-          || !Number.isSafeInteger(Number(item.version)) || Number(item.version) < 0
-          || !Number.isSafeInteger(Number(conversion.product_version)) || Number(conversion.product_version) < 1
-          || !Number.isSafeInteger(Number(lot.version)) || Number(lot.version) < 1
-          || (lot.conversion_version !== null && lot.conversion_version !== undefined
-            && (!Number.isSafeInteger(Number(lot.conversion_version)) || Number(lot.conversion_version) < 1))) {
-          throw new Error('A lot is missing its exact product, stock, lot or conversion version. No partial count list was accepted.')
-        }
-        const hasBottlePour = Number(lot.conversion_version) > 0
-          && Number.isFinite(Number(lot.base_per_bottle)) && Number(lot.base_per_bottle) > 0
-          && Number.isFinite(Number(lot.base_per_pour)) && Number(lot.base_per_pour) > 0
-        return {
-          ...lot,
-          id: String(lot.lot_id),
-          inventory_item_name: String(lot.name || item.name || 'Stock item'),
-          unit: String(conversion.base_unit || 'unit'),
-          expected_product_version: Number(conversion.product_version),
-          expected_stock_version: Number(item.version),
-          expected_lot_version: Number(lot.version),
-          expected_conversion_version: hasBottlePour ? Number(lot.conversion_version) : null,
-          count_uses_bottles: hasBottlePour,
-          countable: item.active === true && item.track_stock === true
-            && (lot.conversion_version == null || hasBottlePour)
-        }
-      })
-      return { rows, watermark: stock.watermark }
+      return { rows: sheet.rows.map((row) => ({ ...row, id: row.lot_id })), watermark: sheet.watermark }
     },
-    async countLiquor(storage, request, managerPin) {
-      const payload = {
-        product_id: String(request?.product_id || ''),
-        lot_id: String(request?.lot_id || ''),
-        expected_product_version: Number(request?.expected_product_version),
-        expected_lot_version: Number(request?.expected_lot_version),
-        expected_stock_version: Number(request?.expected_stock_version),
-        disposition_code: String(request?.disposition_code || ''),
-        reason: String(request?.reason || '').trim()
-      }
-      if (!UUID.test(payload.product_id) || !UUID.test(payload.lot_id)
-        || !Number.isSafeInteger(payload.expected_product_version) || payload.expected_product_version < 1
-        || !Number.isSafeInteger(payload.expected_lot_version) || payload.expected_lot_version < 1
-        || !Number.isSafeInteger(payload.expected_stock_version) || payload.expected_stock_version < 0
-        || !['waste', 'comp', 'unexplained'].includes(payload.disposition_code)
-        || payload.reason.length < 1 || payload.reason.length > 500) {
-        throw new Error('The saved lot, version, disposition or reason is incomplete. Refresh and review the count.')
-      }
-      if (request?.count_uses_bottles === true) {
-        const bottles = String(request.counted_bottles ?? '')
-        const pours = String(request.counted_pours ?? '')
-        if (!/^(?:0|[1-9]\d*)$/.test(bottles) || !/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(pours)) {
-          throw new Error('Enter whole bottles and a non-negative measured-pour count to six decimal places.')
-        }
-        payload.expected_conversion_version = Number(request.expected_conversion_version)
-        if (!Number.isSafeInteger(payload.expected_conversion_version) || payload.expected_conversion_version < 1) {
-          throw new Error('This lot’s saved bottle/pour conversion version is unavailable. Refresh before counting.')
-        }
-        payload.counted_bottles = bottles
-        payload.counted_pours = pours
+    async countLiquor(storage, request) {
+      const product_id = String(request?.product_id || ''), lot_id = String(request?.lot_id || '')
+      const versions = [request?.expected_product_version, request?.expected_lot_version, request?.expected_stock_version]
+      const reason = String(request?.reason || '').trim()
+      if (!UUID.test(product_id) || !UUID.test(lot_id) || versions.some((v) => !Number.isSafeInteger(v) || v < 0)
+        || versions[0] < 1 || versions[1] < 1 || !reason || reason.length > 500) throw new Error('The lot, revision or count reason is incomplete. Refresh and recount.')
+      const line = { product_id, lot_id, expected_product_version: versions[0], expected_lot_version: versions[1],
+        expected_stock_version: versions[2], expected_conversion_version: request.count_uses_bottles ? request.expected_conversion_version : null, reason }
+      if (request.count_uses_bottles) {
+        const bottles = String(request.counted_bottles ?? ''), pours = String(request.counted_pours ?? '')
+        if (!/^(?:0|[1-9]\d*)$/.test(bottles) || !/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(pours) || !Number.isSafeInteger(line.expected_conversion_version) || line.expected_conversion_version < 1) throw new Error('Enter whole bottles and measured pours using the saved conversion.')
+        line.counted_bottles = Number(bottles); line.counted_pours = pours
       } else {
-        const quantity = String(request?.counted_quantity ?? '')
-        if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(quantity)) throw new Error(`Enter a non-negative physical quantity in ${String(request?.unit || 'the saved stock unit')}, to six decimal places.`)
-        payload.counted_quantity = quantity
+        const quantity = String(request.counted_quantity ?? '')
+        if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(quantity)) throw new Error('Enter a non-negative physical quantity in the saved stock unit.')
+        line.quantity = quantity
       }
-      const key = keyFor('liquor-count', payload.lot_id)
-      let intent = readIntent(storage, key)
-      if (intent) {
-        const savedPayload = { ...intent.payload }
-        delete savedPayload.approval_id
-        if (intent.command !== 'stock.liquor_count' || JSON.stringify(savedPayload) !== JSON.stringify(payload)) {
-          throw new Error('A different blind count is unresolved for this lot. Resolve its exact saved approval or operation before recounting.')
-        }
-      } else {
-        const open = await bridge.getOpenIntents()
-        if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked. No count was submitted.')
-        if (open.length) throw new Error('Resolve the existing local operation before submitting a blind count.')
-        const operation_id = globalThis.crypto?.randomUUID?.()
-        if (!UUID.test(String(operation_id || ''))) throw new Error('A stable count operation ID could not be created. No count was submitted.')
-        intent = { command: 'stock.liquor_count', operation_id, payload, phase: 'approval_required' }
-        storage.setItem(key, JSON.stringify(intent))
-      }
-      if (!intent.payload.approval_id) {
-        const pin = String(managerPin || '')
-        if (!/^\d{4,12}$/.test(pin)) throw new Error('Enter a different authorised manager’s 4–12 digit PIN. The count has not been submitted.')
-        const approval = await bridge.requestApprovalForCommand({
-          command: intent.command, operation_id: intent.operation_id, payload: intent.payload, pin
-        })
-        if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('A verifiable manager approval was not returned. The count was not submitted.')
-        intent = { ...intent, payload: { ...intent.payload, approval_id: approval.approval_id }, phase: 'approved_pending' }
-        storage.setItem(key, JSON.stringify(intent))
-      }
-      return dispatch(storage, key, intent.command, intent.payload)
+      return dispatch(storage, keyFor('liquor-count', lot_id), 'stock.batch.record', { mode: 'lot_count', lines: [line], notes: null })
     },
-    async retryLiquorCount(storage, key, managerPin = '') {
+    async retryLiquorCount(storage, key) {
       const intent = readIntent(storage, key)
-      if (!intent || intent.command !== 'stock.liquor_count') throw new Error('There is no saved blind count for this lot.')
-      if (!intent.payload.approval_id) {
-        const pin = String(managerPin || '')
-        if (!/^\d{4,12}$/.test(pin)) throw new Error('The approval request did not complete. Re-enter a different authorised manager’s PIN to resolve this same count.')
-        const approval = await bridge.requestApprovalForCommand({
-          command: intent.command, operation_id: intent.operation_id, payload: intent.payload, pin
-        })
-        if (!UUID.test(String(approval?.approval_id || ''))) throw new Error('A verifiable manager approval was not returned. The count was not submitted.')
-        intent.payload = { ...intent.payload, approval_id: approval.approval_id }
-        intent.phase = 'approved_pending'
-        storage.setItem(key, JSON.stringify(intent))
-      }
+      if (!intent || !['stock.liquor_count', 'stock.batch.record'].includes(intent.command)) throw new Error('There is no saved blind count for this lot.')
+      const open = await bridge.getOpenIntents()
+      if (!Array.isArray(open)) throw new Error('The local operation journal could not be checked.')
+      if (open.some((row) => row?.operation_id === intent.operation_id)) return finish(storage, key, await bridge.retryOperation(intent.operation_id))
+      if (intent.command === 'stock.liquor_count') throw new Error('This older count has no verified submission. Contact the local administrator before starting another count.')
       return dispatch(storage, key, intent.command, intent.payload)
     },
     async loadCombos() {

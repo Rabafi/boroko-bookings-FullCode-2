@@ -194,16 +194,22 @@ export function CustomerDisplay() {
   const [welcomeMessage, setWelcomeMessage] = useState('')
   const displayReadSequence = useRef(0)
 
+  const displayScopeKey = JSON.stringify([localAuthority ? 'bar_local' : 'cloud', settings?.outlet_id || '', settings?.device_id || ''])
+
   const load = useCallback(async () => {
     const requestId = ++displayReadSequence.current
     try {
       const row = localDisplaysApi
         ? await localDisplaysApi.readCustomerDisplay()
         : await window.api?.pos?.getCustomerDisplay?.()
+      // A slow earlier poll must never overwrite a newer customer's
+      // display: only the latest read started for this scope may publish.
+      if (requestId !== displayReadSequence.current) return
       setDisplay(row || null)
       setRefreshFailures(0)
       setLastConfirmedAt(Date.now())
     } catch {
+      if (requestId !== displayReadSequence.current) return
       // Keep the last confirmed display, but never present it as live.
       setRefreshFailures((count) => count + 1)
     } finally {
@@ -212,21 +218,36 @@ export function CustomerDisplay() {
   }, [localDisplaysApi])
 
   useEffect(() => {
+    let active = true
     if (localDisplaysApi) {
       // The welcome line is this POS computer's own saved device preference.
       Promise.resolve(window.api?.barLocal?.query?.('device.till_profile', { outlet_id: settings?.outlet_id }))
         .then((result) => {
           const message = result?.data?.preferences?.display_welcome_message
-          if (message) setWelcomeMessage(String(message))
+          if (active && message) setWelcomeMessage(String(message))
         }).catch(() => {})
-      return
+      return () => { active = false }
     }
     Promise.resolve(window.api?.pos?.getHardwareSettings?.()).then((hardware) => {
-      if (hardware && typeof hardware === 'object' && hardware.display_welcome_message) {
+      if (active && hardware && typeof hardware === 'object' && hardware.display_welcome_message) {
         setWelcomeMessage(String(hardware.display_welcome_message))
       }
     }).catch(() => {})
+    return () => { active = false }
   }, [localDisplaysApi, settings?.outlet_id])
+
+  useEffect(() => {
+    // Scope change (new outlet/device/authority): clear the previous
+    // customer's display immediately and invalidate in-flight reads, so a
+    // denied or slow read for the new scope can never keep showing the
+    // previous customer's totals as if they were the current customer's.
+    displayReadSequence.current += 1
+    setDisplay(null)
+    setLoading(true)
+    setRefreshFailures(0)
+    setLastConfirmedAt(null)
+    setWelcomeMessage('')
+  }, [displayScopeKey])
 
   useEffect(() => {
     load()
@@ -417,16 +438,31 @@ export function PrepDisplay({ station = 'kitchen' }) {
       const rows = localDisplaysApi
         ? await localDisplaysApi.listTickets({ station, status: 'active' })
         : await window.api?.pos?.getTickets?.({ station, status: 'active' })
+      // A slow earlier read must never overwrite a newer station/scope view.
+      if (requestId !== ticketReadSequence.current) return
       setTickets(filterActiveTickets(rows || []))
       setRefreshFailures(0)
       setLastConfirmedAt(Date.now())
-      if (requestId === ticketReadSequence.current) setBoardError('')
+      setBoardError('')
     } catch (error) {
+      if (requestId !== ticketReadSequence.current) return
       setRefreshFailures((count) => count + 1)
-      if (requestId === ticketReadSequence.current) setBoardError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'The prep board could not be refreshed.')
+      setBoardError((/** @type {{message?: string}|null|undefined} */ (error))?.message || 'The prep board could not be refreshed.')
     } finally {
       if (requestId === ticketReadSequence.current) setLoading(false)
     }
+  }, [station, localDisplaysApi])
+
+  useEffect(() => {
+    // Station/scope change: clear the previous board immediately and
+    // invalidate in-flight reads so the other station's tickets can never
+    // flash (or stick) on this board from a delayed earlier read.
+    ticketReadSequence.current += 1
+    setTickets([])
+    setLoading(true)
+    setBoardError('')
+    setRefreshFailures(0)
+    setLastConfirmedAt(null)
   }, [station, localDisplaysApi])
 
   useEffect(() => {

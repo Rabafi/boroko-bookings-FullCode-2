@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { paginateRecoveryTimeline, sortRecoveryTimeline } from '../../src/renderer/src/components/hospitality-pos/barRecoveryTimeline.js'
+import { paginateRecoveryTimeline, sortRecoveryTimeline, recoveryEvidenceTimeline } from '../../src/renderer/src/components/hospitality-pos/barRecoveryTimeline.js'
 
 function pack(id, createdAt) {
   return { id, created_at: createdAt }
@@ -41,4 +41,15 @@ test('RS04 limit clamps and empty input pages cleanly', () => {
   assert.equal(paginateRecoveryTimeline([pack('a', '2026-12-01T00:00:00Z')], { limit: 500 }).items.length, 1)
   assert.equal(paginateRecoveryTimeline([pack('a', '2026-12-01T00:00:00Z')], { limit: -3 }).items.length, 1)
   assert.equal(paginateRecoveryTimeline(null).total, 0)
+})
+
+test('owner activity includes dated verified facts and preserves failed attempts', () => {
+  const rows = recoveryEvidenceTimeline({
+    pcSave: { read: 'available', value: { createdAt: '2026-12-10T08:00:00Z' } },
+    independentCopy: { read: 'unavailable', value: { state: 'available', createdAt: '2026-12-12T08:00:00Z' } },
+    lastTest: { read: 'available', value: { completedAt: 'invalid' } },
+    mostRecentAttempt: { at: '2026-12-11T08:00:00Z', result: 'failed' }
+  })
+  assert.deepEqual(rows.map(row => row.id), ['attempt', 'local-save'])
+  assert.match(rows[0].label, /failed/)
 })

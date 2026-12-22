@@ -34,7 +34,7 @@ test('wizard explains weighed depletion for food like Fries', () => {
   const source = wizard()
   assert.match(source, /0\.3/)
   assert.match(source, /potatoes per Fries/i)
-  assert.match(source, /One sale removes/)
+  assert.match(source, /One sale consumes/)
 })
 
 test('wizard Flow question stays plain-language with stable option contracts', () => {
@@ -76,7 +76,7 @@ test('wizard notices stack with visible buttons instead of squeezing', () => {
   }
   assert.match(source, /No stock tracking\.<\/strong>/)
   assert.match(source, /<strong>Review:<\/strong>/)
-  assert.match(source, /<strong>Already exists:<\/strong>/)
+  assert.match(source, /<strong>Catalogue match:<\/strong>/)
   assert.match(source, /<strong>Outcome unknown/)
   // Action buttons inside notices use the visible secondary style.
   const buttons = [...source.matchAll(/<button type="button" className="hpos-secondary-action"/g)].length
@@ -309,7 +309,8 @@ test('stale catalog failures guide refresh, and publication retry uses one path'
   // One path for banner and wizard: the stored-request retry replays,
   // sweeps and marks. Sweeping the form outlet directly could report
   // success without touching the request's outlets.
-  assert.match(source, /retryProductRequest\?\.\(form\.operationKey\)/)
+  assert.match(source, /retryProductRequest\?\.\(publicationKey\)/)
+  assert.match(source, /setPublicationKey\(form\.operationKey\)/)
   assert.match(source, /result\?\.publication === "published"/)
   assert.match(source, /needs manager review\. Use Retry publication\./)
   assert.doesNotMatch(source, /processPendingPublications\?\.\(/)

@@ -12,7 +12,7 @@ function accountEnvelope(h, payload) {
 }
 
 test('chart accounts are versioned and protect posted financial meaning', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   const managerToken = h.managerTokenHash
 
@@ -106,7 +106,7 @@ test('chart accounts are versioned and protect posted financial meaning', async 
 })
 
 test('A1 pin: parent_id key stays unsupported while parent_code/description round-trip (0271)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const managerToken = h.managerTokenHash
 
   const parent = await h.callWith(h.runtime, 'cmd_accounting_account_upsert', accountEnvelope(h, {

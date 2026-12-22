@@ -14,6 +14,8 @@ test('binding checker flags a deliberate missing hook and duplicate JSX prop', (
   assert.equal(dup.filter((f) => f.kind === 'duplicate-prop').length, 1)
   const clean = checkSource('import { useState } from "react"\nexport default function X(){ const [v] = useState(1); return v }', 'fixture.jsx')
   assert.deepEqual(clean, [])
+  const platform = checkSource('export function channel(){ return new MessageChannel() }', 'fixture.js')
+  assert.deepEqual(platform, [], 'MessageChannel is a browser platform global')
 })
 
 test('Bar corpus has zero undefined-name or duplicate-prop findings', () => {

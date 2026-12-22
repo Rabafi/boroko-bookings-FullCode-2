@@ -4,6 +4,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { APP_FEATURES, buildCapabilitySnapshot } from '../../../../shared/accessControl.js'
 import { classifyLocalBarStart } from '../../../../shared/barLocalAuthorityView.js'
 import { isTrialAddonEnabled, TrialAddonContext } from '../../utils/barTrialAddons'
+import { OWNER_ADDON_KEYS, ownerAddonEnabled, readOwnerAddonPreferences } from '../../utils/barOwnerAddonPreferences'
 import { BAR_POS_ADDON_CATALOG, deriveLocalAddonLists, resolveBarAddonState } from '../../../../shared/commercialEntitlements.js'
 import { AccessContext, AuthContext, FeaturesContext, OnlineRequestsContext, ProfilesContext, SettingsContext, UnsavedChangesContext } from '../../app-context.jsx'
 import Login from '../Login.jsx'
@@ -83,7 +84,7 @@ function LocalBarAddonGate({ addonKey, children }) {
     isOwner: authContext?.user?.role === 'owner',
     ownedKeys: new Set(Array.isArray(entitlement.owned_addons) ? entitlement.owned_addons : []),
     enabledKeys: new Set(Array.isArray(entitlement.enterprise_addons) ? entitlement.enterprise_addons : []),
-    preferenceEnabled: (key) => isTrialAddonEnabled(trialContext?.businessId || '', key)
+    preferenceEnabled: (key) => Array.isArray(entitlement.enterprise_addons) && entitlement.enterprise_addons.includes(key)
   })
   const gatedChild = (state) => isValidElement(children) ? cloneElement(children, { addonState: state }) : children
   if (entitlement.local_entitlement_status === 'expired') return <section className="m-6 max-w-3xl rounded-xl border border-amber-300 bg-amber-50 p-6 text-amber-950" role="status">
@@ -437,6 +438,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
   const bootstrapReadGenerationRef = useRef(0)
   const [postSetupNoticePending, setPostSetupNoticePending] = useState(status.post_setup_notice_pending === true)
   const [trialAddonPrefsVersion, setTrialAddonPrefsVersion] = useState(0)
+  const [ownerAddonPrefs, setOwnerAddonPrefs] = useState(null)
   const toggleFullScreen = useCallback(async () => {
     try { await window.api?.barLocal?.toggleFullScreen?.() } catch { /* toggle is best-effort from the keyboard path */ }
   }, [])
@@ -459,6 +461,33 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
     window.addEventListener('bar-trial-addon-preference-changed', bump)
     return () => window.removeEventListener('bar-trial-addon-preference-changed', bump)
   }, [])
+  useEffect(() => {
+    let active = true
+    let generation = 0
+    const scope = { ...sessionScope }
+    const refresh = async () => {
+      const request = ++generation
+      if (!scope.businessId || !scope.outletId || !scope.actorId || !scope.deviceId) return
+      let values = null
+      try {
+        values = readOwnerAddonPreferences(await window.api.barLocal.query('owner.addon_preferences', {}), scope)
+      } catch { /* An unavailable preference read keeps add-ons closed. */ }
+      if (active && request === generation && currentSessionScopeRef.current === sessionScopeKey) {
+        setOwnerAddonPrefs({ scopeKey: sessionScopeKey, values })
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => { void refresh() }, 30000)
+    window.addEventListener('focus', refresh)
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh) }
+    // The key binds the read to the complete signed-in scope.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionScopeKey, trialAddonPrefsVersion])
+  const currentOwnerAddonPrefs = ownerAddonPrefs?.scopeKey === sessionScopeKey ? ownerAddonPrefs.values : null
+  const localAddonEnabled = useCallback((key) => {
+    if (OWNER_ADDON_KEYS.includes(key) && !ownerAddonEnabled(currentOwnerAddonPrefs, key)) return false
+    return isTrialAddonEnabled(trialBusinessId, key)
+  }, [currentOwnerAddonPrefs, trialBusinessId])
   // Licence state used for authorization must come from a fresh in-session
   // service read bound to the current sign-in scope — never a localStorage
   // cache from a previous session. The last verified read in THIS session is
@@ -719,7 +748,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
     const { enterpriseAddons, ownedAddons } = deriveLocalAddonLists(BAR_POS_ADDON_CATALOG, {
       trialActive,
       enabledKeys: enabled,
-      preferenceEnabled: (key) => isTrialAddonEnabled(trialBusinessId, key)
+      preferenceEnabled: localAddonEnabled
     })
     return {
       ...base,
@@ -727,6 +756,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
       effectiveCapabilities: capabilities,
       capabilityOverrides: {},
       entitlement: { product_id: 'hospitality-pos', commercial_package_key: 'bar_pos', enterprise_addons: enterpriseAddons, owned_addons: ownedAddons,
+        addon_preferences: currentOwnerAddonPrefs,
         // The commercial context validator requires an accessible status.
         // During the trial every add-on is included; an expired trial with no
         // licence reports expired. The local SQL service remains the enforcer.
@@ -740,7 +770,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
       allowedOutletIds: localUser?.allowed_outlet_ids || [],
       refreshEntitlement: async () => { await readLicense(); return refreshLocalBootstrap() }
     }
-  }, [localUser, capabilityNames.join('|'), localEntitlement, refreshLocalBootstrap, readLicense, license, trialBusinessId, trialAddonPrefsVersion])
+  }, [localUser, capabilityNames.join('|'), localEntitlement, refreshLocalBootstrap, readLicense, license, localAddonEnabled, currentOwnerAddonPrefs])
   // G1 subscription: a grant installed by sync (or signed-file import ping)
   // re-resolves access immediately — gates/tabs repaint from the same
   // resolver, restricted data drops with the re-render, no poll wait.
@@ -899,14 +929,14 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
         isOwner: localUser?.role === 'owner',
         ownedKeys: new Set(Array.isArray(addonEntitlement.owned_addons) ? addonEntitlement.owned_addons : []),
         enabledKeys: new Set(Array.isArray(addonEntitlement.enterprise_addons) ? addonEntitlement.enterprise_addons : []),
-        preferenceEnabled: (key) => isTrialAddonEnabled(trialBusinessId || '', key)
+        preferenceEnabled: localAddonEnabled
       })
       for (const feature of addon.includedFeatures || []) {
         if (Object.hasOwn(featureMap, feature)) featureMap[feature] = addonState.canOpen === true
       }
     }
     return featureMap
-  }, [localEntitlement, localAccess, localUser, trialActive, license, trialBusinessId])
+  }, [localEntitlement, localAccess, localUser, trialActive, license, localAddonEnabled])
   const emptyUnsaved = useMemo(
     /** @returns {import('../../app-context.jsx').UnsavedChangesGuardView} */
     () => ({ isDirty: false, confirmLeave: null }),

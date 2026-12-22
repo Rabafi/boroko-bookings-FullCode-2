@@ -1,0 +1,107 @@
+# 22 December implementation checkpoint
+
+Candidate base 7b3d801ed2b4d2b1748c248f3c5e5b3bd3bf5aee. Shared working tree contains pre-existing tracked and untracked work. No reset or discard was performed. Database exercises use identity-checked disposable local PostgreSQL. The user authorized a source push and public release-feed checks for the hospitality POS updater. No production changes, deployment, signing or public release are authorized.
+
+The first-client installer and online updater take priority. See [qualification](qualification-2026-12-22.md) and [online and linked-schema evidence](online-update-qualification.md) for actual results and remaining gates. The full master remains open until the original pass conditions are demonstrated.
+
+The 157-row source-crosswalk.csv preserves the historical audit statuses and maps each active source ID to its master step. A row remains unverified until its complete original card and pass conditions have current evidence. The following inventory is an accounting of open gates, not a release certification.
+
+| Step | Master scope | State |
+|---|---|---|
+| NEXT-01 | Freeze this checkout and turn failures into executable gates | Open implementation / qualification review |
+| NEXT-02 | Prove offline boundaries and migration-safe settings | Open implementation / qualification review |
+| NEXT-03 | Qualify fresh setup, upgrades and the local service | Open implementation / qualification review |
+| NEXT-04 | Restore entry and build a resumable Ready to Trade check | Open implementation / qualification review |
+| NEXT-05 | Separate field errors, failed reads and uncertain writes | Open implementation / qualification review |
+| NEXT-06 | Persist drafts and recover original operations | Open implementation / qualification review |
+| NEXT-07 | Start work, switch operators and handle one shared float | Open implementation / qualification review |
+| NEXT-08 | Prove a product, first sale, tab and receipt on both tills | Open implementation / qualification review |
+| NEXT-09 | Protect payments and receipt recovery | Open implementation / qualification review |
+| NEXT-10 | Verify journal and stock truth across refunds and expiry | Open implementation / qualification review |
+| NEXT-11 | Repair cash-up, handover, drawer actions and discrepancy review | Open implementation / qualification review |
+| NEXT-12 | Restore history, reports, displays and visible routes | Open implementation / qualification review |
+| NEXT-13 | Bind owner registration and new licence checks | Open implementation / qualification review |
+| NEXT-14 | Deliver reporting through one verified Sync path | Open implementation / qualification review |
+| NEXT-15 | Prove recovery, replacement and crash containment | Open implementation / qualification review |
+| NEXT-16 | Run the release-blocking day, installer and manual checks | Open implementation / qualification review |
+| NEXT-17 | Respect owner switches and local add-on capabilities | Open implementation / qualification review |
+| NEXT-18 | Complete people, support history, management and recovery navigation | Open implementation / qualification review |
+| NEXT-19 | Reconcile the chart, journals, statements and close | Open implementation / qualification review |
+| NEXT-20 | Repair payables and automate safe document checks | Open implementation / qualification review |
+| NEXT-21 | Verify statement imports, bank matching and approvals | Open implementation / qualification review |
+| NEXT-22 | Finish tax, budgets, expenses and repeat drafts | Open implementation / qualification review |
+| NEXT-23 | Separate routine stock from Stock Pro and recover counts | Open implementation / qualification review |
+| NEXT-24 | Finish purchasing, suggestions, deliveries and lots | Open implementation / qualification review |
+| NEXT-25 | Finish recipes, batch costing and loss reports | Open implementation / qualification review |
+| NEXT-26 | Build the roster, attendance, tips and payroll review | Open implementation / qualification review |
+| NEXT-27 | Automate protection checks, separate copies and drive recovery | Open implementation / qualification review |
+| NEXT-28 | Harden Command Central navigation, identity and local work | Open implementation / qualification review |
+| NEXT-29 | Give support a reliable customer record and case history | Open implementation / qualification review |
+| NEXT-30 | Reconcile grants, renewals, pricing and billing | Open implementation / qualification review |
+| NEXT-31 | Qualify communications, devices, release operations and reset | Open implementation / qualification review |
+| NEXT-32 | Speed up scans, basket edits, repeat rounds and mixed tenders | Open implementation / qualification review |
+| NEXT-33 | Assist product setup, pricing and catalogue cleanup | Open implementation / qualification review |
+| NEXT-34 | Suggest useful items and alternatives from local sales | Open implementation / qualification review |
+| NEXT-35 | Forecast stock and prepare cycle counts and orders | Open implementation / qualification review |
+| NEXT-36 | Explain finances and deliver the daily briefing | Open implementation / qualification review |
+| NEXT-37 | Prioritize customer help, recurring faults and version risks | Open implementation / qualification review |
+| NEXT-38 | Qualify recovery guidance, localization and daily usability | Open implementation / qualification review |
+## Current source changes and evidence
+
+- NEXT-05/06/07: local operation journal binding and storage failure recovery, with focused intent-persistence tests.
+- NEXT-10: migration 0276 and local report panel perform scoped read-only reconciliation. db-ledger-verified.log records the disposable database test. The migration is unapplied outside the disposable fixture.
+- NEXT-12: saved local workspace choice and existing report, sales and display render checks.
+- NEXT-17: duplicate entitlement property removed without changing the surviving value. Existing owner switches and server gates still require complete qualification.
+- NEXT-32: basket quantity validation and undo, indexed search already present, read-only price check added. Price check uses the existing local quote contract and does not reserve stock.
+- NEXT-33: editable catalogue template suggestions, barcode conflict review and local margin preview. Database uniqueness remains the commit authority.
+- NEXT-34: bounded association calculation and privacy-minimized display filtering have isolated unit tests. Authorized aggregate collection, persistence, invalidation and Sell integration remain open.
+- NEXT-35: conservative planning and deterministic count shortlist have isolated unit tests. Verified source adapters, review UI and draft workflows remain open.
+- NEXT-02/13/15: direct public licence and recovery routes are closed for commissioned Bar. Reporting is gated to reporting-only or full policy. Licence and recovery delivery through the Cloud Sync worker remain unimplemented; signed grant import and local recovery remain available.
+- NEXT-02/28: Main’s hosted Supabase transport and connectivity probe now refuse requests while local Bar is active. The Command Central RPC adapter also refuses local or unknown authority, including cached in-flight results. network-final-2.log covers the scoped boundary. Other direct public paths still require full qualification.
+- NEXT-32/33: explicit expiring one-scan quantity mode, product publication retry bound to its saved key, and recipe availability correction. Focused browser and source checks are recorded in focused-final-2.log.
+- NEXT-36: Today can route verified local protection actions to System Health for authorized owners. Other briefing metrics and daily snapshots remain open.
+- NEXT-36: Today now independently loads the previous business date’s scoped sales controls for authorized report users. It shows recorded totals, returns, tax, tips and average, with scope/watermark checks and no zero-count average. briefing-final.log covers the projection. Persistent daily snapshots, cost coverage, comparisons, explanations and phone publication remain open.
+- NEXT-32: repeat confirmation checks the previewed tab revision, rejects blocked lines, fences simultaneous clicks and stale previews, and exposes saved tab-add recovery in Open tabs. A lost reply reuses the original operation even after the tab advances. repeat-final.log covers focused regressions.
+- tab-add-rendered.log verifies recovery in the real Open tabs component against a local fixture. modern-build-repeat-verified.log records the subsequent Modern build. The new browser test is included in the local UI gate.
+- ui-repeat-final.log passes 11/11 with the installed Chrome executable. repeat-final.log passes 58/58. The isolated reporting rerun passed 7/7 after correcting the obsolete direct-network expectation. The earlier A run remains a historical failure; its other tests passed.
+
+## Phase gates
+
+1. Client readiness remains open. Local builds, local UI and fixture results do not establish signed installer, real device, staged owner licensing or independent full-day proof.
+2. Feature completion remains open. Each entitled action and deep link, refusal, approval and restored state still needs a current acceptance record.
+3. Everyday automation remains open. Remaining automation source integration, comparative timing, hardware and interruption evidence are required.
+
+## Evidence and recovery
+
+The CPU-only projection benchmark records first invocation and 30 warm samples at 100, 1,000 and 5,000 products in cpu-projection-benchmark.json. It excludes Electron rendering, device, database, bridge and cold-launch timing. Review sales now opens the briefing’s validated business date in the local report.
+
+qualification-2026-12-22.md records the latest local gate results and remaining implementation and acceptance dependencies. bar-final-6.log is the latest full Bar run. ui-briefing-final.log records 12/12 local UI checks. The final source changes also passed main and renderer type checks.
+
+See gates-summary.txt, final-summary.txt, db-gates-summary.txt and their named logs. Gate results from before later edits are historical for those edits. Review exact failures before relying on a run. Failed guide checks require the approved PDF pair and historical candidate assets. The current manifest is unchanged. Never substitute unapproved PDFs or change approved hashes to pass a test.
+
+db-b-final.log records 24 passing isolated tests. db-physical-final.log records the passing encrypted physical recovery drill and clone cleanup. The B runner stopped its cluster but retained disposable data after a Windows file lock. db-a-final.log records the subsequent A rerun. The network policy test and focused browser checks cover the latest policy and wizard changes. The initial UI invocation lacked the Chromium path; ui-final.log records the configured rerun.
+
+Growth & Multi-Outlet including W13, F34 loyalty and W14 Growth remain deferred. No Restaurant authority change or cloud fallback is authorized. Cloud Sync is the only allowed public internet path. No deployed proof is claimed.
+
+The later first-client instruction also authorizes the hospitality POS GitHub Releases update channel. All other public paths remain restricted. See [first-client qualification](first-client-qualification.md) for the diagnostic installer, isolated results and outstanding acceptance gates.
+
+## Later local implementation and evidence
+
+- The crosswalk now marks 26 source cards partial and 131 unverified. No card is certified complete. `refresh-source-evidence.ps1` records the specific subset evidence and remaining conditions.
+- NEXT-03/15: `migration-qualification.md` records real disposable interruption, concurrent migration, checksum and current-byte trading-prefix upgrade tests. Original historical lineage-A and Windows installer proof remain open.
+- NEXT-17: migration 0278 adds versioned, audited owner add-on preferences and local service execution gates. `db-owner-addon-preferences-final.log` covers the isolated database. Existing till-only hides require explicit owner save to become business-wide.
+- NEXT-28–31/37: scoped customer and support reads, durable support reply intent, renewal review drafts, guarded commercial invoice posting, local incident grouping and release/bulk/reset safeguards were added. Hosted reviewed-term billing, dispatch receipts and cross-installation incident evidence remain unavailable.
+- NEXT-34: migration 0277, scoped committed-sale suggestions, compatible alternatives and Sell integration passed `db-sales-suggestions.log`. The aggregate is rebuilt on demand. Historical context before capture remains unknown.
+- NEXT-35: scoped stock/lot and open-order review supports explicit target and pack input. Forecasts, durable count jobs and anomaly workflows remain open where verified history is absent.
+- NEXT-36: encrypted local briefing cache revalidates authority, scope, date and watermark; corrections invalidate it. Same-weekday comparison is optional and suppressed for invalid history. Today links verified current-month accounting exceptions. `briefing-store-final.log` and `today-accounting-final.log` cover the local tests. Full cost coverage, explanation and synchronized phone snapshots remain open.
+- NEXT-38: owner recovery has prioritized actions, collapsed advanced controls and signed-out offline help. `cpu-projection-benchmark.json` is CPU-only. Candidate screenshot captures S31/S32 are partial component views. Guide approval, installed usability and full performance budgets remain open.
+- A local Python 3.12 runtime is available. The required compiled guide engine and approved PDFs are absent. `gate-final-test-bar-guides.log` and `gate-final-test-bar-guide-behavior.log` record the exact failures. No manifest approval was changed.
+
+## First-client follow-up
+
+- NEXT-03/15: populated 0274 to 0288 upgrade and encrypted recovery passed in the isolated database. The diagnostic NSIS extraction and startup smoke passed. See [first-client qualification](first-client-qualification.md) for missing approved guides, trust and installed-host proof.
+- NEXT-29: support evidence now offers a scope-bound manual retry. Command Central focused tests passed 11/11.
+- NEXT-35: the Stock view offers a read-only daily count shortlist using verified scoped snapshots. Focused tests passed 8/8. Server-side durable count jobs and complete forecast history remain open.
+- NEXT-36: Today shows reviewed cash differences only with cash-up permission and complete, independently reviewed evidence. Focused client and rendered checks passed. The review screenshot is `guide-captures/raw/today-reviewed-cash-difference.png`. Cost coverage, profit explanations and additional publication acceptance remain open.
+- NEXT-37: [evidence limits](next-37-evidence-limits.md) identify the structured authorized incident and eligible-population contract still required for cross-installation grouping.
+- NEXT-34: migration 0289 adds persistent, bounded background sales aggregates with transactional source invalidation. The isolated correction and privilege tests passed 5/5. Historical contexts without a verified timezone remain excluded.

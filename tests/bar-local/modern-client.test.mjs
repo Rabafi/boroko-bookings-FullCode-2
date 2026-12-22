@@ -1,6 +1,7 @@
 // @ts-check
 
 import { test } from 'node:test'
+import { createBarTestTlsIdentity } from '../helpers/bar-test-tls-identity.mjs'
 import assert from 'node:assert/strict'
 import { approvalHashForEnvelope } from '../../src/main/bar-local/intents.js'
 import http from 'node:http'
@@ -55,55 +56,7 @@ const DEVICE_TOKEN = 'bld_test_device_token_0001'
 const SESSION_TOKEN = 'sess_test_token_abcdefghij'
 const ROTATED_SESSION_TOKEN = 'sess_test_token_rotated_01'
 
-const CERTIFICATE_PEM = `-----BEGIN CERTIFICATE-----
-MIIC4DCCAcigAwIBAgIIbUsMpxrXEvAwDQYJKoZIhvcNAQELBQAwFDESMBAGA1UE
-AxMJbG9jYWxob3N0MB4XDTI2MTAxODEwMDAxNVoXDTM1MTAyMDEwMDAxNVowFDES
-MBAGA1UEAxMJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
-AQEArnnIsvjW8JHlQLGH24c4DHHbbT2I5Xf2HC30QTW9suBX03R+fBVBDXFdLNTr
-IAEgbnhS8umunskYmm+R7UreBVjr0DcZIxjtqjRtCKyXXfQ4InJ3HBgXz6PnNoa0
-G6/uv7/l0eVqMo7u4/lZ6GnFLAK0/AMkxXFrMzpbpA5VGyq/7E8EvEQoCuHlWYuO
-8D59KjBfssmiagkHt0gDvZxhTv7rTPn6z3BRLhOlre0e27FVYAjzY1rfHvKB3Tta
-EJI9kJk4+2R/Yj6oIJDZTL6uHWJt3KWK1k1DaW79rYAROso1lMQhQcI48KPmwaQf
-e3TFc6CV7g3qG4G+ZY+sbnYEXQIDAQABozYwNDAaBgNVHREEEzARgglsb2NhbGhv
-c3SHBH8AAAEwCQYDVR0TBAIwADALBgNVHQ8EBAMCBaAwDQYJKoZIhvcNAQELBQAD
-ggEBAG+nH7dhyM9BktlfUOHOlsBFWrVJqQaVusWABgxFdCslxWfaYWE5erBPXa+V
-IOS392iGIwsUfIn0iS6Bk9KG6nMaHKCSv0ws7/d0SWF+NPV1GtyarQjhnVD3d290
-SHqG/0wJ0K4J5V9Jw8VDcE9mxNTOuiz+ChgUN01kFhL6RxUnMH3Cg95jMJjA8RdM
-ByfXCiY5Hd7SANR5q4S5jC3bvjv9USW39bd79pZrdUblwJecFttfedr4GLn8rthL
-0VZui9aQFTKruafxpEJlNGsu+XfIVAGMuD+nRCVMdj11NrtPKxIgEOM54SLO7Hzz
-Yfn/kki4eVB6mjoBO6pqst7tegM=
------END CERTIFICATE-----`
-
-const PRIVATE_KEY_PEM = `-----BEGIN PRIVATE KEY-----
-MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQCueciy+NbwkeVA
-sYfbhzgMcdttPYjld/YcLfRBNb2y4FfTdH58FUENcV0s1OsgASBueFLy6a6eyRia
-b5HtSt4FWOvQNxkjGO2qNG0IrJdd9DgicnccGBfPo+c2hrQbr+6/v+XR5Woyju7j
-+VnoacUsArT8AyTFcWszOlukDlUbKr/sTwS8RCgK4eVZi47wPn0qMF+yyaJqCQe3
-SAO9nGFO/utM+frPcFEuE6Wt7R7bsVVgCPNjWt8e8oHdO1oQkj2QmTj7ZH9iPqgg
-kNlMvq4dYm3cpYrWTUNpbv2tgBE6yjWUxCFBwjjwo+bBpB97dMVzoJXuDeobgb5l
-j6xudgRdAgMBAAECggEBAJVFAc0EkbdtyooHmKjbTbtv6X/TRnyzni5Lro3fsXUI
-9HqnTtNPx8D9fO6vFp3h+OIqNSU3gbq9ZzwxOdKe28YNZmpTyUC6whJ9Gc9zAWlT
-WHc4IOk7P5vYqSaAJjUN1p/cSH3D3ZB1srH+EcqCOztE8ZwuAFafi0xfoCmCTZOY
-Gze8Bo9X00+qfflgfDiK1IedykbYknye/j1QlLXIwfGqz8vuhhExg3ejgThJZJhY
-RSg4iuFb7lmtZdK6zEwdqOQWdUfaE4VBY4seBcVnjyQEF0TraPvcqr2n8GoQOeX0
-NHK/q59HrEiITMcw7V9KTFpU+FBvfkHDflIx6qpwmw0CgYEA6Axti4JvCX30xFvF
-Qq9pAzGi9zOuPHkBnHITKm+NobDDQPPqZRXNpgglZrpaQA9S6bZC8URoz2+DBwUy
-i27NOEWiaDne10aijLqteJxjUpbnWb2UW0zZmubrD+qxHwE8W374GcChfg6B2Q8i
-zrNNRIGKyJed27r40BW/uELnQxcCgYEAwHwSOdB5ju0lnAf6IXU2aaVoW3CiVZ0C
-7nVJAI9dXkl008Bzt62AXgIbhDhffL+3tQUKaaV2zwo1l6KgGEwGJt3HzeRLKsLn
-4cskNBaTFdELOWkELsca/NM1T1PdlsHcch89EC3+C6ydVVUeF/DxL5uIyfUEn80i
-NrHielbV7KsCgYEAvflevbZ9XVIHT7KqHlwpJvo+Jw/id5PBo+kok7dcRqHGWKjY
-nwVopaNJq36pYISrJreWupt9C0aKCPdSWCDQVl98BMRMEga8EWbLmlC+Z+EvaqLw
-kIasKEsg6pkDhRSn62hZigvQqrkJyUDBCGR2v70md+7YyAmcpg8INLxhROUCgYBq
-a65//H1YwlDK5bYrjWyaGHOMKsf14atfP8Uu5BTRLnfDI2JXKTwRvcSM48YXaMAe
-+zx4kJ0RdymOPsGY7V9xWalAcnoEmGIv+mp3ygtkQoGcKi2/1yFaq0OMKmgXE/PX
-vOG78lHFDpimNzs+LV6L3chRMIBwAbBq4QrAbQY1pQKBgQCaXLMDZtPg14SkLbvP
-BZRCsakHDYW6X385xkkhGclO9LlHesTvWkQhe9H5ijxts5umJtYfmFnzUPoN0Fir
-zopMBwSCfMpFRP9L/vUOSHen/wLw1cu6IVATnZSwLLJh5N1gnSoWC3iBrs3TtalL
-tTeiH5ppLVh7/oDDs053KFG/ng==
------END PRIVATE KEY-----`
-
-const TEST_FINGERPRINT = 'fe41980397bf229993fe5a4c65fdde1da38bb5cf66975e108317de900cda83ce'
+const { cert: CERTIFICATE_PEM, key: PRIVATE_KEY_PEM, fingerprint: TEST_FINGERPRINT } = createBarTestTlsIdentity()
 
 const READINESS = Object.freeze({
   ready: true,
@@ -1900,8 +1853,8 @@ test('identity mapping fails closed for unmapped outlets and staff', () => {
 test('F28: capability permutations refuse stale/mismatched services and cache failure clears for retry', async () => {
   const validCapabilities = {
     ok: true, service: 'bar-local', version: '0.1.0',
-    migration_version: '0269_tax_return_filing_reference.sql',
-    command_count: 153, query_count: 96, network_policy: 'full'
+    migration_version: '0289_persistent_sales_suggestions.sql',
+    command_count: 159, query_count: 104, network_policy: 'full'
   }
   const runCase = async (capabilitiesRoute) => {
     const server = await createFakeService()
@@ -1933,10 +1886,10 @@ test('F28: capability permutations refuse stale/mismatched services and cache fa
     ['missing route (404)', null],
     ['ok:false body', (_req, res) => json(res, 200, { ok: false, service: 'bar-local' })],
     ['wrong service identity', (_req, res) => json(res, 200, { ...validCapabilities, service: 'other' })],
-    ['migration behind minimum', (_req, res) => json(res, 200, { ...validCapabilities, migration_version: '0234_old.sql' })],
+    ['migration behind minimum', (_req, res) => json(res, 200, { ...validCapabilities, migration_version: '0275_old.sql' })],
     ['command count behind', (_req, res) => json(res, 200, { ...validCapabilities, command_count: 151 })],
-    ['query count behind (stale 95 pin)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 95 })],
-    ['query count ahead (unknown build)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 97 })]
+    ['query count behind (stale 97 pin)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 97 })],
+    ['query count ahead (unknown build)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 102 })]
   ]
   for (const [label, route] of refusals) {
     const { harness, server } = await runCase(route)

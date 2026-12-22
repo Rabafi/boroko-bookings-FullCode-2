@@ -8,7 +8,7 @@ async function businessDate(h) {
 }
 
 test('workforce roster and attendance preserve versioned operational evidence', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   const cashierId = await h.insertStaff('Roster Cashier', 'cashier', ['pos.view', 'pos.manage', 'staff.manage'])
   // Attendance clock-in requires the staff member's own PIN approval
@@ -244,7 +244,7 @@ test('workforce roster and attendance preserve versioned operational evidence', 
 })
 
 test('workforce clock-in expected_hours matrix persists valid values and refuses invalid ones (F24)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
 
   // Each case uses a fresh staff member: an open attendance row would trip
   // ATTENDANCE_ALREADY_OPEN before the expected_hours validation runs.

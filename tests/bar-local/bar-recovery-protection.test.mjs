@@ -83,7 +83,7 @@ test('RS03 tested source date comes only from the matching signed report base', 
   }))
   assert.equal(snap.lastTest.value.sourceCreatedAt, '2026-12-10T07:00:00.000Z')
   assert.equal(snap.lastTest.value.sourceIsLatestBase, false, 'newer untested base is not the tested source')
-  assert.equal(snap.nextAction.kind, 'view_history', 'a tested-but-not-latest base does not loop the test action')
+  assert.equal(snap.nextAction.kind, 'test_backup', 'the newer untested base is the next safe test')
 })
 
 test('RS03 verified-empty is distinct from read failure', () => {
@@ -179,6 +179,18 @@ test('RS04 no usable save wins over copy/test rows; key missing is its own row',
   const loading = buildProtectionSnapshot(input({ backupState: 'loading', backup: {}, statusState: 'loading', status: {} }))
   assert.equal(loading.nextAction.kind, 'checking')
   assert.equal(loading.pcSave.read, 'loading')
+})
+
+test('RS04 distinguishes a current backup failure from retained saves and missing scheduling', () => {
+  const failed = buildProtectionSnapshot(input({ backup: healthyBackup({ schedule: { health: 'failed', run_log_status: 'available', last_run_at: '2026-12-14T08:00:00Z', last_run_result: 'failed' } }) }))
+  assert.equal(failed.nextAction.kind, 'save_now')
+  assert.match(failed.nextAction.hint, /Existing saves remain/)
+  const missing = buildProtectionSnapshot(input({ backup: healthyBackup({ schedule: { health: 'schedule_missing' } }) }))
+  assert.equal(missing.nextAction.kind, 'review_schedule')
+  const noBase = buildProtectionSnapshot(input({ status: healthyStatus({ packages: [] }) }))
+  assert.equal(noBase.nextAction.kind, 'save_now', 'a Windows package does not prove a current physical recovery base')
+  const full = buildProtectionSnapshot(input({ status: healthyStatus({ packages: [] }), backup: healthyBackup({ disk: { backup_state: 'critical' } }) }))
+  assert.equal(full.nextAction.kind, 'review_space', 'critical space is reviewed before starting another save')
 })
 
 test('V13 incomplete cleanup never publishes a tested point', () => {

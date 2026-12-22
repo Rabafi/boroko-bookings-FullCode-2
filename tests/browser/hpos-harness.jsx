@@ -10,6 +10,7 @@ import RestaurantWorkspace from '../../src/renderer/src/components/restaurant/Re
 import RestaurantAccountingActivation from '../../src/renderer/src/components/restaurant-accounting/RestaurantAccountingActivation.jsx';
 import RestaurantGeneralLedger from '../../src/renderer/src/components/restaurant-accounting/RestaurantGeneralLedger.jsx';
 import '../../src/renderer/src/styles/hospitality-pos.css';
+import { stableFingerprint } from '../../src/shared/posTabRecovery.js';
 
 const params = new URLSearchParams(location.search);
 const suite = params.get('suite') || 'recovery';
@@ -58,7 +59,7 @@ function transferEnvelope(overrides = {}) {
     kind: 'transfer', tenantId: TENANT, outletId: OUTLET, sourceTabId: TAB.id,
     actorId: STAFF.id, expectedVersion: 5,
     payload: { target_waiter_id: 'waiter-2', target_shift_id: 'shift-2', expected_tab_version: 5, notes: 'handover note' },
-    payloadFingerprint: 'transfer-fp',
+    payloadFingerprint: stableFingerprint({ target_waiter_id: 'waiter-2', target_shift_id: 'shift-2', expected_tab_version: 5, notes: 'handover note' }),
     request: { tab_id: TAB.id, target_waiter_id: 'waiter-2', target_shift_id: 'shift-2', expected_tab_version: 5, notes: 'handover note' },
     createdAt: new Date().toISOString(), lastCheckedAt: null,
     outcome: 'unknown', authoritativeResult: null, lastCode: null,

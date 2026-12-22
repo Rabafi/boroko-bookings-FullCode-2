@@ -146,6 +146,7 @@ export function entitlementRequestDigest(scope, supportedFeatures) {
  *   getScope: () => unknown,
  *   supportedFeatures: readonly string[],
  *   getPolicy: () => Promise<string> | string,
+ *   publicTransportAvailable?: boolean,
  *   refresh: (identity: { delivery_id: string, request_digest: string, scope: Record<string, unknown> }) => Promise<unknown>,
  *   store: EntitlementDeliveryStore,
  *   now?: () => number,
@@ -274,6 +275,7 @@ export function createEntitlementDeliveryCoordinator(deps) {
     if (!scope) return { status: 'skipped', reason: 'no_scope' }
     const eligible = /** @type {Record<string, unknown>} */ (rawScope).owner_eligible === true
     if (!eligible) return { status: 'skipped', reason: 'not_owner_eligible', scope }
+    if (deps.publicTransportAvailable === false) return { status: 'skipped', reason: 'sync_worker_required', scope }
     const policy = await deps.getPolicy()
     if (policy !== 'full' && policy !== 'licence_only') return { status: 'skipped', reason: 'policy_off', scope }
     /** @type {ReturnType<typeof resolveAttempt>} */

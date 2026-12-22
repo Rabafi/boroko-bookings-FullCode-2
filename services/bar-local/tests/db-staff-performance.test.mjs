@@ -5,7 +5,7 @@ import { createHarness, sha256Json, sha256Text } from './harness.mjs'
 
 test('staff performance is scoped, capability gated and reconciles signed local sales with closed attendance', async (t) => {
   const h = await createHarness(t, {
-    entitlementFeatures: ['bar_accounting_workforce'],
+    entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'],
     managerCapabilities: ['pos.view', 'pos.manage', 'pos.void', 'pos.cashup', 'pos.reports', 'inventory.view', 'inventory.manage', 'inventory.approve', 'customers.manage', 'vouchers.manage', 'settings.manage', 'staff.manage', 'accounting.read', 'accounting.manage', 'accounting.approve', 'export.manage']
   })
   await h.migrator.query(`INSERT INTO bar_local.accounting_accounts (code,name,type) VALUES

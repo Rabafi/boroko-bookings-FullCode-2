@@ -1,0 +1,8 @@
+Installer C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\dist\hospitality-pos\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe
+SHA-256 445FC570AF1A6A28129A6BA16EF17AAC7D62F754C9B12DCDB4F1450574B1E41F
+Authenticode NotSigned
+Source built 9c28d96a05d3395468f2ef17d065c2e93c6715e9f96045b8df5d9a86e853b915
+Source before NSIS 9c28d96a05d3395468f2ef17d065c2e93c6715e9f96045b8df5d9a86e853b915
+Previous candidate C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\installer-history\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64-0ffe8c55.exe
+Unsigned local diagnostic. Approved guide PDFs remain absent. Update trust is unconfigured. No publication or deployment was performed.
+Source after NSIS 9c28d96a05d3395468f2ef17d065c2e93c6715e9f96045b8df5d9a86e853b915

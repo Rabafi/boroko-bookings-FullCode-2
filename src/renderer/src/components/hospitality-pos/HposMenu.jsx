@@ -30,10 +30,13 @@ import {
 } from "../../../../shared/barModeProfile";
 import { getCommercialFeatureSet } from "../../../../shared/commercialAccess";
 import { BARCODE_SCANNER_DEFAULTS, createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
+import ProductMarginPreview from "./bar-local/ProductMarginPreview.jsx";
+import CataloguePriceBatch from "./bar-local/CataloguePriceBatch.jsx";
+import { catalogueCleanup, recipeConsumption } from "./bar-local/productCatalogueAssist.js";
 import HposProductWizard from "./HposProductWizard";
 import BarLocalModifierManager from "./BarLocalModifierManager.jsx";
 
-/** @typedef {{id: string, name: string, category: string, price: number|string|null, tax_rate?: number|string|null, is_available?: boolean, available?: boolean, archived_at?: string|null, barcode?: string|null, inventory_item_id?: string|null, depletion_qty?: number|string|null, stock_method?: string|null, outlet_id?: string|null, dietary_flags?: unknown[], prep_time_minutes?: number|string, is_popular?: boolean, kitchen_station_id?: string|null, cost_price?: number|string|null, product_version?: number, availability_version?: number, track_stock?: boolean, sku?: string, template_kind?: string|null, template_pack_size?: number|string|null, template_parent_product_id?: string|null, _pending_sync?: boolean, _operation_key?: string, _sync_state?: string, updated_at?: string|null}} HposMenuItemExpectedView */
+/** @typedef {{id: string, name: string, category: string, price: number|string|null, unit?: string|null, tax_rate?: number|string|null, is_available?: boolean, available?: boolean, archived_at?: string|null, barcode?: string|null, inventory_item_id?: string|null, depletion_qty?: number|string|null, stock_method?: string|null, outlet_id?: string|null, dietary_flags?: unknown[], prep_time_minutes?: number|string, is_popular?: boolean, kitchen_station_id?: string|null, cost_price?: number|string|null, product_version?: number, availability_version?: number, track_stock?: boolean, sku?: string, template_kind?: string|null, template_pack_size?: number|string|null, template_parent_product_id?: string|null, _pending_sync?: boolean, _operation_key?: string, _sync_state?: string, updated_at?: string|null}} HposMenuItemExpectedView */
 /** @typedef {{_available?: boolean, _error?: string}} HposMenuUnavailableExpectedView */
 /** @typedef {(HposMenuItemExpectedView[] & HposMenuUnavailableExpectedView) | HposMenuUnavailableExpectedView} HposMenuReadExpectedView */
 /** @typedef {{id: string, name: string, barcode?: string|null, current_stock?: number|string|null, unit?: string|null, reorder_level?: number|string|null, is_active?: boolean, outlet_id?: string|null, type?: string|null, latest_unit_cost?: number|string|null, selling_price?: number|string|null, updated_at?: string|null}} HposInventoryItemExpectedView */
@@ -231,13 +234,13 @@ function MenuItemCard({
           >
             <Edit2 size={14} /> Edit
           </button>
-          {onUseTemplate && (
+          {onUseTemplate && !isArchived && (
             <button
               type="button"
               aria-label={`Use ${item.name} as a template for a new product`}
               onClick={() => onUseTemplate(item)}
               disabled={!canEdit}
-              title={canEdit ? "Start a new product from reviewed defaults of this one — nothing is copied except category, unit and pack layout" : "Needs manager PIN"}
+              title={canEdit ? "Start a new product using editable category, unit, price and pack layout defaults" : "Needs manager PIN"}
             >
               <Copy size={14} /> Template
             </button>
@@ -373,6 +376,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
 
   const [items, setItems] = useState(/** @type {HposMenuItemExpectedView[]} */ ([]));
   const [inventoryItems, setInventoryItems] = useState(/** @type {HposInventoryItemExpectedView[]} */ ([]));
+  const [allInventoryItems, setAllInventoryItems] = useState(/** @type {HposInventoryItemExpectedView[]} */ ([]));
   const [outlets, setOutlets] = useState(/** @type {HposOutletExpectedView[]} */ ([]));
   const [recipeMenuItemIds, setRecipeMenuItemIds] = useState(() => /** @type {Set<unknown>} */ (new Set()));
   const [categories, setCategories] = useState(/** @type {string[]} */ ([]));
@@ -428,7 +432,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     const packs = { pack6: false, pack12: false, pack24: false, pack6Barcode: "", pack12Barcode: "", pack24Barcode: "" };
     if (wizardProduct?.inventory_item_id) {
       for (const row of items) {
-        if (row.template_parent_product_id === wizardProduct.id && row.template_kind === "bar_pack") {
+        if (!row.archived_at && row.template_parent_product_id === wizardProduct.id && row.template_kind === "bar_pack") {
           if (Number(row.template_pack_size) === 6) {
             packs.pack6 = true;
             packs.pack6Barcode = row.barcode || "";
@@ -459,6 +463,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   // wizard enforces a fresh name and a deliberate stock decision.
   /** @param {HposMenuItemExpectedView} product */
   const openTemplateFor = (product) => {
+    if (!product || product.archived_at || !canManageMenu) return;
     const source = product?.template_kind === 'bar_pack' && product.template_parent_product_id
       ? items.find((row) => row.id === product.template_parent_product_id) || product
       : product;
@@ -468,7 +473,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     const templatePacks = { pack6: false, pack12: false, pack24: false };
     if (source?.inventory_item_id) {
       for (const row of items) {
-        if (row.template_parent_product_id === source.id && row.template_kind === "bar_pack") {
+        if (!row.archived_at && row.template_parent_product_id === source.id && row.template_kind === "bar_pack") {
           if (Number(row.template_pack_size) === 6) templatePacks.pack6 = true;
           if (Number(row.template_pack_size) === 12) templatePacks.pack12 = true;
           if (Number(row.template_pack_size) === 24) templatePacks.pack24 = true;
@@ -664,7 +669,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
       setItems(rows);
       setMenuReadVerified(true);
       const sideErrors = [];
-      const stockVerified = !localAuthority || (stockSettled?.status === 'fulfilled' && localStockResult?.complete === true);
+      const stockVerified = !localAuthority || (stockSettled?.status === 'fulfilled' && localStockResult?.complete === true && localStockResult.snapshot === localResult?.snapshot);
       setStockReadVerified(stockVerified);
       if (!stockVerified) sideErrors.push(stockSettled?.status === 'rejected' ? `Stock details could not be verified: ${stockSettled.reason?.message || 'local stock read failed'}.` : 'Stock details are incomplete.');
       const modifiersVerified = !localAuthority || !canManageMenu || (
@@ -698,6 +703,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         ? localStockResult?.rows
         : (await window.api?.inventory?.getItems?.().catch(() => null)));
       if (Array.isArray(inventoryRows)) {
+        setAllInventoryItems(inventoryRows);
         setInventoryItems(inventoryRows.filter((row) => row?.is_active !== false));
       }
       setLoadError("");
@@ -755,7 +761,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         setItems(menuRows);
         setMenuReadVerified(true);
         const sideErrors = [];
-        const stockVerified = !localAuthority || (localResults?.[1]?.status === 'fulfilled' && localValues?.[1]?.complete === true);
+        const stockVerified = !localAuthority || (localResults?.[1]?.status === 'fulfilled' && localValues?.[1]?.complete === true && localValues[1].snapshot === localMenuSnapshot);
         setStockReadVerified(stockVerified);
         if (!stockVerified) sideErrors.push('Stock details could not be verified. Refresh before relying on stock badges or product-to-stock links.');
         setModifierReadVerified(modifiersVerified);
@@ -775,6 +781,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         setAuxiliaryReadError(sideErrors.join(' '));
         // Delisted stock (product deleted, nothing else references it) stays
         // out of link/edit pickers; its rows and history remain server-side.
+        setAllInventoryItems(/** @type {HposInventoryItemExpectedView[]} */ (Array.isArray(inventoryRows) ? inventoryRows : []));
         setInventoryItems(
           (/** @type {HposInventoryItemExpectedView[]} */ (Array.isArray(inventoryRows) ? inventoryRows : [])).filter(
             (row) => row?.is_active !== false,
@@ -1295,6 +1302,9 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
     },
   ).length;
   const stockReadinessVerified = stockReadVerified && modifierReadVerified;
+  const catalogueProducts = Array.isArray(localModifierConfig?.products) ? localModifierConfig.products : [];
+  const cleanupIssues = catalogueCleanup({ items, stock: allInventoryItems, products: catalogueProducts,
+    verified: localAuthority && canManageMenu && menuReadVerified && stockReadinessVerified });
   const editingStockMethod = editing ? draft.stock_method || (editing !== "new" ? stockMethodFor(editing) : "direct") : null;
 
   return (
@@ -1427,6 +1437,26 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           {actionNotice}
         </div>
       )}
+      {localAuthority && canManageMenu && user?.role === 'owner' && menuReadVerified && <CataloguePriceBatch
+        key={`${String(user?.id || '')}:${String(settings?.outlet_id || '')}`} bridge={window.api.barLocal} items={items} staffId={String(user?.id || '')}
+        outletId={String(settings?.outlet_id || '')} onApplied={loadMenu} />}
+      {localAuthority && canManageMenu && <details className="hpos-inline-notice">
+        <summary>Catalogue review and cleanup</summary>
+        {cleanupIssues === null ? <p>Catalogue, stock and recipe details must be verified before review.</p> : <>
+          <p>Review each item before making changes. Similar names can represent different packs. Existing receipts and links are preserved.</p>
+          <p>Old unsold products and open purchasing or other outstanding records require complete history and purchasing evidence. They are excluded from this review.</p>
+          {cleanupIssues.length === 0 ? <p>No issues found in the verified catalogue, stock and recipe details.</p> : <ul>
+            {cleanupIssues.map((issue, index) => {
+              const product = items.find((row) => row.id === issue.id);
+              return <li key={`${issue.kind}:${issue.id}:${index}`}>
+                <strong>{issue.name}</strong> · {issue.detail}{" "}
+                {product ? <button type="button" className="hpos-secondary-action" onClick={() => openWizardFor(product)}>Review product</button>
+                  : canAccessCapability(access, 'inventory.view') ? <button type="button" className="hpos-secondary-action" onClick={() => navigate('/hpos/stock')}>Review stock</button> : null}
+              </li>
+            })}
+          </ul>}
+        </>}
+      </details>}
       {barOnly && pendingRequests.length > 0 && (
         <div className="hpos-inline-notice" role="status">
           <strong>
@@ -1532,6 +1562,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
 
       {wizard && barOnly && (
         <HposProductWizard
+          key={`product:${wizard.initialProduct?.id || 'new'}:template:${wizard.templateProduct?.id || 'none'}`}
           initialBarcode={wizard.initialBarcode || ""}
           templateProduct={wizard.templateProduct || null}
           templateUnit={wizard.templateUnit || ""}
@@ -1541,12 +1572,16 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           initialPacks={wizard.initialPacks || null}
           initialAvailable={wizard.initialAvailable !== false}
           hasRecipe={wizard.hasRecipe === true}
+          recipePreview={modifierReadVerified && wizard.initialProduct ? recipeConsumption(
+            catalogueProducts.find((row) => row.product_id === wizard.initialProduct?.id), allInventoryItems) : null}
           modifierGroups={modifierGroups}
           onManageModifiers={() => {
             setModifierError("");
             setShowModifiers(true);
           }}
           onEditExisting={(duplicate) => openWizardFor(duplicate)}
+          onReviewStock={() => { closeWizard(); navigate('/hpos/stock'); }}
+          onUseTemplate={openTemplateFor}
           onClose={closeWizard}
           onSaved={() => {
             loadMenu();
@@ -1662,6 +1697,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
                   }
                 />
               </label>
+              {barOnly && <ProductMarginPreview price={draft.price} currency={settings?.currency || ''} />}
               <label>
                 Barcode
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>

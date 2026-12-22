@@ -29,41 +29,43 @@ after(async()=>{await browser?.close();if(server)await new Promise(resolve=>serv
 async function open(scenario){const p=await browser.newPage({viewport:{width:1400,height:1100}});p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',route=>route.request().url().startsWith(base)?route.continue():route.abort());await p.goto(base+'/?scenario='+scenario);if(scenario==='caller')await p.getByRole('button',{name:'Edit Fictional bottle',exact:true}).waitFor();else await p.getByLabel('Product name',{exact:true}).waitFor();return p}
 async function ready(p){await p.getByLabel('Product name',{exact:true}).waitFor()}
 const calls=p=>p.evaluate(()=>window.__PRODUCT_GUIDE_CALLS__)
-test('actual Products caller fails to hydrate saved pack flags and sold-out state: guide must require edit review',async()=>{
+test('Products preserves sold-out state and does not infer an unlinked pack',async()=>{
  const p=await open('caller');await p.getByRole('button',{name:'Edit Fictional bottle',exact:true}).click();await ready(p)
  assert.equal(await p.getByRole('checkbox',{name:'6-pack',exact:true}).isChecked(),false)
- assert.equal(await p.getByRole('checkbox',{name:/Available for sale/}).isChecked(),true)
+ assert.equal(await p.getByRole('checkbox',{name:/Available for sale/}).isChecked(),false)
  await p.getByRole('button',{name:'Save changes',exact:true}).click()
  await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.some(c=>c.name==='saveBarProductWithStock'))
- const save=(await calls(p)).find(c=>c.name==='saveBarProductWithStock');assert.equal(save.payload.pack6,false);assert.equal(save.payload.pack6Barcode,null);assert.equal(save.payload.is_available,true);assert.equal(save.payload.opening_stock,0)
- results.push({case:'existing Products edit',observed:'saved pack unchecked, barcode omitted and sold-out state enabled by missing caller props; no opening quantity replay',payload:save.payload});await p.close()
+ const save=(await calls(p)).find(c=>c.name==='saveBarProductWithStock');assert.equal(save.payload.pack6,false);assert.equal(save.payload.pack6Barcode,null);assert.equal(save.payload.is_available,false);assert.equal(save.payload.opening_stock,0)
+ results.push({case:'existing Products edit',observed:'unlinked fixture pack is not inferred; sold-out state is preserved and opening quantity is not replayed',payload:save.payload});await p.close()
 })
 test('stock-only Link existing input still invokes new createItem without selected identity or selling price',async()=>{
  const p=await open('stock-only');await ready(p);await p.getByLabel(/What are you adding/).selectOption('stock-only');await p.getByLabel('Product name',{exact:true}).fill('Fictional ingredient');await p.getByLabel(/Stock source/).selectOption('link');await p.locator('label').filter({hasText:/^Existing stock item/}).locator('select').selectOption('fictional-stock');await p.getByRole('button',{name:'Save product',exact:true}).click()
  await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.some(c=>c.name==='createItem'));const save=(await calls(p)).find(c=>c.name==='createItem');assert.equal(save.payload.inventory_item_id,undefined);assert.equal(save.payload.selling_price,undefined);assert.equal(save.payload.operation_key,undefined);assert.equal((await calls(p)).some(c=>c.name==='saveBarProductWithStock'),false)
  results.push({case:'stock-only link',observed:'new stock creation, not link; no stable operation key or selling price',payload:save.payload});await p.close()
 })
-test('unchanged uncertain direct save keeps key but edited failed form mints a different request',async()=>{
- const p=await open('unknown');await ready(p);await p.getByLabel('Product name',{exact:true}).fill('Fictional new bottle');await p.getByLabel(/^Selling price/).fill('40');await p.getByRole('button',{name:'Save product',exact:true}).click();await p.getByRole('button',{name:'I checked — retry',exact:true}).waitFor();await p.getByRole('button',{name:'I checked — retry',exact:true}).click();await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.filter(c=>c.name==='saveBarProductWithStock').length===2)
- let saves=(await calls(p)).filter(c=>c.name==='saveBarProductWithStock');assert.deepEqual(saves[0].payload,saves[1].payload)
- await p.getByLabel('Product name',{exact:true}).fill('Changed fictional bottle');await p.getByRole('button',{name:'Save product',exact:true}).click();await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.filter(c=>c.name==='saveBarProductWithStock').length===3);saves=(await calls(p)).filter(c=>c.name==='saveBarProductWithStock');assert.notEqual(saves[2].payload.operation_key,saves[0].payload.operation_key)
- results.push({case:'uncertain save edit',observed:'identical retry stable; editing failed form changes operation identity',keys:saves.map(c=>c.payload.operation_key)});await p.close()
+test('uncertain product save locks edits and retries the identical operation',async()=>{
+ const p=await open('unknown');await ready(p);await p.getByLabel('Product name',{exact:true}).fill('Fictional new bottle');await p.getByRole('spinbutton',{name:'Selling price (P)',exact:true}).fill('40');await p.getByRole('button',{name:'Save product',exact:true}).click();await p.getByRole('button',{name:'I checked — retry',exact:true}).waitFor();
+ await p.getByLabel('Product name',{exact:true}).fill('Changed fictional bottle');assert.equal(await p.getByLabel('Product name',{exact:true}).inputValue(),'Fictional new bottle');
+ await p.getByRole('button',{name:'I checked — retry',exact:true}).click();await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.filter(c=>c.name==='saveBarProductWithStock').length===2);
+ const saves=(await calls(p)).filter(c=>c.name==='saveBarProductWithStock');assert.deepEqual(saves[0].payload,saves[1].payload);
+ results.push({case:'uncertain save edit',observed:'edits locked and explicit retry preserves the original operation and payload',keys:saves.map(c=>c.payload.operation_key)});await p.close()
 })
-test('recipe wizard availability checkbox is not honored by its actual saved payload',async()=>{
- const p=await open('recipe');await ready(p);await p.getByRole('checkbox',{name:/Available for sale/}).check();await p.getByRole('button',{name:'Save changes',exact:true}).click();await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.some(c=>c.name==='updateMenuItem'));const save=(await calls(p)).find(c=>c.name==='updateMenuItem');assert.equal(save.payload.is_available,false);assert.equal(save.payload.inventory_item_id,undefined)
- results.push({case:'recipe edit',observed:'initial availability retained despite checkbox; stock link omitted from update',payload:save.payload});await p.close()
+
+test('recipe wizard availability checkbox is honored by its actual saved payload',async()=>{
+ const p=await open('recipe');await ready(p);await p.getByRole('checkbox',{name:/Available for sale/}).check();await p.getByRole('button',{name:'Save changes',exact:true}).click();await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.some(c=>c.name==='updateMenuItem'));const save=(await calls(p)).find(c=>c.name==='updateMenuItem');assert.equal(save.payload.is_available,true);assert.equal(save.payload.inventory_item_id,undefined)
+ results.push({case:'recipe edit',observed:'requested availability is saved; stock link remains unchanged',payload:save.payload});await p.close()
 })
 test('wizard Cancel before Save and scanner fill create no catalog or stock mutation',async()=>{
  const p=await open('cancel');await ready(p);await p.getByRole('button',{name:'Scan Single barcode (optional)',exact:true}).click();await p.evaluate(()=>{for(const key of [...'000987','Enter'])window.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));});await p.waitForFunction(()=>Array.from(document.querySelectorAll('input')).some(input=>input.value==='000987'));assert.equal(await p.locator('label').filter({hasText:/^Single barcode \(optional\)/}).locator('input').inputValue(),'000987');await p.getByRole('button',{name:'Cancel',exact:true}).click();assert.deepEqual((await calls(p)).map(c=>c.name),['close']);assert.deepEqual(errors,[])
  results.push({case:'scan and Cancel',observed:'leading zeros preserved; only close callback'});await p.close()
 })
 
-test('Save & add another leaves a publication notice whose retry follows the new blank form key',async()=>{
- const p=await open('publication');await ready(p);await p.getByLabel('Product name',{exact:true}).fill('Fictional pending-publication item');await p.getByLabel(/^Selling price/).fill('30');await p.getByRole('button',{name:'Save & add another',exact:true}).click();await p.getByRole('button',{name:'Retry publication',exact:true}).waitFor()
+test('Save & add another retries publication with the saved product key',async()=>{
+ const p=await open('publication');await ready(p);await p.getByLabel('Product name',{exact:true}).fill('Fictional pending-publication item');await p.getByRole('spinbutton',{name:'Selling price (P)',exact:true}).fill('30');await p.getByRole('button',{name:'Save & add another',exact:true}).click();await p.getByRole('button',{name:'Retry publication',exact:true}).waitFor()
  const productSave=(await calls(p)).find(c=>c.name==='saveBarProductWithStock');assert.ok(productSave?.payload?.operation_key);assert.equal(await p.getByLabel('Product name',{exact:true}).inputValue(),'')
  await p.getByRole('button',{name:'Retry publication',exact:true}).click();await p.waitForFunction(()=>window.__PRODUCT_GUIDE_CALLS__.some(c=>c.name==='retryProductRequest'))
- const retry=(await calls(p)).find(c=>c.name==='retryProductRequest');assert.notEqual(retry.key,productSave.payload.operation_key)
- results.push({case:'publication notice after Save & add another',observed:'Retry publication uses the next blank form operation key, not the saved item key',original_saved_key:productSave.payload.operation_key,retry_key:retry.key,fixture_only:true});await p.close()
+ const retry=(await calls(p)).find(c=>c.name==='retryProductRequest');assert.equal(retry.key,productSave.payload.operation_key)
+ results.push({case:'publication notice after Save & add another',observed:'Retry publication uses the saved item key after the form resets',original_saved_key:productSave.payload.operation_key,retry_key:retry.key,fixture_only:true});await p.close()
 })
 
 test('modifier editor shows exact entry controls and sends only the parsed modifier payload',async()=>{

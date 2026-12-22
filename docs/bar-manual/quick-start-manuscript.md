@@ -9,6 +9,8 @@ This candidate quick-start is built by the candidate-only layout inputs in `buil
 
 ## Page 1 — opening
 
+If the sign-in screen shows the wrong cloud business, choose **Open saved local Bar** and verify the saved business name before entering credentials. Wait for the local workspace to reopen.
+
 Use this five-page card at the Till. Keep your PIN private. Stop if the business, outlet, operator or payment result is not clear.
 
 When creating a new local Bar, confirm the saved owner email and choose a 4–12 digit approval PIN and a 12–128 character owner password. If asked to resume, use the same saved owner identity and password; do not start setup again or reset the database. Ask support if the saved identity or original password is unknown.
@@ -16,6 +18,10 @@ When creating a new local Bar, confirm the saved owner email and choose a 4–12
 After setup, the app reopens. Sign in with the owner email and password you chose. In the Bar counter workspace, select Menu to add the first product, then select Stock to receive and verify its opening stock. Trading stays paused until the product menu and setup checks are ready. If the menu cannot be checked, refresh it; do not assume it is empty.
 
 ## Page 2 — saved receipt printing
+
+For a read-only product price, choose **Price check** on the Till card. Close the check to return to the same basket. Stock is not reserved.
+
+For several of the same item, choose **Scan quantity**, enter 1–99 and choose **Arm next scan**. Scan once within 15 seconds and check the basket. Use Cancel to disarm it.
 
 Never collect payment again because paper did not print. Open My sales (cashier's own history) or Manage > Sales (authorized manager/finance access), find the saved record and choose Print receipt. In the overlay, verify the saved receipt number and total, then choose Print receipt. If printing fails, check the selected printer and paper and print the same saved receipt again. Ask a manager or support only if the record is missing, Print receipt is unavailable, or printing keeps failing.
 
@@ -34,3 +40,30 @@ The incoming signed-peer operation is quarantined. The original local operation 
 If the Till says **Add your first product**, an authorized manager chooses **Add products**, creates products and records opening stock for stock-tracked items. **Products could not load** is a failed read: retry; for access denied, sign out and sign in to the intended business, then contact support if needed. Manage uses a personal PIN, separate from the sign-in password. Use **No PIN yet? Set up My Staff PIN** to create your own PIN while signed in, then return to unlock Manage.
 
 When you switch business or sign in again while data is loading, an earlier load may be stopped. If the app says **The business or signed-in session changed while data was loading**, refresh the workspace and check the business and operator before continuing. A stopped load is not evidence of missing products or missing stock.
+
+## Local Bar · interrupted tab addition
+
+Open **Open tabs** and look for **Saved tab addition**. Choose **Check status / retry original**. The addition may already have committed. If it was refused, choose **Dismiss refused attempt** and review the tab before adding again.
+### Local Bar · urgent recovery
+
+Open Manage > System Health > Local Recovery. Read Your protection at a glance and follow its next step. If a copy cannot be checked, reconnect the registered drive and choose Check copy status under Protection controls and advanced details. Use I need to recover my Bar if the main PC is lost. Preserve every till and its saved operations. Offline recovery help is available at sign-in.
+
+For an approved software update, an authorised manager can open Manage > System Health > Desktop application update. Check online when connected or select a signed local package. Review the version, resolve pending work and follow the backup and installation prompts. Trading remains available offline.
+
+
+### If a stock count reply is lost
+
+Open Stock and choose Check saved count. Keep the original operation until the local Bar confirms or refuses it. A recorded count does not change stock. A different authorised manager reviews and approves any variance in Review count variances. Recount if stock moved since the observation.
+
+### If a recurring expense reply is lost
+
+Open Manage > Bar expenses > Recurring expense drafts and choose Retry saved recurring action. Do not create a second expense while the result is uncertain. Review each due draft and its required receipt before confirming a posting.
+
+
+### Product setup review
+
+Use Template for editable defaults, then enter a new identity and choose a stock source. Review matching barcodes, confirm any archived restoration, and check the sale and pack consumption preview. Open Catalogue review and cleanup to inspect items needing attention.
+
+### Local Bar · owner sales briefing
+
+In Manage > Today, choose Publish owner summary and review the confirmation. Cloud Sync and an approved owner connection are required. Select the matching To date in the Manager owner view. Retry the saved publication in the same owner session if the result is uncertain.

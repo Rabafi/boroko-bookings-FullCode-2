@@ -1,13 +1,30 @@
 // @ts-check
 import { state } from '../state.js'
 import { requireAdmin, dedupePromise } from './infrastructure.js'
+import { localBarModeActive } from '../barNetworkPolicy.js'
+
+function assertHostedCommandCentralAvailable() {
+  if (localBarModeActive() !== false) {
+    throw Object.assign(new Error('Hosted Command Central exchange is unavailable for this local Bar workspace. Use local evidence or the approved Cloud Sync path.'), { code: 'NETWORK_POLICY' })
+  }
+}
+
+/** @param {string} key @param {() => Promise<unknown>} factory */
+function dedupeHostedCommandCentral(key, factory) {
+  try { assertHostedCommandCentralAvailable() } catch (error) { return Promise.reject(error) }
+  return dedupePromise(key, factory)
+}
 
 /** @param {string} fn @param {Record<string, unknown>} args @param {boolean} [useAdmin] @returns {Promise<unknown>} */
 async function callCommandCentralRpc(fn, args, useAdmin = false) {
+  // Local Bar administration must use verified local evidence or Cloud Sync.
+  // A missing runtime detector cannot establish that hosted RPC is safe.
+  assertHostedCommandCentralAvailable()
   // The desktop profile initializes state.supabase before command-central IPC;
   // a premature call still fails at `.rpc` exactly as it did before this view.
   const db = /** @type {NonNullable<typeof state.supabase>} */ (useAdmin ? requireAdmin() : state.supabase)
   const { data, error } = await db.rpc(fn, args)
+  assertHostedCommandCentralAvailable()
   if (error) throw error
   // The Supabase SDK exposes RPC `data` as upstream `any`; preserve the
   // existing envelope property reads without asserting that remote JSON is validated.
@@ -24,7 +41,7 @@ async function _getEffectiveFeatureFlags(lodgeId) {
 
 /** @param {unknown} lodgeId @returns {Promise<unknown>} */
 export function getEffectiveFeatureFlags(lodgeId) {
-  return dedupePromise(`cmdCentral:features:${lodgeId || state.lodgeId}`, () => _getEffectiveFeatureFlags(lodgeId))
+  return dedupeHostedCommandCentral(`cmdCentral:features:${lodgeId || state.lodgeId}`, () => _getEffectiveFeatureFlags(lodgeId))
 }
 
 /** @param {unknown} licenseId @returns {Promise<unknown[]>} */
@@ -37,7 +54,7 @@ async function _getActivationHistory(licenseId) {
 /** @param {unknown} licenseId @returns {Promise<unknown[]>} */
 export function getActivationHistory(licenseId) {
   // `_getActivationHistory` returns only the array accepted by its guard.
-  return /** @type {Promise<unknown[]>} */ (dedupePromise(`cmdCentral:history:${licenseId}`, () => _getActivationHistory(licenseId)))
+  return /** @type {Promise<unknown[]>} */ (dedupeHostedCommandCentral(`cmdCentral:history:${licenseId}`, () => _getActivationHistory(licenseId)))
 }
 
 /** @param {unknown} lodgeId @param {unknown} addonKey @param {unknown} [deactivatedBy] @param {unknown} [reason] @returns {Promise<unknown>} */
@@ -61,5 +78,5 @@ async function _getPendingUpgradeRequests(status = 'pending') {
 /** @param {unknown} status @returns {Promise<unknown[]>} */
 export function getPendingUpgradeRequests(status) {
   // `_getPendingUpgradeRequests` returns only the array accepted by its guard.
-  return /** @type {Promise<unknown[]>} */ (dedupePromise(`cmdCentral:upgrades:${status || 'all'}`, () => _getPendingUpgradeRequests(status)))
+  return /** @type {Promise<unknown[]>} */ (dedupeHostedCommandCentral(`cmdCentral:upgrades:${status || 'all'}`, () => _getPendingUpgradeRequests(status)))
 }

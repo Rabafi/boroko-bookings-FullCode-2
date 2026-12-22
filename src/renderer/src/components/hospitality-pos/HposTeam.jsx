@@ -7,6 +7,8 @@ import { canAccessCapability } from '../../../../shared/accessControl';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js';
 import { loadLocalHposTeam } from './bar-local/hposTeamLocalApi.js';
+import BarLocalWorkActionBanner from './bar-local/BarLocalWorkActionBanner.jsx';
+import { attendanceStateFromOpenRows, buildWorkSnapshot, deriveSurfaceWorkAction } from './bar-local/workAction.js';
 import { useSelfHealingRetry } from '../../utils/selfHealingRetry';
 import {
   HposButton,
@@ -129,6 +131,27 @@ export default function HposTeam() {
     ? shifts
     : shifts.filter((shift) => String(shift.role || 'staff').toLowerCase() === roleFilter), [roleFilter, shifts]);
   const roleOptions = useMemo(() => [...new Set(shifts.map((shift) => String(shift.role || 'staff').toLowerCase()))].sort(), [shifts]);
+
+  // Shared work-action banner, only from the verified local load:
+  // loadLocalHposTeam validates the complete actor/outlet-scoped snapshot
+  // before readState becomes 'verified', so reachable/session are proven
+  // only then. canTrade is passed only when the access snapshot carries
+  // pos.manage as an actual boolean (absent snapshot => builder omits).
+  // unresolvedMine is deliberately not passed — Team does not read Till
+  // unresolved work, and its pending-attendance warning is a separate
+  // attendance-domain state. shiftState stays 'unknown' (no Till read);
+  // the resulting check-status decision is suppressed by the banner.
+  const teamWorkSnapshot = localAuthority && readState === 'verified' ? buildWorkSnapshot({
+    authorityReachable: true,
+    sessionVerified: true,
+    canTrade: typeof access?.capabilities?.['pos.manage'] === 'boolean' ? access.capabilities['pos.manage'] : undefined,
+    cashModel: settings?.cash_model === 'shared_drawer' ? 'shared_drawer' : settings?.cash_model === 'personal_bank' ? 'personal_bank' : null,
+    attendanceRequired: Array.isArray(access?.entitlement?.enterprise_addons) && access.entitlement.enterprise_addons.includes('bar_accounting_workforce'),
+    attendanceState: attendanceStateFromOpenRows(shifts, localStaffId, true),
+    shiftState: 'unknown',
+    drawerState: 'unknown',
+  }, 'team') : null;
+  const teamWorkAction = teamWorkSnapshot ? deriveSurfaceWorkAction(teamWorkSnapshot, 'team') : null;
 
   const saveHandoverNote = async (event) => {
     event.preventDefault();
@@ -280,6 +303,7 @@ export default function HposTeam() {
       {actionError && <HposNotice tone="error">{actionError}</HposNotice>}
       {notice && <HposNotice>{notice}</HposNotice>}
       {attendancePending && <HposNotice tone="warning">A saved attendance change is waiting for its exact outcome. Repeat the same clock-in or clock-out with the staff PIN before making a different change.</HposNotice>}
+      {teamWorkAction && <BarLocalWorkActionBanner decision={teamWorkAction} />}
 
       <section className="hpos-team-summary" aria-label="Active shift summary">
         <article>

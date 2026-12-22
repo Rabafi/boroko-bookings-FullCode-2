@@ -284,8 +284,9 @@ export function pruneStaleDeviceSelection(selected, devices, permittedLodgeIds) 
 export function deviceNextStep(entry, options = {}) {
   if (!entry) return { kind: 'unknown', label: 'Select a device to see its evidence.' }
   const now = typeof options?.now === 'number' ? options.now : Date.now()
-  const failed = numOrNull(entry.failed ?? entry.failed_queue_count ?? entry.failed_queue) || 0
-  const pending = numOrNull(entry.pending ?? entry.pending_queue_count ?? entry.pending_queue) || 0
+  const failed = numOrNull(entry.failed ?? entry.failed_queue_count ?? entry.failed_queue)
+  const pending = numOrNull(entry.pending ?? entry.pending_queue_count ?? entry.pending_queue)
+  const unresolved = numOrNull(entry.unresolved ?? entry.unresolved_local_count)
   const heartbeat = isoOrNull(entry.heartbeatAt || entry.reported_at)
   const lastSync = isoOrNull(entry.lastSyncAt || entry.last_successful_sync_at || entry.last_sync_at)
   const reconciliation = text(entry.reconciliation || entry.reconciliation_state)
@@ -294,14 +295,20 @@ export function deviceNextStep(entry, options = {}) {
   const lastSyncAge = lastSync ? now - new Date(lastSync).getTime() : null
   const heartbeatStale = heartbeatAge === null || heartbeatAge > DEVICE_STALE_MS
 
+  if (heartbeatAge !== null && heartbeatAge < 0) {
+    return { kind: 'unknown', label: 'Heartbeat time is ahead of this clock. Check device time and request a fresh report.' }
+  }
   if (!heartbeat && !lastSync) {
     return { kind: 'no-signal', label: 'No report received for this device. Request a fresh report or check the local setup — no signal is not proof of no activity.' }
   }
-  if (failed > 0) {
+  if (failed !== null && failed > 0) {
     return { kind: 'failed-queue', label: `${failed} failed upload(s). Review on site using the local runbook. Do not replay financial work from Command Central.` }
   }
   if (reconciliation === 'mismatch') {
     return { kind: 'mismatch', label: 'Reconciliation mismatch reported. Review the local evidence with the customer; Command Central cannot correct local books.' }
+  }
+  if (unresolved !== null && unresolved > 0) {
+    return { kind: 'unresolved', label: `${unresolved} unresolved local item(s). Review the local evidence before further work.` }
   }
   if (heartbeatStale && lastSyncAge !== null && lastSyncAge <= DEVICE_STALE_MS) {
     return { kind: 'stale-heartbeat', label: 'Last confirmed sync succeeded, but the heartbeat is stale. Check whether the app is open and reporting on site — the queue evidence is not current.' }
@@ -312,8 +319,12 @@ export function deviceNextStep(entry, options = {}) {
   if (syncReady === false) {
     return { kind: 'auth-not-ready', label: 'Device reports replay auth is not ready. Follow the local runbook; do not force logout or replay from Command Central.' }
   }
-  if (pending > 0) {
+  if (pending !== null && pending > 0) {
     return { kind: 'pending', label: 'Device is reporting with pending uploads. Recheck after the next heartbeat before escalating.' }
   }
-  return { kind: 'healthy', label: 'Reporting normally. App version is not reported by this source.' }
+  if (failed === null || pending === null || unresolved === null || syncReady !== true || !lastSync ||
+      lastSyncAge === null || lastSyncAge < 0 || lastSyncAge > DEVICE_STALE_MS || reconciliation !== 'clear') {
+    return { kind: 'unknown', label: 'Some queue, authorization, synchronization or reconciliation evidence is missing. Request a fresh report.' }
+  }
+  return { kind: 'healthy', label: 'Reported queue and sync signals are clear. App version is not reported by this source.' }
 }

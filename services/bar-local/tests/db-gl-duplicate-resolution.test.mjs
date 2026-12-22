@@ -5,7 +5,7 @@ import { createHarness, sha256Json } from './harness.mjs'
 import { postManualFixture } from './manualJournalFixture.mjs'
 
 test('duplicate sale GL journals block close until a verified offset resolution (F01)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type) VALUES
        ('1000','Cash','asset'), ('2100','Tax payable','liability'), ('4000','Sales revenue','revenue')`

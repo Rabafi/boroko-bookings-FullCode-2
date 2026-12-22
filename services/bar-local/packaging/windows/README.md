@@ -137,14 +137,24 @@ Object keys are sorted recursively before hashing. This avoids signing a
 manifest that contains its own signature. The package's raw manifest checksum
 is still recorded separately for package identity. Keep using the explicit
 checkpoint requirement and the reviewed maintenance procedure; this does not
-enable automatic downloads or install from the till UI.
+enable automatic downloads or install from the till UI. The command-line
+`apply-update` entry point directs operators to authenticated administration,
+which checks open work and restores the checkpoint before file promotion.
+Packages that change migration files require the elevated server installer.
 
-1. Create a fresh encrypted backup and verify its manifest.
-2. Run the installer with the same paths and `-Upgrade`.
+1. Reconcile saved operations on every till, close all shifts and tabs, and
+   preserve the existing protected service configuration and backup key.
+2. Run the approved installer from an elevated console with the same paths,
+   `-Upgrade` and `-ConfirmDeviceQueuesReconciled`. The installer creates an
+   encrypted checkpoint and restores it to an isolated database before copying
+   service files. The server cannot inspect offline till queues.
 3. The installer validates the provision marker, applied migration checksums and
    data directory binding before changing roles or migrations.
 4. It refuses a downgrade, a checksum mismatch, a different data directory, a test
-   database or a schema without a readable `schema_migrations` table.
+   database or a schema without a readable `schema_migrations` table. It rechecks
+   the checkpoint and authority after stopping the service. If a later step
+   fails, keep the service stopped and retain the checkpoint and restore evidence.
+   Review the logs and use the authorised recovery procedure before restarting.
 
 ## Backup and restore
 

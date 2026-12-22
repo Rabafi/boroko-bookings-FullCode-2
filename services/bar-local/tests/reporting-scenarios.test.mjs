@@ -589,24 +589,16 @@ test('attempted-egress matrix: service purpose gates refuse with zero external a
       // --- licence purpose ---
       before = externalAttempts
       const licence = await admin('/v1/admin/entitlement/refresh', { body: {} })
-      if (policy === 'full') {
-        assert.notEqual(licence.status, 403, `full must pass the licence gate, got ${JSON.stringify(licence.body)}`)
-      } else {
-        assert.equal(licence.status, 403, JSON.stringify(licence.body))
-        assert.equal(externalAttempts, before, `${policy} licence refresh must attempt zero external calls (including auth renewal)`)
-        assert.match(JSON.stringify(licence.body), /NETWORK_POLICY/)
-      }
+      assert.equal(licence.status, 403, JSON.stringify(licence.body))
+      assert.equal(externalAttempts, before, `${policy} direct licence refresh must attempt zero external calls`)
+      assert.match(JSON.stringify(licence.body), /NETWORK_POLICY/)
 
       // --- encrypted-recovery purpose (recovery-auth reachable surface) ---
       before = externalAttempts
       const recovery = await admin('/v1/admin/cloud-recovery/status', { body: { auth_jwt: 'x'.repeat(48) } })
-      if (policy === 'full') {
-        assert.notEqual(recovery.status, 403, `full must pass the recovery gate, got ${JSON.stringify(recovery.body)}`)
-      } else {
-        assert.equal(recovery.status, 403, JSON.stringify(recovery.body))
-        assert.equal(externalAttempts, before, `${policy} cloud-recovery status must attempt zero external calls`)
-        assert.match(JSON.stringify(recovery.body), /NETWORK_POLICY/)
-      }
+      assert.equal(recovery.status, 403, JSON.stringify(recovery.body))
+      assert.equal(externalAttempts, before, `${policy} direct recovery must attempt zero external calls`)
+      assert.match(JSON.stringify(recovery.body), /NETWORK_POLICY/)
     })
   }
 })

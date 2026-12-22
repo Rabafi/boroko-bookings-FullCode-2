@@ -17,6 +17,7 @@ import { WASTE_MOVEMENT_PREFIX } from '../../../../shared/wasteSummary'
 import { transportErrorMessage } from '../../../../shared/transportErrors'
 import { isArchivedOnlyStockItem } from '../../../../shared/archivedStock'
 import { createLocalHposStockApi } from './bar-local/nativeStockApi.js'
+import DailyCountShortlist from './bar-local/DailyCountShortlist.jsx'
 
 /** @typedef {{rows: unknown[], source: unknown, complete: boolean, loading: boolean, error: string}} StockHistoryReadState */
 
@@ -104,14 +105,28 @@ export default function HposStock() {
   // Products screen so stock reads/writes never fall through to cloud IPC.
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true
   const currency = settings?.currency || ''
-  const canManage = canAccessCapability(access, 'inventory.manage')
+  const hasStockCapability = canAccessCapability(access, 'inventory.manage')
+  const stockScopeKey = `${String(user?.id || '')}|${String(settings?.outlet_id || '')}`
+  const [stockJournal, setStockJournal] = useState(/** @type {{scope:string, checked:boolean, error:string, other:boolean}|null} */ (null))
+  const [stockJournalRefresh, setStockJournalRefresh] = useState(0)
+  const [pendingStockAction, setPendingStockAction] = useState(/** @type {{operationId:string, mode:string, itemName:string, at:number, canRetry?:boolean}|null} */ (null))
+  const [countReviewOpen, setCountReviewOpen] = useState(false)
+  const [shortlistOpen, setShortlistOpen] = useState(false)
+  const [countReviews, setCountReviews] = useState(/** @type {any[]} */ ([]))
+  const [countPatterns, setCountPatterns] = useState(/** @type {any[]|null} */ (null))
+  const [countReviewRead, setCountReviewRead] = useState(/** @type {'idle'|'loading'|'ready'|'error'} */ ('idle'))
+  const [countReviewForm, setCountReviewForm] = useState(/** @type {{countId:string, operationId:string, reason:string, pin:string, lot:boolean, disposition:string}|null} */ (null))
+  const countReviewSequence = useRef(0)
+  const canManage = hasStockCapability && (!localAuthority || (stockJournal?.scope === stockScopeKey
+    && stockJournal.checked && !stockJournal.error && !stockJournal.other && !pendingStockAction))
   const stockApi = useMemo(() => localAuthority
-    ? createLocalHposStockApi(window.api?.barLocal, { canManageMenu: canManage })
-    : window.api, [localAuthority, canManage])
+    ? createLocalHposStockApi(window.api?.barLocal, { canManageMenu: hasStockCapability })
+    : window.api, [localAuthority, hasStockCapability])
   const inventoryApi = stockApi.inventory
   const outletsApi = stockApi.outlets
   const posApi = stockApi.pos
   const localOutletId = localAuthority ? String(settings?.outlet_id || '') : ''
+  const canReviewCounts = localAuthority && canAccessCapability(access, 'inventory.approve')
   // `null` is the canonical unrestricted value (manager/admin); an array is
   // an assigned-outlet scope (cashier/supervisor). Never turn an empty scoped
   // array into a lodge-wide request.
@@ -161,7 +176,6 @@ export default function HposStock() {
   const barcodeInputRef = useRef(null)
   const [stockItemOperation, setStockItemOperation] = useState(/** @type {{ id: string, payload: string }|null} */ (null))
   const [stockItemOutcomeUnknown, setStockItemOutcomeUnknown] = useState(false)
-  const [pendingStockAction, setPendingStockAction] = useState(/** @type {{operationId:string, mode:string, itemName:string, at:number}|null} */ (null))
   const [actionForm, setActionForm] = useState({ quantity: '', reasonCode: '', reasonDetail: '', reason: '', approvalPin: '' })
   const stockReadSequence = useRef(0)
 
@@ -283,20 +297,32 @@ export default function HposStock() {
   // durable journal is the source of truth, so the freeze returns until
   // the operator checks the exact saved operation.
   useEffect(() => {
+    countReviewSequence.current += 1
+    setCountReviewOpen(false); setCountReviewForm(null); setCountReviews([]); setCountReviewRead('idle')
     if (!localAuthority) return undefined
     let active = true
+    setStockJournal(null)
+    setPendingStockAction(null)
     ;(async () => {
       try {
         const open = await window.api?.barLocal?.getOpenIntents?.()
-        if (!active || !Array.isArray(open)) return
-        const saved = open.find((entry) => entry?.command === 'stock.batch.record' || entry?.command === 'stock.waste')
+        if (!active) return
+        if (!Array.isArray(open)) throw new Error('The saved stock journal could not be checked.')
+        const saved = open.find((entry) => ['stock.batch.record', 'stock.waste', 'stock.stocktake', 'stock.count.apply', 'stock.liquor_count'].includes(entry?.command))
         if (saved?.operation_id) {
-          setPendingStockAction((current) => current || { operationId: String(saved.operation_id), mode: saved.command === 'stock.waste' ? 'waste' : 'count', itemName: 'Saved stock operation', at: Date.now() })
+          const time = Date.parse(String(saved.created_at || ''))
+          const sameScope = saved.scope?.actor_staff_id === user?.id && saved.scope?.outlet_id === settings?.outlet_id
+            && typeof saved.payload_hash === 'string' && /^[0-9a-f]{64}$/i.test(saved.payload_hash)
+          setPendingStockAction({ operationId: String(saved.operation_id), mode: saved.command === 'stock.waste' ? 'waste' : saved.mode || 'count',
+            itemName: 'Saved stock operation', at: Number.isFinite(time) ? time : 0, canRetry: sameScope })
         }
-      } catch { /* journal read failure keeps the screen usable; outcome state stays honest */ }
+        setStockJournal({ scope: stockScopeKey, checked: true, error: '', other: open.some((entry) => entry !== saved) })
+      } catch (cause) {
+        if (active) setStockJournal({ scope: stockScopeKey, checked: false, error: cause?.message || 'The saved stock journal could not be checked.', other: false })
+      }
     })()
     return () => { active = false }
-  }, [localAuthority])
+  }, [localAuthority, stockScopeKey, stockJournalRefresh, user?.id, settings?.outlet_id])
 
   // Self-heal a failed stock load until the operator opens a dialog or saves;
   // loadItems is sequence-guarded and read-only.
@@ -520,7 +546,7 @@ export default function HposStock() {
   }
 
   const recordStockAction = async () => {
-    if (!stockAction?.item) return
+    if (!canManage || !stockAction?.item) return
     if (stockAction.mode === 'count' && !stockCountsQueueable) {
       setError('Reconnect and refresh the stock list before recording a physical count. Nothing is saved without a known item baseline.')
       return
@@ -573,7 +599,9 @@ export default function HposStock() {
         throw withStockOutcome(new Error(result?.error || 'Could not record this stock change.'), result, stockAction.operationId)
       }
       setPendingStockAction(null)
-      setNotice(formatStockMutationNotice(stockAction.mode, stockAction.item.name, result))
+      setNotice(localAuthority && stockAction.mode === 'count'
+        ? `Count evidence for ${stockAction.item.name} was recorded. A manager must review any variance separately.`
+        : formatStockMutationNotice(stockAction.mode, stockAction.item.name, result))
       setStockAction(null); setActionForm({ quantity: '', reasonCode: '', reasonDetail: '', reason: '', approvalPin: '' })
       await loadItems()
     } catch (saveError) {
@@ -581,7 +609,7 @@ export default function HposStock() {
       if (localAuthority && typed.outcome === 'unknown') {
         // NEXT-23: freeze the saved attempt; recovery reuses the exact
         // operation ID — a resubmit never mints a new count.
-        setPendingStockAction({ operationId: typed.operationId || stockAction.operationId, mode: stockAction.mode, itemName: stockAction.item.name, at: Date.now() })
+        setPendingStockAction({ operationId: typed.operationId || stockAction.operationId, mode: stockAction.mode, itemName: stockAction.item.name, at: Date.now() }); setStockAction(null)
       }
       setError(saveError?.message || 'Could not record this stock change.')
     }
@@ -614,7 +642,7 @@ export default function HposStock() {
   }
 
   const postCountAll = async () => {
-    if (!stockCountsQueueable || !countLines.length) return
+    if (!canManage || !stockCountsQueueable || !countLines.length) return
     const invalid = countLines.find((line) => String(line.actual_qty ?? '').trim() === '' || !Number.isFinite(Number(line.actual_qty)) || Number(line.actual_qty) < 0 || ((line.reason_code === 'other' || Number(line.actual_qty) !== Number(line.expected_qty)) && !String(line.reason || '').trim()))
     if (invalid) { setError('Enter a non-negative quantity for every line; add a detail for an exceptional reason or variance.'); return }
     setSaving(true); setError(''); setNotice('')
@@ -629,12 +657,12 @@ export default function HposStock() {
         throw withStockOutcome(new Error(result?.error || 'Could not post the physical count.'), result, countOperationId)
       }
       setCountAllOpen(false)
-      setNotice(result.offline ? 'Count saved on this computer and queued. It remains pending until the server confirms it.' : `Count All posted for ${countLines.length} item${countLines.length === 1 ? '' : 's'}.`)
+      setNotice(result.offline ? 'Count saved on this computer and queued. It remains pending until the server confirms it.' : localAuthority ? 'Count evidence recorded. A manager must review any variance separately.' : `Count All posted for ${countLines.length} item${countLines.length === 1 ? '' : 's'}.`)
       if (!result.offline) { setCountLines([]); setCountOperationId(null) }
       await loadItems()
     } catch (postError) {
       const typed = /** @type {Error & {outcome?: string, operationId?: string}} */ (postError)
-      if (localAuthority && typed.outcome === 'unknown') setPendingStockAction({ operationId: typed.operationId || countOperationId, mode: 'count-all', itemName: 'Count All', at: Date.now() })
+      if (localAuthority && typed.outcome === 'unknown') { setPendingStockAction({ operationId: typed.operationId || countOperationId, mode: 'count-all', itemName: 'Count All', at: Date.now() }); setCountAllOpen(false) }
       setError(postError?.message || 'Could not post the physical count.')
     }
     finally { setSaving(false) }
@@ -675,6 +703,7 @@ export default function HposStock() {
   }
 
   const postDelivery = async () => {
+    if (!canManage) return
     const invalid = deliveryLines.find((line) => !Number.isFinite(Number(line.quantity)) || Number(line.quantity) <= 0 || ((line.reason_code === 'other') && !String(line.reason || '').trim()))
     if (!deliveryLines.length || invalid) { setError('Add at least one delivery line with a positive quantity; add detail when using Other.'); return }
     setSaving(true); setError(''); setNotice('')
@@ -694,10 +723,49 @@ export default function HposStock() {
       await loadItems()
     } catch (postError) {
       const typed = /** @type {Error & {outcome?: string, operationId?: string}} */ (postError)
-      if (localAuthority && typed.outcome === 'unknown') setPendingStockAction({ operationId: typed.operationId || deliveryOperationId, mode: 'receive', itemName: 'Delivery', at: Date.now() })
+      if (localAuthority && typed.outcome === 'unknown') { setPendingStockAction({ operationId: typed.operationId || deliveryOperationId, mode: 'receive', itemName: 'Delivery', at: Date.now() }); setDeliveryOpen(false) }
       setError(postError?.message || 'Could not receive the delivery.')
     }
     finally { setSaving(false) }
+  }
+
+  const openCountReviews = async () => {
+    if (!canReviewCounts) return
+    const sequence = ++countReviewSequence.current
+    setCountReviewOpen(true); setCountReviewForm(null); setCountReviews([]); setCountPatterns(null); setCountReviewRead('loading'); setError('')
+    try {
+      const { rows, patterns } = await inventoryApi.getCountReviewSnapshot(localOutletId)
+      if (sequence === countReviewSequence.current) { setCountReviews(rows); setCountPatterns(patterns); setCountReviewRead('ready') }
+    } catch (cause) {
+      if (sequence === countReviewSequence.current) { setCountReviewRead('error'); setError(cause?.message || 'Count reviews could not be loaded. Refresh before reviewing.') }
+    }
+  }
+
+  const applyCountReview = async () => {
+    if (!canReviewCounts || !canManage || !countReviewForm || saving) return
+    const { countId, operationId, reason, pin } = countReviewForm
+    if (!reason.trim() || reason.length > 500 || !/^\d{4,12}$/.test(pin)) {
+      setError('Enter the adjustment reason and a different authorised manager’s PIN.')
+      return
+    }
+    setSaving(true); setError(''); setNotice('')
+    try {
+      const result = await inventoryApi.applyCountVariance(countId, reason.trim(), operationId, pin, countReviewForm.lot ? countReviewForm.disposition : null)
+      if (!result?.success) throw withStockOutcome(new Error(result?.error || 'The variance was not applied.'), result, operationId)
+      setCountReviewForm(null); setCountReviewOpen(false)
+      setNotice('The approved variance was applied to the original count.')
+      await loadItems()
+    } catch (cause) {
+      const typed = /** @type {Error & {outcome?: string, operationId?: string}} */ (cause)
+      if (typed.outcome === 'unknown') {
+        setPendingStockAction({ operationId: typed.operationId || operationId, mode: 'apply', itemName: 'Count variance', at: Date.now() })
+        setCountReviewOpen(false); setCountReviewForm(null)
+      } else {
+        // A definitive refusal can be reviewed again with a new operation.
+        setCountReviewForm((form) => form ? { ...form, pin: '', operationId: crypto.randomUUID() } : null)
+      }
+      setError(typed.message || 'The variance could not be applied.')
+    } finally { setSaving(false) }
   }
 
   // NEXT-23: resolve an ambiguous stock outcome against the durable
@@ -705,18 +773,22 @@ export default function HposStock() {
   // exact original envelope (or returns its terminal outcome); a refused
   // outcome clears the freeze with a definitive explanation.
   const checkSavedStockAction = async () => {
-    if (!pendingStockAction || saving) return
+    if (!pendingStockAction || pendingStockAction.canRetry === false || saving) return
     setSaving(true); setError(''); setNotice('')
     try {
       const result = await window.api.barLocal.retryOperation(pendingStockAction.operationId)
-      if (result?.outcome === 'committed_local') {
+      if (result?.outcome === 'committed_local' && result?.receipt?.operation_id === pendingStockAction.operationId) {
+        setStockJournal(null)
         setPendingStockAction(null)
         setStockAction(null); setCountAllOpen(false); setDeliveryOpen(false)
         setNotice('The saved stock operation was confirmed by the local Bar. No duplicate count was recorded.')
         await loadItems()
+        setStockJournalRefresh((value) => value + 1)
       } else if (result?.outcome === 'refused') {
+        setStockJournal(null)
         setPendingStockAction(null)
         setError(result?.error?.message || 'The local Bar refused the saved stock operation. You may correct and submit a new count.')
+        setStockJournalRefresh((value) => value + 1)
       } else {
         setError('The saved stock operation is still unresolved. Keep its details and check again; do not start another stock change for this item.')
       }
@@ -768,8 +840,12 @@ export default function HposStock() {
         <button type="button" onClick={printBlankCountSheet} disabled={loading || !filtered.length} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: '1px solid #d7c4ba', color: '#54434f', background: '#fff', fontSize: 12, fontWeight: 800 }}><Printer size={14} /> Print blank count sheet</button>
         <button type="button" onClick={loadAllHistory} disabled={loading} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: '1px solid #d7c4ba', color: '#54434f', background: '#fff', fontSize: 12, fontWeight: 800 }}><History size={14} /> View full history</button>
         {canManage && <><button type="button" onClick={openCountAll} disabled={loading || !stockCountsQueueable || !scopedItems.length} title={stockCountsReady ? 'Count All' : 'Count All (queues offline)'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: 0, color: '#fff', background: stockCountsReady ? '#3d2b34' : '#b6a8ac', fontSize: 12, fontWeight: 800 }}><ClipboardCheck size={14} /> Count All</button><button type="button" onClick={openDelivery} disabled={loading || !scopedItems.length} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: '1px solid #d7c4ba', color: '#54434f', background: '#fff', fontSize: 12, fontWeight: 800 }}><PackageCheck size={14} /> Receive delivery</button></>}
-        <small style={{ flex: '1 1 100%', color: '#806f76', fontSize: 11 }}>History is read-only and source-labelled. Stock linked only to archived products is hidden by default; tick Show archived to count or receive it. Count All requires a complete server read and posts every line through one audited RPC; deliveries never ask for supplier, PO, lot, expiry or valuation data.</small>
+        {canReviewCounts && <button type="button" onClick={() => void openCountReviews()} disabled={loading} className="hpos-secondary-action"><ClipboardCheck size={14} /> Review count variances</button>}
+        {canReviewCounts && localOutletId && <button type="button" aria-expanded={shortlistOpen} onClick={() => setShortlistOpen(value => !value)} className="hpos-secondary-action"><ClipboardCheck size={14} /> Daily count shortlist</button>}
+        <small style={{ flex: '1 1 100%', color: '#806f76', fontSize: 11 }}>History is read-only and source-labelled. Stock linked only to archived products is hidden by default; tick Show archived to count or receive it. Count All requires a complete server read. Local counts record evidence and require separate approval for any variance; deliveries never ask for supplier, PO, lot, expiry or valuation data.</small>
       </section>
+      {canReviewCounts && shortlistOpen && localOutletId && user?.id && <DailyCountShortlist
+        key={stockScopeKey} outletId={localOutletId} actorStaffId={String(user.id)} />}
       {showCreate && barOnly && <div className="no-print" aria-label="Bar category suggestions" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 10, color: '#806f76', fontSize: 11 }}><span style={{ fontWeight: 800 }}>Suggested categories:</span>{BAR_CATEGORY_SUGGESTIONS.map((category) => <button key={category} type="button" onClick={() => setNewItem((current) => ({ ...current, category }))} style={{ border: '1px solid #d7c4ba', borderRadius: 999, padding: '5px 9px', background: '#fff', color: '#54434f', fontSize: 11, fontWeight: 750 }}>{category}</button>)}</div>}
       <section style={{
         position: 'relative', overflow: 'hidden', borderRadius: 20, padding: '24px', color: '#fff',
@@ -814,7 +890,9 @@ export default function HposStock() {
           </div>
         </div>
         {error && <ErrorNotice style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#9a3027', background: '#fff1ef', fontSize: 12 }}>{transportErrorMessage(error)}</ErrorNotice>}
-        {pendingStockAction && <div role="alert" style={{ margin: '0 16px 12px', padding: '10px 12px', borderRadius: 10, color: '#6b4e12', background: '#fff6df', border: '1px solid #efd9a7', fontSize: 12 }}>A saved stock operation ({pendingStockAction.mode === 'count-all' ? 'Count All' : pendingStockAction.itemName}) has an unknown local outcome from {new Date(pendingStockAction.at).toLocaleString()}. Check it before starting another stock change — the original operation is reused, not duplicated. <button type="button" onClick={() => void checkSavedStockAction()} disabled={saving} style={{ marginLeft: 8, border: '1px solid #c9a44a', background: '#fffdf5', borderRadius: 8, padding: '4px 10px', fontWeight: 800, fontSize: 11, cursor: 'pointer' }}>{saving ? 'Checking…' : 'Check saved count'}</button></div>}
+        {pendingStockAction && <div role="alert" style={{ margin: '0 16px 12px', padding: '10px 12px', borderRadius: 10, color: '#6b4e12', background: '#fff6df', border: '1px solid #efd9a7', fontSize: 12 }}>A saved stock operation ({pendingStockAction.mode === 'count-all' ? 'Count All' : pendingStockAction.itemName}) has an unknown local outcome{pendingStockAction.at ? ` from ${new Date(pendingStockAction.at).toLocaleString()}` : ''}. Stock changes are paused until the original operation is resolved. {pendingStockAction.canRetry === false ? 'Sign in as the original operator on the original till to recover it.' : <button type="button" onClick={() => void checkSavedStockAction()} disabled={saving} style={{ marginLeft: 8, border: '1px solid #c9a44a', background: '#fffdf5', borderRadius: 8, padding: '4px 10px', fontWeight: 800, fontSize: 11, cursor: 'pointer' }}>{saving ? 'Checking…' : 'Check saved count'}</button>}</div>}
+        {localAuthority && stockJournal?.scope === stockScopeKey && stockJournal.error && <div role="alert">{stockJournal.error} <button type="button" onClick={() => setStockJournalRefresh((value) => value + 1)}>Retry journal check</button></div>}
+        {localAuthority && stockJournal?.scope === stockScopeKey && stockJournal.other && <div role="alert">Another saved operation must be resolved before changing stock. Open Manage &gt; System Health to review it.</div>}
         {notice && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#215e47', background: '#e9f6ef', fontSize: 12 }}>{notice}</div>}
         {localAuthority && !stockReadVerified && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#79551e', background: '#fff6df', fontSize: 12 }}>Local stock is unavailable or unverified. Refresh the local stock read before relying on counts; this state does not confirm an empty stock list.</div>}
         {localAuthority && stockReadVerified && !scopedItems.length && <div role="status" style={{ margin: 16, padding: '10px 12px', borderRadius: 10, color: '#695961', background: '#fffdf9', fontSize: 12 }}>Verified local stock list is empty for this Bar outlet. Add the first counted item through the existing Products setup flow.</div>}
@@ -841,6 +919,34 @@ export default function HposStock() {
 
       {showCreate && <div className="hpos-modal-backdrop" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-create-title"><button className="hpos-service-dialog__close" type="button" onClick={() => { setShowCreate(false); setEditingItem(null); setStockItemOperation(null); setStockItemOutcomeUnknown(false) }} disabled={saving || stockItemOutcomeUnknown} aria-label="Close"><X size={18}/></button><p className="hpos-eyebrow">Base bar stock</p><h2 id="bar-stock-create-title">{editingItem ? 'Edit stock item' : 'Add a counted stock item'}</h2><p>{editingItem ? 'Update the name, category, counted unit, reorder point or cost basis. Use Receive, Count or Waste to change on-hand stock.' : 'Use one record for the exact unit you count, such as a 330ml bottle, one keg, one snack packet, one prepared food portion, or kilograms of potatoes.'}</p><div className="hpos-service-form hpos-service-form--two"><label className="is-wide">Item name<input autoFocus value={newItem.name} onChange={(e) => setNewItem({ ...newItem, name: e.target.value })} placeholder="Heineken 330ml" disabled={stockItemOutcomeUnknown}/></label><label>Category<input value={newItem.category} onChange={(e) => setNewItem({ ...newItem, category: e.target.value })} disabled={stockItemOutcomeUnknown}/></label><label>Counted unit<select value={newItem.unit} onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })} disabled={stockItemOutcomeUnknown}>{BAR_COUNTED_UNITS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><small>Use kilograms or grams for weighed ingredients such as potatoes.</small></label>{localAuthority ? <label>Stock location<input readOnly value={outlets.find((outlet) => String(outlet.id) === localOutletId)?.name || 'Unavailable'} /><small>Bound to the authenticated Bar outlet.</small></label> : <label>Stock location<select value={newItem.outlet_id || ''} onChange={(e) => setNewItem({ ...newItem, outlet_id: e.target.value })} disabled={stockItemOutcomeUnknown}><option value="">Unassigned</option>{outlets.filter((outlet) => outlet?.is_active !== false).map((outlet) => <option key={outlet.id} value={outlet.id}>{outlet.name}{outlet.type === 'beverage' ? ' (Bar)' : ''}</option>)}</select>{barOnly && <small>Use a Bar location when this item may be sold as a 6-pack, 12-pack or case.</small>}</label>}{!editingItem && <label>Opening quantity<input type="number" min="0" step="0.01" value={newItem.opening_stock} onChange={(e) => setNewItem({ ...newItem, opening_stock: e.target.value })} disabled={stockItemOutcomeUnknown}/></label>}<label>Low-stock level<input type="number" min="0" step="0.01" value={newItem.reorder_level} onChange={(e) => setNewItem({ ...newItem, reorder_level: e.target.value })} disabled={stockItemOutcomeUnknown}/></label><label className="is-wide">Barcode<div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input ref={barcodeInputRef} value={newItem.barcode} onChange={(e) => { setBarcodeTouched(true); setBarcodeScanStatus(''); setNewItem({ ...newItem, barcode: e.target.value }) }} placeholder="Scan or enter barcode" inputMode="text" autoComplete="off" style={{ flex: 1 }} disabled={stockItemOutcomeUnknown}/><button type="button" onClick={() => { setBarcodeCaptureActive(true); setBarcodeScanStatus('Waiting for scanner…'); requestAnimationFrame(() => barcodeInputRef.current?.focus()) }} disabled={saving || stockItemOutcomeUnknown} aria-label="Scan barcode"><ScanLine size={14} /> {barcodeCaptureActive ? 'Scanning…' : 'Scan'}</button>{newItem.barcode && <button type="button" onClick={() => { setNewItem({ ...newItem, barcode: '' }); setBarcodeTouched(true); setBarcodeScanStatus('Barcode cleared') }} disabled={saving || stockItemOutcomeUnknown} aria-label="Clear barcode"><X size={14} /></button>}</div><small>Leading zeroes are preserved. Scan the product label or enter the code manually.</small>{barcodeScanStatus && <span role="status" style={{ display: 'block', marginTop: 4, color: barcodeCaptureActive ? '#79551e' : '#28624d', fontSize: 11 }}>{barcodeScanStatus}</span>}</label><label>Unit cost ({currency})<input type="number" min="0" step="0.01" value={newItem.unit_cost} onChange={(e) => setNewItem({ ...newItem, unit_cost: e.target.value })} disabled={stockItemOutcomeUnknown}/></label></div>{stockItemOutcomeUnknown && <p role="alert">The save outcome is unknown. Retry with these unchanged details to resolve the saved operation; the form is locked.</p>}<footer><button type="button" onClick={() => { setShowCreate(false); setEditingItem(null); setStockItemOperation(null); setStockItemOutcomeUnknown(false) }} disabled={saving || stockItemOutcomeUnknown}>Cancel</button><button type="button" className="hpos-primary-action" onClick={saveItem} disabled={saving}>{saving ? 'Saving…' : stockItemOutcomeUnknown ? 'Retry exact save' : editingItem ? 'Save changes' : 'Add stock item'}</button></footer></section></div>}
 
+      {countReviewOpen && <div className="hpos-modal-backdrop" role="presentation"><section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="count-review-title">
+        <h2 id="count-review-title">Review count variances</h2>
+        <p>Counts preserve the original observation. A different authorised manager must approve an adjustment. Stock that moved since the count requires a new count.</p>
+        {countReviewRead === 'loading' && <p role="status">Loading verified count reviews…</p>}
+        {countReviewRead === 'error' && <p role="alert">Count reviews are unavailable. <button type="button" onClick={() => void openCountReviews()}>Retry reviews</button></p>}
+        {countReviewRead === 'ready' && countPatterns === null && <p role="status">Repeated-count guidance is unavailable because the trading date or source snapshot could not be verified.</p>}
+        {countReviewRead === 'ready' && Boolean(countPatterns?.length) && <details>
+          <summary>Repeated count differences for review</summary>
+          <p>These signals use the latest count on each of five trading dates within 45 days. At least three differences were at least one base unit and 5% of the recorded quantity. They do not establish a cause.</p>
+          {countPatterns?.map((pattern) => <div key={`${pattern.productId}:${pattern.lotId || ''}`}>
+            <strong>{pattern.productName || pattern.productId}</strong>{pattern.lotId && <> · Lot {pattern.lotId}</>} · {pattern.materialCount} of 5 dates
+            <ul>{pattern.sources.map((source) => <li key={source.id}>{source.date} · Difference {source.difference} {pattern.unit} · Count {source.id}</li>)}</ul>
+          </div>)}
+        </details>}
+        {countReviewRead === 'ready' && countReviews.filter((row) => ['pending', 'conflict'].includes(row.status)).length === 0 && <p>No pending variances are available.</p>}
+        {countReviews.filter((row) => ['pending', 'conflict'].includes(row.status)).map((row) => <div key={row.id} style={{ padding: '10px 0', borderBottom: '1px solid #ddd' }}>
+          <strong>{row.product_name}</strong> · Recorded {row.baseline_quantity} {row.unit} · Counted {row.counted_quantity} {row.unit}
+          <small style={{ display: 'block' }}>{row.reason}</small>
+          {row.status === 'conflict' ? <p role="status">Stock changed after this observation. Recount before applying.</p> : canManage && <button type="button" onClick={() => setCountReviewForm({ countId: row.id, operationId: crypto.randomUUID(), reason: '', pin: '', lot: Boolean(row.lot_id), disposition: 'unexplained' })}>Review adjustment</button>}
+        </div>)}
+        {countReviewForm && <form onSubmit={(event) => { event.preventDefault(); void applyCountReview() }}>
+          {countReviewForm.lot && <label>Variance disposition<select value={countReviewForm.disposition} onChange={(event) => setCountReviewForm({ ...countReviewForm, disposition: event.target.value })}><option value="unexplained">Unexplained variance</option><option value="waste">Waste</option><option value="comp">Comp-related shortage</option></select></label>}
+          <label>Adjustment reason<input value={countReviewForm.reason} maxLength={500} onChange={(event) => setCountReviewForm({ ...countReviewForm, reason: event.target.value })} required /></label>
+          <label>Different manager’s PIN<input type="password" inputMode="numeric" autoComplete="off" value={countReviewForm.pin} onChange={(event) => setCountReviewForm({ ...countReviewForm, pin: event.target.value })} required /></label>
+          <button type="submit" disabled={saving || !canManage}>{saving ? 'Applying…' : 'Approve and apply variance'}</button>
+        </form>}
+        <button type="button" disabled={saving} onClick={() => { countReviewSequence.current += 1; setCountReviewOpen(false); setCountReviewForm(null) }}>Close</button>
+      </section></div>}
       {countAllOpen && (
         <div className="hpos-modal-backdrop" role="presentation">
           <section className="hpos-service-dialog" role="dialog" aria-modal="true" aria-labelledby="bar-stock-count-all-title" style={{ maxWidth: 900 }}>
@@ -855,7 +961,7 @@ export default function HposStock() {
               </table>
             </div>
             <label style={{ display: 'block', marginTop: 10 }}>Batch note (optional)<input value={countNotes} onChange={(event) => setCountNotes(event.target.value)} maxLength={300} placeholder="Weekly bar count" /></label>
-            <footer><button type="button" onClick={() => { setCountAllOpen(false); setCountOperationId(null) }} disabled={saving}>Cancel</button><button type="button" className="hpos-primary-action" onClick={postCountAll} disabled={saving || !stockCountsQueueable}>{saving ? 'Posting…' : 'Post Count All'}</button></footer>
+            <footer><button type="button" onClick={() => { setCountAllOpen(false); setCountOperationId(null) }} disabled={saving}>Cancel</button><button type="button" className="hpos-primary-action" onClick={postCountAll} disabled={saving || !stockCountsQueueable}>{saving ? 'Posting…' : 'Record Count All'}</button></footer>
           </section>
         </div>
       )}

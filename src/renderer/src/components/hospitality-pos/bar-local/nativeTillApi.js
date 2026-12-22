@@ -739,7 +739,26 @@ export function createLocalHposTillApi(bridge, user) {
   }
   const clearTabWorkflow = (scope) => {
     try { globalThis.localStorage?.removeItem(tabWorkflowKey(scope)) }
-    catch { throw new Error('The tab was saved, but its local recovery marker could not be cleared. Keep the tab open and ask the owner to reconcile the device record.') }
+    catch { throw new Error('The local tab recovery marker could not be cleared. Keep the operation reference and ask the owner to reconcile the device record.') }
+  }
+  const submitStoredTabAdd = async (record, scopeRecord) => {
+    const savedVersion = record?.expectedVersion ?? record?.addPayload?.expected_version
+    if (!record || !LOCAL_UUID.test(String(record.tabId || ''))
+      || !Number.isSafeInteger(savedVersion) || savedVersion < 1
+      || record.addPayload?.tab_id !== record.tabId || record.addPayload?.expected_version !== savedVersion
+      || !Array.isArray(record.addPayload?.items) || !record.addPayload.items.length
+      || !LOCAL_UUID.test(String(record.addOperationId || ''))) {
+      throw new Error('The saved tab-add identity, version or contents are incomplete. Keep the record and have it reconciled before retrying.')
+    }
+    const operations = createHposLocalOps(bridge, { scopeKey: tabScopeKey(scopeRecord) })
+    const added = await operations.submit({ key: `tab-add:${record.tabId}:${savedVersion}:${record.addOperationId}`,
+      command: 'tab.add', payload: record.addPayload, operationId: record.addOperationId })
+    if (!added?.success) {
+      writeTabWorkflow(scopeRecord, { ...record, stage: 'addition_refused' })
+      return { success: false, code: added?.code, error: added?.error || 'The local Bar refused to add these tab lines.' }
+    }
+    clearTabWorkflow(scopeRecord)
+    return { success: true, tab: { tab_id: record.tabId, version: savedVersion + 1 }, offline: false }
   }
   const localTabItems = (tab) => (tab.lines || []).filter((line) => line?.status === 'open').map((line) => ({
     id: line.tab_line_id,
@@ -1250,25 +1269,7 @@ export function createLocalHposTillApi(bridge, user) {
         if (workflow?.stage === 'opening' && existingTab) {
           throw new Error('A new local tab is still being opened from an earlier hold. Resolve that exact hold before changing another tab.')
         }
-        const submitStoredAdd = async (record) => {
-          const savedVersion = record?.expectedVersion ?? record?.addPayload?.expected_version
-          if (!record || !LOCAL_UUID.test(String(record.tabId || ''))
-            || !Number.isSafeInteger(savedVersion) || savedVersion < 1
-            || record.addPayload?.tab_id !== record.tabId
-            || record.addPayload?.expected_version !== savedVersion
-            || !Array.isArray(record.addPayload?.items) || !record.addPayload.items.length
-            || !LOCAL_UUID.test(String(record.addOperationId || ''))) {
-            throw new Error('The saved tab-add identity, version or contents are incomplete. Keep the record and have it reconciled before retrying.')
-          }
-          const added = await operations.submit({ key: `tab-add:${record.tabId}:${savedVersion}:${record.addOperationId}`, command: 'tab.add',
-            payload: record.addPayload, operationId: record.addOperationId })
-          if (!added?.success) {
-            writeTabWorkflow(scopeRecord, { ...record, stage: 'addition_refused' })
-            return { success: false, code: added?.code, error: added?.error || 'The local Bar refused to add these tab lines.' }
-          }
-          clearTabWorkflow(scopeRecord)
-          return { success: true, tab: { tab_id: record.tabId, version: Number(record.addPayload.expected_version) + 1 }, offline: false }
-        }
+        const submitStoredAdd = (record) => submitStoredTabAdd(record, scopeRecord)
         if (existingTab) {
           if (!LOCAL_UUID.test(tabId)) throw new Error('The saved tab identity is invalid. Refresh Open tabs before continuing.')
           if (workflow && workflow.stage !== 'opening' && workflow.tabId && workflow.tabId !== tabId) {
@@ -1371,6 +1372,24 @@ export function createLocalHposTillApi(bridge, user) {
       // Repeat-last-round preview (W10): read-only. Resolves the latest
       // committed addition against the CURRENT menu; degrades to explicit
       // manual selection when provenance is incomplete or ambiguous.
+      getPendingTabAdd: async () => {
+        const api = await getScopedOpenChecksApi()
+        const scope = { business_id: api.scope.businessId, outlet_id: api.scope.outletId, actor_staff_id: api.scope.actorStaffId }
+        const pending = readTabWorkflow(scope)
+        return pending && pending.stage !== 'opening' ? { tabId: pending.tabId, operationId: pending.addOperationId, stage: pending.stage } : null
+      },
+      resolvePendingTabAdd: async (operationId, dismissRefused = false) => {
+        const api = await getScopedOpenChecksApi()
+        const scope = { business_id: api.scope.businessId, outlet_id: api.scope.outletId, actor_staff_id: api.scope.actorStaffId }
+        const pending = readTabWorkflow(scope)
+        if (!pending || pending.addOperationId !== operationId) throw new Error('The saved tab addition changed. Refresh Open tabs.')
+        if (dismissRefused && pending.stage === 'addition_refused') {
+          clearTabWorkflow(scope)
+          return { success: true }
+        }
+        if (dismissRefused || pending.stage !== 'adding') throw new Error('Only a confirmed refused addition can be dismissed.')
+        return submitStoredTabAdd(pending, scope)
+      },
       getTabRepeatPreview: async (tabId) => {
         if (!LOCAL_UUID.test(String(tabId || ''))) throw new Error('The tab identity is invalid. Refresh Open tabs.')
         const openChecks = await getScopedOpenChecksApi()
@@ -1399,11 +1418,29 @@ export function createLocalHposTillApi(bridge, user) {
           throw new Error('The repeat preview is invalid. Reopen the tab and preview the round again.')
         }
         const wanted = new Set((Array.isArray(selectedTabLineIds) ? selectedTabLineIds : []).map(String))
-        const selected = (preview.items || []).filter((item) => wanted.has(String(item.tabLineId)) && item.expectedUnitPriceCents !== null)
+        const selected = (preview.items || []).filter((item) => wanted.has(String(item.tabLineId)) && item.selectable === true && item.expectedUnitPriceCents !== null)
         if (!selected.length) throw new Error('Choose at least one line to repeat.')
         const openChecks = await getScopedOpenChecksApi()
         const detail = await openChecks.getTabDetails(String(preview.tabId))
+        const scopeRecord = detail.scope
+        const pending = readTabWorkflow(scopeRecord)
+        if (pending?.stage === 'adding') {
+          const expectedItems = selected.map((item) => ({ product_id: item.productId, quantity: String(item.quantity),
+            modifiers: item.modifiers || [], notes: String(item.notes || '').trim() || null }))
+          const expectedPrices = selected.map((item) => centsToMoney(item.expectedUnitPriceCents))
+          if (pending.tabId !== preview.tabId || pending.expectedVersion !== preview.expectedVersion
+            || JSON.stringify(pending.addPayload.items) !== JSON.stringify(expectedItems)
+            || JSON.stringify(pending.addPayload.expected_unit_prices) !== JSON.stringify(expectedPrices)) {
+            throw new Error('A different saved tab addition is unresolved. Recover its original operation before repeating another round.')
+          }
+          // A previous reply may have been lost after commit. Replay the saved
+          // operation before comparing the now-advanced tab version.
+          return submitStoredTabAdd(pending, scopeRecord)
+        }
         if (detail.tab.status !== 'open') throw new Error('This tab is no longer open. Refresh Open tabs.')
+        if (!Number.isSafeInteger(preview.expectedVersion) || Number(detail.tab.version) !== preview.expectedVersion) {
+          throw new Error('This tab changed after the round was previewed. Close and preview the round again before adding anything.')
+        }
         const savedLines = detail.tab.lines.filter((line) => line?.status === 'open')
         const passthrough = savedLines.map((line) => ({
           id: line.tab_line_id,
@@ -1421,7 +1458,7 @@ export function createLocalHposTillApi(bridge, user) {
         }))
         return api.pos.saveTab({
           id: String(preview.tabId),
-          expected_version: Number(detail.tab.version),
+          expected_version: preview.expectedVersion,
           items: [...passthrough, ...freshLines],
           expected_unit_prices: [
             ...passthrough.map(() => '0.00'),

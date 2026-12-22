@@ -98,13 +98,9 @@ function storage() {
   try {
     const browser = /** @type {typeof globalThis & {window?: {localStorage?: RecoveryStorage}}} */ (globalThis)
     if (typeof browser.window !== 'undefined' && browser.window.localStorage) return browser.window.localStorage
+    const globalStorage = /** @type {typeof globalThis & {localStorage?: RecoveryStorage}} */ (globalThis)
+    if (typeof globalStorage.localStorage !== 'undefined') return globalStorage.localStorage
   } catch {}
-  const globalStorage = /** @type {typeof globalThis & {localStorage?: RecoveryStorage}} */ (globalThis)
-  if (typeof globalStorage.localStorage !== 'undefined') {
-    try {
-      return globalStorage.localStorage
-    } catch {}
-  }
   return null
 }
 
@@ -182,9 +178,28 @@ export function newRecoveryEnvelope({ kind, tenantId = null, outletId = null, so
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isEnvelope(value) {
-  if (!value || typeof value !== 'object') return false
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const record = /** @type {Record<string, unknown>} */ (value)
-  return Boolean((record.operationId || record.operationKey || record.operation_id) && record.payloadFingerprint)
+  const operationId = record.operationId || record.operationKey || record.operation_id
+  if (typeof operationId !== 'string' || !operationId.trim()) return false
+  if (typeof record.payloadFingerprint !== 'string' || !record.payloadFingerprint) return false
+  // Legacy unstamped records predate schemaVersion/kind/outcome. When any of
+  // them is stamped it must be a value this build can replay exactly;
+  // anything else is a corrupt shape for quarantine, never a guess.
+  if (record.schemaVersion !== undefined && record.schemaVersion !== null
+    && Number(record.schemaVersion) !== TAB_RECOVERY_SCHEMA_VERSION) return false
+  if (record.kind !== undefined && record.kind !== null && record.kind !== 'split' && record.kind !== 'transfer') return false
+  if (record.outcome !== undefined && record.outcome !== null
+    && !Object.values(TAB_RECOVERY_OUTCOMES).includes(/** @type {RecoveryOutcome} */ (record.outcome))) return false
+  if (record.payload !== undefined && record.payload !== null
+    && (typeof record.payload !== 'object' || Array.isArray(record.payload))) return false
+  if (record.request !== undefined && record.request !== null
+    && (typeof record.request !== 'object' || Array.isArray(record.request))) return false
+  // The fingerprint binds the stored payload to the operation key. Legacy
+  // records without a payload keep their historic readable shape.
+  if (record.payload && typeof record.payload === 'object' && !Array.isArray(record.payload)
+    && record.payloadFingerprint !== stableFingerprint(/** @type {Record<string, unknown>} */ (record.payload))) return false
+  return true
 }
 
 /** @param {unknown} raw @returns {RecoveryEnvelope | null} */
@@ -212,9 +227,11 @@ function normalizeEnvelope(raw) {
 
 /** @param {RecoveryKind} kind @param {RecoveryScope} [scope] @returns {RecoveryReadResult} */
 export function readRecoveryEnvelope(kind, { tenantId = null, sourceTabId = '' } = {}) {
-  const store = storage()
-  if (!store) return { envelope: null, corrupt: false, key: null }
   const keys = [scopedRecoveryKey(kind, { tenantId, sourceTabId }), legacyRecoveryKey(kind, sourceTabId)]
+  const store = storage()
+  if (!store) return { envelope: null, corrupt: false, key: keys[0], storageError: true }
+  const requestedTenant = asId(tenantId)
+  const requestedTab = asId(sourceTabId)
   for (const key of keys) {
     let raw = null
     try {
@@ -227,6 +244,13 @@ export function readRecoveryEnvelope(kind, { tenantId = null, sourceTabId = '' }
       const parsed = JSON.parse(raw)
       const envelope = normalizeEnvelope(parsed)
       if (!envelope) return { envelope: null, corrupt: true, key, raw }
+      // A stamped record from another tenant/tab found under this key (for
+      // example the shared legacy key) is not this scope's pending work:
+      // never surface it here, mirroring the inbox tenant filter. The
+      // record itself is left untouched for its own scope.
+      if (requestedTenant && envelope.tenantId
+        && envelope.tenantId.toLowerCase() !== requestedTenant.toLowerCase()) continue
+      if (requestedTab && envelope.sourceTabId && envelope.sourceTabId !== requestedTab) continue
       return { envelope, corrupt: false, key }
     } catch {
       return { envelope: null, corrupt: true, key, raw }
@@ -455,7 +479,7 @@ export function resolvedRecoveryKey(kind, { tenantId = null, sourceTabId = '' } 
  * latest-resolved slot instead of deleting it. Never call removeItem an
  * archive.
  */
-/** @param {RecoveryKind} kind @param {RecoveryEnvelope | null | undefined} envelope @param {RecoveryScope} [scope] @returns {{archived: Record<string, unknown>, key: string}} */
+/** @param {RecoveryKind} kind @param {RecoveryEnvelope | null | undefined} envelope @param {RecoveryScope} [scope] @returns {{archived: Record<string, unknown>, key: string, persisted: boolean}} */
 export function archiveRecoveryEnvelope(kind, envelope, { tenantId = null, sourceTabId = '' } = {}) {
   const store = storage()
   const resolved = {
@@ -463,16 +487,22 @@ export function archiveRecoveryEnvelope(kind, envelope, { tenantId = null, sourc
     resolvedAt: new Date().toISOString()
   }
   const key = resolvedRecoveryKey(kind, { tenantId: envelope?.tenantId || tenantId, sourceTabId: envelope?.sourceTabId || sourceTabId })
+  // The archive copy must persist before the pending original is cleared:
+  // on a full/denied disk the original stays exactly where recovery reads it.
+  let persisted = false
   if (store) {
     try {
       store.setItem(key, JSON.stringify(resolved))
+      persisted = true
     } catch {}
   }
-  clearRecoveryEnvelope(kind, { tenantId: envelope?.tenantId || tenantId, sourceTabId: envelope?.sourceTabId || sourceTabId })
-  return { archived: resolved, key }
+  if (persisted) {
+    clearRecoveryEnvelope(kind, { tenantId: envelope?.tenantId || tenantId, sourceTabId: envelope?.sourceTabId || sourceTabId })
+  }
+  return { archived: resolved, key, persisted }
 }
 
-/** @returns {string[]} */
+/** @returns {string[] | null} */
 function storageKeys() {
   const store = storage()
   if (!store) return []
@@ -484,7 +514,7 @@ function storageKeys() {
       if (key) keys.push(key)
     }
   } catch {
-    return []
+    return null
   }
   return keys
 }
@@ -512,7 +542,9 @@ export function listRecoveryEnvelopes({ tenantId = null } = {}) {
   const tenant = asId(tenantId)
   /** @type {RecoveryListItem[]} */
   const envelopes = []
-  for (const key of storageKeys()) {
+  const keys = storageKeys()
+  if (keys === null) return { envelopes, storageError: true }
+  for (const key of keys) {
     const kind = kindFromKey(key)
     if (!kind) continue
     let raw = null
@@ -645,12 +677,14 @@ async function finishExecution({ kind, envelope, tenantId, sourceTabId, result, 
     authoritativeResult: result && typeof result === 'object' ? result : null
   }
   if (classification.outcome === TAB_RECOVERY_OUTCOMES.COMMITTED) {
-    const { key } = archiveRecoveryEnvelope(kind, stored, { tenantId, sourceTabId })
+    const { key, persisted } = archiveRecoveryEnvelope(kind, stored, { tenantId, sourceTabId })
     // An exact-key replay may resolve a record stored outside the derived
     // keys; the archive clears derived keys, so drop the listed key too —
-    // one logical record, never two rows.
-    if (storageKey && storageKey !== key) removeRecoveryKey(storageKey)
-    return { classification, result, envelope: stored, archivedKey: key, outcome: stored.outcome }
+    // one logical record, never two rows. Only when the archive copy
+    // actually persisted: otherwise the pending record stays for a later
+    // same-key check instead of vanishing unevidenced.
+    if (persisted && storageKey && storageKey !== key) removeRecoveryKey(storageKey)
+    return { classification, result, envelope: stored, archivedKey: key, archivedPersisted: persisted, outcome: stored.outcome }
   }
   const persisted = storageKey
     ? writeRecoveryEnvelopeByKey(storageKey, stored)
@@ -797,7 +831,13 @@ export async function submitNewTabOperation({
   }
   let envelope
   if (corrected) {
-    archiveRecoveryEnvelope(operationKind, saved, { tenantId, sourceTabId })
+    const archived = archiveRecoveryEnvelope(operationKind, saved, { tenantId, sourceTabId })
+    if (!archived.persisted) {
+      throw recoveryError(
+        'storage_write_failed',
+        'The rejected attempt could not be archived locally, so no corrected attempt was started and no new key was minted. Free device storage and try again.'
+      )
+    }
     envelope = newRecoveryEnvelope({
       kind: operationKind, tenantId, outletId, sourceTabId, actorId, expectedVersion,
       payload, request, operationId: null

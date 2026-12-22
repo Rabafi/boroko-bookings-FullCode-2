@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
 import { BookOpen, Download, Link2, RefreshCw, RotateCcw, Send } from 'lucide-react'
 import { useAccess, useAuth, useSettings } from '../../app-context'
 import { createManualJournalIntent, journalIntentStorageKey, loadManualJournalIntent, normalizeManualJournalPayload, reconcileManualJournalStatus, restoreManualJournalForm, saveManualJournalIntent } from './journalIntent'
@@ -32,6 +33,15 @@ const normalizeWorkspace = (value) => {
 const normalizeRows = (value) => (Array.isArray(value) ? value : [])
 const LOCAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+function briefingLedgerTarget(search) {
+  const params = new URLSearchParams(search)
+  const date = params.get('briefingDate'), account = params.get('account'), journal = params.get('journal')
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + 'T00:00:00Z'))
+    || new Date(date + 'T00:00:00Z').toISOString().slice(0, 10) !== date
+    || !account || !/^[0-9A-Za-z][0-9A-Za-z.-]{0,31}$/.test(account) || !LOCAL_UUID.test(journal || '')) return null
+  return { startDate: date, endDate: date, accountId: account, journal }
+}
+
 function verifiedLocalBootstrap(result, scope) {
   const data = result?.data
   return result?.complete === true && result?.pagination?.has_more === false
@@ -46,6 +56,8 @@ function verifiedLocalBootstrap(result, scope) {
 }
 
 export default function RestaurantGeneralLedger() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const { user } = useAuth()
   const { settings } = useSettings()
   const isLocalBar = user?.localAuthority === true || user?.authority_mode === 'bar_local' || settings?.authority_mode === 'bar_local'
@@ -71,7 +83,14 @@ export default function RestaurantGeneralLedger() {
   const ledgerLoadRevision=useRef(0)
   const [trialBalance,setTrialBalance]=useState(null)
   const [accounts,setAccounts]=useState([]),[workspace,setWorkspace]=useState(normalizeWorkspace()),[mappings,setMappings]=useState([])
-  const [filters,setFilters]=useState({startDate:firstOfMonth(),endDate:today(),accountId:''}),[journal,setJournal]=useState(emptyJournal())
+  const [filters,setFilters]=useState(()=>isLocalBar && briefingLedgerTarget(location.search)
+    ? (({startDate,endDate,accountId})=>({startDate,endDate,accountId}))(briefingLedgerTarget(location.search))
+    : {startDate:firstOfMonth(),endDate:today(),accountId:''}),[journal,setJournal]=useState(emptyJournal())
+  const briefingTarget = isLocalBar ? briefingLedgerTarget(location.search) : null
+  useEffect(() => {
+    const target = isLocalBar ? briefingLedgerTarget(location.search) : null
+    if (target) setFilters({ startDate: target.startDate, endDate: target.endDate, accountId: target.accountId })
+  }, [isLocalBar, location.search])
   const [closeMonth,setCloseMonth]=useState(()=>today().slice(0,7)),[closeData,setCloseData]=useState(null),[closeError,setCloseError]=useState(''),[closeBusy,setCloseBusy]=useState('')
   const [mapping,setMapping]=useState({mappingType:'category',sourceKey:'',accountId:''}),[orderId,setOrderId]=useState(''),[draftId,setDraftId]=useState('')
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('')
@@ -479,12 +498,20 @@ export default function RestaurantGeneralLedger() {
       <AccountingPanel title="Trial balance" description={trialBalance===null?'Trial balance unavailable. Refresh to verify the server totals.':`Debits ${money(totals.debit)} · Credits ${money(totals.credit)}`}>
         {trialBalance===null?<EmptyState title="Trial balance could not be verified"/>:trialBalance.length===0?<EmptyState title="No posted ledger activity in this period"/>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Account</th><th className="text-right">Debit</th><th className="text-right">Credit</th><th className="text-right">Natural balance</th></tr></thead><tbody>{trialBalance.map(r=><tr key={r.account_id} className="border-b border-slate-100"><td className="py-2"><b>{r.code}</b> — {r.name}</td><td className="text-right">{money(r.debit)}</td><td className="text-right">{money(r.credit)}</td><td className="text-right font-bold">{money(r.balance)}</td></tr>)}</tbody></table></div>}
       </AccountingPanel>
+      {briefingTarget&&<AccountingPanel title="Briefing source journal" description={`Journal ${briefingTarget.journal} · ${briefingTarget.startDate} · Account ${briefingTarget.accountId}`}>
+        <AccountingButton tone="secondary" onClick={()=>navigate('/hpos/manage')}>Back to daily briefing</AccountingButton>
+        {workspace.entries.filter(entry=>entry.id===briefingTarget.journal).map(entry=><div key={entry.id}>
+          <p className="font-semibold">{entry.entry_date} · {entry.source_type} · {entry.reference_number||entry.source_id}</p>
+          {entry.lines.map(line=><p key={line.id} className="text-sm">{line.account_code} — {line.account_name} · Debit {line.debit} · Credit {line.credit}</p>)}
+        </div>)}
+        {!workspace.entries.some(entry=>entry.id===briefingTarget.journal)&&<p className="text-sm">The source journal is outside the loaded page. Load the next ledger page to continue reviewing.</p>}
+      </AccountingPanel>}
       <AccountingPanel title="Posted journals" description={`${workspace.returned_count||workspace.entries.length} of ${workspace.total_count||workspace.entries.length} rows · ${workspace.complete===false?'More pages available':'Complete screen population'}`}>
         {workspace.entries.length===0?<EmptyState title="No journals found"/>:<div className="space-y-3">{workspace.entries.map(e=><article key={e.id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap justify-between gap-2"><div><b>{e.entry_date} · {e.description}</b><p className="text-xs text-slate-500">{e.source_type} · {e.reference_number||'No reference'} · Key {e.posting_key}</p></div>{canManage&&!e.reversal_of&&(!isLocalBar||e.source_type==='manual.approved')?<AccountingButton tone="secondary" busy={busy===e.id} onClick={()=>reverse(e)}><RotateCcw size={14}/>Reverse</AccountingButton>:(isLocalBar&&e.source_type!=='manual.approved'&&<span className="text-xs text-slate-500">Source journal — correct via its sale/purchase workflow</span>)}</div><div className="mt-3 grid gap-1">{e.lines.map(line=><div key={line.id} className="grid grid-cols-[1fr_auto_auto] gap-4 text-xs"><span>{line.account_code} — {line.account_name}</span><span>D {money(line.debit)}</span><span>C {money(line.credit)}</span></div>)}</div></article>)}</div>}
         {workspace.has_more&&<AccountingButton tone="secondary" busy={busy==='page'} onClick={loadMore}>Load next ledger page</AccountingButton>}
       </AccountingPanel>
       {canManage&&<AccountingPanel title="Submit manual journal" description="Submission creates a local, immutable draft; another authorized user must review, approve and post it."><form className="space-y-3" onSubmit={postJournal}><fieldset disabled={Boolean(pendingJournalIntent)||!journalIntentScopeReady} className="space-y-3"><div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Date<input required type="date" className={inputClass} value={journal.entryDate} onChange={e=>setJournal({...journal,entryDate:e.target.value})}/></label><label className={labelClass}>Reference<input className={inputClass} value={journal.referenceNumber} onChange={e=>setJournal({...journal,referenceNumber:e.target.value})}/></label></div><label className={labelClass}>Description<input required className={inputClass} value={journal.description} onChange={e=>setJournal({...journal,description:e.target.value})}/></label><label className={labelClass}>Evidence / attachment reference<input required className={inputClass} placeholder="Receipt, approval, or document reference" value={journal.evidenceRef||''} onChange={e=>setJournal({...journal,evidenceRef:e.target.value})}/></label>{journal.lines.map((line,i)=><div key={i} className="grid gap-2 rounded-xl bg-slate-50 p-2 sm:grid-cols-[1fr_100px_100px]"><select required className={inputClass} value={line.accountId} onChange={e=>setLine(i,'accountId',e.target.value)}><option value="">Account</option>{accounts.filter(a=>a.is_active).map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select><input aria-label="Debit" placeholder="Debit" inputMode="decimal" className={inputClass} value={line.debit} onChange={e=>setLine(i,'debit',e.target.value)}/><input aria-label="Credit" placeholder="Credit" inputMode="decimal" className={inputClass} value={line.credit} onChange={e=>setLine(i,'credit',e.target.value)}/></div>)}<div className="flex flex-wrap items-center gap-3"><AccountingButton tone="secondary" disabled={Boolean(pendingJournalIntent)} onClick={addLine}>Add line</AccountingButton><span className={`text-xs font-bold ${journalTotals.debit===journalTotals.credit&&journalTotals.debit>0?'text-emerald-700':'text-rose-700'}`}>D {money(journalTotals.debit)} · C {money(journalTotals.credit)}</span><AccountingButton busy={busy==='journal'} disabled={Boolean(pendingJournalIntent)||journalTotals.debit!==journalTotals.credit||journalTotals.debit<=0||!journalIntentKey||journalRecoveryBlocked||!journalIntentScopeReady} type="submit"><BookOpen size={15}/>Submit journal</AccountingButton></div></fieldset></form></AccountingPanel>}
-      {pendingJournalIntent&&<AccountingPanel title="Resolve pending journal submission" description="The original normalized payload and operation UUID stay locked until the local authority confirms the outcome."><p className="text-sm text-slate-700">{pendingJournalIntent.payload?.description||"Manual journal"} · Operation {pendingJournalIntent.operationId} · {pendingJournalIntent.state||"status unknown"}</p><div className="mt-3 flex flex-wrap gap-2"><AccountingButton disabled={busy!==""} busy={busy==="journal-status"} onClick={checkJournalStatus}>Check local status</AccountingButton><AccountingButton disabled={busy!==""} busy={busy==="journal"} onClick={()=>submitJournalIntent(pendingJournalIntent)}>Retry original submission</AccountingButton></div></AccountingPanel>}
+      {pendingJournalIntent&&<AccountingPanel title="Resolve pending journal submission" description={isLocalBar?"The original normalized payload and operation UUID stay locked until the local authority confirms the outcome.":"The original normalized payload and operation UUID stay locked until the server confirms the outcome."}><p className="text-sm text-slate-700">{pendingJournalIntent.payload?.description||"Manual journal"} · Operation {pendingJournalIntent.operationId} · {pendingJournalIntent.state||"status unknown"}</p><div className="mt-3 flex flex-wrap gap-2"><AccountingButton disabled={busy!==""} busy={busy==="journal-status"} onClick={checkJournalStatus}>{isLocalBar?"Check local status":"Check server status"}</AccountingButton><AccountingButton disabled={busy!==""} busy={busy==="journal"} onClick={()=>submitJournalIntent(pendingJournalIntent)}>Retry original submission</AccountingButton></div></AccountingPanel>}
       {/* A2: accounting.manual_journal_drafts (migration 0261) lists scoped
           draft summaries with status/search filters; selecting one loads the
           exact draft through reviewDraft below. The typed draft UUID review

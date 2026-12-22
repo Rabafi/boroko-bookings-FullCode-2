@@ -45,3 +45,21 @@ test('legacy section mapping round-trips hub aliases', () => {
   assert.equal(legacySectionForRoute(createInitialRouteState('fleet').route), 'fleet')
   assert.equal(legacySectionForRoute(createInitialRouteState('tools').route), 'search')
 })
+
+test('reselecting a destination or record does not create a Back loop', () => {
+  const home = createInitialRouteState('companies')
+  assert.equal(reduceCcRoute(home, { type: 'NAVIGATE', section: 'companies' }), home)
+  const company = reduceCcRoute(home, { type: 'OPEN_RECORD', recordType: 'company', recordId: 'co-1' })
+  assert.equal(reduceCcRoute(company, { type: 'OPEN_RECORD', recordType: 'company', recordId: 'co-1' }), company)
+  const returned = reduceCcRoute(company, { type: 'NAVIGATE', section: 'companies' })
+  assert.deepEqual(returned, home)
+})
+
+test('a record without a structured customer identity never inherits the previous customer', () => {
+  const company = reduceCcRoute(createInitialRouteState('companies'), { type: 'OPEN_RECORD', recordType: 'company', recordId: 'co-1' })
+  const ticket = reduceCcRoute(company, { type: 'OPEN_RECORD', area: 'client-desk', view: 'support', recordType: 'ticket', recordId: 't-2', companyId: null })
+  assert.equal(ticket.route.companyId, null)
+  const scoped = reduceCcRoute(company, { type: 'OPEN_RECORD', area: 'client-desk', view: 'support', recordType: 'ticket', recordId: 't-3', companyId: 'co-2' })
+  assert.equal(scoped.route.companyId, 'co-2')
+  assert.deepEqual(reduceCcRoute(ticket, { type: 'BACK' }).route, company.route)
+})

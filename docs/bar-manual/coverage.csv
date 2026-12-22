@@ -39,3 +39,8 @@
 "H4","Recovery","Resolve a multi-till identity conflict and preserve the original operation","56","source+component","S27;S28","candidate v2; visual review complete; content approval pending"
 
 "H5","Recovery","Export complete AP bank and tax reports and act on a reason code","56-57","source+component+disposable Electron IPC","S30","candidate v6; content and visual approval plus official manifest/package update pending"
+"W14-20261222","Manager","Review prior-day sales briefing","Pending pagination","source+component fixture","S31","candidate capture; PDF review pending"
+"W05-20261222","Till","Review available alternatives","Pending pagination","source+component fixture","S32","candidate capture; PDF review pending"
+"W14c-20261222","Manager","Compare four complete comparable weekdays","Pending pagination","source+component+isolated PostgreSQL","S33","candidate capture; PDF review pending"
+"NEXT36-owner-20261222","Owner","Review a published sales briefing in the Manager owner view","Pending pagination","source+component+isolated browser fixture","S34","candidate capture; PDF review pending"
+"NEXT36-cash-20261222","Manager","Review the previous day’s independently reviewed cash difference","Pending pagination","source+component+isolated browser fixture","S35","candidate capture; PDF review pending"

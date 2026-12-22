@@ -45,7 +45,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'accounting.payroll.config.upsert', 'accounting.payroll.config.approve',
   'accounting.payroll.time.upsert', 'accounting.payroll.time.approve',
   'accounting.payroll.roster.upsert', 'accounting.payroll.roster.approve',
-  'accounting.payroll.run.calculate', 'accounting.payroll.export',
+  'accounting.payroll.run.calculate', 'accounting.payroll.run.supersede', 'accounting.payroll.export',
   'catalogue.combo.save', 'catalogue.combo.delete', 'catalogue.prep_item.save',
   'stock.prep_batch.create', 'stock.prep_batch.post',
   'drawer.period.open', 'drawer.period.movement', 'drawer.period.count',
@@ -57,7 +57,8 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'accounting.bank.transaction.except', 'accounting.bank.allocation.propose', 'accounting.bank.allocation.review',
   'outlet.upsert', 'table.save', 'reservation.create', 'reservation.update', 'reservation.action',
   'waitlist.create', 'waitlist.update', 'waitlist.seat', 'waitlist.remove', 'ticket.status',
-  'station.save', 'station.delete', 'customer_display.write', 'device.preferences.update', 'lot.register', 'lot.expiry.correct'
+  'station.save', 'station.delete', 'customer_display.write', 'device.preferences.update', 'owner.addon.set', 'stock.count.apply', 'lot.register', 'lot.expiry.correct',
+  'accounting.expense.recurring', 'catalogue.price.batch', 'briefing.publish'
 ]));
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
@@ -72,14 +73,15 @@ export const ALLOWED_QUERIES = Object.freeze(new Set([
   'workforce.attendance.current', 'workforce.attendance.self', 'sale.get', 'shift.current', 'cashup.summary', 'cashup.proof_attachments', 'cashup.proof_content', 'cashup.pending', 'cashup.mine', 'cashup.returned_mine', 'stock.list', 'stock.history', 'stock.aging', 'stock.lot_expiry', 'stock.lot_balances', 'stock.replenishment',
   'suppliers.list', 'supplier_items.list', 'purchase_orders.list', 'purchase_order.get', 'customers.list', 'vouchers.list',
   'staff.list', 'audit.search', 'outbox.status', 'outbox.bundle.get', 'loyalty.programs.list', 'loyalty.account.get', 'accounting.trial_balance',
-  'reports.stock', 'reports.slow_movers', 'reports.cashup', 'reports.post_close_corrections', 'support.reports.list',
+  'reports.stock', 'reports.slow_movers', 'reports.cashup', 'reports.post_close_corrections', 'reports.ledger_reconciliation', 'support.reports.list',
   'menu.combos', 'menu.prep_items', 'menu.prep_batches',
   'reports.recipe_variance', 'reports.liquor_count_variance', 'reports.prep_yield_variance', 'reports.preparation_loss', 'reports.preparation_loss_by_ingredient', 'stock.unit_conversions', 'outlets.overview',
   'drawer.period',
   // Additional authoritative local Bar reads (Areas 4 and 6).
   'accounting.pos_mappings', 'accounting.ap_supplier_statement', 'outlets.admin_list',
   'pos.tables', 'pos.reservations', 'pos.waitlist', 'pos.tickets', 'pos.stations',
-  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'device.receipt_profile', 'device.till_profile', 'business.profile'
+  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'device.receipt_profile', 'device.till_profile', 'business.profile',
+  'accounting.expense.recurring', 'catalogue.price_preview', 'briefing.snapshot'
 ]));
 
 /** @type {Readonly<Record<string, string|undefined>>} */
@@ -87,6 +89,7 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'drawer.movement': 'pos.cashup',
   'sale.commit': 'pos.discount',
   'sale.comp': 'pos.discount',
+  'catalogue.price.batch': 'pos.discount',
   'terminal.reconcile_no_charge': 'pos.cashup',
   'sale.return': 'pos.void',
   'sale.void': 'pos.void',
@@ -99,6 +102,8 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'cashup.reopen': 'pos.cashup',
   'stock.adjust': 'inventory.approve',
   'stock.waste': 'inventory.approve',
+  'stock.count.apply': 'inventory.approve',
+  'stock.liquor_count': 'inventory.approve',
   'stock.lot.waste': 'inventory.approve',
   'stock.lot.release': 'inventory.approve',
   'purchase_order.create': 'inventory.approve',
@@ -115,7 +120,8 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'accounting.ap.invoice.approve': 'accounting.approve',
   'accounting.ap.payment.post': 'accounting.approve',
   'accounting.ap.payment.reverse': 'accounting.approve',
-  'accounting.payroll_run.finalise': 'accounting.approve'
+  'accounting.payroll_run.finalise': 'accounting.approve',
+  'accounting.payroll.run.supersede': 'accounting.approve'
 });
 
 const AMBIGUOUS_ERROR_CODES = new Set([
@@ -1113,8 +1119,8 @@ export class LegacyBarLocalClient {
         body = response.body;
       } catch { throw updateRequired(); }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || body.migration_version < '0235'
-        || body.command_count !== 153 || body.query_count !== 96) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0289'
+        || body.command_count !== 159 || body.query_count !== 104) {
         throw updateRequired();
       }
       return body;

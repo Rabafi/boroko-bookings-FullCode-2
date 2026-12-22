@@ -49,7 +49,7 @@ async function doReturn(h, saleId, lineId, disposition = 'restock') {
 }
 
 test('unequal-cost restock return reverses original lot cost, not a gross ratio (F12)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await seedChart(h)
   const productA = await makeProduct(h, 'UNEQUAL-A', '25.00')
   const productB = await makeProduct(h, 'UNEQUAL-B', '25.00')
@@ -119,7 +119,7 @@ test('unequal-cost restock return reverses original lot cost, not a gross ratio 
 })
 
 test('waste disposition return never manufactures inventory (F12)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await seedChart(h)
   const productC = await makeProduct(h, 'UNEQUAL-C', '25.00')
   await receive(h, productC, '1.000000', '5.0000', 'UNEQUAL-C-RECEIPT')
@@ -145,7 +145,7 @@ test('waste disposition return never manufactures inventory (F12)', async (t) =>
 })
 
 test('F12 pin: partial lot allocation yields no COGS amount (0244) — never estimated', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await seedChart(h)
   const productPartial = await makeProduct(h, 'PARTIAL-ALLOC', '20.00')
   const productFull = await makeProduct(h, 'FULL-ALLOC', '20.00')

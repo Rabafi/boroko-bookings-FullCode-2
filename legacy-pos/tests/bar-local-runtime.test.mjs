@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { createHash, createHmac } from 'node:crypto';
 import { createServer } from 'http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -268,6 +270,270 @@ test('Legacy runtime fences a paired till when the intent journal cannot be read
     assert.equal(readFileSync(join(localDir, 'intents.jsonl'), 'utf8'), journalBytes);
     runtime.close();
   } finally {
+    rmSync(userDataPath, { recursive: true, force: true });
+  }
+});
+
+function writeCommittedProfile(userDataPath, { authority_epoch = 1, base_url = 'http://127.0.0.1:4317' } = {}) {
+  const localDir = join(userDataPath, 'bar-local');
+  mkdirSync(localDir, { recursive: true });
+  const storage = fakeSafeStorage();
+  writeFileSync(join(localDir, 'authority.bin'), storage.encryptString(JSON.stringify({
+    authority_mode: 'bar_local',
+    base_url,
+    certificate_fingerprint: null,
+    authority_id: identity.authority_id,
+    authority_epoch,
+    business_id: identity.business_id,
+    outlet_id: identity.outlet_id,
+    device_id: identity.device_id
+  })));
+  writeFileSync(join(localDir, 'device-credential.bin'), storage.encryptString(JSON.stringify({
+    device_id: identity.device_id,
+    device_token: identity.device_token
+  })));
+  return storage;
+}
+
+const FENCED_CLOUD_CHANNELS = [
+  'pos:create-order', 'pos:void-order', 'pos:partial-return', 'pos:create-cashup',
+  'pos:open-shift', 'pos:close-shift', 'pos:sync-retry',
+  'pos:mesh-sync-now', 'pos:mesh-refresh-discovery', 'pos:mesh-connect-manual',
+  'pos:auth-login', 'pos:save-config', 'pos:print-receipt', 'pos:open-cash-drawer',
+  'pos:send-payment-terminal-total'
+];
+const LOCAL_CHANNELS = [
+  'pos:bar-local:get-status', 'pos:bar-local:login', 'pos:bar-local:command',
+  'pos:bar-local:query', 'pos:bar-local:print-receipt', 'pos:bar-local:refresh-readiness',
+  'pos:bar-local:pair-device', 'pos:bar-local:resume-provisioning',
+  'pos:bar-local:reconnect-server', 'pos:bar-local:select-cloud-workspace'
+];
+
+function installCountingFence(statusRef) {
+  const handlers = new Map();
+  const calls = [];
+  const ipcMain = { handle: (channel, listener) => handlers.set(channel, listener) };
+  installLegacyBarLocalIpcFence(ipcMain, { status: () => statusRef.current });
+  for (const channel of [...FENCED_CLOUD_CHANNELS, ...LOCAL_CHANNELS]) {
+    ipcMain.handle(channel, async () => { calls.push(channel); return { channel }; });
+  }
+  return { handlers, calls };
+}
+
+test('Legacy IPC fence refuses every cloud and mesh mutation channel once committed, while local channels stay routed', async () => {
+  const committedStatuses = [
+    { authority_mode: 'bar_local' },
+    { authority_mode: 'cloud', workspace_choice_required: true },
+    { authority_mode: 'cloud', provisioning: true }
+  ];
+  for (const committed of committedStatuses) {
+    const statusRef = { current: committed };
+    const { handlers, calls } = installCountingFence(statusRef);
+    for (const channel of FENCED_CLOUD_CHANNELS) {
+      await assert.rejects(handlers.get(channel)({}), { code: 'LOCAL_WORKSPACE_NOT_ROUTED' }, `${channel} under ${JSON.stringify(committed)}`);
+    }
+    assert.deepEqual(calls, [], 'no cloud/mesh handler may run under a committed local authority');
+    for (const channel of LOCAL_CHANNELS) {
+      assert.deepEqual(await handlers.get(channel)({}), { channel });
+    }
+    assert.deepEqual(calls, LOCAL_CHANNELS);
+  }
+});
+
+test('Legacy IPC fence leaves a pure-cloud till on its existing handler path', async () => {
+  const statusRef = { current: { authority_mode: 'cloud', workspace_choice_required: false, provisioning: false, restart_required: false } };
+  const { handlers, calls } = installCountingFence(statusRef);
+  for (const channel of [...FENCED_CLOUD_CHANNELS, ...LOCAL_CHANNELS]) {
+    assert.deepEqual(await handlers.get(channel)({}), { channel });
+  }
+  assert.equal(calls.length, FENCED_CLOUD_CHANNELS.length + LOCAL_CHANNELS.length);
+});
+
+test('Legacy IPC fence under restart_required blocks local trade channels except get-status', async () => {
+  const statusRef = { current: { authority_mode: 'bar_local', restart_required: true } };
+  const { handlers, calls } = installCountingFence(statusRef);
+  assert.deepEqual(await handlers.get('pos:bar-local:get-status')({}), { channel: 'pos:bar-local:get-status' });
+  for (const channel of LOCAL_CHANNELS.filter((name) => name !== 'pos:bar-local:get-status')) {
+    await assert.rejects(handlers.get(channel)({}), { code: 'LOCAL_RESTART_REQUIRED' }, channel);
+  }
+  for (const channel of FENCED_CLOUD_CHANNELS) {
+    await assert.rejects(handlers.get(channel)({}), { code: 'LOCAL_WORKSPACE_NOT_ROUTED' }, channel);
+  }
+  assert.deepEqual(calls, ['pos:bar-local:get-status'], 'only the status read may run until the till restarts');
+});
+
+test('Legacy startup fence status reads committed markers from the bar-local directory, not userData root', () => {
+  // Behavioral extraction: run the real hasLegacyLocalBarProfile +
+  // barLocalFenceStatus bodies from index.js against a temp userData tree.
+  const mainIndex = readFileSync(new URL('../src/main/index.js', import.meta.url), 'utf8');
+  const profileFnAt = mainIndex.indexOf('function hasLegacyLocalBarProfile() {');
+  const profileFnEnd = mainIndex.indexOf("/** @param {string} url @param {string} key */", profileFnAt);
+  const fenceFnAt = mainIndex.indexOf('function barLocalFenceStatus() {');
+  const fenceFnEnd = mainIndex.indexOf('\nfunction registerLegacyBarLocalIpc()', fenceFnAt);
+  assert.ok(profileFnAt > 0 && profileFnEnd > profileFnAt && fenceFnAt > 0 && fenceFnEnd > fenceFnAt);
+  const script = [
+    'let barLocalRuntime = null;',
+    mainIndex.slice(profileFnAt, profileFnEnd),
+    mainIndex.slice(fenceFnAt, fenceFnEnd),
+    'globalThis.__fenceStatus = barLocalFenceStatus;'
+  ].join('\n');
+
+  function loadFence(userDataPath) {
+    let constructions = 0;
+    const context = {
+      app: { getPath: () => userDataPath },
+      fs: { existsSync },
+      path: { join },
+      // Present so a regression to the old userData-root marker check still
+      // executes under this harness and fails on the assertions below.
+      PROFILE_FILE: 'authority.bin',
+      PROVISIONING_FILE: 'provisioning.bin',
+      getBarLocalRuntime: () => {
+        constructions += 1;
+        return { status: () => ({ authority_mode: 'bar_local', configured: true, restart_required: false }) };
+      }
+    };
+    vm.runInNewContext(script, context);
+    return { fenceStatus: context.__fenceStatus, constructions: () => constructions };
+  }
+
+  const userDataPath = mkdtempSync(join(tmpdir(), 'legacy-fence-status-'));
+  try {
+    const localDir = join(userDataPath, 'bar-local');
+    mkdirSync(localDir, { recursive: true });
+    // Pure-cloud till: fast path answers cloud without constructing the runtime.
+    let loaded = loadFence(userDataPath);
+    assert.deepEqual(JSON.parse(JSON.stringify(loaded.fenceStatus())), {
+      authority_mode: 'cloud', workspace_choice_required: false, provisioning: false, restart_required: false
+    });
+    assert.equal(loaded.constructions(), 0);
+    // Any committed marker under bar-local/ must defer to the real runtime
+    // status (bar_local), never the cloud fast path.
+    for (const marker of ['authority.bin', 'authority.json', 'device-credential.bin', 'provisioning.bin']) {
+      for (const name of ['authority.bin', 'authority.json', 'device-credential.bin', 'provisioning.bin']) {
+        rmSync(join(localDir, name), { force: true });
+      }
+      writeFileSync(join(localDir, marker), 'marker');
+      loaded = loadFence(userDataPath);
+      assert.equal(loaded.fenceStatus().authority_mode, 'bar_local', `${marker} commits this till to local authority`);
+      assert.equal(loaded.constructions(), 1, `${marker} must construct the runtime instead of the cloud fast path`);
+    }
+    // A marker at the userData root is NOT a local commitment (regression:
+    // the fence previously looked there and missed bar-local/).
+    for (const name of ['authority.bin', 'authority.json', 'device-credential.bin', 'provisioning.bin']) {
+      rmSync(join(localDir, name), { force: true });
+    }
+    writeFileSync(join(userDataPath, 'authority.bin'), 'marker');
+    loaded = loadFence(userDataPath);
+    assert.equal(loaded.fenceStatus().authority_mode, 'cloud');
+    assert.equal(loaded.constructions(), 0);
+  } finally {
+    rmSync(userDataPath, { recursive: true, force: true });
+  }
+});
+
+test('Legacy reconnect verifies the replacement, bumps the epoch, clears the session and requires restart', async () => {
+  const userDataPath = mkdtempSync(join(tmpdir(), 'legacy-bar-local-reconnect-'));
+  let replacementMode = false;
+  const service = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/v1/replacement/challenge') {
+      const { port } = service.address();
+      const payload = {
+        client_nonce: body.client_nonce,
+        device_id: body.device_id,
+        authority_id: identity.authority_id,
+        business_id: identity.business_id,
+        outlet_id: identity.outlet_id,
+        server_address: '127.0.0.1',
+        server_port: port,
+        server_fingerprint: null
+      };
+      const signature = createHmac('sha256', createHash('sha256').update(identity.device_token).digest())
+        .update(JSON.stringify(payload)).digest('hex');
+      response.writeHead(200).end(JSON.stringify({ proof: payload, signature }));
+    } else if (request.url === '/v1/sessions') {
+      response.writeHead(201).end(JSON.stringify({
+        ok: true,
+        session_token: 'legacy-session-token-value-1234567890',
+        session_id: 'e1000000-0000-4000-8000-000000000001',
+        authority_epoch: replacementMode ? 2 : 1,
+        business_id: identity.business_id,
+        outlet_id: identity.outlet_id,
+        staff: { staff_id: identity.owner_staff_id, role: 'owner' },
+        device: { device_id: identity.device_id }
+      }));
+    } else if (request.url === '/v1/admin/replacement') {
+      response.writeHead(200).end(JSON.stringify({
+        ok: true,
+        replacement: {
+          authority_id: identity.authority_id,
+          business_id: identity.business_id,
+          authority_epoch: 2,
+          promoted_epoch: 2,
+          fenced: false,
+          in_recovery: false
+        }
+      }));
+    } else if (request.url === '/v1/sessions/revoke') {
+      response.writeHead(200).end(JSON.stringify({ ok: true }));
+    } else {
+      response.writeHead(404).end(JSON.stringify({ code: 'NOT_FOUND', message: 'No test route.' }));
+    }
+  });
+  await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
+  const { port } = service.address();
+  const storage = writeCommittedProfile(userDataPath, { base_url: `http://127.0.0.1:${port}` });
+  let runtime = new LegacyBarLocalRuntime({ userDataPath, safeStorage: storage });
+  let next = null;
+  try {
+    assert.equal(runtime.status().configured, true);
+    assert.equal(runtime.status().authority_epoch, 1);
+    assert.throws(() => runtime.selectCloudWorkspace(), { code: 'WRONG_AUTHORITY' },
+      'a committed till cannot switch to the cloud workspace');
+    await runtime.login(identity.owner_staff_id, '482915');
+    assert.equal(runtime.status().session_active, true);
+
+    replacementMode = true;
+    const result = await runtime.reconnectServer({
+      base_url: `http://127.0.0.1:${port}`,
+      certificate_fingerprint: null,
+      confirm: 'RECONNECT_SERVER',
+      staff_id: identity.owner_staff_id,
+      pin: '482915'
+    });
+    assert.deepEqual(result, { restart_required: true, saved_operations_preserved: true });
+    const fencedStatus = runtime.status();
+    assert.equal(fencedStatus.restart_required, true);
+    assert.equal(fencedStatus.authority_epoch, 2, 'the protected profile now carries the promoted epoch');
+    assert.equal(fencedStatus.session_active, false, 'reconnect closes the pre-replacement session');
+    await assert.rejects(runtime.login(identity.owner_staff_id, '482915'), { code: 'WRONG_AUTHORITY' },
+      'the closing runtime cannot sign in again until the till restarts');
+
+    // The fence now admits only the status read in this process.
+    const statusRef = { current: fencedStatus };
+    const { handlers } = installCountingFence(statusRef);
+    assert.equal((await handlers.get('pos:bar-local:get-status')({})).channel, 'pos:bar-local:get-status');
+    await assert.rejects(handlers.get('pos:bar-local:login')({}), { code: 'LOCAL_RESTART_REQUIRED' });
+    await assert.rejects(handlers.get('pos:create-order')({}), { code: 'LOCAL_WORKSPACE_NOT_ROUTED' });
+    runtime.close();
+
+    // A fresh process clears restart_required, keeps the new epoch, and
+    // starts signed out (a stale in-memory session never survives restart).
+    next = new LegacyBarLocalRuntime({ userDataPath, safeStorage: storage });
+    const restarted = next.status();
+    assert.equal(restarted.authority_epoch, 2);
+    assert.equal(restarted.restart_required, false);
+    assert.equal(restarted.configured, true);
+    assert.equal(restarted.session_active, false);
+    assert.equal(restarted.ready_for_local_session, true);
+  } finally {
+    runtime.close();
+    next?.close();
+    await new Promise((resolve) => service.close(resolve));
     rmSync(userDataPath, { recursive: true, force: true });
   }
 });

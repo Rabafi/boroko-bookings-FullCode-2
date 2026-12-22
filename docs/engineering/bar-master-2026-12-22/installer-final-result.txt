@@ -1,0 +1,4 @@
+Installer C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\dist\hospitality-pos\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe
+SHA-256 0FFE8C551C9A6743503B62061EC9A4A0B9ABC8AF630509485349F8AB7D40A8D2
+Authenticode NotSigned
+Unsigned local diagnostic. Approved guide gate remains failing because output/pdf is absent. Update trust is unconfigured. No publication or deployment was performed.

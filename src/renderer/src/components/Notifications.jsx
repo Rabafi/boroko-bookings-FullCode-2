@@ -1,5 +1,8 @@
 // @ts-check
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
+import { useAuth } from '../app-context'
+import { commandCentralOperatorScope } from './command-central/operatorScope'
+import { createCcReadFence } from './command-central/readFence'
 import { Bell, CheckCheck, Trash2, Info, AlertTriangle, AlertCircle, CheckCircle, Zap, RefreshCw, Play } from 'lucide-react'
 import Pagination, { usePagination } from './shared/Pagination'
 import { useToast } from './shared/Toast'
@@ -11,7 +14,6 @@ import {
   buildNotificationCleanupPreview,
   decodeNotificationCleanupResult,
   decodeNotificationCountResult,
-  decodeNotificationEventAckResult,
   groupNotificationEventsBySource,
   notificationEventTransportView,
   validateNotificationRuleRevision
@@ -73,6 +75,17 @@ const RULE_LABELS = {
 
 const timeAgo = sharedTimeAgo
 
+/** @param {string} scope */
+function useNotificationFence(scope) {
+  const ref = useRef(createCcReadFence())
+  ref.current.setScope(scope)
+  useLayoutEffect(() => {
+    const fence = ref.current
+    return () => fence.invalidate()
+  }, [])
+  return ref
+}
+
 /** @typedef {{lodge_id: string, lodge_name: string}} AdminCompanyReadView */
 
 /**
@@ -91,22 +104,33 @@ function InboxTab({ onOpenCompany, companies }) {
   const [cleanupPreview, setCleanupPreview] = useState(/** @type {ReturnType<typeof buildNotificationCleanupPreview>|null} */ (null))
   const toast = useToast()
   const [confirmCleanup, setConfirmCleanup] = useState(false)
+  const readFence = useNotificationFence(JSON.stringify(filter))
+  const actionFence = useNotificationFence(JSON.stringify(filter))
 
   const load = useCallback(async () => {
+    const request = readFence.current.begin()
     setLoading(true)
     setError(null)
     // Inbox list and unread count fail independently: a broken count must
     // not blank a good list, and a failed count is never shown as zero.
     try {
       const data = await window.api.admin.getNotifications({ unread_only: filter.unread_only, type: filter.type || null, limit: 100 })
+      if (!readFence.current.isCurrent(request)) return
       if (!Array.isArray(data)) throw new Error('Notification list returned an unexpected shape')
       setNotifications(readAdminNotifications(data))
-    } catch (err) { setError(readErrorMessage(err, 'Failed to load')) }
+    } catch (err) {
+      if (!readFence.current.isCurrent(request)) return
+      setError(readErrorMessage(err, 'Failed to load'))
+    }
     try {
       const decoded = decodeNotificationCountResult(await window.api.admin.getUnreadCount())
+      if (!readFence.current.isCurrent(request)) return
       if (decoded.ok) { setUnreadCount(decoded.count); setCountError(null) }
       else setCountError(decoded.error.message)
-    } catch (err) { setCountError(String(readErrorMessage(err, 'Unread count unavailable'))) }
+    } catch (err) {
+      if (!readFence.current.isCurrent(request)) return
+      setCountError(String(readErrorMessage(err, 'Unread count unavailable')))
+    }
     setLoading(false)
   }, [filter])
 
@@ -115,9 +139,11 @@ function InboxTab({ onOpenCompany, companies }) {
 
   /** @param {string[]} ids */
   const markReadExplicit = async (ids) => {
+    const request = actionFence.current.begin()
     setActionError(null)
     try {
       const decoded = decodeNotificationCountResult(await window.api.admin.markNotificationsRead(ids))
+      if (!actionFence.current.isCurrent(request)) return false
       if (!decoded.ok) {
         // Preserve the unread state exactly as shown: no reload, no zero.
         setActionError(`${decoded.error.message} Unread state was not changed.`)
@@ -125,6 +151,7 @@ function InboxTab({ onOpenCompany, companies }) {
       }
       return true
     } catch (err) {
+      if (!actionFence.current.isCurrent(request)) return false
       setActionError(`${String(readErrorMessage(err, 'Marking read failed'))} Unread state was not changed.`)
       return false
     }
@@ -151,9 +178,11 @@ function InboxTab({ onOpenCompany, companies }) {
     setConfirmCleanup(true)
   }
   const confirmDeleteOld = async () => {
+    const request = actionFence.current.begin()
     setActionError(null)
     try {
       const decoded = decodeNotificationCleanupResult(await window.api.admin.cleanupNotifications(90))
+      if (!actionFence.current.isCurrent(request)) return
       if (!decoded.ok) {
         setActionError(`${decoded.error.message} No cleanup success is claimed.`)
         setConfirmCleanup(false)
@@ -161,6 +190,7 @@ function InboxTab({ onOpenCompany, companies }) {
       }
       toast(`Deleted ${decoded.count} old notifications`, { type: 'success' })
     } catch (err) {
+      if (!actionFence.current.isCurrent(request)) return
       setActionError(`${String(readErrorMessage(err, 'Cleanup failed'))} No cleanup success is claimed.`)
       setConfirmCleanup(false)
       return
@@ -215,15 +245,15 @@ function InboxTab({ onOpenCompany, companies }) {
         </div>
       )}
       <div className="flex items-center gap-2 flex-wrap">
-        <button onClick={() => setFilter(f => ({ ...f, unread_only: false }))}
+        <button onClick={() => { setMarkAllPreview(null); setConfirmCleanup(false); setFilter(f => ({ ...f, unread_only: false })) }}
           className={`text-xs px-3 py-1.5 rounded-lg transition-colors ${!filter.unread_only ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'}`}>All</button>
-        <button onClick={() => setFilter(f => ({ ...f, unread_only: true }))}
+        <button onClick={() => { setMarkAllPreview(null); setConfirmCleanup(false); setFilter(f => ({ ...f, unread_only: true })) }}
           className={`text-xs px-3 py-1.5 rounded-lg transition-colors ${filter.unread_only ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'}`}>Unread ({unreadCount})</button>
         <div className="w-px h-5 bg-gray-700" />
         {/** @type {(keyof typeof TYPE_CONFIG)[]} */ (['info', 'warning', 'error', 'success', 'action_required']).map(t => {
           const cfg = TYPE_CONFIG[t]
           return (
-            <button key={t} onClick={() => setFilter(f => ({ ...f, type: f.type === t ? '' : t }))}
+            <button key={t} onClick={() => { setMarkAllPreview(null); setConfirmCleanup(false); setFilter(f => ({ ...f, type: f.type === t ? '' : t })) }}
               className={`text-xs px-2.5 py-1 rounded-lg transition-colors border ${filter.type === t ? `${cfg.bg} ${cfg.color} ${cfg.border}` : 'bg-gray-800 text-gray-500 border-gray-700 hover:text-white'}`}>
               {t.replace(/_/g, ' ')}
             </button>
@@ -434,46 +464,45 @@ function EventsTab() {
   const [filterRule, setFilterRule] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(/** @type {unknown} */ (null))
-  const [ackError, setAckError] = useState(/** @type {string|null} */ (null))
+  const eventFence = useNotificationFence(filterRule)
+  const rulesFence = useNotificationFence('notification-event-rules')
 
   const loadEvents = useCallback(async () => {
+    const request = eventFence.current.begin()
     setLoading(true)
     setError(null)
     try {
       const opts = /** @type {{limit: number, ruleKey?: string}} */ ({ limit: 100 })
       if (filterRule) opts.ruleKey = filterRule
       const ev = await window.api.admin.getNotificationEvents(opts)
+      if (!eventFence.current.isCurrent(request)) return
       if (!Array.isArray(ev)) throw new Error('Events returned an unexpected shape')
       setEvents(readNotificationEvents(ev))
-    } catch (e) { setError(readErrorMessage(e, 'Failed to load events')) }
+    } catch (e) {
+      if (!eventFence.current.isCurrent(request)) return
+      setError(readErrorMessage(e, 'Failed to load events'))
+    }
     setLoading(false)
   }, [filterRule])
 
   // Rules lookup is guarded and reported separately: its failure must not
   // masquerade as "no rules" or break the events list.
   const loadRules = useCallback(async () => {
+    const request = rulesFence.current.begin()
     setRulesError(null)
     try {
       const r = await window.api.admin.getNotificationRules()
+      if (!rulesFence.current.isCurrent(request)) return
       if (!Array.isArray(r)) throw new Error('Rules returned an unexpected shape')
       setRules(readNotificationRules(r))
-    } catch (e) { setRules([]); setRulesError(String(readErrorMessage(e, 'Rules lookup unavailable'))) }
+    } catch (e) {
+      if (!rulesFence.current.isCurrent(request)) return
+      setRules([]); setRulesError(String(readErrorMessage(e, 'Rules lookup unavailable')))
+    }
   }, [])
 
   useEffect(() => { loadRules() }, [loadRules])
   useEffect(() => { loadEvents() }, [loadEvents])
-
-  // Operator acknowledgement ≠ dispatch proof. The response is decoded
-  // before any refresh, and a refusal leaves the event unmarked.
-  /** @param {string[]} ids */
-  const acknowledgeEvent = async (ids) => {
-    setAckError(null)
-    try {
-      const decoded = decodeNotificationEventAckResult(await window.api.admin.markEventsDispatched(ids))
-      if (!decoded.ok) { setAckError(decoded.message); return }
-      await loadEvents()
-    } catch (e) { setAckError(String(readErrorMessage(e, 'Acknowledgement failed'))) }
-  }
 
   return (
     <div className="space-y-3">
@@ -492,7 +521,7 @@ function EventsTab() {
           <button onClick={loadRules} className="underline hover:text-white">Retry rules</button>
         </p>
       )}
-      <p className="text-[11px] text-gray-500">“Acknowledge” records operator review only. It never proves provider dispatch or delivery.</p>
+      <p className="text-[11px] text-gray-400">Operator acknowledgement is unavailable until a separate acknowledgement record is supported. The existing dispatch flag cannot record review safely.</p>
       {error ? (
         <ErrorNotice className="bg-red-950/30 border border-red-900/40 rounded-xl p-3 flex items-center gap-3">
           <AlertTriangle size={14} className="text-red-400 shrink-0" />
@@ -500,13 +529,6 @@ function EventsTab() {
           <button onClick={() => { setError(null); loadEvents() }} className="text-xs text-red-400 hover:text-white underline">Retry</button>
         </ErrorNotice>
       ) : null}
-      {ackError && (
-        <ErrorNotice className="bg-red-950/30 border border-red-900/40 rounded-xl p-3 flex items-center gap-3">
-          <AlertTriangle size={14} className="text-red-400 shrink-0" />
-          <p className="text-red-300 text-xs flex-1">{ackError}</p>
-          <button onClick={() => setAckError(null)} className="text-xs text-red-400 hover:text-white underline">Dismiss</button>
-        </ErrorNotice>
-      )}
       <div className="bg-gray-800 rounded-xl overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-gray-500 animate-pulse">Loading events...</div>
@@ -520,7 +542,7 @@ function EventsTab() {
               const view = notificationEventTransportView(ev)
               return (
                 <div key={ev.id} className="px-4 py-3 flex items-center gap-3 hover:bg-gray-750">
-                  <div className={`w-2 h-2 rounded-full shrink-0 ${ev.dispatched ? 'bg-green-400' : 'bg-amber-400'}`} />
+                  <div className={`w-2 h-2 rounded-full shrink-0 ${ev.dispatched ? 'bg-gray-400' : 'bg-amber-400'}`} />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs text-white truncate">{ev.entity_label || ev.entity_type}</p>
                     <p className="text-[10px] text-gray-500">{RULE_LABELS[ev.rule_key]?.label || ev.rule_key} | {new Date(ev.created_at).toLocaleString()}</p>
@@ -530,9 +552,6 @@ function EventsTab() {
                     </p>
                     <p className="text-[10px] text-gray-600">Provider evidence: {view.providerEvidenceLabel} · {view.operatorStateLabel}</p>
                   </div>
-                  {!ev.dispatched && (
-                    <button onClick={() => acknowledgeEvent([ev.id])} className="text-[10px] text-green-400 hover:text-green-300 shrink-0">Acknowledge</button>
-                  )}
                 </div>
               )
             })}
@@ -548,6 +567,14 @@ function EventsTab() {
  * @param {{onOpenCompany?: (company: TCompany) => void, companies?: TCompany[]}} props
  */
 export default function Notifications({ onOpenCompany, companies = [] }) {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = commandCentralOperatorScope(user, authRuntimeStatus)
+  if (!scope) return <p className="text-sm text-amber-300">Sign in to view notifications.</p>
+  return <ScopedNotifications key={scope} onOpenCompany={onOpenCompany} companies={companies} />
+}
+
+/** @template {AdminCompanyReadView} TCompany @param {{onOpenCompany?:(company:TCompany)=>void,companies:TCompany[]}} props */
+function ScopedNotifications({ onOpenCompany, companies }) {
   const [tab, setTab] = useState('inbox')
 
   return (

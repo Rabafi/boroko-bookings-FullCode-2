@@ -1,3 +1,5 @@
+import { calculateApLine, formatApMoney } from './apExactAmounts.js'
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const amountCents = (value, field) => {
@@ -281,13 +283,11 @@ export function createBarLocalAccountsPayableApi(bridge, expectedScope) {
             status,
             due_bucket: dueBucket,
             currency: 'BWP',
-            items: (linesByInvoice.get(invoice.id) || []).map((line) => ({
-              description: line.description,
-              quantity: line.quantity,
-              unit_price: line.unit_price,
-              tax_rate: line.tax_rate,
-              line_total: Number(line.quantity) * Number(line.unit_price) * (1 + Number(line.tax_rate || 0))
-            })),
+            items: (linesByInvoice.get(invoice.id) || []).map((line) => {
+              const amounts = calculateApLine({ quantity: line.quantity, unit_cost: line.unit_price, tax_rate: line.tax_rate ?? '0' })
+              return { description: line.description, quantity: line.quantity, unit_price: line.unit_price,
+                tax_rate: line.tax_rate, line_total: Number(formatApMoney(amounts.subtotal + amounts.tax)) }
+            }),
             evidence: [],
             credit_notes: billCredits
           }
@@ -314,19 +314,27 @@ export function createBarLocalAccountsPayableApi(bridge, expectedScope) {
             reversed: reversedPaymentIds.has(payment.id)
           }
         })
+        // Drafts have no posted payable. Keep every liability and due-date
+        // summary restricted to independently approved invoices.
+        const recognizedBills = bills.filter(bill => ['approved', 'partially_paid', 'overdue', 'paid'].includes(bill.status))
+        const sumOutstanding = (rows) => {
+          const cents = rows.reduce((sum, bill) => sum + BigInt(Math.round(bill.outstanding * 100)), 0n)
+          if (cents > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('The local payable summary exceeds the safe display range. Review the ledger before relying on it.')
+          return Number(cents) / 100
+        }
         return {
           bills,
           payments: paymentHistory,
           suppliers: suppliers.rows.filter((supplier) => supplier.active).map((supplier) => ({ id: supplier.id, name: supplier.name, active: true })),
           accounts: accounts.rows.map((account) => ({ id: account.account_code, code: account.account_code, name: account.name, account_type: account.type, is_active: account.active === true })),
           summary: {
-            open_bills: bills.filter(bill => ['approved', 'partially_paid', 'overdue'].includes(bill.status) && bill.outstanding > 0).length,
-            total_outstanding: bills.reduce((sum, bill) => sum + Math.round(bill.outstanding * 100), 0) / 100,
-            overdue_outstanding: bills.filter(bill => bill.status === 'overdue').reduce((sum, bill) => sum + Math.round(bill.outstanding * 100), 0) / 100,
+            open_bills: recognizedBills.filter(bill => bill.outstanding > 0).length,
+            total_outstanding: sumOutstanding(recognizedBills),
+            overdue_outstanding: sumOutstanding(recognizedBills.filter(bill => bill.status === 'overdue')),
             business_date: businessDate,
-            due_today_outstanding: bills.filter(bill => bill.due_bucket === 'today' && bill.outstanding > 0).reduce((sum, bill) => sum + Math.round(bill.outstanding * 100), 0) / 100,
-            due_in_seven_days_outstanding: bills.filter(bill => (bill.due_bucket === 'today' || bill.due_bucket === 'due-in-seven-days') && bill.outstanding > 0).reduce((sum, bill) => sum + Math.round(bill.outstanding * 100), 0) / 100,
-            missing_due_date_outstanding: bills.filter(bill => bill.due_bucket === 'missing-date' && bill.outstanding > 0).reduce((sum, bill) => sum + Math.round(bill.outstanding * 100), 0) / 100,
+            due_today_outstanding: sumOutstanding(recognizedBills.filter(bill => bill.due_bucket === 'today')),
+            due_in_seven_days_outstanding: sumOutstanding(recognizedBills.filter(bill => bill.due_bucket === 'today' || bill.due_bucket === 'due-in-seven-days')),
+            missing_due_date_outstanding: sumOutstanding(recognizedBills.filter(bill => bill.due_bucket === 'missing-date')),
             unrecognized_bills: bills.filter(bill => bill.status === 'draft').length
           },
           controls: {
@@ -343,26 +351,20 @@ export function createBarLocalAccountsPayableApi(bridge, expectedScope) {
     },
     createDraft(input, operationId) {
       const lines = Array.isArray(input?.lines) ? input.lines : []
-      const rounded = (value) => Math.round(Number(value) * 100) / 100
-      const normalized = lines.map((line) => {
-        const quantity = Number(line.quantity)
-        const unitPrice = Number(line.unit_cost)
-        const taxRate = Number(line.tax_rate ?? (Number(line.tax_amount || 0) / 100))
-        if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
-          throw new Error('Enter a positive invoice quantity, non-negative unit cost and tax rate from 0% to 100%.')
-        }
-        return { description: String(line.description || '').trim(), quantity: String(quantity), unit_price: String(unitPrice), tax_rate: String(taxRate), expense_account_code: String(line.expense_account_id || '') }
-      })
+      const amounts = lines.map(calculateApLine)
+      const normalized = lines.map((line, index) => ({ description: String(line.description || '').trim(),
+        quantity: amounts[index].quantity, unit_price: amounts[index].unit_price, tax_rate: amounts[index].tax_rate,
+        expense_account_code: String(line.expense_account_id || '') }))
       if (!UUID.test(String(input?.supplier_id || '')) || !input?.invoice_number || !/^\d{4}-\d{2}-\d{2}$/.test(String(input?.invoice_date || '')) || !input?.payable_account_code || !normalized.length) {
         throw new Error('Choose a supplier, payable account and invoice date, then add at least one complete invoice line.')
       }
-      const subtotal = rounded(normalized.reduce((sum, line) => sum + rounded(Number(line.quantity) * Number(line.unit_price)), 0))
-      const taxTotal = rounded(normalized.reduce((sum, line) => sum + rounded(rounded(Number(line.quantity) * Number(line.unit_price)) * Number(line.tax_rate)), 0))
+      const subtotal = amounts.reduce((sum, line) => sum + line.subtotal, 0n)
+      const taxTotal = amounts.reduce((sum, line) => sum + line.tax, 0n)
       const payload = { supplier_id: input.supplier_id, invoice_number: String(input.invoice_number).trim(), invoice_date: input.invoice_date,
         due_date: input.due_date || null, payable_account_code: input.payable_account_code,
-        tax_account_code: taxTotal > 0 ? input.tax_account_code : null,
-        lines: normalized, subtotal: subtotal.toFixed(2), tax_total: taxTotal.toFixed(2), total: (subtotal + taxTotal).toFixed(2) }
-      if (taxTotal > 0 && !payload.tax_account_code) throw new Error('Choose an input tax account when any invoice line includes tax.')
+        tax_account_code: taxTotal > 0n ? input.tax_account_code : null,
+        lines: normalized, subtotal: formatApMoney(subtotal), tax_total: formatApMoney(taxTotal), total: formatApMoney(subtotal + taxTotal) }
+      if (taxTotal > 0n && !payload.tax_account_code) throw new Error('Choose an input tax account when any invoice line includes tax.')
       return submit('accounting.ap.invoice.upsert', payload, operationId)
     },
     approveInvoice(invoiceId, pin, operationId) {
@@ -401,24 +403,18 @@ export function createBarLocalAccountsPayableApi(bridge, expectedScope) {
       return result.data
     },
     createCredit(input, operationId) {
-      const rounded = (value) => Math.round(Number(value) * 100) / 100
       const lines = Array.isArray(input?.lines) ? input.lines : []
-      const normalized = lines.map((line) => {
-        const quantity = Number(line.quantity)
-        const unitPrice = Number(line.unit_cost)
-        const taxRate = Number(line.tax_rate ?? (Number(line.tax_amount || 0) / 100))
-        if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0
-          || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1 || !String(line.description || '').trim()
+      const amounts = lines.map(calculateApLine)
+      const normalized = lines.map((line, index) => {
+        if (!String(line.description || '').trim()
           || !String(line.expense_account_id || '').trim()) {
           // Local account ids are account codes (see load()); the registry
           // contract validates the code server-side.
           throw new Error('Each credit-note line needs a description, positive quantity, non-negative price, tax rate and expense account.')
         }
-        const subtotal = rounded(quantity * unitPrice)
-        const tax = rounded(subtotal * taxRate)
         return { description: String(line.description).trim(), expense_account_code: line.expense_account_id,
-          quantity: String(quantity), unit_price: String(unitPrice), tax_rate: String(taxRate),
-          line_subtotal: subtotal.toFixed(2), line_tax: tax.toFixed(2) }
+          quantity: amounts[index].quantity, unit_price: amounts[index].unit_price, tax_rate: amounts[index].tax_rate,
+          line_subtotal: formatApMoney(amounts[index].subtotal), line_tax: formatApMoney(amounts[index].tax) }
       })
       const reason = String(input?.reason || '').trim()
       const sourceDocumentRef = String(input?.source_document_ref || '').trim()
@@ -428,13 +424,13 @@ export function createBarLocalAccountsPayableApi(bridge, expectedScope) {
         || !sourceDocumentRef || !/^[0-9a-f]{64}$/i.test(sourceDocumentHash) || normalized.length === 0) {
         throw new Error('A credit note needs an approved invoice, number, date, reason, document hash and at least one complete line.')
       }
-      const subtotal = normalized.reduce((sum, line) => sum + amountCents(line.line_subtotal, 'line subtotal'), 0)
-      const tax = normalized.reduce((sum, line) => sum + amountCents(line.line_tax, 'line tax'), 0)
+      const subtotal = amounts.reduce((sum, line) => sum + line.subtotal, 0n)
+      const tax = amounts.reduce((sum, line) => sum + line.tax, 0n)
       const payload = { invoice_id: input.invoice_id, note_number: String(input.note_number).trim(),
         note_date: input.note_date, reason, source_document_ref: sourceDocumentRef,
         source_document_hash: sourceDocumentHash.toLowerCase(),
-        subtotal: (subtotal / 100).toFixed(2), tax_total: (tax / 100).toFixed(2),
-        total: ((subtotal + tax) / 100).toFixed(2), lines: normalized }
+        subtotal: formatApMoney(subtotal), tax_total: formatApMoney(tax),
+        total: formatApMoney(subtotal + tax), lines: normalized }
       return submit('accounting.ap.credit_note.upsert', payload, operationId)
     },
     submitCredit(noteId, expectedVersion, operationId) {

@@ -43,7 +43,7 @@ async function seedDraft(h, {
 }
 
 test('manual journal drafts list is scoped, filtered and cursor-paged (0261)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
 
   const submitted = await seedDraft(h, {
     status: 'submitted', entryDate: '2026-12-01', description: 'Bar supplies adjustment',

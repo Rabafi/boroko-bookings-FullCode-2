@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBarLocalAccountsPayableApi } from '../../src/renderer/src/components/restaurant-accounting/barLocalAccountsPayableApi.js'
+import { calculateApLine, formatApMoney } from '../../src/renderer/src/components/restaurant-accounting/apExactAmounts.js'
 
 const scope = { business_id: '11111111-1111-4111-8111-111111111111', outlet_id: '22222222-2222-4222-8222-222222222222', actor_staff_id: '33333333-3333-4333-8333-333333333333', device_id: '44444444-4444-4444-8444-444444444444' }
 const invoiceId = '55555555-5555-4555-8555-555555555555'
@@ -36,6 +37,20 @@ function fixture({ wrongOutlet = false, watermarkFor = () => 7 } = {}) {
 
 const api = bridge => createBarLocalAccountsPayableApi(bridge, { businessId: scope.business_id, outletId: scope.outlet_id, staffId: scope.actor_staff_id })
 
+test('supplier line amounts round exactly like PostgreSQL numeric at half cents', () => {
+  const line = calculateApLine({ quantity: '1.005', unit_cost: '1.00', tax_amount: '50' })
+  assert.equal(line.subtotal, 101n)
+  assert.equal(line.tax, 51n)
+  assert.equal(line.tax_rate, '0.5000')
+  assert.equal(formatApMoney(line.subtotal + line.tax), '1.52')
+  assert.equal(calculateApLine({ quantity: '0.5', unit_cost: '0.01', tax_rate: '0.0000' }).subtotal, 1n)
+  assert.throws(() => calculateApLine({ quantity: '1e3', unit_cost: '1', tax_amount: '0' }), /decimal/)
+  assert.throws(() => calculateApLine({ quantity: '1', unit_cost: '1.001', tax_amount: '0' }), /Unit cost/)
+  assert.throws(() => calculateApLine({ quantity: '1', unit_cost: '1', tax_amount: '100.01' }), /tax rate/)
+  assert.throws(() => calculateApLine({ quantity: '2', unit_cost: '999999999999.99', tax_amount: '0' }), /exceeds/)
+  assert.throws(() => formatApMoney(100000000000000n), /exceeds/)
+})
+
 test('original Accounts Payable adapter derives outstanding values from one complete local snapshot', async () => {
   const bridge = fixture()
   const result = await api(bridge).load()
@@ -48,6 +63,25 @@ test('original Accounts Payable adapter derives outstanding values from one comp
   assert.equal(result.bills[0].items[0].description, 'Produce')
   assert.equal(bridge.calls.length, 7)
   assert.equal(bridge.calls.filter(([name]) => name === 'accounting.records').length, 5)
+})
+
+test('unapproved supplier drafts never inflate payable or due summaries', async () => {
+  const bridge = fixture()
+  const query = bridge.query
+  const draftId = '99999999-9999-4999-8999-999999999999'
+  bridge.query = async (name, filters) => {
+    const result = await query(name, filters)
+    if (name === 'bootstrap') return { complete: true, scope, data: { business: { timezone: 'UTC' } } }
+    if (filters?.kind === 'ap_invoices') {
+      if (filters.record_id === draftId) result.data = [{ id: draftId, lines: [] }]
+      else if (!filters.record_id) result.data = [...result.data, { ...base.ap_invoices[0], id: draftId, status: 'draft', total: '500.00', due_date: null }]
+    }
+    return result
+  }
+  const result = await api(bridge).load()
+  assert.equal(result.summary.total_outstanding, 75)
+  assert.equal(result.summary.missing_due_date_outstanding, 0)
+  assert.equal(result.summary.unrecognized_bills, 1)
 })
 
 test('Accounts Payable creates only an idempotent local invoice draft with server-derived line totals', async () => {

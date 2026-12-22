@@ -20,9 +20,11 @@
  *   'unresolved-money' except a still-open payment-intent operation.
  * - key parts: subsystem = producer source, entity = producer
  *   device/job (or operation id for payments), reason = producer cause.
- *   The RS09 epoch stays in the producer list (still the detailed truth
- *   below the banner); the banner groups by business/outlet/source/
- *   entity/reason exactly as noticeCenter defines.
+ *   NEXT-05: the RS09 epoch (collapsed key part 1) is carried as the
+ *   fingerprint generation, typed kind/code/audience/retryPolicy are set
+ *   per producer (unknown causes stay 'unknown'/'manual'), and the
+ *   banner groups by business/generation/outlet/audience/source/entity/
+ *   cause/operation exactly as noticeCenter defines.
  * - payment commands mirror bar-local/todayTasks.js
  *   PAYMENT_INTENT_COMMANDS; each unsettled payment operation becomes its
  *   own unresolved-money notice keyed by operation id, so two unknown
@@ -46,7 +48,31 @@
  * remount re-derives them from the durable journal exactly as plan W06 §3
  * requires.
  */
-import { createNoticeState, noticeKey, resolveNotice, upsertNotice } from './noticeCenter.js'
+import { NOTICE_KINDS, NOTICE_RETRY_POLICIES, createNoticeState, noticeKey, resolveNotice, upsertNotice } from './noticeCenter.js'
+
+const KIND_SET = new Set(NOTICE_KINDS)
+const RETRY_POLICY_SET = new Set(NOTICE_RETRY_POLICIES)
+
+/**
+ * Narrow RS09 cause -> NEXT-05 typed kind/retryPolicy mapping. Unknown
+ * causes stay 'unknown'/'manual' (never auto-retried) rather than being
+ * guessed transient. Explicit producer kind/retryPolicy, when valid, win.
+ * @param {Record<string, unknown>} record
+ * @returns {{kind:string, retryPolicy:string, code:string}}
+ */
+function typedHealthFields(record) {
+  const cause = String(record.cause || record.code || '').trim().toLowerCase()
+  const mapped = cause === 'transient'
+    ? { kind: 'transient-read', retryPolicy: 'auto-read' }
+    : cause === 'denied'
+      ? { kind: 'action-result', retryPolicy: 'never' }
+      : cause === 'validation' || cause === 'invalid'
+        ? { kind: 'field-error', retryPolicy: 'never' }
+        : { kind: 'unknown', retryPolicy: 'manual' }
+  const kind = KIND_SET.has(String(record.kind || '')) ? String(record.kind) : mapped.kind
+  const retryPolicy = RETRY_POLICY_SET.has(String(record.retryPolicy || '')) ? String(record.retryPolicy) : mapped.retryPolicy
+  return { kind, retryPolicy, code: String(record.code || record.cause || 'unknown') }
+}
 
 /** Mirrors PAYMENT_INTENT_COMMANDS in bar-local/todayTasks.js (W14a). */
 export const PAYMENT_INTENT_COMMANDS = Object.freeze(['sale.commit', 'tab.settle', 'terminal.reconcile_no_charge', 'sale.comp'])
@@ -71,11 +97,24 @@ export function healthIssueToNoticeInput(issue, scope = {}) {
   if (!subsystem) return null
   const baseMessage = String(record.message || 'A System Health check needs attention.')
   const nextAction = String(record.nextAction || '').trim()
+  const typed = typedHealthFields(record)
+  const generation = String(record.generation || record.epoch || scope.generation || '')
+  const audience = String(record.audience || scope.audience || 'operator')
   return {
     scope: {
       businessId: String(record.businessId || scope.businessId || ''),
       outletId: String(scope.outletId || ''),
+      generation,
+      audience,
     },
+    generation,
+    audience,
+    kind: typed.kind,
+    code: typed.code,
+    retryPolicy: typed.retryPolicy,
+    blockingActions: Array.isArray(record.blockingActions) ? record.blockingActions : [],
+    evidenceRevision: Number.isSafeInteger(record.evidenceRevision) ? record.evidenceRevision : 0,
+    source: subsystem,
     subsystem,
     entityId: String(record.deviceOrJobId || ''),
     reason: String(record.cause || 'check-needed'),
@@ -106,11 +145,30 @@ export function collapsedIssueToNoticeInput(group, scope = {}) {
   const reason = String(parts[3] || 'saved-app-issue')
   const count = Number(record.count) || 1
   const baseMessage = String(primary.message || primary.error || 'No message recorded.')
+  // NEXT-05: the RS09 epoch (key part 1) is the fingerprint generation, so
+  // a later epoch never coalesces into (or resolves) an earlier one here.
+  const generation = String(parts[1] || primary.generation || primary.epoch || scope.generation || '')
+  const audience = String(primary.audience || scope.audience || 'operator')
+  const kind = KIND_SET.has(String(primary.kind || '')) ? String(primary.kind)
+    : KIND_SET.has(String(record.kind || '')) ? String(record.kind) : 'unknown'
+  const retryPolicy = RETRY_POLICY_SET.has(String(primary.retryPolicy || '')) ? String(primary.retryPolicy)
+    : RETRY_POLICY_SET.has(String(record.retryPolicy || '')) ? String(record.retryPolicy) : 'manual'
   return {
     scope: {
       businessId: keyBusiness || String(scope.businessId || ''),
       outletId: String(primary.outlet_id || primary.outletId || scope.outletId || ''),
+      generation,
+      audience,
     },
+    generation,
+    audience,
+    kind,
+    code: String(primary.code || reason),
+    retryPolicy,
+    blockingActions: Array.isArray(primary.blockingActions) ? primary.blockingActions : [],
+    evidenceRevision: Number.isSafeInteger(record.evidenceRevision) ? record.evidenceRevision
+      : Number.isSafeInteger(primary.evidenceRevision) ? primary.evidenceRevision : 0,
+    source: subsystem,
     subsystem,
     entityId,
     reason,
@@ -135,11 +193,26 @@ export function pendingOperationToNoticeInput(row, scope = {}) {
   if (!PAYMENT_INTENT_COMMAND_SET.has(command)) return null
   const operationId = String(record.operation_id || record.id || '')
   if (!operationId) return null
+  const generation = String(record.generation || scope.generation || '')
+  const audience = String(record.audience || scope.audience || 'operator')
   return {
     scope: {
       businessId: String(scope.businessId || ''),
       outletId: String(scope.outletId || ''),
+      generation,
+      audience,
     },
+    generation,
+    audience,
+    // NEXT-05: a pending intent is keyed by its operation id (above), is
+    // never auto-retried (retryPolicy 'never' — no automatic re-charge),
+    // and blocks charging again until authoritative evidence settles it.
+    kind: 'pending-intent',
+    code: 'unresolved-payment',
+    retryPolicy: 'never',
+    blockingActions: ['charge-again'],
+    evidenceRevision: Number.isSafeInteger(record.evidenceRevision) ? record.evidenceRevision : 0,
+    source: 'payments',
     subsystem: 'payments',
     entityId: operationId,
     reason: 'unresolved-payment',
@@ -185,7 +258,17 @@ export function noticeInputsFromSignals({ collapsedIssues = [], healthIssues = [
  */
 export function noticeInputSignature(inputs) {
   return (Array.isArray(inputs) ? inputs : [])
-    .map((input) => [noticeKey(input), String(input.severity || ''), String(input.message || ''), String(input.actionLabel || '')].join('|'))
+    .map((input) => [
+      noticeKey(input),
+      String(input.severity || ''),
+      String(input.kind || ''),
+      String(input.code || input.reason || ''),
+      String(input.audience || input.scope?.audience || ''),
+      String(input.generation || input.scope?.generation || ''),
+      String(input.evidenceRevision || ''),
+      String(input.message || ''),
+      String(input.actionLabel || ''),
+    ].join('|'))
     .sort()
     .join('\n')
 }
@@ -197,28 +280,35 @@ export function noticeInputSignature(inputs) {
  * @param {{notices: Record<string, unknown>[]}} state
  * @param {Record<string, unknown>[]} inputs current producer inputs
  * @param {number} [now] epoch ms used for notices without a producer first-seen
- * @param {{moneyJournalVerified?: boolean}} [options] true only when the
+ * @param {{moneyJournalVerified?: boolean, evidenceRevision?: number}} [options] true only when the
  *   authoritative open-intents read was verified this load, so an absent
- *   payment operation means settled (receipt), not merely unread
+ *   payment operation means settled (receipt), not merely unread.
+ *   evidenceRevision, when supplied, is this load's monotonic evidence
+ *   revision: absent notices resolve only when it is strictly newer than
+ *   the stored revision for the same scope+fingerprint (NEXT-05); stale
+ *   or equal revisions leave the notice standing. Omitting it preserves
+ *   the legacy source-only resolution for existing callers.
  * @returns {{state: {notices: Record<string, unknown>[]}, presentKeys: Set<string>}}
  */
-export function reconcileNotices(state, inputs, now = Date.now(), { moneyJournalVerified = false } = {}) {
+export function reconcileNotices(state, inputs, now = Date.now(), { moneyJournalVerified = false, evidenceRevision } = {}) {
   const previous = state && Array.isArray(state.notices) ? state : createNoticeState()
   let next = previous
   const presentKeys = new Set()
   for (const input of Array.isArray(inputs) ? inputs : []) {
-    const at = Number.isFinite(input.firstSeenMs) ? Number(input.firstSeenMs) : now
-    const result = upsertNotice(next, input, at)
+    // `now` is the observation (poll) time; upsertNotice derives firstSeen
+    // from the producer's firstSeenMs when present, so lastSeen advances
+    // per poll instead of being pinned to the producer's first sighting.
+    const result = upsertNotice(next, input, now)
     next = result.state
     presentKeys.add(result.notice.key)
   }
   for (const existing of previous.notices) {
-    const key = String(existing.key || '')
+    const key = String(existing.key || existing.fingerprint || '')
     if (!key || presentKeys.has(key)) continue
     if (existing.severity === 'unresolved-money') {
-      if (moneyJournalVerified) next = resolveNotice(next, key, { source: 'receipt' })
+      if (moneyJournalVerified) next = resolveNotice(next, key, { source: 'receipt', evidenceRevision })
     } else {
-      next = resolveNotice(next, key, { source: 'verified-read' })
+      next = resolveNotice(next, key, { source: 'verified-read', evidenceRevision })
     }
   }
   return { state: next, presentKeys }

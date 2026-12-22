@@ -1,6 +1,9 @@
 // @ts-check
-import { useEffect, useState, useCallback, useMemo, useRef, useReducer, lazy, Suspense } from 'react'
+import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, useReducer, lazy, Suspense } from 'react'
 import { createInitialRouteState, legacySectionForRoute, reduceCcRoute } from './command-central/routeReducer.js'
+import { createCcReadFence } from './command-central/readFence.js'
+import { commandCentralOperatorScope } from './command-central/operatorScope.js'
+import { readPendingSupportIntent, savePendingSupportIntent } from './command-central/supportPendingIntent.js'
 import { CC_ADVANCED_DESTINATIONS, CC_EVERYDAY_DESTINATIONS, CC_SECONDARY_DESTINATIONS, destinationForSection } from './command-central/destinations.js'
 import { routeActionForResult } from './command-central/searchAdapter.js'
 import SearchOverlay from './command-central/SearchOverlay.jsx'
@@ -63,7 +66,9 @@ import { groupAmountsByCurrency, minorToDecimalString, parseMoneyAmount, present
 import { clearCommercialIntent, createSubmitGuard, getOrCreateCommercialIntent } from '../utils/commercialBillingIntent'
 import { buildCanonicalActivityFilters, escapeSpreadsheetCell, filterAndPageActivityLogs, previewActivityExport } from '../utils/adminAuditScope'
 import { BIZ_EMOJI, BIZ_LABEL, ALL_FEATURES, FEAT_LABEL, INVOICE_CURRENCIES } from '../constants/adminConstants'
-import { resolveProductFamily, getProductFamilyLabel } from '../../../shared/productIdentity'
+import { resolveProductFamily, getProductFamilyLabel, getRuntimeProductId } from '../../../shared/productIdentity'
+import { commercialInvoiceExecutionPolicy } from '../../../shared/commercialInvoicePolicy'
+import { buildSupportMailto } from '../../../shared/publicEndpoints'
 import { broadcastRowState, buildCredentialChooserOptions, buildEmailConfigPayload, buildLeadUpdatePayload, createLeadEditState, dedupeOverdueFollowUps, filterLeadHistory, freezeBroadcastReview, isBroadcastReviewCurrent, isLeadSaveConfirmed, isLeadWorkStage, isOpenTicketStatus, leadEditConflict, normalizeLeadStage, reduceLeadEdit, resolveChosenCredentialUser, resolveEmailSecretStateOnLoad, resolveSupportSavePlan, sortRowsWithIdTieBreak, summarizeLeads, supportIntentFingerprint, validateLeadEdit } from '../utils/commandCentralCards'
 import { availableManagedSetupWorkflows, managedSetupFormKey, managedSetupUnavailableNotice } from '../utils/managedSetup'
 import { evaluateTestResetEligibility, isResetPreviewExpired, maskDiagnosticId, validateResetPreviewBinding } from '../../../shared/testResetGuard'
@@ -506,7 +511,11 @@ function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany, 
       </div>
 
       {/* Ranked work first (CC06) */}
-      <AdminToday onNavigate={onNavigate} />
+      <AdminToday onNavigate={onNavigate} onOpenCompanyById={(id) => {
+        const company = companies.find((row) => String(row.lodge_id || row.id) === id)
+        if (company) onOpenCompany(company)
+        else onNavigate?.('companies')
+      }} />
 
       {/* Financial KPIs */}
       <div>
@@ -910,7 +919,7 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
     })
     const externalOpen = window.api?.shell?.openExternal
     if (typeof externalOpen === 'function') {
-      await externalOpen(`mailto:support@boroko.io?subject=${encodeURIComponent(message.emailSubject)}&body=${encodeURIComponent(message.emailBody)}`).catch(() => {})
+      await externalOpen(buildSupportMailto(message.emailSubject, message.emailBody)).catch(() => {})
     }
   }
 
@@ -2196,8 +2205,25 @@ function Broadcasts({ companies = [] } = {}) {
  */
 /** @param {{companies: AdminCompanyRecord[], onOpenCompany?: (company: AdminCompanyRecord) => void}} props */
 function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }) {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = commandCentralOperatorScope(user, authRuntimeStatus)
+  if (!scope) return <p className="text-sm text-amber-300">Sign in to view the support inbox.</p>
+  return <ScopedSupportTickets key={scope} scope={scope} companies={companies} onOpenCompany={onOpenCompany} initialOpenTicketId={initialOpenTicketId} />
+}
+
+/** @param {{scope:string,companies:AdminCompanyRecord[],onOpenCompany?:(company:AdminCompanyRecord)=>void,initialOpenTicketId?:string|null}} props */
+function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTicketId = null }) {
   const toast = useToast()
   const { user } = useAuth()
+  const readFence = useRef(createCcReadFence())
+  const mutationFence = useRef(createCcReadFence())
+  readFence.current.setScope(scope)
+  mutationFence.current.setScope(scope)
+  useLayoutEffect(() => {
+    const reads = readFence.current
+    const mutations = mutationFence.current
+    return () => { reads.invalidate(); mutations.invalidate() }
+  }, [])
   const [tickets, setTickets] = useState(/** @type {SupportTicketExpectedView[]} */ ([]))
   const [filter, setFilter] = useState(/** @type {SupportTicketFilter} */ ({ status: '', priority: '', q: '' }))
   const [detail, setDetail] = useState(/** @type {SupportTicketExpectedView|null} */ (null))
@@ -2214,20 +2240,21 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
   // confirmed save. Nothing is written to a URL.
   const draftsRef = useRef(/** @type {Map<string, {notes: string, status: string|null, internalNote: boolean}>} */ (new Map()))
   const draftStorageKey = (/** @type {SupportTicketExpectedView} */ t) => `cc10-support-draft:${String(user?.id || 'master')}:${t.lodge_id}:${t.id}`
-  // One frozen intent keeps one operation ID: retries reuse it while the
-  // fingerprint is unchanged, so the deployed idempotency contract resolves
-  // a lost acknowledgement to the original message instead of duplicating it.
-  const pendingIntentRef = useRef(/** @type {{fingerprint: string, operationId: string}|null} */ (null))
+  const [pendingIntent, setPendingIntent] = useState(/** @type {import('./command-central/supportPendingIntent').PendingSupportIntent|null} */ (null))
+  const pendingKey = (/** @type {SupportTicketExpectedView} */ t) => `${draftStorageKey(t)}:pending`
   /** @param {SupportTicketExpectedView} t @returns {string} */
   const draftKey = (t) => `${t.lodge_id}:${t.id}`
 
   const load = useCallback(async () => {
+    const request = readFence.current.begin()
     setLoadError('')
     try {
       const data = await window.api.admin.getSupportTickets({})
+      if (!readFence.current.isCurrent(request)) return
       if (!Array.isArray(data)) throw new Error('Support ticket response was not authoritative')
       setTickets(data)
     } catch (error) {
+      if (!readFence.current.isCurrent(request)) return
       // Main/preload propagate Error rejections; this is an expected IPC error
       // view and does not inspect or validate the rejected value.
       setLoadError((/** @type {Error|null|undefined} */ (error))?.message || 'Support ticket data is unavailable.')
@@ -2238,7 +2265,12 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
 
   /** @param {SupportTicketExpectedView} t */
   const openDetail = (t) => {
+    if (saving) return
     let draft = draftsRef.current.get(draftKey(t))
+    let pending = null
+    let pendingError = ''
+    try { pending = readPendingSupportIntent(window.localStorage, pendingKey(t)) }
+    catch { pendingError = 'The saved reply needs recovery. Check this case before sending another reply.' }
     if (!draft) {
       try {
         const saved = JSON.parse(window.localStorage.getItem(draftStorageKey(t)) || 'null')
@@ -2247,12 +2279,14 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
         }
       } catch { draft = undefined }
     }
+    if (pending) draft = pending.draft
+    setPendingIntent(pending)
     setDetail(t)
     setNotes(draft?.notes ?? '')
     setInternalNote(draft?.internalNote === true)
     setArchiveReason('')
     setNewStatus(draft?.status ?? t.status)
-    setSaveError('')
+    setSaveError(pendingError)
   }
 
   // CC05: a search-opened ticket ID opens its exact thread once loaded.
@@ -2276,23 +2310,29 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
     try { window.localStorage.removeItem(draftStorageKey(t)) } catch { /* noop */ }
   }
 
-  const savePlan = detail
+  const savePlan = pendingIntent?.plan || (detail
     ? resolveSupportSavePlan({ body: notes, status: newStatus, currentStatus: detail.status, internal: internalNote })
-    : null
+    : null)
 
   const updateTicket = async () => {
     const current = /** @type {SupportTicketExpectedView|null} */ (detail)
     if (!current || saving) return
-    const plan = resolveSupportSavePlan({ body: notes, status: newStatus, currentStatus: current.status, internal: internalNote })
+    const plan = pendingIntent?.plan || resolveSupportSavePlan({ body: notes, status: newStatus, currentStatus: current.status, internal: internalNote })
     if (plan.mode === 'noop') {
       setSaveError('Write a reply or change the status before saving.')
       return
     }
     setSaving(true)
     setSaveError('')
+    const request = mutationFence.current.begin()
     try {
+      const stored = readPendingSupportIntent(window.localStorage, pendingKey(current))
+      if (stored?.operationId !== pendingIntent?.operationId) {
+        throw new Error('The saved reply changed in another window. Close and reopen this case before continuing.')
+      }
       /** @type {SupportTicketMutationExpectedResult} */
       let result
+      let sentOperationId = null
       if (plan.mode === 'message') {
         // CC10: a nonempty body must never degrade to a status-only update.
         // If the message adapter is unavailable this is a refusal, and the
@@ -2301,30 +2341,42 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
           throw new Error('Reply sending is unavailable in this window. Your draft is kept — restart the desktop app and retry.')
         }
         const fingerprint = supportIntentFingerprint(current.id, plan)
-        if (!pendingIntentRef.current || pendingIntentRef.current.fingerprint !== fingerprint) {
-          pendingIntentRef.current = { fingerprint, operationId: crypto.randomUUID() }
-        }
+        const intent = savePendingSupportIntent(window.localStorage, pendingKey(current), stored || {
+          fingerprint, operationId: crypto.randomUUID(),
+          plan: { ...plan, internal: plan.internal === true },
+          draft: { notes, status: newStatus, internalNote }
+        })
+        setPendingIntent(intent)
+        sentOperationId = intent.operationId
         result = await window.api.admin.addSupportTicketMessage(current.id, {
           lodge_id: current.lodge_id,
           body: plan.body,
           status: plan.internal ? null : (plan.status || null),
           visibility: plan.internal ? 'internal' : 'customer',
-          operation_id: pendingIntentRef.current.operationId,
+          operation_id: intent.operationId,
           metadata: { source: 'command_central_support_tickets', intent: plan.kind }
         })
       } else {
         result = await window.api.admin.updateSupportTicket(current.id, { status: plan.status })
       }
+      if (!mutationFence.current.isCurrent(request)) return
       if (result?.success === false) throw new Error(result.error || 'Could not save ticket update')
-      pendingIntentRef.current = null
+      if (plan.mode === 'message') {
+        const saved = readPendingSupportIntent(window.localStorage, pendingKey(current))
+        if (saved?.operationId === sentOperationId) {
+          window.localStorage.removeItem(pendingKey(current))
+        }
+      }
+      setPendingIntent(null)
       clearDraft(current)
       setDetail(null); load()
     } catch (error) {
+      if (!mutationFence.current.isCurrent(request)) return
       // Draft, status choice and operation ID all stay retained for a safe
       // retry of the identical intent; nothing was silently downgraded.
       setSaveError((/** @type {Error|null|undefined} */ (error))?.message || 'Could not save ticket update')
     } finally {
-      setSaving(false)
+      if (mutationFence.current.isCurrent(request)) setSaving(false)
     }
   }
 
@@ -2332,7 +2384,7 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
   // reason — never deletes, and never via the status dropdown.
   const transitionArchive = async (/** @type {'archive'|'restore'} */ mode) => {
     const current = /** @type {SupportTicketExpectedView|null} */ (detail)
-    if (!current || saving) return
+    if (!current || saving || pendingIntent) return
     const reason = archiveReason.trim()
     if (reason.length < 8) {
       setSaveError(`Give an ${mode} reason of at least 8 characters before ${mode === 'archive' ? 'archiving' : 'restoring'} this case.`)
@@ -2344,17 +2396,23 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
     }
     setSaving(true)
     setSaveError('')
+    const request = mutationFence.current.begin()
     try {
+      if (readPendingSupportIntent(window.localStorage, pendingKey(current))) {
+        throw new Error('Resolve the unconfirmed reply before changing this case.')
+      }
       const result = await (mode === 'archive'
         ? window.api.admin.archiveSupportTicket(current.id, reason)
         : window.api.admin.restoreSupportTicket(current.id, reason))
+      if (!mutationFence.current.isCurrent(request)) return
       if (result?.success === false) throw new Error(result.error || `Could not ${mode} this case`)
       clearDraft(current)
       setDetail(null); load()
     } catch (error) {
+      if (!mutationFence.current.isCurrent(request)) return
       setSaveError((/** @type {Error|null|undefined} */ (error))?.message || `Could not ${mode} this case`)
     } finally {
-      setSaving(false)
+      if (mutationFence.current.isCurrent(request)) setSaving(false)
     }
   }
 
@@ -2495,7 +2553,7 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
       </div>
 
       {detail && (
-        <Modal title={detail.title} onClose={() => setDetail(null)} wide>
+        <Modal title={detail.title} onClose={() => { if (!saving) setDetail(null) }} wide>
           {(() => {
             const upgrade = detail.category === 'Upgrade Request' ? parseUpgradeRequest(detail.description) : null
             return (
@@ -2587,25 +2645,26 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
                   </div>
                 )}
                 <Field label="Update Status">
-                  <select className={inp} value={newStatus} onChange={e => { setNewStatus(e.target.value); rememberDraft(notes, e.target.value, internalNote) }}>
+                  <select className={inp} disabled={!!pendingIntent} value={newStatus} onChange={e => { setNewStatus(e.target.value); rememberDraft(notes, e.target.value, internalNote) }}>
                     {['open', 'acknowledged', 'in_progress', 'resolved', 'closed'].map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </Field>
                 <label className="flex items-center gap-2 text-xs text-gray-300">
-                  <input type="checkbox" checked={internalNote} onChange={e => { setInternalNote(e.target.checked); rememberDraft(notes, newStatus, e.target.checked) }} />
+                  <input type="checkbox" disabled={!!pendingIntent} checked={internalNote} onChange={e => { setInternalNote(e.target.checked); rememberDraft(notes, newStatus, e.target.checked) }} />
                   Internal note only — never shown to the customer
                 </label>
                 <Field label="Reply">
-                  <textarea className={`${inp} h-24 resize-none`} value={notes} onChange={e => { setNotes(e.target.value); rememberDraft(e.target.value, newStatus, internalNote) }} placeholder="Write the next reply in this inbox conversation…" />
+                  <textarea className={`${inp} h-24 resize-none`} disabled={!!pendingIntent} value={notes} onChange={e => { setNotes(e.target.value); rememberDraft(e.target.value, newStatus, internalNote) }} placeholder="Write the next reply in this inbox conversation…" />
                 </Field>
+                {pendingIntent && <p className="text-xs text-amber-300">This reply has an unconfirmed outcome. Retry the original reply to resolve it safely.</p>}
                 <p className="text-[11px] text-gray-500">
                   {savePlan?.kind === 'internal_note' ? 'This saves an internal note only — the customer thread and status are unchanged.' : savePlan?.kind === 'reopen' ? 'This reply reopens the case and returns it to live work.' : savePlan?.kind === 'reply' ? 'This sends one reply together with the status above.' : savePlan?.kind === 'status' ? 'Status change only — no reply will be sent.' : 'Write a reply or change the status to save. Your draft is kept if saving fails.'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <input className={`${inp} flex-1 min-w-[220px]`} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} placeholder={detail.status === 'archived' ? 'Restore reason (8+ characters)' : 'Archive reason (8+ characters)'} />
                   {detail.status === 'archived'
-                    ? <button type="button" onClick={() => void transitionArchive('restore')} disabled={saving} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Restore case</button>
-                    : <button type="button" onClick={() => void transitionArchive('archive')} disabled={saving} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Archive case</button>}
+                    ? <button type="button" onClick={() => void transitionArchive('restore')} disabled={saving || !!pendingIntent} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Restore case</button>
+                    : <button type="button" onClick={() => void transitionArchive('archive')} disabled={saving || !!pendingIntent} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Archive case</button>}
                 </div>
                 {saveError && (
                   <ErrorNotice className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
@@ -2613,7 +2672,7 @@ function SupportTickets({ companies, onOpenCompany, initialOpenTicketId = null }
                   </ErrorNotice>
                 )}
                 <div className="flex gap-3">
-                  <button onClick={() => setDetail(null)} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
+                  <button onClick={() => setDetail(null)} disabled={saving} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
                   <button onClick={updateTicket} disabled={saving} className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>{saving ? 'Saving...' : savePlan?.kind === 'reopen' ? 'Reopen & Send Reply' : savePlan?.kind === 'internal_note' ? 'Save Internal Note' : savePlan?.kind === 'status' ? 'Save Status' : 'Send Reply'}</button>
                 </div>
               </div>
@@ -3288,6 +3347,22 @@ const STATUS_COLORS = {
 /** @param {{companies: AdminCompanyRecord[]}} props */
 function Bookkeeping({ companies }) {
   const toast = /** @type {AdminToastApi} */ (useToast())
+  const productId = getRuntimeProductId()
+  const [localBarActive, setLocalBarActive] = useState(/** @type {boolean|null} */ (null))
+  useEffect(() => {
+    if (productId !== 'hospitality-pos') return undefined
+    let active = true
+    const readStatus = window.api?.barLocal?.getStatus
+    if (typeof readStatus !== 'function') return undefined
+    readStatus().then(status => {
+      if (!active) return
+      if (status?.authority_mode === 'bar_local' || status?.active_workspace === 'local_bar' || status?.workspace_isolation === 'dedicated_bar') setLocalBarActive(true)
+      else if (status?.active_workspace === 'cloud' && status?.workspace_switching !== true) setLocalBarActive(false)
+      else setLocalBarActive(null)
+    }).catch(() => { if (active) setLocalBarActive(null) })
+    return () => { active = false }
+  }, [productId])
+  const invoicePolicy = commercialInvoiceExecutionPolicy({ productId, localBarActive })
   const [subTab, setSubTab] = useState('invoices')
   const [invoices, setInvoices] = useState(/** @type {CommercialInvoiceRow[]} */ ([]))
   const [loading, setLoading] = useState(true)
@@ -3371,6 +3446,7 @@ function Bookkeeping({ companies }) {
   /** @param {import('react').FormEvent<HTMLFormElement>} e */
   const handleCreateInvoice = async (e) => {
     e.preventDefault()
+    if (!invoicePolicy.allowed) { setCreateError(invoicePolicy.reason || 'Commercial invoice posting is unavailable.'); return }
     // CC15: synchronous duplicate-submit guard (state alone is not sync).
     if (!createInvoiceGuardRef.current?.tryStart()) return
     setCreateError(''); setCreateSaving(true)
@@ -3648,6 +3724,7 @@ function Bookkeeping({ companies }) {
           {showCreate && (
             <div className="bg-gray-800 border border-gray-700 rounded-xl p-4">
               <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><FileText size={14} className="text-purple-400" /> New Invoice</h3>
+              {!invoicePolicy.allowed && <p role="status" className="mb-3 text-sm text-amber-300">{invoicePolicy.reason}</p>}
               <form onSubmit={handleCreateInvoice} className="space-y-3">
                 {createError && <ErrorNotice className="bg-red-900/50 border border-red-700 text-red-300 rounded-lg px-3 py-2 text-xs">{createError}</ErrorNotice>}
                 <div className="grid grid-cols-2 gap-3">
@@ -3668,7 +3745,7 @@ function Bookkeeping({ companies }) {
                 </Field>
                 <div className="flex gap-2 pt-1">
                   <button type="button" onClick={() => setShowCreate(false)} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
-                  <button type="submit" disabled={createSaving} className={`flex-1 ${btn()} py-2 rounded-lg text-sm disabled:opacity-60`}>{createSaving ? 'Posting…' : 'Post commercial invoice'}</button>
+                  <button type="submit" disabled={createSaving || !invoicePolicy.allowed} className={`flex-1 ${btn()} py-2 rounded-lg text-sm disabled:opacity-60`}>{createSaving ? 'Posting…' : 'Post commercial invoice'}</button>
                 </div>
               </form>
             </div>
@@ -5473,7 +5550,13 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
 }
 
 export default function AdminCentral() {
-  const { logout } = useAuth()
+  const { logout, user, authRuntimeStatus } = useAuth()
+  const authorized = Boolean(user?.id) && (!authRuntimeStatus || ['authenticated', 'offline_trusted'].includes(authRuntimeStatus.status))
+  const scopeKey = JSON.stringify([user?.id || null, user?.lodge_id || null, user?.role || null,
+    authRuntimeStatus?.generation ?? null, authRuntimeStatus?.status ?? null])
+  const readFence = useRef(createCcReadFence())
+  readFence.current.setScope(scopeKey)
+  const [publishedScope, setPublishedScope] = useState(null)
   // section/setSection derive from the CC03 route reducer above.
   const [companies, setCompanies] = useState(/** @type {AdminCompanyRecord[]} */ ([]))
   const [licenses, setLicenses] = useState(/** @type {AdminDashboardLicense[]} */ ([]))
@@ -5531,6 +5614,9 @@ export default function AdminCentral() {
   }, [])
 
   const loadAll = useCallback(async () => {
+    // A later refresh, sign-out or workspace switch invalidates this response.
+    if (!authorized || !readFence.current.hasScope(scopeKey)) return
+    const ticket = readFence.current.begin()
     setLoading(true)
     setLoadError(null)
     setLoadWarnings(null)
@@ -5541,6 +5627,7 @@ export default function AdminCentral() {
         window.api.admin.getSupportTickets({}),
         window.api.admin.getActivityLogs({ limit: 200 })
       )
+      if (!readFence.current.isCurrent(ticket)) return
       const [c, l, t, a] = data
       // CC04 residuals: a rejected or malformed slot is a failure, never a
       // valid empty list. Only an actual array replaces state (valid empty
@@ -5558,26 +5645,41 @@ export default function AdminCentral() {
         setLoadWarnings(`Failed to load: ${failedLabels.join(', ')}. Showing last known results where available — use Retry to refresh.`)
       }
     } catch (err) {
+      if (!readFence.current.isCurrent(ticket)) return
       console.error('Command Central load failed:', err)
       setLoadError('Command Central data could not be fully loaded.')
     } finally {
-      setLoading(false)
+      if (readFence.current.isCurrent(ticket)) {
+        setPublishedScope(scopeKey)
+        setLoading(false)
+      }
     }
-  }, [])
+  }, [scopeKey, authorized])
 
-  useEffect(() => { loadAll() }, [loadAll])
+  useEffect(() => {
+    // Last-good data is valid only within the same authorized scope.
+    setCompanies([]); setLicenses([]); setTickets([]); setActivityLogs([])
+    setPublishedScope(null)
+    setReauthVerified(false); setReauthExpiresAt(null); setReauthPassword(''); setShowReauth(false)
+    setSearchOpen(false); dispatchRoute({ type: 'RESET' })
+    void loadAll()
+    return () => { readFence.current.invalidate() }
+  }, [loadAll])
 
   const refreshReauthStatus = useCallback(async () => {
+    if (!authorized || !readFence.current.hasScope(scopeKey)) return
     setReauthNowMs(Date.now())
     try {
       const status = /** @type {AdminCommandCentralReauthStatusExpected} */ (await window.api.admin.getCommandCentralReauthStatus())
+      if (!readFence.current.hasScope(scopeKey)) return
       setReauthVerified(status?.verified === true)
       setReauthExpiresAt(status?.expires_at || null)
     } catch {
+      if (!readFence.current.hasScope(scopeKey)) return
       setReauthVerified(false)
       setReauthExpiresAt(null)
     }
-  }, [])
+  }, [scopeKey, authorized])
 
   useEffect(() => {
     refreshReauthStatus()
@@ -5588,10 +5690,12 @@ export default function AdminCentral() {
   /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitReauth = async (event) => {
     event.preventDefault()
+    if (!authorized || !readFence.current.hasScope(scopeKey)) return
     setReauthLoading(true)
     setReauthError('')
     try {
       const result = /** @type {AdminCommandCentralReauthResultExpected} */ (await window.api.admin.reauthenticateCommandCentral(reauthPassword))
+      if (!readFence.current.hasScope(scopeKey)) return
       if (!result?.ok) throw new Error(result?.error || 'Master password was not accepted')
       setReauthVerified(true)
       setReauthExpiresAt(result.expires_at || null)
@@ -5599,9 +5703,10 @@ export default function AdminCentral() {
       setReauthPassword('')
       setShowReauth(false)
     } catch (error) {
+      if (!readFence.current.hasScope(scopeKey)) return
       setReauthError(/** @type {string} */ ((/** @type {AdminCaughtErrorMessageReadView} */ (error))?.message || 'Could not unlock sensitive changes'))
     } finally {
-      setReauthLoading(false)
+      if (readFence.current.hasScope(scopeKey)) setReauthLoading(false)
     }
   }
 
@@ -5612,6 +5717,7 @@ export default function AdminCentral() {
   // while hidden, exponential backoff on consecutive failures (capped), and
   // an immediate re-check when the window becomes visible again.
   useEffect(() => {
+    if (!authorized) return
     const PING_INTERVAL_MS = 120000
     const PING_MAX_BACKOFF_MS = 900000
     let active = true
@@ -5666,7 +5772,7 @@ export default function AdminCentral() {
       if (timer) clearTimeout(timer)
       document.removeEventListener('visibilitychange', handleVisible)
     }
-  }, [])
+  }, [authorized, scopeKey])
 
   const reauthExpiresMs = typeof reauthExpiresAt === 'number' ? reauthExpiresAt : Date.parse(reauthExpiresAt || '')
   const reauthMinutesLeft = Number.isFinite(reauthExpiresMs) ? Math.max(0, Math.ceil((reauthExpiresMs - reauthNowMs) / 60000)) : null
@@ -5717,6 +5823,12 @@ export default function AdminCentral() {
     )
   }
 
+  if (!authorized || publishedScope !== scopeKey) return (
+    <div className="min-h-screen bg-gray-950 text-white p-6" role="status">
+      <p>{authorized ? 'Loading authorized Command Central workspace…' : 'Command Central authorization is unavailable. Sign in again to continue.'}</p>
+      <button type="button" onClick={logout} className="mt-3 underline">Switch workspace</button>
+    </div>
+  )
   return (
     <div className="min-h-screen bg-gray-950 text-white flex flex-col print:bg-white print:text-black print:min-h-0">
       {/* Top bar */}

@@ -162,7 +162,7 @@ test('cash-up reopen is refused until the submission has been reviewed', async (
 })
 
 test('cash-up reopen is blocked once the accounting period is closed', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type) VALUES
        ('1000','Cash','asset'), ('4000','Sales revenue','revenue')`

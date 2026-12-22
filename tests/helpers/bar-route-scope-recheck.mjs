@@ -189,6 +189,7 @@ export function collectBarRouteScopeRecheck(root = process.cwd()) {
       kitchenTicketsInAnyBarPackage: allAddonFeatures.has('kitchen_tickets'),
       allStationIpcHandlersRequireKitchenTickets: Object.values(stationIpcGates).every(Boolean),
       emptyReadIsPresentedAsNoStationsConfigured: content.stations.includes('catch { setStations([]) }') && content.stations.includes('No stations configured. Kitchen and bar are used by default.'),
+      failedReadIsVisible: content.stations.includes('setLoadError(error?.message') && content.stations.includes('if (!localAuthority) setStations([])'),
       navSearchMarksRestaurantOnlyWithoutBarFeature: (() => { const line = sourceLine(hposSearch, "route: '/restaurant/kitchen-workspace?tab=stations'"); return line.includes('restaurantOnly: true') && !line.includes('barFeature:') })(),
       navSearchTargetIsKitchenWorkspace: sourceLine(hposSearch, "route: '/restaurant/kitchen-workspace?tab=stations'").includes('/restaurant/kitchen-workspace?tab=stations'),
       kitchenWorkspaceRouteRequiresKitchenTickets: kitchenWorkspaceRoute.includes('<UpgradeWall feature="kitchen_tickets">'),
@@ -289,7 +290,7 @@ export function assertBarRouteScopeRecheck(result) {
     || !result.routeFacts.stations.allStationIpcHandlersRequireKitchenTickets
     || !result.routeFacts.stations.navSearchMarksRestaurantOnlyWithoutBarFeature
     || !result.routeFacts.stations.kitchenWorkspaceRouteRequiresKitchenTickets
-    || !result.routeFacts.stations.emptyReadIsPresentedAsNoStationsConfigured) {
+    || !result.routeFacts.stations.failedReadIsVisible) {
     throw new Error('The station route/feature mismatch is no longer accurately classified')
   }
   if (result.routeFacts.service.tablesInAnyBarPackage || !result.routeFacts.service.upgradeWallRequiresTables) {

@@ -1,5 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
+import { briefingReportDate } from './bar-local/dailyBriefing.js';
 import { ErrorNotice } from '../shared/ErrorNotice';
 import {
   AlertTriangle,
@@ -24,6 +26,7 @@ import { BAR_PRODUCT_CATEGORIES } from '../../../../shared/barModeProfile';
 import { summarizeWasteMovements } from '../../../../shared/wasteSummary';
 import { loadCertifiedLocalSalesReport, buildReportExportRows } from '../../../../shared/barLocalPagination.js';
 import { calculatePosFinancialTruth, classifyPosTransaction, hasRecordedPosTenderEnvelope, posTenderRows } from '../../../../shared/posFinancialTruth';
+import LedgerReconciliation from './bar-local/LedgerReconciliation.jsx';
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
@@ -100,16 +103,21 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
   const businessTimeZone = settings?.timezone || 'Africa/Gaborone';
   const barOnly = isBarOnlyMode(settings);
   const localAuthority = user?.localAuthority === true;
+  const location = useLocation();
+  const briefingDate = localAuthority && !correctionMode && !sharedTillHistoryMode ? briefingReportDate(location.search) : null;
   const canRequestVoid = canAccessCapability(access, 'pos.view');
   const canExport = canAccessCapability(access, 'reports.export');
   const canViewWaste = canAccessCapability(access, 'inventory.view');
   const now = new Date();
   const [start, setStart] = useState(
-    sharedTillHistoryMode
+    briefingDate || (sharedTillHistoryMode
       ? dateKeyInTimeZone(now, businessTimeZone)
-      : dateKeyInTimeZone(new Date(now.getFullYear(), now.getMonth(), 1), businessTimeZone),
+      : dateKeyInTimeZone(new Date(now.getFullYear(), now.getMonth(), 1), businessTimeZone)),
   );
-  const [end, setEnd] = useState(dateKeyInTimeZone(now, businessTimeZone));
+  const [end, setEnd] = useState(briefingDate || dateKeyInTimeZone(now, businessTimeZone));
+  useEffect(() => {
+    if (briefingDate) { setStart(briefingDate); setEnd(briefingDate); }
+  }, [briefingDate]);
   const [orders, setOrders] = useState(/** @type {HposOrderExpectedView[]} */ ([]));
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState('');
@@ -681,6 +689,9 @@ export default function HposReports({ correctionMode = false, sharedTillHistoryM
         </div>
       </header>
       {error && <ErrorNotice className="hpos-inline-error">{error}</ErrorNotice>}
+      {localAuthority && barOnly && !correctionMode && !sharedTillHistoryMode && canAccessCapability(access, 'pos.reports') &&
+        <LedgerReconciliation business={settings?.lodge_id || user?.lodge_id || ''} outlet={settings?.outlet_id || ''}
+          device={settings?.device_id || ''} actor={user?.id || ''} />}
       {notice && (
         <div className="hpos-inline-notice" role="status">
           {notice}

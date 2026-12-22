@@ -323,7 +323,7 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
   // §5 item 1: the reporting purpose is closed under an offline network
   // policy at every transport entry (run, send, scheduler, final sync).
   function reportingPurposeOffline(): boolean {
-    return config.networkPolicy === 'offline'
+    return config.networkPolicy !== 'reporting_only' && config.networkPolicy !== 'full'
   }
 
   function assertSyncWriteAllowed(): void {

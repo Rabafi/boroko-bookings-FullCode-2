@@ -1,5 +1,8 @@
 // @ts-check
+import { parsePublishedBriefing } from './publishedBriefing.js'
 const SESSION_KEY = 'tsa_bonno_bar_owner_session_v1'
+/** @type {(Record<string, unknown> & {token:string})|null} */
+let ownerSession = null
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const KEY_ID = /^[A-Za-z0-9._:-]{1,120}$/
 const MONEY = /^-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/
@@ -24,6 +27,8 @@ const record = (value) => typeof value === 'object' && value !== null && !Array.
 const requiredString = (value, pattern) => typeof value === 'string' && pattern.test(value)
 /** @param {unknown} value @param {RegExp} pattern @returns {value is string|null} */
 const nullableString = (value, pattern) => value === null || requiredString(value, pattern)
+/** Copy only fields in the owner projection contract. @param {Record<string,unknown>} row @param {string[]} fields */
+const pickFields = (row, fields) => Object.fromEntries(fields.map(field => [field, row[field]]))
 
 function baseUrl() {
   const value = import.meta.env.VITE_BAR_OWNER_API_URL?.trim()
@@ -40,21 +45,18 @@ function baseUrl() {
 
 /** @returns {(Record<string, unknown> & {token: string})|null} */
 export function getBarOwnerSession() {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')
-    return record(value) && typeof value.token === 'string' && value.token.length >= 40
-      ? /** @type {Record<string, unknown> & {token: string}} */ (value)
-      : null
-  } catch { return null }
+  return ownerSession
 }
 
 /** @param {unknown} token @param {unknown} email */
 export function setBarOwnerSession(token, email) {
   if (typeof token !== 'string' || token.length < 40 || typeof email !== 'string') throw new Error('The owner service returned an invalid session.')
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, email, saved_at: new Date().toISOString() }))
+  ownerSession = { token, email, saved_at: new Date().toISOString() }
+  try { sessionStorage.removeItem(SESSION_KEY) } catch { /* remove legacy storage when available */ }
 }
 
 export function clearBarOwnerSession() {
+  ownerSession = null
   try { sessionStorage.removeItem(SESSION_KEY) } catch { /* Storage may be unavailable in a restricted browser. */ }
 }
 
@@ -126,7 +128,7 @@ async function request(path, { method = 'GET', body, token = null, signal } = {}
   try {
     const { response, result } = await Promise.race([perform(), interrupted])
     if (!response.ok || !record(result) || result.ok !== true) {
-      if (response.status === 401) clearBarOwnerSession()
+      if (response.status === 401 && getBarOwnerSession()?.token === token) clearBarOwnerSession()
       // Tag the HTTP status so callers can distinguish proven access
       // denial/revocation (403: purge retained scope) from transport
       // failure (retain last verified data, labelled stale).
@@ -164,6 +166,13 @@ function parseLinks(value) {
 
 /** @param {unknown} value @returns {value is string} */
 function validMoney(value) { return requiredString(value, MONEY) }
+/** @param {string} value */
+function moneyUnits(value) {
+  const negative = value.startsWith('-')
+  const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
+  const units = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
+  return negative ? -units : units
+}
 
 /** @param {unknown} value @returns {BarOwnerSales} */
 function parseSales(value) {
@@ -184,8 +193,18 @@ function parseSales(value) {
     if (!record(day) || !requiredString(day.business_date, DATE) || !validMoney(day.gross_sales)
       || !validMoney(day.signed_adjustments) || !validMoney(day.net_sales)
       || !Number.isInteger(/** @type {number} */ (day.committed_sales)) || /** @type {number} */ (day.committed_sales) < 0) throw new Error('The received Bar chart data is incomplete.')
-    return /** @type {BarOwnerDay} */ (day)
+    return /** @type {BarOwnerDay} */ (pickFields(day, ['business_date', 'gross_sales', 'signed_adjustments', 'net_sales', 'committed_sales']))
   })
+  const amount = (/** @type {string} */ field) => moneyUnits(/** @type {string} */ (totals[field]))
+  if (new Set(byDay.map(day => day.business_date)).size !== byDay.length
+    || byDay.some(day => day.business_date < value.period.from || day.business_date > value.period.to
+      || moneyUnits(day.gross_sales) + moneyUnits(day.signed_adjustments) !== moneyUnits(day.net_sales))
+    || byDay.reduce((sum, day) => sum + moneyUnits(day.gross_sales), 0n) !== amount('gross_sales')
+    || byDay.reduce((sum, day) => sum + moneyUnits(day.net_sales), 0n) !== amount('net_sales')
+    || byDay.reduce((sum, day) => sum + day.committed_sales, 0) !== totals.committed_sales
+    || amount('gross_sales') - amount('returns') - amount('voids') + amount('other_corrections_signed') !== amount('net_sales')) {
+    throw new Error('The received Bar sales totals do not reconcile with their business dates. Financial totals are withheld.')
+  }
   const transactions = /** @type {unknown[]} */ (value.transactions).map((row) => {
     if (!record(row) || !['sale.committed', 'sale.returned', 'sale.voided', 'sale.corrected_after_close'].includes(/** @type {string} */ (row.event_type))
       || !requiredString(row.operation_id, UUID) || !requiredString(row.commit_sequence, /^[0-9]+$/)
@@ -195,10 +214,19 @@ function parseSales(value) {
       || !nullableString(row.total, MONEY) || !nullableString(row.tax, MONEY) || !nullableString(row.tip, MONEY)) {
       throw new Error('The received Bar transaction history is incomplete.')
     }
-    // The remote projection's receipt/status/detail display fields are retained as expected API data; only the fields above are validated here.
-    return /** @type {BarOwnerTransaction} */ (row)
+    return /** @type {BarOwnerTransaction} */ ({
+      ...pickFields(row, ['event_type', 'operation_id', 'commit_sequence', 'business_date', 'sale_id', 'original_sale_id', 'items_count', 'received_at', 'total', 'tax', 'tip']),
+      receipt_number: nullableString(row.receipt_number, /^[A-Za-z0-9._/-]{1,80}$/) ? row.receipt_number : null,
+      receipt_series: nullableString(row.receipt_series, /^[A-Za-z0-9._/-]{1,80}$/) ? row.receipt_series : null,
+      status: nullableString(row.status, /^[a-z_]{1,40}$/) ? row.status : null,
+      subtotal: nullableString(row.subtotal, MONEY) ? row.subtotal : null,
+      discount: nullableString(row.discount, MONEY) ? row.discount : null
+    })
   })
-  return /** @type {BarOwnerSales} */ ({ ...value, by_day: byDay, transactions })
+  return /** @type {BarOwnerSales} */ ({ ok: true, complete: true, stale: value.stale,
+    bar: pickFields(value.bar, ['key_id', 'business_id', 'outlet_id']), period: pickFields(value.period, ['from', 'to']),
+    totals: pickFields(totals, ['gross_sales', 'returns', 'voids', 'other_corrections_signed', 'net_sales', 'committed_sales', 'tax', 'tips']),
+    by_day: byDay, transactions, ...pickFields(value, ['last_ingested_at', 'max_ingested_sequence', 'received_at']) })
 }
 
 /** @param {unknown} value @returns {BarOwnerOperations} */
@@ -211,7 +239,7 @@ function parseOperations(value) {
     || !requiredString(value.received_at, /^\d{4}-\d\d-\d\dT/)) {
     throw new Error('The received Bar operations projection is incomplete. Stock and cash-up figures are withheld.')
   }
-  if (!value.complete || value.summary === null) throw new Error('The received Bar operations projection is incomplete or exceeds its 500-event limit. Narrow the date range; figures are withheld.')
+  if (!value.complete || value.truncated || value.summary === null) throw new Error('The received Bar operations projection is incomplete or exceeds its 500-event limit. Narrow the date range; figures are withheld.')
   if (!record(value.summary) || !Number.isInteger(/** @type {number} */ (value.summary.stock_movement_count)) || /** @type {number} */ (value.summary.stock_movement_count) < 0
     || !Number.isInteger(/** @type {number} */ (value.summary.cashup_count)) || /** @type {number} */ (value.summary.cashup_count) < 0 || !validMoney(value.summary.submitted_variance_total)
     || !Array.isArray(value.stock_movements) || !Array.isArray(value.stock_lot_events) || !Array.isArray(value.cashups)) {
@@ -226,7 +254,7 @@ function parseOperations(value) {
       || (row.quantity === null && row.remaining_quantity === null) || !requiredString(row.received_at, /^\d{4}-\d\d-\d\dT/)) {
       throw new Error('The received stock movement history is incomplete.')
     }
-    return /** @type {BarOwnerStockMovement} */ (row)
+    return /** @type {BarOwnerStockMovement} */ (pickFields(row, ['event_type', 'operation_id', 'commit_sequence', 'business_date', 'product_id', 'sku', 'delta', 'quantity', 'remaining_quantity', 'received_at']))
   })
   const cashups = /** @type {unknown[]} */ (value.cashups).map((row) => {
     if (!record(row) || !['cashup.submitted', 'cashup.reviewed', 'cashup.reopened'].includes(/** @type {string} */ (row.event_type))
@@ -237,7 +265,7 @@ function parseOperations(value) {
       || !nullableString(row.submitted_by, UUID) || !requiredString(row.received_at, /^\d{4}-\d\d-\d\dT/)) {
       throw new Error('The received cash-up history is incomplete.')
     }
-    return /** @type {BarOwnerCashup} */ (row)
+    return /** @type {BarOwnerCashup} */ (pickFields(row, ['event_type', 'operation_id', 'commit_sequence', 'business_date', 'cashup_id', 'shift_id', 'counted_cash', 'expected_cash', 'variance', 'status', 'reviewed_by', 'submitted_by', 'received_at']))
   })
   const lotEvents = /** @type {unknown[]} */ (value.stock_lot_events).map((row) => {
     if (!record(row) || row.event_type !== 'stock.lot.released' || !requiredString(row.operation_id, UUID)
@@ -246,12 +274,15 @@ function parseOperations(value) {
       || !requiredString(row.received_at, /^\d{4}-\d\d-\d\dT/)) {
       throw new Error('The received stock lot history is incomplete.')
     }
-    return row
+    return pickFields(row, ['event_type', 'operation_id', 'commit_sequence', 'business_date', 'product_id', 'lot_id', 'received_at'])
   })
   if (stockMovements.length !== value.summary.stock_movement_count || cashups.filter((row) => row.event_type === 'cashup.submitted').length !== value.summary.cashup_count) {
     throw new Error('The Bar operations summary does not match its received records.')
   }
-  return /** @type {BarOwnerOperations} */ ({ ...value, stock_movements: stockMovements, stock_lot_events: lotEvents, cashups })
+  return /** @type {BarOwnerOperations} */ ({ ok: true, complete: true, truncated: value.truncated, stale: value.stale,
+    bar: pickFields(value.bar, ['key_id', 'business_id', 'outlet_id']), period: pickFields(value.period, ['from', 'to']),
+    summary: pickFields(value.summary, ['stock_movement_count', 'cashup_count', 'submitted_variance_total']),
+    ...pickFields(value, ['last_ingested_at', 'max_ingested_sequence', 'received_at']), stock_movements: stockMovements, stock_lot_events: lotEvents, cashups })
 }
 
 /** @param {string} email @param {string} password */
@@ -352,15 +383,27 @@ export async function getBarOwnerOperations(token, keyId, from, to, signal) {
   return parsed
 }
 
+/** @param {string} token @param {string} keyId @param {string} day @param {AbortSignal} [signal] */
+export async function getBarOwnerBriefing(token, keyId, day, signal) {
+  if (!requiredString(keyId, KEY_ID) || !requiredString(day, DATE)) throw new Error('Choose a valid Bar and date.')
+  const result = await request(`/v1/owner/bars/${encodeURIComponent(keyId)}/briefing?date=${encodeURIComponent(day)}`, { token, signal })
+  if (record(result) && result.ok === true && result.snapshot === null) {
+    if (!record(result.bar) || result.bar.key_id !== keyId || !requiredString(result.bar.business_id, UUID)
+      || !requiredString(result.bar.outlet_id, UUID) || !record(result.period)
+      || result.period.from !== day || result.period.to !== day) throw new Error('The empty briefing belongs to another Bar or date.')
+    return null
+  }
+  const parsed = parsePublishedBriefing(result)
+  if (!parsed) throw new Error('The published briefing could not be verified.')
+  assertProjectionMatchesRequest(keyId, day, day, parsed)
+  return parsed
+}
+
 /**
- * Durable offline projection retention (§3, F10/F16/F17): the last VERIFIED
- * sales/operations projection is persisted per purpose and per exact scope
- * so it survives a cold restart with the network blocked. A restored record
- * is NEVER fresh: it is re-validated on load (same parsers as the network
- * path), labelled with its receiver evidence time, and discarded on scope
- * mismatch, account/session change, revocation evidence or tampering.
- * Sales and operations use separate storage keys so one purpose failing
- * (or being cleared) never clears the other.
+ * Scoped projection records use separate keys in the caller's storage
+ * adapter. The owner view supplies an in-memory adapter and seals records
+ * in the encrypted vault only after explicit authorization. Restored records
+ * are revalidated and labelled stale.
  */
 export const BAR_OWNER_PROJECTION_STORAGE_PREFIX = 'tsa_bonno_bar_owner_projection_v1'
 export const BAR_OWNER_PROJECTION_RECORD_VERSION = 1
@@ -368,12 +411,7 @@ export const BAR_OWNER_PROJECTION_STALE_AFTER_MS = 20 * 60_000
 const PROJECTION_FUTURE_SKEW_MS = 5 * 60_000
 
 /** @typedef {{key_id: string, authority_id: string|null, business_id: string, outlet_id: string|null, business_name?: string, from: string, to: string}} BarOwnerProjectionScope */
-/** @typedef {{version: number, purpose: string, scope: {key_id: string, authority_id: string|null, business_id: string, outlet_id: string, business_name: string, account_email: string, from: string, to: string}, projection: BarOwnerSales|BarOwnerOperations, evidence_timestamps: {sales: string|null, stock: string|null, cashup: string|null, other: string|null}, saved_at: string}} BarOwnerStoredProjection */
-
-/** @returns {Storage|null} */
-export function defaultBarOwnerStorage() {
-  try { return typeof localStorage !== 'undefined' ? localStorage : null } catch { return null }
-}
+/** @typedef {{version: number, purpose: string, scope: {key_id: string, authority_id: string|null, business_id: string, outlet_id: string, business_name: string, account_email: string, from: string, to: string}, projection: BarOwnerSales|BarOwnerOperations|NonNullable<ReturnType<typeof parsePublishedBriefing>>, evidence_timestamps: {sales: string|null, stock: string|null, cashup: string|null, other: string|null}, saved_at: string}} BarOwnerStoredProjection */
 
 /** @param {unknown} email @returns {string} */
 function projectionAccountKey(email) {
@@ -414,6 +452,7 @@ export function projectionEvidenceTimestamps(purpose, projection) {
   if (purpose === 'sales') {
     return { ...empty, sales: evidenceIso(projection.received_at) || evidenceIso(projection.last_ingested_at) }
   }
+  if (purpose === 'briefing') return { ...empty, other: evidenceIso(projection.received_at) }
   if (purpose === 'operations') {
     const rows = (/** @type {unknown[]} */ value) => Array.isArray(value) ? value.map((row) => record(row) ? row.received_at : null) : []
     return {
@@ -436,12 +475,13 @@ export function projectionEvidenceTimestamps(purpose, projection) {
  * @returns {BarOwnerStoredProjection|null}
  */
 export function saveBarOwnerProjection(storage, { accountEmail, purpose, scope, projection, nowMs = Date.now() }) {
-  if (!storage || (purpose !== 'sales' && purpose !== 'operations') || !record(scope)
+  if (!storage || !['sales','operations','briefing'].includes(purpose) || !record(scope)
     || typeof accountEmail !== 'string' || !accountEmail.trim()) return null
   let parsed
   try {
-    parsed = purpose === 'sales' ? parseSales(projection) : parseOperations(projection)
+    parsed = purpose === 'sales' ? parseSales(projection) : purpose === 'operations' ? parseOperations(projection) : parsePublishedBriefing(projection)
   } catch { return null }
+  if (!parsed || (purpose === 'briefing' && (!scope.authority_id || !('snapshot' in parsed) || parsed.snapshot.authority_id !== scope.authority_id))) return null
   const authorityId = scope.authority_id ?? null
   if (!nullableString(authorityId, UUID)
     || !requiredString(scope.from, DATE) || !requiredString(scope.to, DATE) || scope.from > scope.to
@@ -503,10 +543,11 @@ function validatedStoredRecord(raw, purpose) {
   }
   let parsed
   try {
-    parsed = purpose === 'sales' ? parseSales(value.projection) : parseOperations(value.projection)
+    parsed = purpose === 'sales' ? parseSales(value.projection) : purpose === 'operations' ? parseOperations(value.projection) : parsePublishedBriefing(value.projection)
   } catch { return null }
+  if (!parsed || (purpose === 'briefing' && (!('snapshot' in parsed) || parsed.snapshot.authority_id !== scope.authority_id))) return null
   if (parsed.bar.key_id !== scope.key_id || parsed.bar.business_id !== scope.business_id
-    || parsed.bar.outlet_id !== scope.outlet_id) return null
+    || parsed.bar.outlet_id !== scope.outlet_id || parsed.period.from !== scope.from || parsed.period.to !== scope.to) return null
   return /** @type {BarOwnerStoredProjection} */ ({ ...value, scope, projection: parsed })
 }
 
@@ -536,7 +577,7 @@ function storedProjectionKeys(storage, prefix) {
  * @returns {BarOwnerStoredProjection|null}
  */
 export function loadBarOwnerProjection(storage, { accountEmail, purpose, scope }) {
-  if (!storage || (purpose !== 'sales' && purpose !== 'operations') || !record(scope)
+  if (!storage || !['sales','operations','briefing'].includes(purpose) || !record(scope)
     || typeof accountEmail !== 'string' || !accountEmail.trim()) return null
   const key = barOwnerProjectionStorageKey({
     accountEmail,
@@ -568,15 +609,15 @@ export function loadBarOwnerProjection(storage, { accountEmail, purpose, scope }
  * records encountered are discarded; a bad sales record never clears a
  * good operations record and vice versa.
  * @param {Storage|null} storage @param {unknown} accountEmail
- * @returns {{sales: BarOwnerStoredProjection|null, operations: BarOwnerStoredProjection|null}}
+ * @returns {{sales: BarOwnerStoredProjection|null, operations: BarOwnerStoredProjection|null, briefing: BarOwnerStoredProjection|null}}
  */
 export function loadLatestBarOwnerProjections(storage, accountEmail) {
-  const latest = { sales: null, operations: null }
+  const latest = { sales: null, operations: null, briefing: null }
   if (!storage || typeof accountEmail !== 'string' || !accountEmail.trim()) return latest
   const prefix = `${BAR_OWNER_PROJECTION_STORAGE_PREFIX}:${projectionAccountKey(accountEmail)}:`
   for (const key of storedProjectionKeys(storage, prefix)) {
     const purpose = key.slice(prefix.length).split(':')[0]
-    if (purpose !== 'sales' && purpose !== 'operations') continue
+    if (purpose !== 'sales' && purpose !== 'operations' && purpose !== 'briefing') continue
     let raw = null
     try { raw = storage.getItem(key) } catch { continue }
     const stored = validatedStoredRecord(raw, purpose)
@@ -603,7 +644,7 @@ export function clearBarOwnerProjections(storage, { accountEmail, scopeKey = nul
   const prefix = `${BAR_OWNER_PROJECTION_STORAGE_PREFIX}:${projectionAccountKey(accountEmail)}:`
   let removed = 0
   if (scopeKey) {
-    for (const purpose of ['sales', 'operations']) {
+    for (const purpose of ['sales', 'operations', 'briefing']) {
       try {
         storage.removeItem(barOwnerProjectionStorageKey({ accountEmail, purpose, scopeKey }))
         removed += 1

@@ -14,7 +14,7 @@ async function clockIn(h, staffId, shiftId, approverTokenHash = undefined) {
 }
 
 test('stranded attendance is diagnosable and repairable only with evidence and independent review (R08)', async (t) => {
-  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const shift = await h.openShift('100.00')
   const attendance = await clockIn(h, h.ownerStaffId, shift)
   const period = await h.call('cmd_drawer_period_open', h.envelope('drawer.period.open', { opening_float: '100.00' }))
@@ -120,7 +120,7 @@ test('stranded attendance is diagnosable and repairable only with evidence and i
 })
 
 test('repair without handover evidence is refused (R08)', async (t) => {
-  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const shift = await h.openShift('0.00')
   const attendance = await clockIn(h, h.ownerStaffId, shift)
   const supervisor = await h.insertStaff('Supervisor Two', 'manager', caps)

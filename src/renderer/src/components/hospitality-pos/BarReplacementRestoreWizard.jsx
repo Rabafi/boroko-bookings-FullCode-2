@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import BarRecoveryHelp from './BarRecoveryHelp'
 
 const barApi = () => window.api?.barLocal
 const messageOf = (error) => error instanceof Error ? error.message : 'The recovery step could not be confirmed. Refresh its status before retrying.'
@@ -374,6 +375,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
     {!apiReady && <p role="alert" className="mt-3 rounded border border-red-300 bg-red-50 p-3 text-red-800">This app build does not expose the required local recovery bridge. No restore action is available.</p>}
     {error && <p role="alert" className="mt-3 rounded border border-red-300 bg-red-50 p-3 text-red-800">{error}</p>}
     {notice && <p role="status" className="mt-3 rounded border border-emerald-300 bg-emerald-50 p-3 text-emerald-900">{notice}</p>}
+    <BarRecoveryHelp />
 
     {step === 'choose' && <div className="mt-4 grid gap-3 sm:grid-cols-2">
       <button type="button" disabled={!apiReady || Boolean(busy)} onClick={() => setStep('cloud-sign-in')} className="rounded-lg bg-[#b94d32] px-4 py-3 font-semibold text-white disabled:opacity-60">Restore from verified cloud recovery</button>

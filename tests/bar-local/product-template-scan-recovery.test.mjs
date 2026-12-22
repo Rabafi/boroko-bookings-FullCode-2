@@ -65,7 +65,8 @@ test('W09 wizard template mode seeds an allowlist only — no identity, stock, c
   assert.match(seed, /category: templateProduct\.category \|\| "Beer"/)
   assert.match(seed, /price: templateProduct\.price != null \? String\(templateProduct\.price\) : ""/)
   assert.match(seed, /unit: templateUnit \|\| "bottle"/)
-  assert.match(seed, /depletionQty: templateProduct\.depletion_qty \?\? "1"/)
+  assert.match(seed, /depletionQty: "1"/)
+  assert.doesNotMatch(seed, /templateProduct\.depletion_qty/)
   assert.match(seed, /pack6: templatePacks\?\.pack6 === true/)
   assert.match(seed, /pack12: templatePacks\?\.pack12 === true/)
   assert.match(seed, /pack24: templatePacks\?\.pack24 === true/)
@@ -92,9 +93,11 @@ test('W09 wizard template mode seeds an allowlist only — no identity, stock, c
   assert.match(validate, /Nothing from the template product's stock is copied\./)
   // The banner declares exactly what was (and was not) carried over.
   const banner = sliceBetween(wizard, '{templateProduct && !editing && (', '{hasRecipe && (', 'wizard template banner')
-  assert.match(banner, /Only the category, unit,/)
-  assert.match(banner, /pack layout and the suggested price/)
-  assert.match(banner, /The name, barcodes, stock, costs and opening counts start empty/)
+  assert.match(banner, /Suggested category/)
+  assert.match(banner, /unit \{templateUnit/)
+  assert.match(banner, /stock method \{templateProduct\.stock_method/)
+  assert.match(banner, /pack layout and price/)
+  assert.match(banner, /The name, barcodes, stock links, costs and opening counts start empty/)
 })
 
 test('W09 menu template entry opens a create-only wizard and is manager-gated', () => {
@@ -106,6 +109,7 @@ test('W09 menu template entry opens a create-only wizard and is manager-gated', 
     'openTemplateFor'
   )
   assert.match(openTemplate, /templateProduct: source/)
+  assert.match(openTemplate, /product\.archived_at \|\| !canManageMenu/)
   assert.match(openTemplate, /templateUnit: stock\?\.unit \|\| ""/)
   assert.match(openTemplate, /templatePacks,/)
   // Create-only: the edit hydration (initialProduct) is never set here.
@@ -117,7 +121,7 @@ test('W09 menu template entry opens a create-only wizard and is manager-gated', 
   assert.match(openTemplate, /product\?\.template_kind === 'bar_pack' && product\.template_parent_product_id/)
   // The Template button delegates to openTemplateFor and is disabled without
   // edit capability (canEdit itself derives from canManageMenu at the call site).
-  const button = sliceBetween(menu, '{onUseTemplate && (', '{barOnly && stockMethod === "direct"', 'template button')
+  const button = sliceBetween(menu, '{onUseTemplate && !isArchived && (', '{barOnly && stockMethod === "direct"', 'template button')
   assert.match(button, /onClick=\{\(\) => onUseTemplate\(item\)\}/)
   assert.match(button, /disabled=\{!canEdit\}/)
   assert.match(menu, /onUseTemplate=\{openTemplateFor\}/)
@@ -179,7 +183,7 @@ test('W09 terminal scan classification branches in order and never adds on failu
   assertOrder(handled, [
     'setScanRecovery({',
     'setScanRecovery(null)',
-    'addToCart(resolved.item)'
+    'addToCart(resolved.item, quantity)'
   ], 'scan handling')
 })
 

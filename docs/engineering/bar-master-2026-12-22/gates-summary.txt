@@ -1,0 +1,11 @@
+1 exit 0 npm.cmd run typecheck:bar-local-service
+2 exit 0 npm.cmd run typecheck:bar-local-finance
+3 exit 0 npm.cmd run typecheck:bar-local-storage
+4 exit 0 npm.cmd run build:hospitality-pos
+5 exit 0 npm.cmd run manager:build
+6 exit 1 npm.cmd run test:bar
+7 exit 0 npm.cmd run test:bar-local-ui
+8 exit 0 node --test --test-concurrency=2 "tests/command-central-*.test.mjs"
+9 exit 1 node --test tests/bar-rendered-recovery.test.mjs
+10 exit 1 npm.cmd run test:bar-guides
+11 exit 1 npm.cmd run test:bar-guide-behavior

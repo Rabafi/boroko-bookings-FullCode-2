@@ -2,6 +2,7 @@
 import { createRequire } from 'module'
 import { state } from '../state.js'
 import { readCache, writeCache, dedupePromise } from './infrastructure.js'
+import { assertDirectHostedIntegrationAllowed } from '../barNetworkPolicy.js'
 
 const require = createRequire(import.meta.url)
 
@@ -329,6 +330,7 @@ export async function dispatchMessage(messageId, options = {}) {
   // Email path — require SMTP confirmation before any "sent" claim.
   let sendResult
   try {
+    assertDirectHostedIntegrationAllowed('Guest email sending')
     const nodemailer = require('nodemailer')
     const config = loadEmailConfigSafe()
     if (!config?.host || !config?.user || !config?.pass) {

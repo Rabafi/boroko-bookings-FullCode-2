@@ -454,7 +454,7 @@ test('preload IPC exposes only the fixed local adapter operations', async () => 
       'barLocal:reconnectServer', 'barLocal:resumeProvisioning', 'barLocal:login', 'barLocal:getServingPrincipal',
       'barLocal:getNetworkPolicy', 'barLocal:activateTillOperator', 'barLocal:deactivateTillOperator', 'barLocal:verifyManagerPin',
       'barLocal:consumePostSetupNotice', 'barLocal:recoverOwnerPassword', 'barLocal:changeOwnerEmail', 'barLocal:logout',
-      'barLocal:startPairing', 'barLocal:query', 'barLocal:listDisplays', 'barLocal:listPrinters',
+      'barLocal:startPairing', 'barLocal:query', 'barLocal:dailyBriefing', 'barLocal:listDisplays', 'barLocal:listPrinters',
       'barLocal:openDisplay', 'barLocal:toggleFullScreen', 'barLocal:receiptOutput', 'barLocal:receiptEmailStatus',
       'barLocal:receiptEmailConfigStatus', 'barLocal:saveReceiptEmailConfig', 'barLocal:getControlRecovery', 'barLocal:listDrawerRecovery',
       'barLocal:listDrawerHandoverRecovery', 'barLocal:setControlRecovery', 'barLocal:clearControlRecovery', 'barLocal:requestApprovalForCommand',
@@ -480,6 +480,7 @@ test('preload IPC exposes only the fixed local adapter operations', async () => 
     await assert.rejects(handlers.get('barLocal:clearControlRecovery')({}, { key: 'control:incident:log' }), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:requestApprovalForCommand')({}, { command: 'sale.return', payload: {}, pin: '1234' }), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:startPairing')({}, {}), { code: 'WRONG_AUTHORITY' })
+    await assert.rejects(handlers.get('barLocal:dailyBriefing')({}), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:adminStatus')({}), { code: 'WRONG_AUTHORITY' })
     await assert.rejects(handlers.get('barLocal:adminRunBackup')({}, {}), { code: 'WRONG_AUTHORITY' })
     assert.equal(once.has('before-quit'), true)

@@ -27,14 +27,17 @@ test('Manager PWA build metadata comes from the root app and a Vite build identi
   assert.match(buildInfo, /APP_BUILD_ID = fallback\(__BOROKO_APP_BUILD_ID__/)
 })
 
-test('service-worker checks are build-aware without disabling runtime asset caching', () => {
+test('service-worker checks are build-aware and cache only the complete installed shell', () => {
   assert.match(buildInfo, /version: APP_VERSION, build: APP_BUILD_ID/)
   assert.match(app, /register\(serviceWorkerUrl\(\), \{ updateViaCache: 'none' \}\)/)
   assert.match(app, /checkForAppUpdate\(\)/)
   assert.match(appUpdate, /await registration\.update\(\)/)
   assert.match(appUpdate, /registration\.waiting/)
-  assert.match(serviceWorker, /const CACHE = 'boroko-manager-v4'/)
-  assert.match(serviceWorker, /cache\.put\(event\.request, clone\)/)
+  assert.match(viteConfig, /offlineShellManifest\(\)/)
+  assert.match(serviceWorker, /importScripts\('\/offline-assets\.js'\)/)
+  assert.match(serviceWorker, /cache\.addAll\(\[\.\.\.STATIC\]\)/)
+  assert.match(serviceWorker, /STATIC\.has\(url\.pathname\)/)
+  assert.doesNotMatch(serviceWorker, /cache\.put\(event\.request/)
 })
 
 test('More and the global prompt expose installed versus waiting build state', () => {

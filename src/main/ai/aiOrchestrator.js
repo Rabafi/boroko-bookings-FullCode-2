@@ -2,6 +2,7 @@ import fs from 'fs'
 import { join } from 'path'
 import electron from 'electron'
 import { resolveLocalAssistantTurn, createLocalAssistantSession, getLocalAssistantCatalog } from './localAssistant.js'
+import { assertDirectHostedIntegrationAllowed } from '../barNetworkPolicy.js'
 
 const { BrowserWindow } = electron
 
@@ -640,6 +641,8 @@ async function aiGenerate({ db, model, system, user, context, signal }) {
     const local = resolveLocalAssistantTurn({ message: user, route: (/** @type {{route?: unknown}|null|undefined} */ (context))?.route || null })
     return local?.assistantText || 'Tsa Bonno Assistant is running locally. Ask for a workflow, screen, or live operations summary.'
   }
+
+  assertDirectHostedIntegrationAllowed('External AI providers')
 
   const apiKey = readAiApiKey(db)
   if (!apiKey) {

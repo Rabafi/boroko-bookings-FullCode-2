@@ -4,6 +4,7 @@
  */
 import { state } from '../state.js'
 import { getRuntimeProductId } from '../../shared/productIdentity.js'
+import { assertDirectReleaseDiscoveryAllowed } from '../barNetworkPolicy.js'
 
 function adminRpc(name, params = {}) {
   return state.adminDb.rpc(name, params)
@@ -182,7 +183,7 @@ export async function createRelease(release, actorUserId = null) {
       p_actor_user_id: actorUserId || null
     })
     if (error) throw error
-    return data || { ok: true }
+    return data || { ok: false, error: 'Release creation outcome is unknown. Review the release list before retrying.' }
   } catch (err) {
     console.error('[TaskCenter] createRelease error:', err)
     return { ok: false, error: err.message, code: err.code || null }
@@ -215,6 +216,7 @@ export async function updateRelease(version, updates = {}, actorUserId = null) {
 /** Authorized manual "Check for releases". Discovery only registers + verifies drafts. */
 export async function checkForReleases(productId = getRuntimeProductId(), options = {}, actor = {}) {
   try {
+    assertDirectReleaseDiscoveryAllowed()
     const { runReleaseDiscovery } = await import('../releases/releaseDiscoveryService.js')
     const yamlModule = await import('js-yaml').catch(() => null)
     if (!state.adminDb) throw new Error('Admin database is not configured')
@@ -230,7 +232,7 @@ export async function checkForReleases(productId = getRuntimeProductId(), option
     })
   } catch (err) {
     console.error('[TaskCenter] checkForReleases error:', err)
-    return { ok: false, error: err.message, results: [{ product_id: productId, ok: false, error: { message: err.message } }] }
+    return { ok: false, error: err.message, code: err.code || null, results: [{ product_id: productId, ok: false, error: { message: err.message } }] }
   }
 }
 
@@ -250,7 +252,7 @@ export async function applyReleaseAction(params = {}, actorUserId = null) {
       ...(params.expected_artifact_fingerprint ? { p_expected_artifact_fingerprint: params.expected_artifact_fingerprint } : {})
     })
     if (error) throw error
-    return data || { ok: true }
+    return data || { ok: false, error: 'Release action outcome is unknown. Review the release audit before retrying.' }
   } catch (err) {
     console.error('[TaskCenter] applyReleaseAction error:', err)
     return { ok: false, error: err.message, code: err.code || null }

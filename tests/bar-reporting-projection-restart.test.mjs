@@ -21,8 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 // precedent as bar-reporting-projection-retention.test.mjs).
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const barOwnerSource = readFileSync(path.join(root, 'manager-pwa/src/lib/barOwner.js'), 'utf8')
-const api = await import(`data:text/javascript;base64,${Buffer.from(barOwnerSource).toString('base64')}`)
+const barOwnerUrl = pathToFileURL(path.join(root, 'manager-pwa/src/lib/barOwner.js')).href
+const api = await import(barOwnerUrl)
 
 const BUSINESS = '11111111-1111-4111-8111-111111111111'
 const OUTLET_A = '22222222-2222-4222-8222-222222222222'
@@ -52,7 +52,7 @@ function salesProjection({ keyId = 'bar-link-a', outletId = OUTLET_A, businessId
     bar: { key_id: keyId, business_id: businessId, outlet_id: outletId },
     period: PERIOD,
     totals: { gross_sales: '100.00', returns: '0.00', voids: '0.00', other_corrections_signed: '0.00', net_sales: '100.00', tax: '0.00', tips: '0.00', committed_sales: 1 },
-    by_day: [], transactions: [],
+    by_day: [{ business_date: '2026-12-13', gross_sales: '100.00', signed_adjustments: '0.00', net_sales: '100.00', committed_sales: 1 }], transactions: [],
     last_ingested_at: '2026-12-13T07:00:00.000Z', max_ingested_sequence: '1', received_at: receivedAt
   }
 }
@@ -83,7 +83,7 @@ const scopeA = { key_id: 'bar-link-a', authority_id: AUTHORITY_A, business_id: B
 
 async function restartedBarOwnerApi() {
   // Fresh module graph over the same storage = a cold restart.
-  return import(`data:text/javascript;base64,${Buffer.from(`${barOwnerSource}\n//restart-${Math.random()}`).toString('base64')}`)
+  return import(`${barOwnerUrl}?restart=${Math.random()}`)
 }
 
 test('PWA: verified projections persist per purpose with per-category receiver evidence', () => {
@@ -254,17 +254,17 @@ test('PWA: quiet-outlet isolation across restart - outlet A fresh evidence, outl
 
 test('PWA component wiring: persist on verify, seed on load, offline restore, revocation purge', () => {
   const component = readFileSync(path.join(root, 'manager-pwa/src/components/BarOwnerProjection.jsx'), 'utf8')
-  assert.match(component, /saveBarOwnerProjection\(defaultBarOwnerStorage\(\), \{\s*\n\s*accountEmail: projectionAccountRef\.current,\s*\n\s*purpose: 'sales'/)
-  assert.match(component, /saveBarOwnerProjection\(defaultBarOwnerStorage\(\), \{\s*\n\s*accountEmail: projectionAccountRef\.current,\s*\n\s*purpose: 'operations'/)
-  assert.match(component, /loadBarOwnerProjection\(defaultBarOwnerStorage\(\), \{ accountEmail, purpose: 'sales', scope: seedScope \}\)/)
-  assert.match(component, /loadLatestBarOwnerProjections\(defaultBarOwnerStorage\(\), sessionEmailNow\)/)
-  assert.match(component, /setRestoredBar\(\{/)
+  assert.match(component, /saveBarOwnerProjection\(projectionStore\.current, \{\s*\n\s*accountEmail: projectionAccountRef\.current,\s*\n\s*purpose: 'sales'/)
+  assert.match(component, /saveBarOwnerProjection\(projectionStore\.current, \{\s*\n\s*accountEmail: projectionAccountRef\.current,\s*\n\s*purpose: 'operations'/)
+  assert.match(component, /loadBarOwnerProjection\(projectionStore\.current, \{ accountEmail, purpose: 'sales', scope: seedScope \}\)/)
+  assert.match(component, /loadLatestBarOwnerProjections\(projectionStore\.current, vault\.accountEmail\)/)
+  assert.match(component, /unlockOwnerVault\(localStorage\.getItem\(OWNER_VAULT_KEY\)/)
   assert.match(component, /bars\.find\(\(bar\) => bar\.key_id === selectedKey && bar\.active && !bar\.revoked\) \|\| restoredBar \|\| null/)
-  // clearProjection purges durable storage (account change -> all, same
-  // account -> the retained scope) before resetting in-session state.
-  const clearRegion = component.slice(component.indexOf('const clearProjection'), component.indexOf('// F17:'))
-  assert.match(clearRegion, /clearBarOwnerProjections\(defaultBarOwnerStorage\(\), \{ accountEmail \}\)/)
-  assert.match(clearRegion, /clearBarOwnerProjections\(defaultBarOwnerStorage\(\), \{ accountEmail, scopeKey: retained\.scopeKey \}\)/)
+  // Logout removes the encrypted envelope and invalidates outstanding writes.
+  const clearRegion = component.slice(component.indexOf('const lockOwner'), component.indexOf('// F17:'))
+  assert.match(clearRegion, /vaultGeneration\.current\+\+/)
+  assert.match(clearRegion, /localStorage\.removeItem\(OWNER_VAULT_KEY\)/)
+  assert.match(clearRegion, /projectionStore\.current\.clear\(\)/)
   // Revocation: stored records for the link are purged before the Bar-list
   // refresh, on the confirmed server response.
   const revokeRegion = component.slice(component.indexOf('const revoke = async'), component.indexOf('const copyCode'))
@@ -272,7 +272,7 @@ test('PWA component wiring: persist on verify, seed on load, offline restore, re
   assert.ok(revokeRegion.indexOf('clearBarOwnerProjectionsForLink') < revokeRegion.indexOf('await refreshBars'))
   // Unknown-evidence restored data gets the unknown label, never fresh wording.
   assert.match(component, /receiver update time is unknown/)
-  assert.match(component, /connection state is unknown/)
+  assert.match(component, /Offline snapshot unlocked/)
 })
 
 // --- Desktop (LocalBarReportingSetup) durable layer ---

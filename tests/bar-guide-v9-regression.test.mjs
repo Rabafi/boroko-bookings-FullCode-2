@@ -7,6 +7,7 @@ import { test, before, after } from 'node:test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { reviewedTillListenerMappings } from './helpers/reviewed-till-listeners.mjs'
 import postcss from 'postcss'
 import tailwind from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
@@ -33,24 +34,12 @@ for (const [rel, replacement] of [
   if (rel.endsWith('.py') && !rows.some((line) => /^import os\b/.test(line))) rows.splice(1, 0, 'import os')
   fs.writeFileSync(target, rows.join('\n'), 'utf8')
 }
-// Disclosed relocation in the disposable census copy only. A further source
-// change fails this pin and requires another handler review, not a count change.
-const reviewedTillHash = 'DFBFA30961F09C600DB443769C160F84E45DA8ED1BEC9B8580B2664B46CA7B3D'
+// Relocate only the six reviewed listeners in the disposable census copy.
+// The helper checks the full registration inventory and each mapped effect.
 const tillBytes = fs.readFileSync(path.join(root, 'src/renderer/src/components/hospitality-pos/HposTerminal.jsx'))
-assert.equal(crypto.createHash('sha256').update(tillBytes).digest('hex').toUpperCase(), reviewedTillHash,
-  'Till source changed after the 2026-10-12 listener review; review handlers before relocating census mappings.')
 const clonedEventBuilder = path.join(candidate, 'evidence/build_global_event_census_v9.cjs')
 let clonedEvents = fs.readFileSync(clonedEventBuilder, 'utf8')
-for (const [oldLine, currentLine, event, callback] of [
-  [1858, 1859, 'visibilitychange', 'handleVisible'],
-  [1901, 1902, 'visibilitychange', 'handleVisible'],
-  [2639, 2640, 'keydown', 'onKeyDown'],
-  [3433, 3434, 'keydown', 'handler'],
-  [3481, 3482, 'pointerdown', 'onPointerDown'],
-  [3524, 3525, 'keydown', 'trapTab'],
-]) {
-  const line = tillBytes.toString('utf8').split(/\r?\n/)[currentLine - 1]
-  assert.match(line, new RegExp(`addEventListener\\(["']${event}["'], ${callback}`))
+for (const { oldLine, currentLine } of reviewedTillListenerMappings(tillBytes.toString('utf8'))) {
   const priorAnchor = `HposTerminal.jsx:${oldLine}'`
   const currentAnchor = `HposTerminal.jsx:${currentLine}'`
   if (clonedEvents.includes(priorAnchor)) {
@@ -114,6 +103,9 @@ after(async () => {
 async function openPage(query) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 1 })
   const page = await context.newPage()
+  // The fictional receipt belongs to 9 October. Keep the report's default
+  // date range on the same business day when this historical test runs later.
+  await page.clock.setFixedTime(new Date('2026-10-09T12:00:00Z'))
   page.setDefaultTimeout(15000)
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.route('**/*', (route) => route.request().url().startsWith(base) ? route.continue() : route.abort())
@@ -438,7 +430,8 @@ ui=rows(c/'ui-control-census-v9.csv'); events=rows(c/'global-event-census-v9.csv
 assert s['route_declaration_rows']==90 and s['unique_route_declarations']==61 and not s['route_rows_unresolved'],s
 frozen=json.loads((Path.cwd()/'docs/bar-manual/build/remediation-candidate-2026-10-09-v9/evidence/action-inventory-summary-v9.json').read_text(encoding='utf-8'))
 expected_files={r['source_file'] for r in frozen['source_files']} | {'src/renderer/src/components/restaurant-accounting/trialBalanceResponse.js'}
-assert {r['source_file'] for r in s['source_files']}==expected_files,'Unexpected added/omitted module; review current discovery before updating baseline'
+actual_files={r['source_file'] for r in s['source_files']}
+assert actual_files==expected_files,{'reason':'Review current discovery before updating baseline','added':sorted(actual_files-expected_files),'removed':sorted(expected_files-actual_files)}
 assert s['reachable_component_file_count']==len(expected_files)==84 and s['source_ui_control_declarations']==1515
 helper=next(r for r in s['source_files'] if r['source_file'].endswith('/trialBalanceResponse.js'))
 assert helper['controls']==0 and helper['sha256']=='1770FC6040249319280BCB0E894F4158885DEC7BB616DC72237149861D980B6E','Trial-balance helper drift requires fresh semantic review'

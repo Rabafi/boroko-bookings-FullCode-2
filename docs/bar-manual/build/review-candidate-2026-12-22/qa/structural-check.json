@@ -1,0 +1,20 @@
+[
+  {
+    "file": "Tsa-Bonno-Bar-Customer-Manual-CANDIDATE.pdf",
+    "pages": 12,
+    "outlines": 12,
+    "sha256": "f8aa2af6baa9f394c1f8b98a0f3c91ef7ea56a1e3138a166ffb31d194b87930e",
+    "searchable": true,
+    "rendered_all_pages": true,
+    "approved": false
+  },
+  {
+    "file": "Tsa-Bonno-Bar-Quick-Start-CANDIDATE.pdf",
+    "pages": 5,
+    "outlines": 5,
+    "sha256": "414f07402be4ba2119b4b257839cea8172ab280d213796dc783535f69d10a7a6",
+    "searchable": true,
+    "rendered_all_pages": true,
+    "approved": false
+  }
+]

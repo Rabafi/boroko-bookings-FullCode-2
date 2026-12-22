@@ -1,0 +1,112 @@
+// @ts-check
+import { useEffect, useState } from 'react'
+
+/** @param {{bridge:any, items:any[], staffId:string, outletId:string, onApplied:()=>Promise<void>}} props */
+export default function CataloguePriceBatch({ bridge, items, staffId, outletId, onApplied }) {
+  const [selected, setSelected] = useState(/** @type {string[]} */ ([]))
+  const [search, setSearch] = useState('')
+  const [method, setMethod] = useState('percent')
+  const [amount, setAmount] = useState('')
+  const [date, setDate] = useState('')
+  const [basis, setBasis] = useState('exclusive')
+  const [preview, setPreview] = useState(/** @type {any} */ (null))
+  const [request, setRequest] = useState(/** @type {any} */ (null))
+  const [reason, setReason] = useState('')
+  const [pin, setPin] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [journal, setJournal] = useState(/** @type {any[]|null} */ (null))
+
+  const readJournal = async () => {
+    try {
+      const open = await bridge.getOpenIntents()
+      if (!Array.isArray(open)) throw new Error('Journal unavailable')
+      setJournal(open)
+    } catch { setJournal(null) }
+  }
+  useEffect(() => { void readJournal() }, [bridge, staffId, outletId])
+  const invalidate = () => { setPreview(null); setRequest(null); setPin(''); setMessage('') }
+  const toggle = (id) => {
+    invalidate()
+    setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])
+  }
+  const previewPrices = async () => {
+    if (!journal || journal.length || busy) return
+    setBusy(true); invalidate()
+    try {
+      const input = { ids: selected, method, amount: amount.trim(), effective_date: date || null, tax_basis: basis, rounding: 'half_up' }
+      const result = await bridge.query('catalogue.price_preview', input)
+      if (result?.complete !== true || result?.data?.scope !== 'business_wide' || !Array.isArray(result.data.rows)
+        || result.data.rows.length !== selected.length || !Number.isSafeInteger(result.data.tax_version)
+        || result.scope?.actor_staff_id !== staffId || result.scope?.outlet_id !== outletId) throw new Error('The price preview could not be verified.')
+      setPreview(result.data); setRequest({ ...input, effective_date: result.data.effective_date })
+    } catch (error) { setMessage(error?.message || 'Price preview failed. Check the current tax basis and business date.') }
+    finally { setBusy(false) }
+  }
+  const apply = async () => {
+    if (!preview || !request || !journal || journal.length || busy || !reason.trim() || !/^\d{4,12}$/.test(pin)
+      || preview.rows.some((row) => row.excluded)) return
+    setBusy(true); setMessage('')
+    const operationId = crypto.randomUUID()
+    const payload = { ...request, tax_version: preview.tax_version, preview_hash: preview.preview_hash, reason: reason.trim(), rows: preview.rows.map((row) => ({
+      product_id: row.product_id, expected_version: row.version, old_price: row.old_price, new_price: row.new_price
+    })) }
+    try {
+      const approval = await bridge.requestApprovalForCommand({ command: 'catalogue.price.batch', payload, operation_id: operationId, pin })
+      if (!approval?.approval_id) throw new Error('A different authorised manager must approve this exact price batch.')
+      const result = await bridge.command({ command: 'catalogue.price.batch', payload: { ...payload, approval_id: approval.approval_id }, operation_id: operationId })
+      if (result?.outcome !== 'committed_local' || result?.receipt?.operation_id !== operationId) {
+        throw new Error(result?.error?.message || 'Check the saved operation before making another price change.')
+      }
+      setPreview(null); setRequest(null); setSelected([]); setReason(''); setMessage('The approved price batch was confirmed locally.')
+      await onApplied()
+    } catch (error) { setMessage(error?.message || 'The price batch could not be confirmed. Check the saved operation.') }
+    finally { setPin(''); await readJournal(); setBusy(false) }
+  }
+  const retry = async (entry) => {
+    if (busy || entry?.scope?.actor_staff_id !== staffId || entry?.scope?.outlet_id !== outletId) return
+    setBusy(true); setMessage('')
+    try {
+      const result = await bridge.retryOperation(entry.operation_id)
+      if (result?.outcome !== 'committed_local' || result?.receipt?.operation_id !== entry.operation_id) throw new Error(result?.error?.message || 'The original price batch remains unresolved.')
+      setPreview(null); setRequest(null); setSelected([]); setMessage('The original price batch was confirmed.')
+      await onApplied()
+    } catch (error) { setMessage(error?.message || 'The saved price batch remains unresolved.') }
+    finally { await readJournal(); setBusy(false) }
+  }
+  const filtered = items.filter((item) => String(item.name || '').toLowerCase().includes(search.toLowerCase()))
+  return <details className="no-print" style={{ padding: 14, marginBottom: 12, background: '#fffaf5', border: '1px solid #d7c4ba', borderRadius: 12 }}>
+    <summary style={{ fontWeight: 800, cursor: 'pointer' }}>Bulk price review</summary>
+    <p>Changes apply to the business catalogue today. Select products, review the exact prices and obtain a different manager’s approval. Pack prices change only when selected.</p>
+    {!journal && <p role="alert">The local journal is unavailable. <button type="button" onClick={() => void readJournal()}>Check journal</button></p>}
+    {journal?.length > 0 && <div role="alert">Resolve saved operations before changing prices.
+      {journal.filter((entry) => entry.command === 'catalogue.price.batch').map((entry) => <button key={entry.operation_id} type="button" disabled={busy || entry.scope?.actor_staff_id !== staffId || entry.scope?.outlet_id !== outletId} onClick={() => void retry(entry)}>Check saved price batch</button>)}
+    </div>}
+    <fieldset disabled={busy || !journal || journal.length > 0}>
+      <label>Find products <input value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <div style={{ maxHeight: 180, overflow: 'auto' }}>{filtered.map((item) => <label key={item.id} style={{ display: 'block' }}>
+        <input type="checkbox" checked={selected.includes(String(item.id))} onChange={() => toggle(String(item.id))} /> {item.name}
+      </label>)}</div>
+      <label>Change <select value={method} onChange={(event) => { invalidate(); setMethod(event.target.value) }}><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></label>
+      <label>Amount, positive or negative <input value={amount} onChange={(event) => { invalidate(); setAmount(event.target.value) }} /></label>
+      <label>Effective date <input type="date" value={date} onChange={(event) => { invalidate(); setDate(event.target.value) }} /></label>
+      <label>Tax basis <select value={basis} onChange={(event) => { invalidate(); setBasis(event.target.value) }}><option value="exclusive">Tax exclusive</option><option value="inclusive">Tax inclusive</option></select></label>
+      <p>Prices round half up to two decimal places. Leave the date blank for the current business date.</p>
+      <button type="button" disabled={!selected.length || !amount.trim()} onClick={() => void previewPrices()}>Preview selected prices</button>
+      {preview && <div><h3>Review for {preview.effective_date}</h3>
+        {preview.rows.map((row) => {
+          const net = Number(row.new_price) / (preview.tax_basis === 'inclusive' ? 1 + Number(row.tax_rate) : 1)
+          const margin = row.unit_cost == null || !(net > 0) ? null : ((net - Number(row.unit_cost)) / net * 100).toFixed(2)
+          return <p key={row.product_id}><strong>{row.name || row.product_id}</strong> · {row.excluded || `${row.old_price} → ${row.new_price}`} · Estimated margin {margin === null ? 'unavailable' : `${margin}%`}
+            {row.pack_variants?.length > 0 && <small style={{ display: 'block' }}>Pack variants: {row.pack_variants.map((pack) => `${pack.pack_size} (${pack.price})`).join(', ')}. Select each to change its price.</small>}
+          </p>
+        })}
+        <label>Reason <input value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} /></label>
+        <label>Different manager’s PIN <input type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(event) => setPin(event.target.value)} /></label>
+        <button type="button" disabled={!reason.trim() || !/^\d{4,12}$/.test(pin) || preview.rows.some((row) => row.excluded)} onClick={() => void apply()}>Approve and apply batch</button>
+        <button type="button" onClick={invalidate}>Cancel preview</button>
+      </div>}
+    </fieldset>
+    {message && <p role="status">{message}</p>}
+  </details>
+}

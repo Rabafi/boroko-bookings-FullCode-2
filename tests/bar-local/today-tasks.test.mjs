@@ -37,6 +37,15 @@ test('empty snapshot yields no tasks; denied sections stay absent', () => {
   assert.deepEqual(buildTodayTasks(null), [])
 })
 
+test('verified protection issues link to local recovery without inventing a task for unknown states', () => {
+  const tasks = buildTodayTasks({ now: NOW, protectionIssue: { kind: 'save_now', reasonCode: 'save_now', label: 'Save a backup now' } })
+  assert.equal(tasks.length, 1)
+  assert.equal(tasks[0].stage, 'before-opening')
+  assert.equal(tasks[0].actionKey, 'local-protection')
+  assert.equal(tasks[0].requiredCapability, 'backup.manage')
+  assert.deepEqual(buildTodayTasks({ now: NOW, protectionIssue: { reasonCode: 'checking', label: 'Checking' } }), [])
+})
+
 test('grouping caps at three but never drops critical blockers', () => {
   const tasks = [
     { kind: 'unresolved-payment', id: 'u1', stage: 'during-shift', urgency: 0 },

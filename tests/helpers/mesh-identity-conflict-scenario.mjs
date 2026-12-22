@@ -41,7 +41,8 @@ export async function createSignedPeerIdentityConflictSnapshot() {
   const { BrowserWindow } = await import('electron')
   const previousGetAllWindows = BrowserWindow.getAllWindows
   const cacheDir = makeTempCacheDir('bar-mesh-identity-guide')
-  const previousState = Object.fromEntries(['cacheDir', 'lodgeId', 'isOnline', 'syncInProgress'].map((key) => [key, state[key]]))
+  const previousState = Object.fromEntries(['cacheDir', 'lodgeId', 'isOnline', 'syncInProgress', 'currentUser', 'authRuntimeStatus', 'replayAuthReady'].map((key) => [key, state[key]]))
+  const previousProduct = globalThis.__TSA_BONNO_PRODUCT__
   const previousMesh = Object.fromEntries(['lodgeId', 'nodeId', 'lodgeMeshSecret', 'running', 'peers', 'serverNonceCache', 'lastQueueMergeAt', 'lastQueueRepair', 'lastTeamSync', 'localInterfaces', 'lastError', 'lastDiscoveryError'].map((key) => [key, meshState[key]]))
   const peerNode = 'peer-bar-demo-02'
   const local = orderItem()
@@ -50,7 +51,11 @@ export async function createSignedPeerIdentityConflictSnapshot() {
   let server
 
   try {
-    Object.assign(state, { cacheDir, lodgeId: LODGE, isOnline: true, syncInProgress: false })
+    globalThis.__TSA_BONNO_PRODUCT__ = 'hospitality-pos'
+    Object.assign(state, { cacheDir, lodgeId: LODGE, isOnline: false, syncInProgress: false,
+      currentUser: { id: 'fixture-actor', lodge_id: LODGE, business_classification: {
+        verified: true, product_id: 'hospitality-pos', lodge_id: LODGE, property_type: 'restaurant'
+      } }, authRuntimeStatus: { status: 'offline_trusted' }, replayAuthReady: false })
     BrowserWindow.getAllWindows = () => []
     Object.assign(meshState, {
       lodgeId: LODGE,
@@ -172,6 +177,8 @@ export async function createSignedPeerIdentityConflictSnapshot() {
   } finally {
     if (server?.listening) await new Promise((resolve) => server.close(resolve))
     Object.assign(state, previousState)
+    if (previousProduct === undefined) delete globalThis.__TSA_BONNO_PRODUCT__
+    else globalThis.__TSA_BONNO_PRODUCT__ = previousProduct
     Object.assign(meshState, previousMesh)
     if (previousGetAllWindows === undefined) delete BrowserWindow.getAllWindows
     else BrowserWindow.getAllWindows = previousGetAllWindows

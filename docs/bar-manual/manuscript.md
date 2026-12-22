@@ -11,6 +11,26 @@ This editable manuscript is the customer-facing content source for the ReportLab
 
 ## Using this guide
 
+For direct printer and card bridge setup on a local Bar, use the device’s local IP address or a local device path. Public addresses and redirected bridge requests are unavailable. If a bridge is refused, check the address with your installer before testing again. Use the bank terminal manually when no supported local bridge is available. Legacy local Bar tills do not send automatic card payments or bridge tests.
+
+### Saved local Bar and interrupted operations
+
+If sign-in shows the wrong cloud business, choose **Open saved local Bar** and check the business name before entering credentials. Wait for the local workspace to reopen. Use Switch business if the saved name is not the one you expect.
+
+If a split or transfer says local storage could not be read or a damaged record could not be quarantined, stop that action. Keep the original local data. Restore storage access or contact your authorized support person, then check the saved operation again. Do not start another split or transfer while the outcome is unknown.
+
+### Previewing product margin
+
+In the Bar Till, use **Price check** on a product to request its current local quote. The check shows the quoted total and the last checked stock quantity when available. Close the check to return to the unchanged basket. It does not reserve stock. If the quote cannot be verified, check the shift and product setup before relying on a price.
+
+To scan several of one product, choose **Scan quantity**, enter a whole number from 1 to 99, and choose **Arm next scan**. Scan the product once. The quantity applies to that scan only and expires after 15 seconds. Cancel the armed quantity if you change your mind. Check the basket before taking payment.
+
+For a signed licence file, open **Settings > Subscription & Access** as the owner and import the file. Public licence and cloud recovery exchange are unavailable until Cloud Sync supports them. Local backups and the offline recovery kit remain available.
+
+In the product wizard, a similar-name suggestion can open a template for review. Enter a new product name and choose its stock method explicitly. Check any barcode match, including an archived product, before saving. Similar names remain separate products.
+
+In Products, open the product editor and expand **Preview cost and margin**. Enter the landed cost and the number of saleable units, select the selling price tax basis, and enter the target margin. For a tax-inclusive price, enter the applicable tax rate. The preview uses the price in the editor. Review the suggested price and change the price field yourself only if authorized. Missing or invalid inputs leave the preview unavailable.
+
 Each procedure states its purpose, what is needed first, where to go, the numbered actions, the result to check, and the safest recovery action. A shared Till still requires each operator to use a private PIN. A missing option usually means the role, outlet or package does not allow it; ask a manager or Tsa Bonno support to check access.
 
 Money safety rule: **Preserve the original attempt. Check its status in your own My sales history or, with the right access, Manage > Sales. Print the same saved receipt if needed. Use Retry original only when the original-attempt banner explicitly offers it. Confirm the result before starting another transaction. Never change an operation key, repeat an uncertain payment, or clear pending work.**
@@ -235,3 +255,87 @@ For historical receipts, use the cashier or authorized manager path above and re
 A signed peer's conflicting incoming operation is quarantined. The original remains under Waiting for confirmation; normal sync/replay is not automatically paused. This path creates no Failed operations row and has no quarantine Retry/Clear controls. Keep the original visible. Do not repeat the transaction or stock action, change its operation key or clear pending work. A normal replay failure is different: its real item appears under Failed operations; manager Retry reuses its original identifiers and payload, while Clear stops retries and records manager review. For the identity conflict, read the persistent Network note in Manage > System Health > Sync & queue > Other tills on this network. If support is needed, use App issues > Send problem to support to send the device status summary; provide only safe outlet/time/reference details if requested.
 
 When you switch business or sign in again while data is loading, an earlier load may be stopped. If the app says **The business or signed-in session changed while data was loading**, refresh the workspace and check the business and operator before continuing. A stopped load is not evidence of missing products or missing stock.
+
+## Local Bar · owner recovery guidance
+
+In Manage > System Health > Local Recovery, review Your protection at a glance. The main button opens the next safe step. Expand Protection controls and advanced details for backup, copy and account controls. If a copy cannot be checked, reconnect the registered drive and choose Check copy status. The last test applies to the base named in its evidence. Test the latest base in isolation when prompted. An isolated test leaves live trading data unchanged.
+
+For a lost main PC, use I need to recover my Bar. Preserve each till and its saved operations. Restore on the replacement PC through Welcome > Restore an existing Bar. Activation needs verified fencing and reconciliation. After an interruption, check the saved operation’s status before starting another. Offline recovery help is also available at sign-in and contains no business details.
+
+## Commissioned local Bar · saved tab additions
+
+In Open tabs, a Saved tab addition may appear after an interrupted hold or repeat. Choose Check status / retry original to recover the saved operation. It may already have committed. If the local authority confirms refusal, choose Dismiss refused attempt and review the open tab before adding anything. If the tab changed after a repeat preview, close the preview and review the round again. Keep the original operation visible until its outcome is confirmed.
+
+### Local Bar · Today sales briefing
+
+Managers with sales-report access can see the previous business date’s recorded sales, returns, tax, tips and completed-sale average in Manage > Today. Recorded totals include tax and tips. When no completed sales exist, the average is unavailable. Use Review sales to open the report. If the briefing is unavailable, retry or review the report; selling can continue.
+
+Managers who also have cash-up access can see the previous day’s reviewed cash difference when every count has an independent review. An unavailable difference can mean a count is missing, pending review or the evidence changed. Open the cash-up report to review the records.
+
+### Local Bar · Purchase Suggestions
+
+Open Purchase Suggestions from the stock workspace when the purchasing package and your access allow it. Review usable stock, excluded lots and dated inbound before entering a target and confirmed pack size in Plan replenishment. A planned quantity is available only for an eligible reorder line. Changing the target or pack clears that planned selection. Refresh and review again if stock changes. Undated or overdue orders and incomplete lot records need review before planning. A forecast is unavailable until trading-day and stockout history can be verified. Creating an approved purchase order requires a different manager’s PIN. If the result is uncertain, retry the saved operation before creating another order.
+
+### Local Bar · Till suggestions and briefing comparisons
+
+An authorized manager can switch Sales suggestions on this till on or off. When verified sales history is available, the Till may show Popular in this period or Often sold together. Tap an item to add it through the usual basket checks. For a sold-out item, Find alternatives opens available items with similar type, unit and price. Review the item before choosing Add. Suggestions do not change prices or reserve stock. They do not establish dietary or allergen suitability.
+
+Manage > Today may also show a same-weekday sales comparison when four earlier complete, comparable trading days are verified. Expand the comparison to review the baseline and source dates. The comparison may be absent after a correction, a setup change or when trading history is incomplete. Review sales opens the briefing date in Sales report. Refresh to check updated figures.
+
+### Local Bar · Today accounting checks
+
+Managers with accounting access can see links to bank reconciliation, draft supplier documents, unfinished payroll and journal checks for the current month. Open the relevant workspace to review the source records. The journal link opens the indicated close month. A missing or incomplete check is shown as unavailable. Refresh Today to check again. These links do not approve, post or close anything.
+
+### Local Bar · Owner add-on switches
+
+In Settings > Subscription & Access, the signed-in owner can switch included Stock & Purchasing Pro and Accounting & Workforce on or off for this Bar. Accounting & Workforce requires Stock & Purchasing Pro to be on. Switching off keeps existing records and does not change the licence. Core selling remains available. If an earlier till-only choice still hides an add-on, use Save this till’s previous off choice for the Bar to make that choice apply across the Bar. If the save is unconfirmed, choose Retry saved request before changing another preference. Reconnect to the local Bar service if preferences cannot be verified.
+
+### Local Bar · Offline access
+
+The local Bar and business chooser do not open public websites or email links from the app. Use the Bar Manual and Quick Start in the app for offline guidance. Cloud Sync status appears in System Health when the authorised service is configured. Local trading and recovery use the local service connection.
+
+### Local Bar software updates
+
+An authorised manager can open Manage > System Health > Desktop application update to check for an approved online release when connected. Download the offered update, review its version and notes, and enter the requested authorisation details before installing. The app checks the signed package and creates and verifies an encrypted backup first. Resolve outstanding local work before installing. If a download is interrupted, check again and retry. Trading can continue offline. An authorised manager can also select a signed package from local media. If the signing trust is unavailable, contact your administrator. Do not install an unverified file.
+
+### Count evidence and price reviews
+
+In Stock, record a physical count or Count All. Counts record the observation. A manager can open Review count variances to see the recorded and counted quantities. Enter the reason and have a different authorised manager approve the adjustment. If stock moved since the count, recount before applying. If the reply is lost, use Check saved count and keep the original operation until its outcome is confirmed.
+
+In Review count variances, expand Repeated count differences for review when it appears. It lists the latest count evidence for five business dates and highlights repeated material differences for investigation. The dates use the configured business timezone. Check the original counts and recorded reasons before deciding what happened. This guidance does not change stock or approve an adjustment. If the source cannot be verified, refresh the reviews.
+
+In Stock, an authorised reviewer can open Daily count shortlist. It shows a
+read-only selection based on recorded unit value, repeated differences, sale
+usage and daily rotation where evidence is available. Open or conflicting
+visible counts are excluded. Reasons reflect the first saved selection for the
+day. Refresh to recheck eligibility. Use the ordinary Count action to record
+an observation, then review any variance separately.
+
+In Stock Pro, a blind count shows the lot and saved unit or bottle conversion without the expected quantity. Record the count evidence first. Review any variance in Stock and select its disposition before separate manager approval. A changed lot or conversion requires a fresh count.
+
+The owner can open Bulk price review in the sellable catalogue. Select products and enter a fixed change or percentage, the tax basis and effective business date. Review the old and new prices, available margin and pack variants. Only selected products change. A different authorised manager approves the reviewed batch. If a reply is lost, check the saved price batch before attempting another change. Future dates require a supported scheduling workflow.
+
+### Local Bar · Recurring expense review
+
+In Manage > Bar expenses, use Recurring expense drafts to create a template with a source reference, cadence, dates, accounts and an amount policy. Choose whether a receipt reference is required. Templates belong to the signed-in authorised operator. Preparing drafts never posts an expense. When this workspace opens, due dates are prepared separately, including missed dates. Monthly dates use the original day, or the last day of a shorter month. The business timezone determines the due date.
+
+Review each draft before confirming and posting. Enter the amount when the template asks for review and provide the required receipt reference. Use Discard with a reason for a draft that should not be posted. Discarded dates do not reappear. Editing or suspending a template affects future drafts. Used last time offers an active account from the last confirmed matching expense; select it only after checking it, or choose another account. Amounts, receipts and approvals are never filled from the suggestion.
+
+If a recurring action has an uncertain result, choose Retry saved recurring action before starting another. The original operation is checked with the local Bar service. If an account is disabled or the draft changed, refresh and review the current record. Payroll comparison likewise requires verified current and prior source records. Changed payroll source records must be reviewed before finalisation; finalisation does not pay staff. Supplier credit notes require exact reviewed lines and their authorised approval before posting.
+
+
+### Review the product catalogue
+
+In Products, use Template to start a new product with editable category, unit, price and pack layout. Enter a new name and select how it tracks stock. Barcodes, stock links and opening counts start fresh. Similar products can have different packaging. A matching barcode opens the existing product or archived record for review. Confirm restoration before saving an archived product.
+
+The wizard shows the stock consumed by a sale and each selected pack. Recipe previews identify the verified recipe version and ingredient quantities. In Catalogue review and cleanup, review unavailable products, name and unit matches, archived stock with a balance and existing recipes. Open the relevant product or Stock to review it. No records are merged or changed by the review. Old unsold products and outstanding purchasing are excluded until complete evidence is available.
+
+### Local Bar · Replace an unposted payroll snapshot
+
+In Payroll, review the prepared snapshot. If its approved sources changed, enter the reason for replacement and have a different authorised manager approve supersession with their PIN. The original remains visible as superseded and cannot be posted or exported. Correct and independently approve the affected source records, review the complete roster, and calculate a new snapshot for the same period. Review and separately approve the new snapshot before posting. A finalised payroll cannot be superseded here. If the result is uncertain, retry the saved payroll operation before starting another.
+
+### Local Bar · publish the owner sales briefing
+
+In Manage > Today, an owner with settings and report access can choose Publish owner summary. Review the date and confirmation. The fixed summary includes recorded sales, returns, tax, tips and the average completed sale. Four comparable weekdays appear when the recorded closed-shift windows match. Expenses and profit are excluded.
+
+Cloud Sync must already be enabled and the owner connection approved. Publication queues a local revision. The Manager owner view shows it after successful delivery. Select the matching To date. An offline saved copy shows its last receipt time. If the local result is uncertain, return to Today in the same owner session and retry the saved publication before starting another.

@@ -36,9 +36,14 @@ test('child process status keeps success zero and rejects missing/crashed status
   assert.equal(childProcessExitCode({error:new Error('spawn failed')}),1)
 })
 test('Bar gate invokes Node tests without a shell and propagates failure', () => {
-  let invocation
-  const exit = runBarSuite({ files:['bar-example.test.mjs'], log, run:(...args) => { invocation=args; return {status:3} } })
+  const invocations = []
+  const exit = runBarSuite({ files:['bar-example.test.mjs'], log, run:(...args) => {
+    invocations.push(args)
+    return {status: invocations.length === 1 ? 0 : 3}
+  } })
   assert.equal(exit,3)
+  assert.match(invocations[0][1][0], /check-test-inventory\.mjs$/)
+  const invocation = invocations[1]
   assert.equal(invocation[0],process.execPath)
   assert.equal(invocation[1][0],'--test')
   assert.equal(invocation[2].shell,false)

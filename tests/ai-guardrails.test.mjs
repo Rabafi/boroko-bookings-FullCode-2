@@ -172,7 +172,13 @@ async function run() {
 
   test('aiGenerate uses resolveProvider and has explicit switch/case routing', () => {
     assert.match(aiOrchestrator, /provider\s*=\s*resolveProvider\(\)/, 'aiGenerate should call resolveProvider')
-    assert.match(aiOrchestrator, /switch\s*\(provider\)/, 'aiGenerate should use switch/case routing (not if-else fallthrough)')
+    const source = ts.createSourceFile('aiOrchestrator.js', aiOrchestrator, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+    const generate = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'aiGenerate')
+    assert.ok(generate?.body, 'aiGenerate should exist')
+    const routing = generate.body.statements.find(ts.isSwitchStatement)
+    assert.ok(routing, 'aiGenerate should use switch/case routing')
+    assert.equal(routing.expression.getText(source).replace(/[()]/g, '').trim(), 'provider')
+    assert.ok(routing.caseBlock.clauses.some(ts.isDefaultClause), 'Provider routing should reject unknown providers')
   })
 
   test('aiGenerate default case throws (no silent fallthrough)', () => {

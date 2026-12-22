@@ -219,7 +219,7 @@ async function run() {
   assert.match(database, /getInventoryItems received empty live result; using cached inventory items instead/)
   assert.match(database, /export async function getInventoryPurchases\(itemId\)\s*\{[\s\S]*?getInventoryPurchases received empty live result; using cached purchases instead/)
   assert.match(database, /getInventoryPurchases falling back to cache:/)
-  assert.match(database, /export async function getLowStockItems\(\)\s*\{[\s\S]*?getInventoryItems\(\)\.catch\(\(\) => readCache\('inventory-items'\)\)/)
+  assert.match(database, /export async function getLowStockItems\(\)\s*\{[\s\S]*?getInventoryItems\(\)\.catch\(\(\) => readInventoryItemsCache\(\)\)/)
   assert.match(database, /if \(name === 'outlets'\)[\s\S]{0,400}writeCache\(name, cachedRows, \{ source: 'cache' \}\)/)
   assert.match(database, /for \(const name of targetNames\)[\s\S]*refreshCacheStrict\(name\)/)
   assert.match(database, /const mergedLiveRows = mergeRemotePosOrdersWithLocalState\(data \|\| \[\], cachedOrders\)/)
@@ -428,7 +428,8 @@ async function run() {
   const authUsersDomain = await read('src/main/domains/authUsers.js')
   assert.match(authUsersDomain, /ensureSupabaseAuthStaffUserReady/)
   assert.match(authUsersDomain, /email_confirm:\s*true/)
-  assert.match(authUsersDomain, /updateUserById\(authUserId,[\s\S]*?email_confirm:\s*true/)
+  assert.doesNotMatch(authUsersDomain, /updateUserById\(authUserId,/, 'existing shared identities must not have credentials overwritten')
+  assert.match(authUsersDomain, /verifyExistingSupabaseAuthIdentity\(existingAuthUser\.id, emailLower, password\)/)
   assert.match(authUsersDomain, /createUser\(\{[\s\S]*?email_confirm:\s*true/)
   assert.match(authUsersDomain, /auth_user_id:\s*null/)
   assert.match(authUsersDomain, /id:\s*result\.id,\s*auth_user_id:\s*null/)
@@ -461,10 +462,10 @@ async function run() {
   assert.match(adminCentral, /Command Central data could not be fully loaded\./)
   assert.match(adminCentral, /setLoadError/)
   assert.match(adminCentral, /return null/)
-  assert.match(adminCentral, /setCompanies\(Array\.isArray\(c\) \? c : \[\]\)/)
+  assert.match(adminCentral, /else setCompanies\(\/\*\* @type \{AdminCompanyRecord\[\]\} \*\/ \(c\)\)/)
   assert.match(adminCentral, /buildSupportMailto/)
   assert.doesNotMatch(adminCentral, /support@boroko\.io/)
-  assert.match(adminCentral, /setLicenses\(Array\.isArray\(l\) \? l : \[\]\)/)
+  assert.match(adminCentral, /else setLicenses\(\/\*\* @type \{AdminDashboardLicense\[\]\} \*\/ \(l\)\)/)
   assert.doesNotMatch(mainIndex, /admin:getLicenses'[\s\S]{0,160}return \[\]/)
   assert.match(licensingWorkbench, /raw === 'active' \|\| raw === 'licensed'/)
   assert.match(licensingWorkbench, /function lodgeKey\(value\)/)
@@ -521,7 +522,7 @@ async function run() {
   assert.match(bookingsUi, /data-testid="booking-creation-usage"/)
   assert.match(roomsUi, /disabled=\{roomLimitStatus\.isBlocked\}/)
   assert.match(roomsUi, /setShowUpgradePrompt\(true\)/)
-  assert.match(staffUi, /disabled=\{userLimitStatus\.isBlocked\}/)
+  assert.match(staffUi, /disabled=\{\(!localAuthority && userLimitStatus\.isBlocked\)/)
   assert.match(staffUi, /setShowUpgradePrompt\(true\)/)
   assert.match(staffUi, /UsageLimitIndicator label="Users"/)
   assert.doesNotMatch(staffUi, /Unlimited access/)
@@ -737,7 +738,7 @@ async function run() {
 
   // ── Master Plan J: Task Center ──
   const adminToday = await read('src/renderer/src/components/AdminToday.jsx')
-  assert.match(adminToday, /Today's Admin Dashboard/)
+  assert.match(adminToday, /Today — work needing attention/)
   assert.match(adminToday, /getAdminToday/)
   assert.match(adminToday, /overdue_bookings/)
   assert.match(adminToday, /trials_ending/)
@@ -749,7 +750,7 @@ async function run() {
   const versionControl = await read('src/renderer/src/components/VersionControl.jsx')
   assert.match(versionControl, /Deep Fleet Health/)
   assert.match(versionControl, /getSyncQueueStatus/)
-  assert.match(versionControl, /pushUpdateNotification/)
+  assert.match(versionControl, /Fleet-wide push is disabled/)
   assert.match(versionControl, /reconciliation_state/)
   assert.match(versionControl, /failed_queue_count/)
 
@@ -767,7 +768,9 @@ async function run() {
   assert.match(bulkActions, /bulkUpdateStatus/)
   assert.match(bulkActions, /bulkDelete/)
   assert.match(bulkActions, /bulkNotify/)
-  assert.match(bulkActions, /Confirm/)
+  assert.match(bulkActions, /buildBulkReview/)
+  assert.match(bulkActions, /Execution unavailable/)
+  assert.doesNotMatch(bulkActions, /callAdminApi\('bulk(?:UpdateStatus|Delete|Notify)'/)
   // Bulk actions should NOT reference invoices
   assert.ok(!bulkActions.includes("'invoice'"), 'bulk actions must not reference invoice entity type')
 
@@ -777,8 +780,8 @@ async function run() {
   const executiveCockpit = await read('src/renderer/src/components/ExecutiveCockpit.jsx')
   const client360 = await read('src/renderer/src/components/Client360.jsx')
   const systemHealth = await read('src/renderer/src/components/SystemHealth.jsx')
-  assert.match(systemHealth, /CONCURRENCY = 3/)
-  assert.match(systemHealth, /status: ms >= SLOW_MS \? 'slow' : 'healthy'/)
+  assert.match(systemHealth, /CONCURRENCY = DIAGNOSTIC_CONCURRENCY/)
+  assert.match(systemHealth, /mergeDiagnosticResult/)
   assert.match(systemHealth, /Retry/)
   assert.match(systemHealth, /does not alter business data/)
   assert.match(releaseRollout, /Release Rollout Control/)
@@ -926,7 +929,7 @@ async function run() {
   // ── Bulk lead delete must set both status AND stage to prevent ghost leads in pipeline ──
   assert.ok(allNewMigrations.includes("status = 'dropped', stage = 'lost'"), 'bulk lead delete must set both status and stage')
   // Leads component must filter out dropped/lost leads from active pipeline
-  assert.match(adminCentral, /l\.status !== 'dropped'/, 'Leads must filter out dropped leads')
+  assert.match(adminCentral, /activeLeads = leads\.filter\(l => !normalizeLeadStage\(l\)\.archived\)/, 'Leads must filter archived stages')
   assert.doesNotMatch(adminCentral, /l\.stage !== 'lost'/, 'Lost leads must remain visible in the sales pipeline')
 
   // ── AdminCentral nav includes all new sections ──
@@ -953,7 +956,7 @@ async function run() {
   assert.match(database, /CACHE_REFRESH_CONCURRENCY = 3/)
 
   // ── Command Central office workflow grouping + finance merge ──
-  assert.match(adminCentral, /const NAV_GROUPS = \[/)
+  assert.match(adminCentral, /CC_EVERYDAY_DESTINATIONS\.map/)
   assert.match(adminCentral, /Finance Office/)
   assert.match(adminCentral, /Surface Intelligence/)
   assert.match(adminCentral, /function FinanceOffice/)
@@ -967,8 +970,9 @@ async function run() {
   assert.match(accountingDashboard, /Unavailable bridge/)
   assert.match(systemHealth, /getSurfaceIntelligence/)
   assert.match(bulkActions, /callAdminApi\(entityMeta\.fetchKey/)
-  assert.match(globalSearch, /invoice:\s*'finance'/)
-  assert.match(globalSearch, /lead:\s*'leads'/)
+  const searchAdapter = await read('src/renderer/src/components/command-central/searchAdapter.js')
+  assert.match(searchAdapter, /invoice: \{[^\n]*section: 'finance'/)
+  assert.match(searchAdapter, /lead: \{[^\n]*section: 'leads'/)
 
   // ── Cross-surface intelligence is wired end to end ──
   assert.match(preload, /getSurfaceIntelligence:\s*\(\)\s*=>\s*(?:invoke|ipcRenderer\.invoke)\('admin:getSurfaceIntelligence'\)/)
@@ -1003,10 +1007,11 @@ async function run() {
   assert.match(releaseRollout, /Retire Release/)
 
   // ── P1.3: Auto-updater gated through RPC ──
-  assert.match(mainIndex, /gateUpdateCheck/)
+  assert.match(mainIndex, /createGatedUpdater/)
   assert.match(mainIndex, /checkUpdateAvailability/)
-  assert.match(mainIndex, /if \(!res\?\.ok\)[\s\S]*throw new Error/)
-  assert.match(mainIndex, /RPC gate check failed, allowing fallback/)
+  const gatedUpdater = await read('src/main/releases/gatedUpdater.js')
+  assert.match(gatedUpdater, /if \(!res \|\| res\.ok !== true\) return \{ ok: false, authorized: false/)
+  assert.match(gatedUpdater, /No unrestricted-GitHub fallback/)
   assert.match(mainIndex, /getDesktopDeviceIdForUpdater/)
 
   // ── P1.4: Notification automation scheduler ──
@@ -1027,7 +1032,7 @@ async function run() {
 
   // ── P1.7: Global Search navigates on click ──
   assert.match(globalSearch, /onNavigate/)
-  assert.match(globalSearch, /TYPE_NAV_MAP/)
+  assert.match(searchAdapter, /const TYPE_MAP = Object\.freeze/)
 
   // ── P2.8: Accounting collections queue ──
   assert.match(accountingDashboard, /collections/)

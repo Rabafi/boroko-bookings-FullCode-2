@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -24,6 +24,7 @@ import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { SettingsContext, AccessContext } from './src/renderer/src/app-context.jsx'
 import HposMenu from './src/renderer/src/components/hospitality-pos/HposMenu.jsx'
+import './src/renderer/src/styles/hospitality-pos.css'
 import { readNativeHposMenu, saveNativeHposBarProduct, retryNativeHposBarProduct } from './src/main/bar-local/nativeHposMenu.js'
 
 const query = async (name) => {
@@ -90,8 +91,9 @@ test('rendered original Hpos Menu reopens a direct-linked pack product through s
   skip: !browserExecutable && 'No installed Chromium found; this smoke never downloads a browser.'
 }, async (t) => {
   const bundle = await esbuild.build({
-    stdin: { contents: entry, resolveDir: root, loader: 'jsx' }, bundle: true, write: false,
-    platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"' }
+    stdin: { contents: entry, resolveDir: root, loader: 'jsx' }, bundle: true, write: false, outfile: 'fixture.js',
+    platform: 'browser', format: 'iife', jsx: 'automatic', loader: { '.png': 'dataurl', '.svg': 'dataurl' },
+    define: { 'process.env.NODE_ENV': '"development"' }
   })
   const products = [
     { product_id: 'base-id', sku: 'BAR-WATER', name: 'Water', category: 'Drinks', price: '12.00', tax_rate: '0.14', barcode: 'WATER', track_stock: false, product_active: true, product_version: 4, inventory_item_id: 'stock-id', depletion_qty: '1', stock_version: 2, available: false, availability_version: 1, stock_quantity: '20' },
@@ -116,7 +118,9 @@ test('rendered original Hpos Menu reopens a direct-linked pack product through s
   page.on('pageerror', (error) => errors.push(error.message))
   const server = createServer((req, res) => {
     if (req.url !== '/') { res.writeHead(404).end(); return }
-    res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><div id="root"></div><script>window.__nativeMenuFixture=${JSON.stringify(fixture)}</script><script>${bundle.outputFiles[0].text}</script>`)
+    const css = bundle.outputFiles.find((file) => file.path.endsWith('.css'))?.text || ''
+    const js = bundle.outputFiles.find((file) => !file.path.endsWith('.css'))?.text || ''
+    res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><style>${css}</style><div id="root"></div><script>window.__nativeMenuFixture=${JSON.stringify(fixture)}</script><script>${js}</script>`)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => {
@@ -136,11 +140,22 @@ test('rendered original Hpos Menu reopens a direct-linked pack product through s
 
   await page.getByLabel('Product name').fill('Water Updated')
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await page.getByText('Water Updated', { exact: true }).waitFor()
+  await page.locator('section.hpos-service-menu-grid').getByRole('heading', { name: 'Water Updated', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Edit Water Updated', exact: true }).click()
   await page.getByRole('heading', { name: 'Edit Water Updated' }).waitFor()
   assert.equal(await page.getByLabel('Stock source').inputValue(), 'link', 'post-save snapshot still classifies the linked product as stock-backed')
   assert.equal(await page.getByRole('checkbox', { name: '6-pack', exact: true }).isChecked(), true, 'the shared pack remains visible after refresh and wizard reopen')
+  await page.getByText('Preview cost and margin', { exact: true }).click()
+  await page.getByLabel(/Landed cost/).fill('240')
+  await page.getByLabel('Saleable units').fill('24')
+  await page.getByLabel('Selling price basis').selectOption('exclusive')
+  await page.getByLabel('Target margin (%)').fill('40')
+  await page.getByText(/Unit cost P 10.00/).waitFor()
+  if (process.env.BAR_MASTER_CAPTURE_DIR) {
+    mkdirSync(process.env.BAR_MASTER_CAPTURE_DIR, { recursive: true })
+    await page.getByText('Preview cost and margin', { exact: true }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(process.env.BAR_MASTER_CAPTURE_DIR, 'product-margin-preview.png') })
+  }
   assert.deepEqual(errors, [])
   const commands = await page.evaluate(() => window.__nativeMenuFixture.commands)
   assert.equal(commands.length, 1)

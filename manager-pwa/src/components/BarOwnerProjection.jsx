@@ -2,13 +2,13 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import { Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, BarChart3, Check, ChevronDown, Clock3, Copy, Link2, LogOut, RefreshCw, ShoppingBag, TrendingUp } from 'lucide-react'
 import {
   approveBarOwnerLink,
+  barOwnerProjectionStorageKey,
   classifyRestoredProjection,
-  clearBarOwnerProjections,
   clearBarOwnerProjectionsForLink,
   clearBarOwnerSession,
   createBarOwnerEnrollment,
-  defaultBarOwnerStorage,
   getBarOwnerBars,
+  getBarOwnerBriefing,
   getBarOwnerOperations,
   getBarOwnerSales,
   getBarOwnerSession,
@@ -22,22 +22,11 @@ import {
   saveBarOwnerProjection,
   sameProjectionScope
 } from '../lib/barOwner'
-
-function businessDate(offset = 0) {
-  const date = new Date()
-  date.setDate(date.getDate() + offset)
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Gaborone', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
-}
-
-/** @param {string|null|undefined} value */
-function formatMoney(value) {
-  if (typeof value !== 'string' || !/^-?\d+(?:\.\d{1,2})?$/.test(value)) return 'Unavailable'
-  const negative = value.startsWith('-')
-  const [whole = '0', decimals = ''] = value.replace(/^-/, '').split('.')
-  const cents = decimals.padEnd(2, '0')
-  const grouped = new Intl.NumberFormat('en-BW', { maximumFractionDigits: 0 }).format(BigInt(whole))
-  return `BWP ${negative ? '-' : ''}${grouped}.${cents}`
-}
+import { OWNER_VAULT_KEY, createOwnerVault, createProjectionMemory, projectionMemoryEntries, purgeLegacyOwnerProjections, scopedOwnerVaultEntries, sealOwnerVault, unlockOwnerVault, writeOwnerVault } from '../lib/barOwnerVault'
+import { initialOwnerDate as businessDate, formatOwnerAmount as formatMoney } from '../lib/ownerReportFormat'
+import { activateInstalledShell, hasCompleteOfflineShell } from '../lib/offlineShellClient'
+import { serviceWorkerUrl } from '../lib/buildInfo'
+import { formatBriefingCents } from '../lib/publishedBriefing'
 
 /** @param {import('../lib/barOwner').BarOwnerTransaction['event_type']} type */
 function eventLabel(type) {
@@ -123,13 +112,23 @@ function SalesChart({ days }) {
 
 export default function BarOwnerProjection() {
   const reportRequest = useRef(/** @type {AbortController|null} */ (null))
-  const [session, setSession] = useState(() => getBarOwnerSession())
+  // Opening the page never authenticates against a public service. An owner
+  // explicitly signs in online or unlocks the protected device snapshot.
+  const [session, setSession] = useState(/** @type {{token:string,email:unknown}|null} */ (null))
+  const projectionStore = useRef(createProjectionMemory())
+  const vaultRef = useRef(/** @type {import('../lib/barOwnerVault').OwnerVault|null} */ (null))
+  const vaultGeneration = useRef(0)
+  const ownerEpoch = useRef(0)
+  const [unlockPhrase, setUnlockPhrase] = useState('')
+  const [vaultBusy, setVaultBusy] = useState(false)
+  const [vaultExpiresAt, setVaultExpiresAt] = useState(0)
   const [bars, setBars] = useState(/** @type {import('../lib/barOwner').BarOwnerLink[]} */ ([]))
   const [barsLoaded, setBarsLoaded] = useState(false)
   const [selectedKey, setSelectedKey] = useState('')
   const [sales, setSales] = useState(/** @type {import('../lib/barOwner').BarOwnerSales|null} */ (null))
   const [operations, setOperations] = useState(/** @type {import('../lib/barOwner').BarOwnerOperations|null} */ (null))
   const [operationsError, setOperationsError] = useState('')
+  const [briefingView, setBriefingView] = useState(/** @type {{scope:string, projection:NonNullable<ReturnType<typeof import('../lib/publishedBriefing').parsePublishedBriefing>>, stale:boolean}|null} */ (null))
   const [from, setFrom] = useState(() => businessDate(-29))
   const [to, setTo] = useState(() => businessDate())
   const [email, setEmail] = useState('')
@@ -141,42 +140,61 @@ export default function BarOwnerProjection() {
   const [busyLink, setBusyLink] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  useEffect(() => {
+    clearBarOwnerSession()
+    try {
+      if (purgeLegacyOwnerProjections(localStorage)) setNotice('An older unprotected owner cache was removed. Sign in online to enable protected offline access.')
+    } catch { setError('Device storage is unavailable. Offline access cannot be enabled safely.') }
+  }, [])
   // Last VERIFIED projection per kind, retained only for the exact scope it
   // was verified under. A failed refresh for the same scope keeps showing it
   // (labelled stale); any scope/session/revocation change clears it.
   const retainedProjection = useRef(/** @type {{scopeKey: string, sales: import('../lib/barOwner').BarOwnerSales|null, operations: import('../lib/barOwner').BarOwnerOperations|null}|null} */ (null))
   const [staleKinds, setStaleKinds] = useState({ sales: false, operations: false })
-  // Durable retention (§3): verified projections are also persisted per
-  // purpose+scope+account in localStorage, so a cold restart with the
-  // network blocked restores them (labelled stale, never fresh). The
-  // account ref remembers whose records are on this device so sign-out /
-  // session change can purge them even after the session entry is gone.
+  // Projection records remain in memory until explicitly sealed into the
+  // encrypted device vault. Restored records are always labelled stale.
   const projectionAccountRef = useRef(session?.email || '')
-  const [retainedMeta, setRetainedMeta] = useState(/** @type {{sales: import('../lib/barOwner').BarOwnerStoredProjection|null, operations: import('../lib/barOwner').BarOwnerStoredProjection|null}} */ ({ sales: null, operations: null }))
+  const retainedMeta = useRef(/** @type {{sales: import('../lib/barOwner').BarOwnerStoredProjection|null, operations: import('../lib/barOwner').BarOwnerStoredProjection|null}} */ ({ sales: null, operations: null }))
   // Synthetic link restored from storage only when the Bar list itself
   // cannot be fetched (offline cold start). Cleared as soon as a real Bar
   // list is authoritative; a revoked/inactive entry there purges storage.
   const [restoredBar, setRestoredBar] = useState(/** @type {import('../lib/barOwner').BarOwnerLink|null} */ (null))
   const clearProjection = useCallback(() => {
-    const retained = retainedProjection.current
-    const accountEmail = projectionAccountRef.current
-    const sessionEmail = getBarOwnerSession()?.email || ''
-    const accountChanged = sessionEmail.toLowerCase() !== (accountEmail || '').toLowerCase()
-    if (accountEmail) {
-      if (accountChanged) {
-        clearBarOwnerProjections(defaultBarOwnerStorage(), { accountEmail })
-      } else if (retained?.scopeKey) {
-        clearBarOwnerProjections(defaultBarOwnerStorage(), { accountEmail, scopeKey: retained.scopeKey })
-      }
-    }
-    projectionAccountRef.current = sessionEmail
     retainedProjection.current = null
-    setRetainedMeta({ sales: null, operations: null })
+    retainedMeta.current = { sales: null, operations: null }
     setSales(null)
     setOperations(null)
+    setBriefingView(null)
     setOperationsError('')
     setStaleKinds({ sales: false, operations: false })
   }, [])
+
+  const persistVault = useCallback(async () => {
+    const vault = vaultRef.current
+    if (!vault) return
+    const generation = ++vaultGeneration.current
+    try {
+      const entries = scopedOwnerVaultEntries(projectionMemoryEntries(projectionStore.current), vault.links, vault.accountEmail)
+      const envelope = await sealOwnerVault({ ...vault, entries })
+      if (generation === vaultGeneration.current && vaultRef.current === vault) writeOwnerVault(localStorage, envelope)
+    } catch {
+      if (generation === vaultGeneration.current) setNotice('The protected snapshot could not be saved. The previous copy was retained.')
+    }
+  }, [])
+
+  const lockOwner = useCallback((erase = false) => {
+    ownerEpoch.current++
+    vaultGeneration.current++
+    vaultRef.current = null
+    setVaultExpiresAt(0)
+    projectionStore.current.clear()
+    projectionAccountRef.current = ''
+    reportRequest.current?.abort()
+    clearBarOwnerSession()
+    if (erase) { try { localStorage.removeItem(OWNER_VAULT_KEY) } catch { /* storage unavailable */ } }
+    setSession(null); setBars([]); setBarsLoaded(false); setSelectedKey(''); setRestoredBar(null)
+    setEnrollment(null); setUnlockPhrase(''); clearProjection()
+  }, [clearProjection])
   // F17: a long-open screen must age into "stale" on a timer, not only when
   // the last fetch happened to say so.
   const [nowTick, setNowTick] = useState(() => Date.now())
@@ -184,16 +202,45 @@ export default function BarOwnerProjection() {
     const timer = window.setInterval(() => setNowTick(Date.now()), 60000)
     return () => window.clearInterval(timer)
   }, [])
+  useEffect(() => {
+    if (!vaultExpiresAt) return
+    const timer = window.setTimeout(() => lockOwner(false), Math.max(0, vaultExpiresAt - Date.now()))
+    const check = () => { if (Date.now() >= vaultExpiresAt) lockOwner(false) }
+    window.addEventListener('focus', check)
+    return () => { window.clearTimeout(timer); window.removeEventListener('focus', check) }
+  }, [vaultExpiresAt, lockOwner])
 
   /** @type {(token: string) => Promise<void>} */
   const refreshBars = useCallback(async (token) => {
-    const next = await getBarOwnerBars(token)
+    const epoch = ownerEpoch.current
+    let next
+    try { next = await getBarOwnerBars(token) }
+    catch (reason) {
+      if (epoch === ownerEpoch.current && [401, 403].includes(/** @type {{status?:number}} */ (reason)?.status || 0)) lockOwner(true)
+      throw reason
+    }
+    if (epoch !== ownerEpoch.current) throw new DOMException('Owner session changed.', 'AbortError')
+    const vault = vaultRef.current
+    if (vault) {
+      const active = next.filter(bar => bar.active && !bar.revoked)
+      const removed = vault.links.filter(old => !active.some(bar => bar.key_id === old.key_id
+        && bar.business_id === old.business_id && bar.authority_id === old.authority_id))
+      if (removed.length) {
+        // The old encrypted envelope contains now-unauthorized data. Remove it
+        // before attempting to seal the reduced snapshot.
+        vaultGeneration.current++
+        try { localStorage.removeItem(OWNER_VAULT_KEY) } catch { /* storage unavailable */ }
+        for (const bar of removed) clearBarOwnerProjectionsForLink(projectionStore.current, { accountEmail: vault.accountEmail, keyId: bar.key_id })
+      }
+      vault.links = active
+      void persistVault()
+    }
     setBars(next)
     setBarsLoaded(true)
     setSelectedKey((current) => next.some((bar) => bar.key_id === current && bar.active && !bar.revoked)
       ? current
       : next.find((bar) => bar.active && !bar.revoked)?.key_id || '')
-  }, [])
+  }, [persistVault, lockOwner])
 
   useEffect(() => {
     if (!session?.token) return
@@ -212,40 +259,42 @@ export default function BarOwnerProjection() {
       if (failure?.name === 'AbortError') return
       if (!cancelled) {
         setError(failure.message || 'Could not load Bar owner data.')
-        if (!getBarOwnerSession()) { setSession(null); clearProjection() }
-        else {
-          // Offline cold start (§3): the Bar list cannot be fetched, so the
-          // last verified projections saved for this account on this device
-          // are restored. They render only as stale (never fresh) through
-          // the synthetic saved link below; receiver state is unknown until
-          // the server can be reached again.
-          const sessionEmailNow = getBarOwnerSession()?.email || ''
-          const latest = loadLatestBarOwnerProjections(defaultBarOwnerStorage(), sessionEmailNow)
-          const saved = latest.sales || latest.operations
-          if (saved) {
-            projectionAccountRef.current = sessionEmailNow
-            const evidence = saved.evidence_timestamps
-            setRestoredBar({
-              key_id: saved.scope.key_id,
-              authority_id: saved.scope.authority_id || '',
-              business_id: saved.scope.business_id,
-              business_name: saved.scope.business_name || 'Saved Bar connection',
-              active: true,
-              revoked: false,
-              stale: true,
-              last_ingested_at: evidence.other || evidence.sales || evidence.stock || evidence.cashup,
-              max_ingested_sequence: null
-            })
-            setFrom(saved.scope.from)
-            setTo(saved.scope.to)
-          }
-        }
+        if (/** @type {{status?:number}} */ (reason)?.status === 401 || /** @type {{status?:number}} */ (reason)?.status === 403) lockOwner(true)
       }
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true; controller.abort() }
-  }, [session?.token])
+  }, [session?.token, lockOwner])
 
   const selectedBar = bars.find((bar) => bar.key_id === selectedKey && bar.active && !bar.revoked) || restoredBar || null
+  const briefingScope = JSON.stringify([session?.email, selectedBar?.key_id, selectedBar?.authority_id, selectedBar?.business_id, to])
+  useEffect(() => {
+    setBriefingView(null)
+    if (!selectedBar || !session || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return
+    const controller = new AbortController()
+    const scope = { key_id: selectedBar.key_id, authority_id: selectedBar.authority_id, business_id: selectedBar.business_id,
+      outlet_id: null, business_name: selectedBar.business_name, from: to, to }
+    const accountEmail = projectionAccountRef.current
+    const saved = loadBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'briefing', scope })
+    if (saved && 'snapshot' in saved.projection) setBriefingView({ scope: briefingScope, projection: saved.projection, stale: true })
+    if (session.token) {
+      void getBarOwnerBriefing(session.token, scope.key_id, to, controller.signal).then(projection => {
+        if (controller.signal.aborted) return
+        if (!projection) {
+          projectionStore.current.removeItem(barOwnerProjectionStorageKey({ accountEmail, purpose: 'briefing', scopeKey: projectionScopeKey(scope) }))
+          setBriefingView(null); void persistVault(); return
+        }
+        if (projection.bar.business_id !== scope.business_id || projection.snapshot.authority_id !== scope.authority_id) {
+          setBriefingView(null); return
+        }
+        saveBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'briefing', scope, projection })
+        setBriefingView({ scope: briefingScope, projection, stale: false }); void persistVault()
+      }).catch((/** @type {{status?:number}} */ failure) => {
+        if (controller.signal.aborted) return
+        if ([401, 403].includes(failure?.status || 0)) { lockOwner(true); setError('Owner access was denied. Sign in online again.') }
+      })
+    }
+    return () => controller.abort()
+  }, [selectedBar?.key_id, selectedBar?.authority_id, selectedBar?.business_id, selectedBar?.business_name, session?.token, session?.email, to, briefingScope, persistVault, lockOwner])
 
   // A fetched Bar list is authoritative: the synthetic restored link is
   // dropped, and if the saved link is now revoked/inactive its stored
@@ -256,13 +305,13 @@ export default function BarOwnerProjection() {
     // first successful fetch, bars=[] means not loaded yet, not revoked.
     if (!barsLoaded || !restoredBar) return
     if (!bars.some((bar) => bar.key_id === restoredBar.key_id && bar.active && !bar.revoked)) {
-      clearBarOwnerProjectionsForLink(defaultBarOwnerStorage(), { accountEmail: projectionAccountRef.current, keyId: restoredBar.key_id })
+      clearBarOwnerProjectionsForLink(projectionStore.current, { accountEmail: projectionAccountRef.current, keyId: restoredBar.key_id })
     }
     setRestoredBar(null)
   }, [bars, barsLoaded, restoredBar])
 
   const loadSales = useCallback(async () => {
-    if (!session?.token || !selectedBar) return
+    if (!selectedBar || !session) return
     reportRequest.current?.abort()
     const controller = new AbortController()
     reportRequest.current = controller
@@ -280,10 +329,10 @@ export default function BarOwnerProjection() {
       // Cold start (§3): seed retention from the durable store for this
       // exact scope/account. Storage validates scope ids and re-parses the
       // projection; anything mismatched or tampered is discarded there.
-      const accountEmail = projectionAccountRef.current || getBarOwnerSession()?.email || ''
+      const accountEmail = projectionAccountRef.current
       const seedScope = { key_id: requestKey, authority_id: selectedBar.authority_id || null, business_id: selectedBar.business_id, outlet_id: null, from: requestFrom, to: requestTo }
-      const savedSales = loadBarOwnerProjection(defaultBarOwnerStorage(), { accountEmail, purpose: 'sales', scope: seedScope })
-      const savedOperations = loadBarOwnerProjection(defaultBarOwnerStorage(), { accountEmail, purpose: 'operations', scope: seedScope })
+      const savedSales = loadBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'sales', scope: seedScope })
+      const savedOperations = loadBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'operations', scope: seedScope })
       if (savedSales || savedOperations) {
         retained = { scopeKey: requestScopeKey, sales: savedSales?.projection ?? null, operations: savedOperations?.projection ?? null }
         retainedProjection.current = retained
@@ -301,6 +350,14 @@ export default function BarOwnerProjection() {
       setStaleKinds({ sales: Boolean(retained.sales), operations: Boolean(retained.operations) })
     }
     setOperationsError('')
+    // Offline unlock uses only the authenticated, encrypted device copy.
+    if (!session.token) {
+      reportRequest.current = null
+      setLoading(false)
+      setOperationsError(retained?.operations ? 'Offline snapshot, last received from the owner service.' : 'No verified stock or cash-up snapshot is saved for this period.')
+      if (!retained?.sales) setError('No verified sales snapshot is saved for this period.')
+      return
+    }
     // Expected identity comes from the verified selection, never from the
     // response itself: a projection for another Bar/period is refused
     // before display or persistence, independently per purpose.
@@ -309,7 +366,10 @@ export default function BarOwnerProjection() {
     /** @param {{status?: unknown}} failure */
     const isAccessDenied = (failure) => failure?.status === 403
     const purgeDeniedAccess = () => {
-      clearBarOwnerProjectionsForLink(defaultBarOwnerStorage(), { accountEmail: projectionAccountRef.current, keyId: requestKey })
+      clearBarOwnerProjectionsForLink(projectionStore.current, { accountEmail: projectionAccountRef.current, keyId: requestKey })
+      vaultGeneration.current++
+      try { localStorage.removeItem(OWNER_VAULT_KEY) } catch { /* storage unavailable */ }
+      if (vaultRef.current) { vaultRef.current.links = vaultRef.current.links.filter(bar => bar.key_id !== requestKey); void persistVault() }
       clearProjection()
     }
     try {
@@ -318,16 +378,25 @@ export default function BarOwnerProjection() {
         getBarOwnerOperations(requestToken, requestKey, requestFrom, requestTo, controller.signal)
       ])
       if (controller.signal.aborted || reportRequest.current !== controller) return
+      const denied = [salesResult, operationsResult].find(result => result.status === 'rejected' && [401, 403].includes(result.reason?.status))
+      if (denied?.status === 'rejected') {
+        if (denied.reason?.status === 401) { lockOwner(true); setError('Owner authorization expired. Sign in online again.'); return }
+        purgeDeniedAccess()
+        setBars(current => current.filter(bar => bar.key_id !== requestKey))
+        setSelectedKey(''); setError('Access to this Bar was denied or revoked. Its saved figures were removed.')
+        return
+      }
       if (salesResult.status === 'fulfilled' && matchesSelection(salesResult.value)) {
         setSales(salesResult.value)
         // Persist the newly verified sales projection durably (§3). The
         // operations purpose is untouched: purposes stay isolated.
-        saveBarOwnerProjection(defaultBarOwnerStorage(), {
+        saveBarOwnerProjection(projectionStore.current, {
           accountEmail: projectionAccountRef.current,
           purpose: 'sales',
           scope: { key_id: requestKey, authority_id: selectedBar.authority_id || null, business_id: selectedBar.business_id, outlet_id: null, business_name: selectedBar.business_name, from: requestFrom, to: requestTo },
           projection: salesResult.value
         })
+        void persistVault()
         retainedMeta.current = { ...retainedMeta.current, sales: null }
         retainedProjection.current = { scopeKey: requestScopeKey, sales: salesResult.value, operations: retainedProjection.current?.operations ?? null }
         setStaleKinds((current) => ({ ...current, sales: false }))
@@ -352,12 +421,13 @@ export default function BarOwnerProjection() {
       }
       if (operationsResult.status === 'fulfilled' && matchesSelection(operationsResult.value)) {
         setOperations(operationsResult.value); setOperationsError('')
-        saveBarOwnerProjection(defaultBarOwnerStorage(), {
+        saveBarOwnerProjection(projectionStore.current, {
           accountEmail: projectionAccountRef.current,
           purpose: 'operations',
           scope: { key_id: requestKey, authority_id: selectedBar.authority_id || null, business_id: selectedBar.business_id, outlet_id: null, business_name: selectedBar.business_name, from: requestFrom, to: requestTo },
           projection: operationsResult.value
         })
+        void persistVault()
         retainedMeta.current = { ...retainedMeta.current, operations: null }
         retainedProjection.current = { scopeKey: requestScopeKey, sales: retainedProjection.current?.sales ?? null, operations: operationsResult.value }
         setStaleKinds((current) => ({ ...current, operations: false }))
@@ -391,7 +461,7 @@ export default function BarOwnerProjection() {
       if (!retained?.operations) setOperations(null)
       setError(failure.message || 'Bar sales could not be loaded.')
     } finally { if (reportRequest.current === controller) { reportRequest.current = null; setLoading(false) } }
-  }, [clearProjection, from, selectedBar, session?.token, to])
+  }, [clearProjection, from, selectedBar, session, to, persistVault, lockOwner])
 
   // Any session change (sign-in as another owner, expiry, sign-out) makes the
   // previously verified projection inaccessible; it is never carried across.
@@ -408,31 +478,110 @@ export default function BarOwnerProjection() {
   /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitOwnerAccess = async (event) => {
     event.preventDefault()
+    if (vaultBusy || loading) return
+    const epoch = ++ownerEpoch.current
+    vaultGeneration.current++
     setError(''); setNotice(''); setLoading(true)
     try {
       if (registerMode) {
         const result = await registerBarOwner(email.trim(), password)
+        if (epoch !== ownerEpoch.current) return
         // The register endpoint's expected message remains unvalidated response data.
         setNotice(/** @type {string} */ (result.message) || 'Check your email to verify this owner account, then sign in here.')
         setRegisterMode(false)
       } else {
         const next = await loginBarOwner(email.trim(), password)
+        if (epoch !== ownerEpoch.current) {
+          if (next?.token && getBarOwnerSession()?.token === next.token) clearBarOwnerSession()
+          return
+        }
+        // A new online identity must not inherit a previous owner's device copy.
+        ownerEpoch.current++; vaultGeneration.current++; vaultRef.current = null; projectionStore.current.clear()
+        try { localStorage.removeItem(OWNER_VAULT_KEY) } catch { /* storage unavailable */ }
+        projectionAccountRef.current = String(next?.email || '')
+        setBarsLoaded(false); setBars([]); setSelectedKey('')
         setSession(next)
         setPassword('')
       }
     } catch (reason) {
+      if (epoch !== ownerEpoch.current) return
       // Registration/login helpers preserve their service and fetch errors.
       const failure = /** @type {{message?: string}} */ (reason)
       setError(failure.message || 'Owner sign-in could not be completed.')
     }
-    finally { setLoading(false) }
+    finally { if (epoch === ownerEpoch.current) setLoading(false) }
+  }
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  const unlockOffline = async (event) => {
+    event.preventDefault()
+    if (vaultBusy || loading) return
+    ownerEpoch.current++
+    const generation = ++vaultGeneration.current
+    setVaultBusy(true); setError(''); setNotice('')
+    try {
+      const vault = await unlockOwnerVault(localStorage.getItem(OWNER_VAULT_KEY) || '', unlockPhrase)
+      if (generation !== vaultGeneration.current) return
+      const entries = scopedOwnerVaultEntries(vault.entries, vault.links, vault.accountEmail)
+      ownerEpoch.current++; vaultGeneration.current++; vaultRef.current = vault
+      setVaultExpiresAt(vault.authorizedUntil)
+      projectionStore.current = createProjectionMemory(entries)
+      projectionAccountRef.current = vault.accountEmail
+      const latest = loadLatestBarOwnerProjections(projectionStore.current, vault.accountEmail)
+      const saved = [latest.sales, latest.operations, latest.briefing].filter(Boolean).sort((a, b) => String(b?.saved_at).localeCompare(String(a?.saved_at)))[0]
+      setBars(vault.links); setBarsLoaded(false)
+      setSelectedKey(saved?.scope.key_id || vault.links[0]?.key_id || '')
+      if (saved) { setFrom(saved.scope.from); setTo(saved.scope.to) }
+      setSession({ token: '', email: vault.accountEmail }); setUnlockPhrase('')
+      setNotice('Offline snapshot unlocked. Figures show the last received data and may be stale.')
+    } catch (reason) { setError(/** @type {Error} */ (reason).message || 'Offline access is locked.') }
+    finally { setVaultBusy(false) }
+  }
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  const enableOffline = async (event) => {
+    event.preventDefault()
+    if (!session?.token || !barsLoaded || vaultBusy) return
+    const generation = ++vaultGeneration.current
+    setVaultBusy(true); setError(''); setNotice('')
+    try {
+      const registration = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null
+      const worker = registration ? await activateInstalledShell(registration) : null
+      if (!await hasCompleteOfflineShell(worker)) throw new Error('Install the complete offline shell in the standalone owner view first.')
+      const accountEmail = String(session.email || '')
+      const links = bars.filter(bar => bar.active && !bar.revoked)
+      const entries = scopedOwnerVaultEntries(projectionMemoryEntries(projectionStore.current), links, accountEmail)
+      const vault = await createOwnerVault(unlockPhrase, { accountEmail, links, entries })
+      const envelope = await sealOwnerVault(vault)
+      if (generation !== vaultGeneration.current) return
+      writeOwnerVault(localStorage, envelope)
+      vaultGeneration.current++; vaultRef.current = vault
+      setVaultExpiresAt(vault.authorizedUntil)
+      setUnlockPhrase(''); setNotice('Protected offline access is enabled on this device for up to eight hours.')
+    } catch (reason) { setError(/** @type {Error} */ (reason).message || 'Offline access could not be enabled. The previous copy was retained.') }
+    finally { setVaultBusy(false) }
+  }
+
+  const installOfflineShell = async () => {
+    if (!('serviceWorker' in navigator)) { setError('Offline shell installation is unavailable on this device.'); return }
+    setError(''); setNotice(''); setVaultBusy(true)
+    try {
+      const registration = await navigator.serviceWorker.register(serviceWorkerUrl(), { updateViaCache: 'none' })
+      const worker = await activateInstalledShell(registration)
+      if (!await hasCompleteOfflineShell(worker)) throw new Error('The complete offline shell could not be verified. Retry while connected.')
+      setNotice('The complete offline shell is installed on this device.')
+    } catch (reason) { setError(/** @type {Error} */ (reason).message || 'Offline shell installation failed.') }
+    finally { setVaultBusy(false) }
   }
 
   const createCode = async () => {
     if (!session?.token) return
+    const epoch = ownerEpoch.current
     setError(''); setNotice(''); setLoading(true)
     try {
-      setEnrollment(await createBarOwnerEnrollment(session.token))
+      const enrollment = await createBarOwnerEnrollment(session.token)
+      if (epoch !== ownerEpoch.current) return
+      setEnrollment(enrollment)
       await refreshBars(session.token)
       setNotice('Enter this one-time code in the local Bar Administration screen. The computer will ask you to approve the connection here before it sends data.')
     } catch (reason) {
@@ -446,8 +595,9 @@ export default function BarOwnerProjection() {
   /** @param {string} keyId */
   const approve = async (keyId) => {
     if (!session?.token) return
+    const epoch = ownerEpoch.current
     setBusyLink(keyId); setError('')
-    try { await approveBarOwnerLink(session.token, keyId); await refreshBars(session.token); setNotice('The Bar connection is approved. Only committed local data can now upload.') }
+    try { await approveBarOwnerLink(session.token, keyId); if (epoch !== ownerEpoch.current) return; await refreshBars(session.token); setNotice('The Bar connection is approved. Only committed local data can now upload.') }
     catch (reason) {
       // Approval helper preserves its service/fetch error value.
       const failure = /** @type {{message?: string}} */ (reason)
@@ -459,15 +609,22 @@ export default function BarOwnerProjection() {
   /** @param {string} keyId */
   const revoke = async (keyId) => {
     if (!session?.token || !window.confirm('Stop future uploads from this Bar and hide its remote data in this owner view? Local Bar trading will continue.')) return
+    const epoch = ownerEpoch.current
     setBusyLink(keyId); setError('')
     let revocationConfirmed = false
     try {
       await revokeBarOwnerLink(session.token, keyId)
+      if (epoch !== ownerEpoch.current) return
       revocationConfirmed = true
       // Pin revocation to the confirmed server response: hide the retained
       // projection immediately, even if the following Bar-list refresh fails.
       clearProjection()
-      clearBarOwnerProjectionsForLink(defaultBarOwnerStorage(), { accountEmail: projectionAccountRef.current, keyId })
+      clearBarOwnerProjectionsForLink(projectionStore.current, { accountEmail: projectionAccountRef.current, keyId })
+      setBars(current => current.filter(bar => bar.key_id !== keyId))
+      setSelectedKey(current => current === keyId ? '' : current)
+      vaultGeneration.current++
+      try { localStorage.removeItem(OWNER_VAULT_KEY) } catch { /* storage unavailable */ }
+      if (vaultRef.current) { vaultRef.current.links = vaultRef.current.links.filter(bar => bar.key_id !== keyId); void persistVault() }
       if (restoredBar?.key_id === keyId) setRestoredBar(null)
       await refreshBars(session.token)
       setNotice('The link is revoked. New uploads are refused; the local Bar is unchanged.')
@@ -511,6 +668,13 @@ export default function BarOwnerProjection() {
           <button disabled={loading} className="w-full rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{loading ? 'Please wait…' : registerMode ? 'Create account and send verification email' : 'Sign in'}</button>
           <button type="button" className="w-full py-2 text-sm font-semibold text-blue-700" onClick={() => { setRegisterMode(!registerMode); setError(''); setNotice('') }}>{registerMode ? 'I already have an owner-view account' : 'Create an owner-view account'}</button>
         </form>
+        <form onSubmit={unlockOffline} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-slate-900">Unlock saved offline view</h2>
+          <p className="text-xs text-slate-600">Use the local passphrase set up on this device. Authorization expires after eight hours and requires a new online sign-in.</p>
+          <label className="block text-xs font-semibold text-slate-600">Local passphrase<input type="password" autoComplete="off" minLength={12} maxLength={128} required value={unlockPhrase} onChange={event => setUnlockPhrase(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+          {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
+          <button disabled={vaultBusy} className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{vaultBusy ? 'Unlocking…' : 'Unlock locally'}</button>
+        </form>
       </div>
     )
   }
@@ -520,25 +684,51 @@ export default function BarOwnerProjection() {
       <header className="overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-700 via-teal-700 to-blue-800 p-5 text-white shadow-lg sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-100">Tsa Bonno Manager · Bar</p><h1 className="mt-2 text-2xl font-bold sm:text-3xl">Bar Owner View</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-white/80">Read-only view of locally committed Bar records that the approved connection has received.</p></div>
-          <div className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs"><span className="h-2 w-2 rounded-full bg-emerald-300" /><span>{/** Session storage getter validates the token only; this is the existing expected display value, not a runtime validation. */}{/** @type {import('react').ReactNode} */ (session.email)}</span><button type="button" className="ml-1 rounded-lg p-1.5 hover:bg-white/15" title="Sign out of owner view" aria-label="Sign out of owner view" onClick={() => { clearBarOwnerSession(); setSession(null); setBars([]); setSelectedKey(''); clearProjection(); setRestoredBar(null) }}><LogOut size={15} /></button></div>
+          <div className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs"><span className="h-2 w-2 rounded-full bg-emerald-300" /><span>{String(session.email || '')}</span>{vaultExpiresAt > 0 && <button type="button" onClick={() => lockOwner(false)} className="rounded-lg p-1.5 hover:bg-white/15">Lock</button>}<button type="button" className="ml-1 rounded-lg p-1.5 hover:bg-white/15" title="Sign out and remove saved owner view" aria-label="Sign out and remove saved owner view" onClick={() => lockOwner(true)}><LogOut size={15} /></button></div>
         </div>
       </header>
 
       {error && <div role="alert" className="flex gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><AlertTriangle className="mt-0.5 shrink-0" size={16} /><p>{error}</p></div>}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
+      {!session.token && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Offline view · Last received figures only. Connection changes require an online owner sign-in.</p>}
+      {session.token && barsLoaded && !vaultExpiresAt && <form onSubmit={enableOffline} className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-bold text-slate-900">Enable protected offline view</h2>
+        <p className="text-xs text-slate-600">Choose a local passphrase of at least 12 characters. The encrypted view expires after eight hours. Enabling replaces any saved owner view on this device.</p>
+        <button type="button" disabled={vaultBusy} onClick={installOfflineShell} className="text-xs text-blue-700 underline">Install offline shell</button>
+        <label className="block text-xs font-semibold text-slate-600">Local passphrase<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={unlockPhrase} onChange={event => setUnlockPhrase(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
+        <button disabled={vaultBusy} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">{vaultBusy ? 'Saving…' : 'Enable offline access'}</button>
+      </form>}
 
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.65fr)]">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-slate-900">Your Bar connections</h2><p className="mt-1 text-xs text-slate-500">Each connection requires local setup and your approval here. Each connection covers one outlet; multi-outlet reporting is not available yet.</p></div><button type="button" disabled={loading} onClick={createCode} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-60"><Link2 size={15} />Create connection code</button></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-slate-900">Your Bar connections</h2><p className="mt-1 text-xs text-slate-500">Each connection requires local setup and your approval here. Each connection covers one outlet; multi-outlet reporting is not available yet.</p></div><button type="button" disabled={loading || !session.token} onClick={createCode} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-60"><Link2 size={15} />Create connection code</button></div>
           {enrollment && <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-3"><p className="text-xs font-semibold text-blue-900">One-time code · expires in {Math.ceil(enrollment.expiresIn / 60)} min</p><div className="mt-2 flex flex-wrap items-center gap-2"><code className="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2 font-mono text-sm text-blue-950">{enrollment.code}</code><button type="button" onClick={copyCode} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? 'Copied' : 'Copy'}</button></div><p className="mt-2 text-xs leading-5 text-blue-900">Enter this code on the local Bar computer. The code only starts a request; no data uploads until you approve the connection below.</p></div>}
           <div className="mt-4 space-y-2">
-            {bars.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">{restoredBar ? `Saved Bar connection (${restoredBar.business_name}) from this device. The server could not be checked, so its connection state is unknown; last verified figures saved on this device are shown below as stale, not live.` : 'No Bar computers are linked yet. Create a code, then enter it in the local Bar Administration screen.'}</p> : bars.map((bar) => <div key={bar.key_id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="truncate font-semibold text-slate-900">{bar.business_name}</p><p className="mt-1 text-xs text-slate-500">{bar.revoked ? 'Revoked' : bar.active ? 'Approved' : 'Waiting for owner approval'} · last accepted batch {bar.last_ingested_at ? new Date(bar.last_ingested_at).toLocaleString() : 'none yet'}</p></div><div className="flex gap-2">{!bar.active && !bar.revoked && <button type="button" disabled={busyLink === bar.key_id} onClick={() => approve(bar.key_id)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">Approve</button>}{bar.active && !bar.revoked && <button type="button" disabled={busyLink === bar.key_id} onClick={() => revoke(bar.key_id)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-60">Revoke</button>}</div></div></div>)}
+            {bars.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">{restoredBar ? `Saved Bar connection (${restoredBar.business_name}) from this device. The server could not be checked, so its connection state is unknown; last verified figures saved on this device are shown below as stale, not live.` : 'No Bar computers are linked yet. Create a code, then enter it in the local Bar Administration screen.'}</p> : bars.map((bar) => <div key={bar.key_id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="truncate font-semibold text-slate-900">{bar.business_name}</p><p className="mt-1 text-xs text-slate-500">{bar.revoked ? 'Revoked' : bar.active ? 'Approved' : 'Waiting for owner approval'} · last accepted batch {bar.last_ingested_at ? new Date(bar.last_ingested_at).toLocaleString() : 'none yet'}</p></div><div className="flex gap-2">{!bar.active && !bar.revoked && <button type="button" disabled={!session.token || busyLink === bar.key_id} onClick={() => approve(bar.key_id)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">Approve</button>}{bar.active && !bar.revoked && <button type="button" disabled={!session.token || busyLink === bar.key_id} onClick={() => revoke(bar.key_id)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-60">Revoke</button>}</div></div></div>)}
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><label className="block text-xs font-semibold text-slate-600">Selected Bar<select className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm text-slate-900" value={selectedKey} onChange={(event) => setSelectedKey(event.target.value)}><option value="">Choose an approved Bar</option>{bars.filter((bar) => bar.active && !bar.revoked).map((bar) => <option key={bar.key_id} value={bar.key_id}>{bar.business_name}</option>)}</select></label><div className={`mt-4 rounded-xl p-3 text-xs leading-5 ${isStale ? 'bg-amber-50 text-amber-950' : 'bg-emerald-50 text-emerald-950'}`}><p className="flex items-center gap-2 font-bold"><Clock3 size={15} />Last accepted batch</p><p className="mt-1">{lastReceived ? new Date(lastReceived).toLocaleString() : 'No committed batch has been received yet.'}</p>{isStale && <p className="mt-1">No newer committed update has arrived in over 20 minutes. The Bar may be quiet or disconnected; this timestamp cannot tell which.</p>}</div></div>
       </section>
 
       {selectedBar ? <>
+        <p className="text-xs text-slate-600">Date defaults use UTC. The receiver does not yet provide the business timezone or currency. Received business dates and amounts are shown as supplied.</p>
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="published-briefing-title">
+          <h2 id="published-briefing-title" className="font-bold text-slate-900">Published sales briefing · {to}</h2>
+          {briefingView?.scope === briefingScope ? (() => {
+            const s = briefingView.projection.snapshot
+            const amount = (/** @type {number} */ cents) => `${s.currency} ${formatBriefingCents(cents)}`
+            return <div className="mt-2 space-y-1 text-sm text-slate-700">
+              <p>{amount(s.amounts.net_recorded_sales)} net recorded sales · {s.count} completed sales</p>
+              <p>Returns {amount(s.amounts.returns)} · Tax {amount(s.amounts.tax)} · Tips {amount(s.amounts.tips)}</p>
+              <p>Average completed sale {s.average_cents === null ? 'Unavailable' : amount(s.average_cents)}</p>
+              {s.comparison && <p>Four comparable weekdays · Median {amount(s.comparison.medianCents)} · Change {amount(s.comparison.deltaCents)}</p>}
+              <p className="text-xs">Revision {s.revision} · {s.timezone} · Published {new Date(s.published_at).toLocaleString()}</p>
+              <p className={briefingView.stale ? 'text-xs text-amber-900' : 'text-xs text-slate-500'}>{briefingView.stale ? 'Saved copy · Last received' : 'Received'} {new Date(briefingView.projection.received_at).toLocaleString()}</p>
+              <p className="text-xs text-slate-500">Expenses and profit are excluded. Comparison requires verified closed-shift coverage.</p>
+            </div>
+          })() : <p className="mt-2 text-sm text-slate-500">No verified published briefing is available for this date on this device.</p>}
+          <p className="mt-2 text-xs text-slate-500">Change the To date below to select a briefing date.</p>
+        </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-bold text-slate-900">Sales dashboard</h2><p className="mt-1 text-xs text-slate-500">Values are from batches acknowledged as ingested by the receiver.</p></div><form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void loadSales() }}><label className="text-[11px] font-semibold text-slate-500">From<input type="date" className="mt-1 block rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900" value={from} onChange={(event) => setFrom(event.target.value)} /></label><label className="text-[11px] font-semibold text-slate-500">To<input type="date" className="mt-1 block rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900" value={to} onChange={(event) => setTo(event.target.value)} /></label><button disabled={loading} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-60"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></form></div>
         </section>

@@ -1,6 +1,7 @@
 // @ts-check
 import fs from 'fs';
 import net from 'net';
+import { isLocalHardwareTarget, isLocalTerminalBridgeUrl } from '../../../../src/shared/localHardwareNetwork.js';
 import {
   appendTerminalDispatch,
   claimTerminalDispatch,
@@ -10,6 +11,11 @@ import {
   terminalDispatchJournalPath,
   transitionTerminalDispatch
 } from './terminalDispatchJournal.js';
+
+// The separate Legacy process supplies its live profile detector at startup.
+// Until then, only local peripheral destinations are permitted.
+let localHardwareOnly = () => true;
+export function setLegacyLocalHardwarePolicy(detector) { localHardwareOnly = detector; }
 
 /**
  * Input views at the hardware boundary describe fields read by this adapter.
@@ -483,6 +489,9 @@ export async function sendRawEscPos(settings = {}, payload) {
   if (!target || (target.type === 'network' && !target.host) || (target.type === 'path' && !target.path)) {
     return { success: false, error: 'Set an ESC/POS network host, device path, or Windows printer share first.' };
   }
+  if (localHardwareOnly() && !isLocalHardwareTarget(target)) {
+    return { success: false, error: 'Use a local printer address or local device path for this Bar.' };
+  }
 
   const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(/** @type {string | ArrayLike<number>} */ (payload || []));
   try {
@@ -840,6 +849,11 @@ async function sendPaymentTerminalTotalInner(settings = {}, data = {}) {
       error: `Provider ${normalized.payment_terminal_provider} is saved, but no local bridge/API URL is configured.`
     };
   }
+  const localOnly = localHardwareOnly();
+  if (localOnly && !isLocalTerminalBridgeUrl(normalized.payment_terminal_bridge_url)) {
+    return { success: false, approved: false, unresolved: false, not_charged_local_bridge_required: true,
+      error: 'Configure a local terminal bridge for this Bar. The terminal was not charged.' };
+  }
 
   const payload = {
     type: data.test ? 'test_sale' : 'sale',
@@ -857,6 +871,7 @@ async function sendPaymentTerminalTotalInner(settings = {}, data = {}) {
   try {
     const response = await fetch(normalized.payment_terminal_bridge_url, {
       method: 'POST',
+      ...(localOnly ? { redirect: 'error' } : {}),
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
       signal: controller.signal

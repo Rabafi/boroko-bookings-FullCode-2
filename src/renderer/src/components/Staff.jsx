@@ -533,6 +533,20 @@ function StaffMembers() {
     load()
   }, [load])
 
+  // Last-active-owner check for the local flow, derived from the current
+  // staff list (fresh row for the target when present). Row buttons use the
+  // same derivation inline; handlers below re-check it so direct invocation
+  // of a handler cannot bypass the disabled button. The local staff adapter
+  // re-checks against its own fresh staff list, and the local service
+  // re-checks under lock as the authoritative guard.
+  const isLastActiveLocalOwner = (/** @type {{id?: string, role?: string|null, status?: string|null}|null|undefined} */ staffUser) => {
+    if (!localAuthority || !staffUser) return false
+    const current = users.find((row) => row.id === staffUser.id) || staffUser
+    return String(current.role || '').toLowerCase() === 'owner'
+      && normalizeStaffStatus(current.status) === 'active'
+      && users.filter((row) => String(row.role || '').toLowerCase() === 'owner' && normalizeStaffStatus(row.status) === 'active').length <= 1
+  }
+
   const openAdd = () => {
     if (!localAuthority && userLimitStatus.isBlocked) {
       setShowUpgradePrompt(true)
@@ -553,6 +567,10 @@ function StaffMembers() {
   }
 
   const openEdit = (/** @type {StaffUserExpectedView} */ user) => {
+    if (isLastActiveLocalOwner(user)) {
+      setInviteNotice('At least one active owner must remain. The last active owner cannot be edited here; activate another owner first.')
+      return
+    }
     setEditingId(user.id)
     setEditingUser(user)
     setLocalEditReason('')
@@ -604,6 +622,7 @@ function StaffMembers() {
 
     if (localAuthority) {
       if (!form.name.trim()) { setLoading(false); setError('Enter the staff member’s name.'); return }
+      if (editingId && editingUser && isLastActiveLocalOwner(editingUser)) { setLoading(false); setError('At least one active owner must remain. The last active owner cannot be edited here; activate another owner first.'); return }
       try {
         if (editingId && editingUser) {
           await (/** @type {NonNullable<typeof localStaffApi>} */ (localStaffApi)).update({
@@ -891,6 +910,7 @@ function StaffMembers() {
     const nextStatus = normalizeStaffStatus(status)
     if (localAuthority) {
       if (!localStaffApi) { setInviteNotice('Your local Bar staff service is unavailable. Sign in again on this Bar; no cloud status change was made.'); return }
+      if (nextStatus === 'suspended' && isLastActiveLocalOwner(staffUser)) { setInviteNotice('At least one active owner must remain. The last active owner cannot be suspended; activate another owner first.'); return }
       setStatusRequest({ staffUser, status: nextStatus })
       setStatusPin('')
       setStatusError('')
@@ -910,6 +930,10 @@ function StaffMembers() {
 
   const confirmStatusChange = async () => {
     if (!statusRequest || statusBusy) return
+    if (statusRequest.status === 'suspended' && isLastActiveLocalOwner(statusRequest.staffUser)) {
+      setStatusError('At least one active owner must remain. The last active owner cannot be suspended; activate another owner first.')
+      return
+    }
     if (!/^\d{4,12}$/.test(String(statusPin || ''))) {
       setStatusError('Enter the approver’s Staff PIN (4–12 digits).')
       return
@@ -942,6 +966,10 @@ function StaffMembers() {
   const submitLocalStaffStatus = async (/** @type {React.FormEvent<HTMLFormElement>} */ event) => {
     event.preventDefault()
     if (!localAuthority || !localStaffApi || !statusTarget || statusSaving) return
+    if (statusTarget.status === 'suspended' && isLastActiveLocalOwner(statusTarget.staff)) {
+      setStatusError('At least one active owner must remain. The last active owner cannot be suspended; activate another owner first.')
+      return
+    }
     setStatusSaving(true); setStatusError(''); setInviteNotice('')
     try {
       await localStaffApi.changeStatus({
@@ -961,6 +989,10 @@ function StaffMembers() {
 
   const retryLocalStaffStatus = async (action) => {
     if (!localAuthority || !localStaffApi || statusSaving) return
+    if (action.payload.status === 'suspended' && isLastActiveLocalOwner({ id: action.target_staff_id })) {
+      setStatusError('At least one active owner must remain. The last active owner cannot be suspended; activate another owner first. The saved action is unchanged.')
+      return
+    }
     setStatusSaving(true); setStatusError(''); setInviteNotice('')
     try {
       await localStaffApi.retryStatus({

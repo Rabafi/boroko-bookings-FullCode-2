@@ -251,6 +251,8 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
   const canHandoverWaste = canAccessCapability(access, 'inventory.view')
   const canViewPos = canAccessCapability(access, 'pos.view')
   const canManageAttendance = canAccessCapability(access, 'staff.manage')
+  const attendanceEntitlementKnown = Array.isArray(access?.entitlement?.enterprise_addons)
+  const attendanceRequired = attendanceEntitlementKnown && access.entitlement.enterprise_addons.includes('bar_accounting_workforce')
   const [attendancePending, setAttendancePending] = useState(/** @type {{command?: string, operation_id?: string, payload?: Record<string, unknown>}|null} */ (null))
   const [attendancePin, setAttendancePin] = useState('')
   const [attendanceError, setAttendanceError] = useState('')
@@ -293,7 +295,12 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
           mineError = mineErr
           setShiftState('failed')
         }
-        if (localAttendanceApi) {
+        if (attendanceEntitlementKnown && !attendanceRequired) {
+          // Basic has no workforce attendance contract. A denied optional read
+          // must not block the independently verified Till shift.
+          setAttendance(null)
+          setAttendanceState('restricted')
+        } else if (localAttendanceApi) {
           try {
             const loaded = await localAttendanceApi.loadSelf(window.localStorage)
             const row = (Array.isArray(loaded?.shifts) ? loaded.shifts : []).find((entry) => entry.staff_id === user?.id) || null
@@ -347,7 +354,7 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
     } finally {
       if (isCurrentRequest()) setLoading(false)
     }
-  }, [barOnly, canManageAttendance, canManagePos, canViewPos, localAuthority, localScopeKey, outletId, settings?.cash_model, settings?.lodge_id, settings?.id, settings?.outlet_id, settings?.outlet_name, user?.id, user?.lodge_id])
+  }, [attendanceEntitlementKnown, attendanceRequired, barOnly, canManageAttendance, canManagePos, canViewPos, localAuthority, localScopeKey, outletId, settings?.cash_model, settings?.lodge_id, settings?.id, settings?.outlet_id, settings?.outlet_name, user?.id, user?.lodge_id])
 
   useEffect(() => { refresh() }, [refresh])
 
@@ -634,8 +641,6 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
 
   const activeOutlet = outlets.find((outlet) => outlet.id === outletId)
   const sharedDrawerOutlet = activeOutlet?.cash_model === 'shared_drawer' || settings?.cash_model === 'shared_drawer'
-  const attendanceRequired = Array.isArray(access?.entitlement?.enterprise_addons)
-    && access.entitlement.enterprise_addons.includes('bar_accounting_workforce')
   const workAction = localAuthority ? deriveSurfaceWorkAction({
     authorityReachable: true,
     sessionVerified: Boolean(user?.id && settings?.outlet_id),
@@ -643,7 +648,7 @@ export default function HposMyShift({ localAuthority: localAuthorityProp = false
     canTrade: canManagePos,
     cashModel: settings?.cash_model === 'shared_drawer' ? 'shared_drawer' : settings?.cash_model === 'personal_bank' ? 'personal_bank' : null,
     attendanceRequired,
-    attendanceState,
+    attendanceState: attendanceEntitlementKnown && !attendanceRequired ? 'verified-none' : attendanceState,
     shiftState,
     drawerState: 'verified-none',
     openTabCount: handover?.tabsReady ? handover.tabs.length : 0,

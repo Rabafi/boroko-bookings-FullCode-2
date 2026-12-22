@@ -356,23 +356,46 @@ export function buildWorkList(input = {}) {
     }
   }
 
+  // A local snapshot can establish a specific follow-up. It cannot establish
+  // a fault merely because contact is old. The revision reopens changed work.
+  const local = payload.local_support_evidence
+  if (local && typeof local === 'object' && typeof local.businessId === 'string'
+    && Number.isSafeInteger(local.revision) && ['known', 'stale'].includes(local.freshness)) {
+    const issue = local.freshness === 'stale' ? 'refresh' : local.licenceAssignment === 'assigned' && local.licenceAcknowledged === false ? 'licence'
+      : Number.isSafeInteger(local.pendingOperations) && local.pendingOperations > 0 ? 'pending' : null
+    if (issue) items.push({ id: `local-support:${local.businessId}:${issue}:${local.generation || 'unknown'}:${local.revision}`,
+      bucket: issue === 'pending' ? 0 : 2, kind: 'local_support', sourceKey: 'local_support',
+      companyId: local.businessId, entityId: local.businessId, title: 'Local Bar support follow-up',
+      reason: `${issue === 'refresh' ? 'Snapshot is stale; current state is unknown' : issue === 'licence' ? 'Licence acknowledgement missing' : `${local.pendingOperations} pending operation(s)`} · observed ${local.observedAt}`,
+      nextStep: issue === 'refresh' ? 'Request a fresh authorized snapshot' : issue === 'licence' ? 'Review licence installation acknowledgement' : 'Review local operations in System Health',
+      section: 'companies', status: null, dueAt: null, severity: issue === 'pending' ? 'high' : 'medium', observations: 1, localOnly: true })
+  }
+
   const severityRank = { high: 0, medium: 1, low: 2 }
   // Within a bucket, integrity/trading sources precede customer-waiting ones.
-  const kindRank = { failed_devices: 0, urgent_tickets: 1, overdue_bookings: 2, lead_followups: 3, trials_ending: 4 }
-  items.sort((a, b) => {
-    if (a.bucket !== b.bucket) return a.bucket - b.bucket
-    const kind = (kindRank[a.sourceKey] ?? 9) - (kindRank[b.sourceKey] ?? 9)
-    if (kind !== 0) return kind
-    const sev = (severityRank[a.severity] ?? 1) - (severityRank[b.severity] ?? 1)
-    if (sev !== 0) return sev
-    const days = Number(b._sortDaysOverdue || 0) - Number(a._sortDaysOverdue || 0)
-    if (days !== 0) return days
-    const at = a.dueAt ? new Date(a.dueAt).getTime() : Infinity
-    const bt = b.dueAt ? new Date(b.dueAt).getTime() : Infinity
-    if (at !== bt) return at - bt
-    return String(a.id).localeCompare(String(b.id))
+  const kindRank = { failed_devices: 0, local_support: 1, urgent_tickets: 2, overdue_bookings: 3, lead_followups: 4, trials_ending: 5 }
+  // Prepare sort keys once for large cached fleets.
+  const ranked = items.map((item) => {
+    const time = item.dueAt ? Date.parse(item.dueAt) : NaN
+    return { item, bucket: item.bucket, kind: kindRank[item.sourceKey] ?? 9,
+      severity: severityRank[item.severity] ?? 1, days: Number(item._sortDaysOverdue || 0),
+      time: Number.isFinite(time) ? time : Infinity, id: String(item.id) }
   })
-  for (const item of items) delete item._sortDaysOverdue
+  ranked.sort((a, b) => {
+    if (a.bucket !== b.bucket) return a.bucket - b.bucket
+    const kind = a.kind - b.kind
+    if (kind !== 0) return kind
+    const sev = a.severity - b.severity
+    if (sev !== 0) return sev
+    const days = b.days - a.days
+    if (days !== 0) return days
+    if (a.time !== b.time) return a.time - b.time
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+  for (let i = 0; i < ranked.length; i++) {
+    items[i] = ranked[i].item
+    if ('_sortDaysOverdue' in items[i]) delete items[i]._sortDaysOverdue
+  }
 
   // CC06 persistence application: annotate each issue with its persisted
   // state when the caller supplied one. Snoozed (unexpired) or explicitly

@@ -31,12 +31,17 @@ export default function HposNoticeCenter({ state, onAction }) {
           const money = notice.severity === 'unresolved-money';
           const tone = noticeSeverityRank(String(notice.severity || 'info')) >= 2 ? 'danger' : 'warning';
           const Icon = money ? CreditCard : AlertTriangle;
+          // NEXT-05 typed fields: occurrences coalesce repeated polls into
+          // one notice; diagnosticId (fingerprint-derived, never message
+          // text) is exposed only as a support reference attribute.
+          const occurrences = Number(notice.occurrences ?? notice.count) || 1;
+          const diagnosticId = typeof notice.diagnosticId === 'string' && notice.diagnosticId ? notice.diagnosticId : null;
           return (
-            <article key={String(notice.key)} role={money ? 'alert' : undefined}>
+            <article key={String(notice.key)} role={money ? 'alert' : undefined} data-diagnostic-id={diagnosticId || undefined}>
               <span className={`hpos-health-icon is-${tone}`}><Icon size={17} /></span>
               <div>
                 <strong>{String(notice.subsystem || 'system').replaceAll('_', ' ').replaceAll('-', ' ')}</strong>
-                <p>{String(notice.message || '')}</p>
+                <p>{String(notice.message || '')}{occurrences > 1 ? ` Seen ${occurrences} times.` : ''}</p>
                 {!!notice.actionLabel && typeof onAction === 'function' && (
                   <button
                     type="button"

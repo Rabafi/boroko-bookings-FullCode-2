@@ -7,7 +7,8 @@ const isRecord = (value) => value !== null && typeof value === 'object' && !Arra
 function cents(value, field) {
   const match = /^(-?)(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.exec(String(value))
   if (!match) throw new Error(`The local bank ${field} is invalid. Refresh before relying on the result.`)
-  return (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0') || 0))
+  const absolute = BigInt(match[2]) * 100n + BigInt((match[3] || '').padEnd(2, '0') || '0')
+  return match[1] === '-' ? -absolute : absolute
 }
 
 /** Normalize a bank reference for comparison: trim/collapse space and
@@ -143,7 +144,7 @@ export function createBarLocalBankReconciliationApi(bridge, expectedScope) {
       if (!isRecord(line) || !UUID.test(String(line.id || '')) || !accounts.has(line.bank_account_id)
         || !/^\d{4}-\d{2}-\d{2}$/.test(String(line.statement_date || ''))
         || typeof line.external_ref !== 'string' || !line.external_ref.trim()
-        || cents(line.amount, 'statement amount') === 0 || lineIds.has(line.id)) {
+        || cents(line.amount, 'statement amount') === 0n || lineIds.has(line.id)) {
         throw new Error('The local statement list contains an invalid or duplicate row.')
       }
       lineIds.add(line.id)
@@ -159,7 +160,7 @@ export function createBarLocalBankReconciliationApi(bridge, expectedScope) {
     for (const payment of data.payments) {
       if (!isRecord(payment) || !UUID.test(String(payment.id || ''))
         || !UUID.test(String(payment.journal_entry_id || '')) || typeof payment.payment_account_code !== 'string'
-        || !['posted', 'reversal'].includes(String(payment.status)) || cents(payment.amount, 'payment amount') <= 0) {
+        || !['posted', 'reversal'].includes(String(payment.status)) || cents(payment.amount, 'payment amount') <= 0n) {
         throw new Error('The local payable payment list contains an invalid record.')
       }
     }
@@ -319,12 +320,12 @@ export function createBarLocalBankReconciliationApi(bridge, expectedScope) {
       for (const entry of snapshot.journals) {
         if (reconciledEntries.has(entry.id) || payableJournalEntries.has(entry.id)) continue
         const matched = entry.lines.reduce((sum, journalLine) => journalLine.account_code === account.account_code
-          ? sum + cents(journalLine.debit, 'journal debit') - cents(journalLine.credit, 'journal credit') : sum, 0)
+          ? sum + cents(journalLine.debit, 'journal debit') - cents(journalLine.credit, 'journal credit') : sum, 0n)
         if (matched === target) candidates.push({ id: entry.id, type: 'journal', entry_date: entry.entry_date,
           description: entry.description, source_type: entry.source_type || 'journal', amount: line.amount,
           journal_entry_id: entry.id, reference: entry.reference || entry.external_ref || null })
       }
-      if (target < 0) {
+      if (target < 0n) {
         for (const payment of snapshot.payments) {
           if (payment.status !== 'posted' || payment.payment_account_code !== account.account_code
             || reconciledPayments.has(payment.id) || snapshot.payments.some((row) => row.reverses_payment_id === payment.id)

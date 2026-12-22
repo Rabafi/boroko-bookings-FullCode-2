@@ -41,7 +41,7 @@ async function approvalConsumed(h, approvalId) {
 }
 
 test('a post-close correction preserves the closed day and posts a current-date compensating return', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(ACCOUNTS)
   await setTimezone(h, 'Etc/GMT+12')
   const shift = await h.openShift('100.00')
@@ -74,6 +74,8 @@ test('a post-close correction preserves the closed day and posts a current-date 
   // date while the original sale keeps its closed business date.
   await setTimezone(h, 'Pacific/Kiritimati')
   const next = await h.openShift('100.00')
+  await h.runtime.query('SELECT bar_local.service_refresh_sale_suggestions()')
+  assert.equal((await h.query('sales.suggestions')).data.available, true)
   const correctionPayload = {
     sale_id: saleId, kind: 'return',
     lines: [{ sale_line_id: lineId, quantity: '1' }],
@@ -84,6 +86,12 @@ test('a post-close correction preserves the closed day and posts a current-date 
   const env = h.envelope('sale.correct_after_close', { ...correctionPayload, approval_id: approval })
   const corrected = await h.call('cmd_sale_correct_after_close', env, { approvalHash: correctionHash })
   assert.equal(corrected.ok, true, JSON.stringify(corrected.error))
+  assert.equal((await h.query('sales.suggestions')).data.available, false,
+    'a committed post-close correction must invalidate the old projection')
+  await h.runtime.query('SELECT bar_local.service_refresh_sale_suggestions()')
+  const correctedProjection = (await h.query('sales.suggestions')).data
+  assert.equal(correctedProjection.available, true)
+  assert.equal(correctedProjection.source_revision, String(corrected.receipt.commit_sequence))
   assert.equal(corrected.result.post_close_correction.kind, 'return')
   assert.equal(corrected.result.post_close_correction.original_sale_id, saleId)
   assert.equal(Number(corrected.result.total), -10)
@@ -147,6 +155,8 @@ test('a post-close correction preserves the closed day and posts a current-date 
   const replay = await h.call('cmd_sale_correct_after_close', env, { approvalHash: correctionHash })
   assert.equal(replay.replayed, true)
   assert.deepEqual(replay.receipt, corrected.receipt)
+  assert.equal((await h.runtime.query('SELECT bar_local.service_refresh_sale_suggestions() AS rebuilt')).rows[0].rebuilt, false,
+    'replaying a correction must not invalidate or compensate twice')
   assert.equal(await correctionCount(h, saleId), 1)
   assert.equal(await stockBalance(h, productId), 4)
   await assert.rejects(
@@ -199,7 +209,7 @@ test('a post-close correction preserves the closed day and posts a current-date 
 })
 
 test('a post-close void refunds only the unallocated tip after all items were returned before cash-up', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(ACCOUNTS)
   await setTimezone(h, 'Etc/GMT+12')
   const shift = await h.openShift('0.00')
@@ -289,7 +299,7 @@ test('a post-close void refunds only the unallocated tip after all items were re
 })
 
 test('post-close corrections refuse open drawers, missing drawers, shortages and corrections of corrections without partial writes', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(ACCOUNTS)
   const shift = await h.openShift('0.00')
   const product = await h.call('cmd_catalogue_upsert', h.envelope('catalogue.upsert', {

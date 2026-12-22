@@ -59,7 +59,7 @@ test('cash-up proof uses the session-bound Storage client and fails closed witho
   const supabaseClient = read('node_modules/@supabase/supabase-js/src/SupabaseClient.ts')
   const storageClient = read('node_modules/@supabase/storage-js/src/StorageClient.ts')
 
-  assert.match(auth, /global:\s*\{\s*headers: token \? \{ 'x-boroko-session': token \} : \{\}\s*\}/s)
+  assert.match(auth, /global:\s*\{\s*fetch: fetchHostedWorkspace,\s*headers: token \? \{ 'x-boroko-session': token \} : \{\}\s*\}/s)
   assert.match(auth, /state\.supabase = buildSupabaseClient\(.*SUPABASE_ANON_KEY.*state\.backendSession\?\.token \|\| null\)/)
   assert.match(supabaseClient, /this\.storage = new SupabaseStorageClient\([\s\S]*this\.headers,[\s\S]*this\.fetch/)
   assert.match(storageClient, /return new StorageFileApi\(this\.url, this\.headers, id, this\.fetch\)/)

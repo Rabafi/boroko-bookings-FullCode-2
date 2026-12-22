@@ -264,6 +264,9 @@ function parseJournalRecord(raw, lineField) {
     throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} is not a bar_local intent.`)
   }
   const envelope = assertCommandEnvelope(record.envelope)
+  if (record.operation_id !== envelope.operation_id) {
+    throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} operation identity does not match its envelope.`)
+  }
   const payloadHash = typeof record.payload_hash === 'string' ? record.payload_hash : ''
   if (!HASH_RE.test(payloadHash)) {
     throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} has an invalid payload hash.`)
@@ -272,7 +275,7 @@ function parseJournalRecord(raw, lineField) {
     throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} payload hash does not match its envelope.`)
   }
   const approvalHash = typeof record.approval_hash === 'string' ? record.approval_hash : ''
-  if (!HASH_RE.test(approvalHash)) {
+  if (!HASH_RE.test(approvalHash) || approvalHashForEnvelope(envelope) !== approvalHash) {
     throw new BarLocalAdapterError('INTENT_JOURNAL_CORRUPT', `${lineField} has an invalid approval hash.`)
   }
   const actorStaffId = record.actor_staff_id === undefined || record.actor_staff_id === null

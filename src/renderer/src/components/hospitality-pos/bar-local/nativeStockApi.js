@@ -1,5 +1,6 @@
 // @ts-check
 import { loadCompleteBarList } from '../../../../../shared/barLocalPagination.js'
+import { loadCountReviewSnapshot } from './countVariancePatterns.js'
 
 /** Compatibility for the original Stock screen. Only the fixed local bridge
  * is supplied here; no cloud API is reachable through this object.
@@ -22,7 +23,16 @@ export function createLocalHposStockApi(bridge, options = {}) {
         if (!approval?.approval_id) throw new Error('Manager approval was not confirmed. Nothing was submitted.')
         payload = { ...payload, approval_id: approval.approval_id }
       }
-      return confirmed(await bridge.command({ command: name, payload, operation_id: operationId }))
+      try {
+        return confirmed(await bridge.command({ command: name, payload, operation_id: operationId }))
+      } catch (error) {
+        // The bridge throws for an untrusted/lost reply. Preserve the durable
+        // operation identity so the screen freezes and offers exact recovery.
+        if (error?.outcomeUnknown === true && (!error.operationId || error.operationId === operationId)) {
+          return confirmed({ outcome: 'unknown', operation_id: operationId })
+        }
+        throw error
+      }
     } finally { await options.onMutation?.() }
   }
   const batch = (mode, request) => command('stock.batch.record', {
@@ -89,6 +99,14 @@ export function createLocalHposStockApi(bridge, options = {}) {
         outlet_id: request.outlet_id || null, reorder_level: String(request.reorder_level ?? 0),
         unit_cost: request.unit_cost == null ? null : String(request.unit_cost), opening_stock: String(request.current_stock ?? 0)
       }, request.operation_id),
+      getCountReviews: async (outletId) => list('stock.counts', outletId ? { outlet_id: outletId } : {}),
+      getCountReviewSnapshot: async (outletId) => loadCountReviewSnapshot((name, filters) => bridge.query(name, filters), outletId),
+      applyCountVariance: (countId, reason, operationId, pin, lotDisposition = null) => {
+        if (!/^\d{4,12}$/.test(pin)) throw new Error('A different authorised manager must enter a 4–12 digit PIN.')
+        return lotDisposition
+          ? command('stock.liquor_count', { count_id: countId, reason, disposition_code: lotDisposition }, operationId, pin)
+          : command('stock.count.apply', { count_id: countId, reason }, operationId, pin)
+      },
       postBarPhysicalCount: (request) => batch('count', request),
       postBarSimpleDelivery: (request) => batch('receive', request),
       adjustStock: (productId, delta, reason, _unused, operationId, pin = '') => {

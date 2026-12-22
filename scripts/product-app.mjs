@@ -104,18 +104,26 @@ async function ensureServerPayload({ required }) {
   await runNode(path.join(rootDir, 'scripts', 'stage-bar-local-server.mjs'), [])
 }
 
+async function stageDesktopUpdateTrust({ publication = false } = {}) {
+  if (productId !== 'hospitality-pos') return
+  await runNode(path.join(rootDir, 'scripts', 'stage-bar-desktop-update-trust.mjs'), publication ? ['--require-trust'] : [])
+}
+
 if (action === 'dev') {
+  await stageDesktopUpdateTrust()
   await ensureServerPayload({ required: false })
   await runNode(electronViteCli, ['dev'])
 }
 if (action === 'build') {
   await withProductBuildLock(async () => {
+    await stageDesktopUpdateTrust()
     await ensureServerPayload({ required: true })
     await runNode(electronViteCli, ['build'])
   })
 }
 if (action === 'dist') {
   await withProductBuildLock(async () => {
+    await stageDesktopUpdateTrust()
     await ensureServerPayload({ required: true })
     await runNode(electronViteCli, ['build'])
     await runNode(electronBuilderCli, ['--config', `apps/${productId}/electron-builder.json`, '--win', 'nsis', '--publish', 'never'])
@@ -123,6 +131,7 @@ if (action === 'dist') {
 }
 if (action === 'publish') {
   await withProductBuildLock(async () => {
+    await stageDesktopUpdateTrust({ publication: true })
     await ensureServerPayload({ required: true })
     await runNode(electronViteCli, ['build'])
     await runNode(electronBuilderCli, ['--config', `apps/${productId}/electron-builder.json`, '--win', 'nsis', '--publish', 'always'])

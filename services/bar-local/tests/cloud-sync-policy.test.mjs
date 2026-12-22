@@ -4,6 +4,7 @@ import test from 'node:test'
 import { loadConfig } from '../dist/config.js'
 import { createCloudSyncController } from '../dist/operations/cloudSync.js'
 import { assertEntitlementReadBack } from '../dist/operations/entitlementGrants.js'
+import { assertNetworkPurpose } from '../dist/admin.js'
 
 // §5 items 1+4+5 (service side): the reporting worker itself — not only the
 // admin route — must refuse all egress under policy 'offline', and licence
@@ -79,6 +80,29 @@ test('reporting_only policy passes the reporting gate (no policy refusal)', asyn
     const result = await h.controller.runNow({ reason: 'test' })
     assert.notEqual(result.last_error_code, 'CLOUD_SYNC_NETWORK_POLICY_OFFLINE')
     assert.equal(h.fetches(), 0)
+  } finally { h.restoreFetch() }
+})
+
+test('licence-only cannot start reporting, and direct public recovery and licence routes remain closed', async () => {
+  const h = controllerFor('licence_only')
+  try {
+    h.controller.start()
+    const result = await h.controller.runNow({ reason: 'test' })
+    assert.equal(result.status, 'disabled')
+    assert.equal(h.fetches(), 0)
+    await h.controller.stop()
+    for (const networkPolicy of ['offline', 'licence_only', 'reporting_only', 'full']) {
+      const ctx = { config: { networkPolicy } }
+      assert.throws(() => assertNetworkPurpose(ctx, 'licence', 'sync_entitlement_grant'))
+      for (const action of ['status', 'list_restore_points', 'download', 'link', 'load_recovery_key', 'upload']) {
+        assert.throws(() => assertNetworkPurpose(ctx, 'encrypted_recovery', action))
+      }
+      if (['reporting_only', 'full'].includes(networkPolicy)) {
+        assert.doesNotThrow(() => assertNetworkPurpose(ctx, 'reporting', 'cloud_sync_upload'))
+      } else {
+        assert.throws(() => assertNetworkPurpose(ctx, 'reporting', 'cloud_sync_upload'))
+      }
+    }
   } finally { h.restoreFetch() }
 })
 

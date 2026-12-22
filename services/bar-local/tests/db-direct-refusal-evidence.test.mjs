@@ -35,7 +35,7 @@ const operationStatus = async (h, tokenHash, operationId) => {
 }
 
 test('tab.add PRICE_CHANGED direct refusal carries claim-path licence evidence; replay never restamps (0262)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.openShift()
 
   const product = await h.call('cmd_catalogue_upsert', h.envelope('catalogue.upsert', {
@@ -130,7 +130,7 @@ test('tab.add PRICE_CHANGED direct refusal carries claim-path licence evidence; 
 })
 
 test('shift.open and drawer.period.submit direct refusals stamp their 0258 classifications (0262)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.seedShiftCatalogue()
   await h.migrator.query("UPDATE bar_local.outlets SET cash_model = 'shared_drawer' WHERE id = $1", [h.outletId])
 

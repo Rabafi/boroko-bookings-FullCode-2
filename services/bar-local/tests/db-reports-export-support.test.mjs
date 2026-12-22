@@ -363,7 +363,7 @@ test('local reports, audit search, export bundles and support reports preserve s
 })
 
 test('reports.recipe_variance reconciles a recipe sale end-to-end and stays empty for an empty period (F23)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'inventory_advanced'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'inventory_advanced', 'bar_stock_purchasing_pro'] })
   // to_char avoids the pg JS-Date/UTC shift that toISOString would introduce.
   const todayRow = await h.migrator.query(`SELECT to_char(bar_local.current_business_date(), 'YYYY-MM-DD') AS today`)
   const today = todayRow.rows[0].today

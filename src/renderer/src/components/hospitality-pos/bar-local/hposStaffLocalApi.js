@@ -124,6 +124,19 @@ export function createLocalStaffApi(bridge, scope = {}) {
         local_capabilities: row.capabilities }
     })
   }
+  // Adapter pre-check mirroring the Staff screen derivation and the service
+  // rule: suspending the last active owner is refused before any saved
+  // recovery action, approval request or command is created. The service
+  // still re-checks under lock, so this can never weaken the authoritative
+  // guard; it only stops a doomed action from being saved for retry.
+  const assertCanSuspendStaff = (staffRows, targetStaffId, nextStatus) => {
+    if (nextStatus !== 'suspended') return
+    const target = staffRows.find((row) => row.id === targetStaffId)
+    if (!target) throw new Error('The staff member to suspend could not be verified in the local staff list. No status was changed.')
+    if (String(target.role || '').toLowerCase() !== 'owner' || target.status !== 'active') return
+    const activeOwners = staffRows.filter((row) => String(row.role || '').toLowerCase() === 'owner' && row.status === 'active').length
+    if (activeOwners <= 1) throw new Error('At least one active owner must remain. This staff member is the last active owner, so their access cannot be suspended. No status was changed.')
+  }
   const pendingStatusActions = async (staffRows) => {
     const actions = []
     for (const target of staffRows) {
@@ -297,7 +310,9 @@ export function createLocalStaffApi(bridge, scope = {}) {
       if (!STATUS_VALUES.has(status)) throw new Error('Choose Active or Suspended for the staff status.')
       if (!reason || reason.length > 500) throw new Error('Enter a reason of 1–500 characters for this access change.')
       if (await readRecovery()) throw new Error('Retry the saved staff-creation action before changing staff access.')
-      const pending = await pendingStatusActions(await queryStaff())
+      const staffRows = await queryStaff()
+      assertCanSuspendStaff(staffRows, targetStaffId, status)
+      const pending = await pendingStatusActions(staffRows)
       const existing = pending.find((action) => action.target_staff_id === targetStaffId)
       const payload = { staff_id: targetStaffId, status, reason }
       let saved = await readStatusRecovery(targetStaffId)
@@ -323,6 +338,13 @@ export function createLocalStaffApi(bridge, scope = {}) {
       if (!UUID.test(targetStaffId) || targetStaffId === staffId) throw new Error('The saved staff-status target could not be verified.')
       const saved = await readStatusRecovery(targetStaffId)
       if (!saved) throw new Error('There is no saved staff-status action for this identity. Refresh before continuing.')
+      // Re-check against the current staff list before dispatch: a saved
+      // suspension must not run if its target has since become the last
+      // active owner. The saved action stays intact for a later retry
+      // once another owner is active; nothing is cleared or consumed.
+      if (saved.payload.status === 'suspended') {
+        assertCanSuspendStaff(await queryStaff(), targetStaffId, saved.payload.status)
+      }
       return dispatchStatus(saved, input?.pin)
     },
     async update(input) {

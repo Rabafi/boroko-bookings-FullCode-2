@@ -6,7 +6,7 @@ import { computeEffectiveFeatures } from '../../../shared/entitlementMerge'
 import { buildSubscriptionRequest, generateQuoteNumber, SUBSCRIPTION_REQUEST_TYPES, SUBSCRIPTION_REQUEST_STATUS } from '../../../shared/subscriptionRequest'
 import { ENTERPRISE_ADDON_CATALOG } from '../../../shared/enterpriseAddons'
 import { buildCommercialPricingSnapshot, buildSubscriptionCommercialDocument, formatCommercialMoney, getAdvertisedEnterpriseAddons, getCommercialPackageCatalog, getCommercialPackageLabel, getCommercialPackageDisplayName, TRIAL_POLICY } from '../../../shared/commercialPackages'
-import { expandCommercialAddonKeys, getCommercialAddon, getCommercialAddonDependents, getCommercialAddonOffers } from '../../../shared/commercialEntitlements'
+import { expandCommercialAddonKeys, getBarAddonDisplayPrice, getCommercialAddon, getCommercialAddonDependents, getCommercialAddonOffers } from '../../../shared/commercialEntitlements'
 import { getCommercialFeatureSet } from '../../../shared/commercialAccess'
 import { getProductDefinition, getRuntimeProductId } from '../../../shared/productIdentity'
 import { getHospitalityMode, isBarOnlyMode } from '../../../shared/propertyTypes'
@@ -202,6 +202,7 @@ export default function SubscriptionPackageBuilder() {
     }
 
       lines.push(`PRICING:`)
+      if (barOnly) lines.push('  Bundled reference only. Final terms require an authoritative quote.')
       lines.push(`  Annual / recurring: ${formatCommercialMoney(request.pricing_snapshot?.totals?.recurring_annual ?? request.pricing_snapshot?.annual_subtotal)}`)
       lines.push(`  Due now: ${formatCommercialMoney(request.pricing_snapshot?.totals?.total_due_now ?? request.pricing_snapshot?.total_due_now)}`)
       lines.push(`  Trial: ${request.pricing_snapshot?.trial?.eligible ? `${TRIAL_POLICY.trialDays} days included once` : 'Not included / already used'}`)
@@ -343,8 +344,10 @@ export default function SubscriptionPackageBuilder() {
                     return required ? [required] : []
                   })
                   const missingRequired = requiredAddons.filter((entry) => !selectedAddons.includes(entry.addonKey))
-                  const combinedAnnual = Number(addon.annualPriceBwp || 0)
-                    + requiredAddons.reduce((sum, entry) => sum + Number(entry.annualPriceBwp || 0), 0)
+                  const prices = [addon, ...requiredAddons].map(getBarAddonDisplayPrice)
+                  const displayPrice = prices[0]
+                  const combinedAnnual = prices.every(price => price?.currency === 'BWP')
+                    ? prices.reduce((sum, price) => sum + (price?.amount || 0), 0) : null
                   const combinedLabel = addon.addonKey === 'bar_accounting_workforce'
                     ? 'Accounting & Purchasing'
                     : `${addon.displayName} with ${requiredAddons.map((entry) => entry.displayName).join(', ')}`
@@ -352,13 +355,13 @@ export default function SubscriptionPackageBuilder() {
                   <label key={addon.addonKey} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${selectedAddons.includes(addon.addonKey) ? 'border-[#174c3a] bg-emerald-50' : 'border-slate-200 hover:border-slate-300'}`}>
                     <input type="checkbox" checked={selectedAddons.includes(addon.addonKey)} onChange={() => toggleAddon(addon.addonKey)} className="mt-0.5" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-slate-800">{addon.displayName}</p><span className="text-xs font-bold text-emerald-800">{formatCommercialMoney(addon.annualPriceBwp)}/year</span></div>
+                      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-slate-800">{addon.displayName}</p><span className="text-xs font-bold text-emerald-800">{displayPrice?.currency === 'BWP' ? `${formatCommercialMoney(displayPrice.amount)}/year · bundled reference` : 'Price requires review'}</span></div>
                       <p className="mt-1 text-xs text-slate-500">{addon.description}</p>
                       {requiredAddons.length > 0 && (
                         <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-[11px] text-amber-900">
                           <p className="font-semibold">Requires {requiredAddons.map((entry) => entry.displayName).join(', ')}.</p>
-                          <p className="mt-1"><strong>{combinedLabel}: +{formatCommercialMoney(combinedAnnual)}/year</strong>{missingRequired.length > 0 ? ` — selecting this also selects ${missingRequired.map((entry) => entry.displayName).join(', ')}.` : ' — the required add-on is already selected.'}</p>
-                          <p className="mt-1 text-amber-800/80">{requiredAddons.map((entry) => `${entry.displayName} ${formatCommercialMoney(entry.annualPriceBwp)}`).concat(`${addon.displayName} ${formatCommercialMoney(addon.annualPriceBwp)}`).join(' + ')}.</p>
+                          <p className="mt-1"><strong>{combinedLabel}: {combinedAnnual === null ? 'Price requires review' : `+${formatCommercialMoney(combinedAnnual)}/year · bundled reference`}</strong>{missingRequired.length > 0 ? ` — selecting this also selects ${missingRequired.map((entry) => entry.displayName).join(', ')}.` : ' — the required add-on is already selected.'}</p>
+                          {combinedAnnual !== null && <p className="mt-1 text-amber-800/80">{[addon, ...requiredAddons].map((entry, index) => `${entry.displayName} ${formatCommercialMoney(prices[index]?.amount)}`).join(' + ')}.</p>}
                         </div>
                       )}
                     </div>
@@ -421,6 +424,7 @@ export default function SubscriptionPackageBuilder() {
                   <p className="text-xs text-amber-700" role="status">{previewPricing.error} Choose the Bar package for this bar.</p>
                 ) : (
                   <>
+                    {barOnly && <p className="mb-2 text-xs text-amber-700">Local reference preview. Final pricing requires an authoritative quote and review.</p>}
                     <p className="text-xs text-slate-500">Due now: {formatCommercialMoney(previewPricing.snapshot?.totals?.total_due_now)}</p>
                     <p className="text-xs text-slate-400">Recurring add-ons: {formatCommercialMoney(previewPricing.snapshot?.totals?.recurring_annual, 'None')}</p>
                     {previewPricing.snapshot?.trial?.eligible && (

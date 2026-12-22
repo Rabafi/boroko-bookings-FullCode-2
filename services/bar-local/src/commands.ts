@@ -44,6 +44,7 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'stock.adjust': 'bar_local.cmd_stock_adjust',
   'stock.stocktake': 'bar_local.cmd_stock_stocktake',
   'stock.batch.record': 'bar_local.cmd_stock_batch_record',
+  'stock.count.apply': 'bar_local.cmd_stock_count_apply',
   'stock.waste': 'bar_local.cmd_stock_waste',
   'stock.lot.waste': 'bar_local.cmd_stock_lot_waste',
   'stock.liquor_count': 'bar_local.cmd_stock_liquor_count',
@@ -62,9 +63,12 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'voucher.issue': 'bar_local.cmd_voucher_issue',
   'catalogue.upsert': 'bar_local.cmd_catalogue_upsert',
   'catalogue.bar_product.save': 'bar_local.cmd_catalogue_bar_product_save',
+  'catalogue.price.batch': 'bar_local.cmd_catalogue_price_batch',
   'catalogue.stock_item.save': 'bar_local.cmd_catalogue_stock_item_save',
   'catalogue.availability.set': 'bar_local.cmd_catalogue_availability_set',
   'expense.create': 'bar_local.cmd_expense_create',
+  'briefing.publish': 'bar_local.cmd_briefing_publish',
+  'accounting.expense.recurring': 'bar_local.cmd_accounting_expense_recurring',
   'expense.void': 'bar_local.cmd_expense_void',
   'accounting.account.upsert': 'bar_local.cmd_accounting_account_upsert',
   'control.checklist.start': 'bar_local.cmd_control_checklist_start',
@@ -129,6 +133,7 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'accounting.payroll.roster.upsert': 'bar_local.cmd_accounting_payroll_roster',
   'accounting.payroll.roster.approve': 'bar_local.cmd_accounting_payroll_roster',
   'accounting.payroll.run.calculate': 'bar_local.cmd_accounting_payroll_run_calculate',
+  'accounting.payroll.run.supersede': 'bar_local.cmd_accounting_payroll_supersede',
   'accounting.payroll.export': 'bar_local.cmd_accounting_payroll_parity',
   'accounting.budget.upsert': 'bar_local.cmd_budget_upsert',
   'drawer.period.open': 'bar_local.cmd_drawer_period_open',
@@ -170,6 +175,7 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'station.delete': 'bar_local.cmd_station_delete',
   'customer_display.write': 'bar_local.cmd_customer_display_write',
   'device.preferences.update': 'bar_local.cmd_device_preferences_update',
+  'owner.addon.set': 'bar_local.cmd_owner_addon_set',
   'lot.register': 'bar_local.cmd_lot_register',
   'lot.expiry.correct': 'bar_local.cmd_lot_expiry_correct'
 })
@@ -204,6 +210,8 @@ export interface ExecuteCommandOptions {
 // cash-up reopen must not slip through merely because its name starts with
 // an exempt prefix. New trading is refused by the database.
 const LICENSE_WIND_DOWN_COMMANDS: ReadonlySet<string> = new Set([
+  // Owner-consented reporting remains available without a trading licence.
+  'briefing.publish',
   'cashup.submit',
   'cashup.handover',
   'cashup.delegated_handover',
@@ -343,7 +351,7 @@ export async function executeCommand(options: ExecuteCommandOptions): Promise<Co
       // F25: new-work eligibility is asserted inside the mutation
       // transaction (see executeCommandTransactionally), not on a pooled
       // pre-check whose answer can go stale before the mutation starts.
-      const result = await executeCommandTransactionally(pool, { licenseWindDown, functionName, args })
+      const result = await executeCommandTransactionally(pool, { licenseWindDown, functionName, args, command: validated.command })
       return result ? validateCommandOutcome(result) : null
     } catch (error) {
       lastError = error
@@ -399,7 +407,7 @@ async function committedReplayOutcome(
 
 async function executeCommandTransactionally(
   pool: Pool,
-  options: { licenseWindDown: boolean; functionName: string; args: FunctionArgument[] }
+  options: { licenseWindDown: boolean; functionName: string; args: FunctionArgument[]; command: string }
 ): Promise<JsonRecord | null> {
   const client: PoolClient = await pool.connect()
   try {
@@ -412,6 +420,7 @@ async function executeCommandTransactionally(
     // replays (already-committed/refused receipts) never re-assert.
     if (!options.licenseWindDown) {
       await callFunction(client as unknown as Pool, 'bar_local.service_license_status', [])
+      await callFunction(client as unknown as Pool, 'bar_local.assert_operation_addon', [{ value: options.command }])
     }
     const result = await callFunction<JsonRecord>(client as unknown as Pool, options.functionName, options.args)
     if (!options.licenseWindDown && result && result.ok === true && result.replayed !== true) {

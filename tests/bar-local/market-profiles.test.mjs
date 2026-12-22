@@ -9,7 +9,8 @@ import {
   resolveMarketProfile,
   validateMarketCombination
 } from '../../src/shared/marketProfiles.js'
-import { DENOMINATION_PRESETS_CENTS } from '../../src/renderer/src/components/hospitality-pos/bar-local/tenderMath.js'
+import { DENOMINATION_PRESETS_CENTS, moneyToCents, centsToMoney, cashOptions } from '../../src/renderer/src/components/hospitality-pos/bar-local/tenderMath.js'
+import * as legacyTender from '../../legacy-pos/src/renderer/src/components/bar-local/tenderMath.js'
 
 const read = (relative) => readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8')
 
@@ -44,6 +45,26 @@ test('R20 unsupported combinations are refused cleanly, never reinterpreted', ()
   assert.equal(validateMarketCombination({ currency: 'USD', denominationsCents: [3] }).ok, false, 'unreviewed denominations are refused')
   assert.equal(assertSupportedMarketCurrency('zar').currency, 'ZAR')
   assert.throws(() => assertSupportedMarketCurrency('EUR'), /Unsupported currency EUR/)
+})
+
+test('historical minor units and tender values round-trip across clients without locale reinterpretation', () => {
+  for (const cents of [0, 1, 5, 99, 100, 1234567]) {
+    const recorded = centsToMoney(cents)
+    assert.equal(moneyToCents(recorded), cents)
+    assert.equal(legacyTender.centsToMoney(cents), recorded)
+    assert.equal(legacyTender.moneyToCents(recorded), cents)
+  }
+  for (const text of ['12,50', '1.005', '-1', '1e3', '١٢٫٥٠']) {
+    assert.equal(moneyToCents(text), null)
+    assert.equal(legacyTender.moneyToCents(text), null)
+  }
+  for (const profile of Object.values(MARKET_PROFILES)) {
+    assert.equal(validateMarketCombination({ currency: profile.currency, minorScale: 0 }).ok, false)
+    assert.equal(validateMarketCombination({ currency: profile.currency, minorScale: 3 }).ok, false)
+    assert.equal(validateMarketCombination({ currency: profile.currency, cashIncrementCents: profile.cashIncrementCents }).ok, true)
+    const options = cashOptions(1005, profile.denominationsCents)
+    assert.equal(options[0].received, 1005)
+  }
 })
 
 test('R20 commissioning enforces the supported set at wizard and service boundaries', () => {

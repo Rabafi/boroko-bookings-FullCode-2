@@ -12,7 +12,8 @@ import {
 import { buildProtectionSnapshot } from './barRecoveryProtection'
 import { classifyKeyCheckError, isValidKeyBundleShape, parseKeyCheckProof } from './barRecoveryKeyCheck'
 import { buildIncidentGuidance } from './barRecoveryIncident'
-import { paginateRecoveryTimeline, RECOVERY_TIMELINE_PAGE_SIZE } from './barRecoveryTimeline'
+import { paginateRecoveryTimeline, recoveryEvidenceTimeline, RECOVERY_TIMELINE_PAGE_SIZE } from './barRecoveryTimeline'
+import BarRecoveryHelp from './BarRecoveryHelp'
 
 type Data = Record<string, unknown>
 type CloudRecoveryBridge = {
@@ -270,6 +271,7 @@ export default function BarRecoveryPanel({
   useEffect(() => { void loadPurposeRows() }, [loadPurposeRows])
   const [cloudSetupOpen, setCloudSetupOpen] = useState(false)
   const cloudStageHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const cloudTriggerRef = useRef<HTMLElement | null>(null)
   const [recoveryVerificationPending, setRecoveryVerificationPending] = useState(false)
   const [cloudRecovery, setCloudRecovery] = useState<Data>({})
   const [cloudRecoveryError, setCloudRecoveryError] = useState('')
@@ -339,7 +341,10 @@ export default function BarRecoveryPanel({
   useEffect(() => {
     if (cloudSetupOpen) cloudStageHeadingRef.current?.focus()
   }, [cloudSetupOpen])
-  const openCloudSetup = () => setCloudSetupOpen(true)
+  const openCloudSetup = () => {
+    cloudTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setCloudSetupOpen(true)
+  }
 
   const refreshCheckpointSession = useCallback(async () => {
     setCheckpointSessionState('loading')
@@ -1358,6 +1363,7 @@ export default function BarRecoveryPanel({
       lastRecoverableAt: typeof cloudRecovery.last_recoverable_at === 'string' ? cloudRecovery.last_recoverable_at : null
     }
   })
+  const evidenceTimeline = recoveryEvidenceTimeline(protection)
   const factOr = <T,>(fact: { read: string; value?: T }, availableLine: (value: T) => string, emptyLine: string, failedLine: string): string =>
     fact.read === 'loading' ? 'Checking…'
       : fact.read !== 'available' ? failedLine
@@ -1386,6 +1392,9 @@ export default function BarRecoveryPanel({
   const revealPanelSection = (id: string, focusId?: string) => {
     const element = document.getElementById(id)
     if (element instanceof HTMLDetailsElement) element.open = true
+    for (let parent = element?.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true
+    }
     element?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     if (focusId) document.getElementById(focusId)?.focus()
     else if (element instanceof HTMLDetailsElement) element.querySelector('summary')?.scrollIntoView({ block: 'start' })
@@ -1494,10 +1503,15 @@ export default function BarRecoveryPanel({
     switch (protection.nextAction.target) {
       case 'save': void openAudit('base', trigger); break
       case 'copy':
-        if (!status.copy_destination) chooseRecoveryDestination()
+        if (['reconnect_drive', 'review_space'].includes(protection.nextAction.kind)) revealPanelSection('bar-recovery-copy-card', 'bar-recovery-copy-card')
+        else if (!status.copy_destination) chooseRecoveryDestination()
         else void openAudit('copy', trigger)
         break
-      case 'test': revealPanelSection('bar-point-in-time', 'bar-recovery-base-select'); break
+      case 'test':
+        if (protection.physicalBase.read === 'available' && protection.physicalBase.value?.base) {
+          setBase(protection.physicalBase.value.base.id)
+        }
+        revealPanelSection('bar-point-in-time', 'bar-recovery-base-select'); break
       case 'cloud': openCloudSetup(); document.getElementById('bar-cloud-stage-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break
       case 'refresh': onRefresh(); break
       case 'progress': document.getElementById('bar-recovery-job-status')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break
@@ -1517,21 +1531,30 @@ export default function BarRecoveryPanel({
         <div><strong>Last save on this PC</strong><span>{pcSaveLine}</span></div>
         <div><strong>Copy on a separate drive</strong><span>{copyLine}</span></div>
         <div><strong>Last tested</strong><span>{lastTestLine}</span></div>
-        <div><strong>Recovery account</strong><span>{recoveryAuthSession ? `Signed in as ${recoveryAuthSession.email}` : 'Not signed in'}</span><button type="button" className="bar-recovery-button" onClick={openCloudSetup}>Manage</button></div>
+        <div><strong>Recovery account</strong><span>{recoveryAuthSession ? `Signed in as ${recoveryAuthSession.email}` : 'Not signed in'}</span></div>
         <div><strong>Installed licence</strong><span>{licenceDelivery.last_outcome === 'installed'
           ? `Installed${licenceDelivery.last_success_at ? ` · checked ${localDate(String(licenceDelivery.last_success_at))}` : ''}`
-          : licenceDelivery.last_outcome ? `Last check: ${String(licenceDelivery.last_outcome)}${licenceDelivery.last_error_code ? ` (${String(licenceDelivery.last_error_code)})` : ''}` : 'Not checked yet'}</span><button type="button" className="bar-recovery-button" disabled={purposeBusy} onClick={() => { setPurposeBusy(true); void window.api?.barLocal?.refreshEntitlement?.().catch(() => {}).finally(() => { void loadPurposeRows(); setPurposeBusy(false) }) }}>{purposeBusy ? 'Checking…' : 'Check licence'}</button></div>
+          : licenceDelivery.last_outcome ? `Last check: ${String(licenceDelivery.last_outcome)}${licenceDelivery.last_error_code ? ` (${String(licenceDelivery.last_error_code)})` : ''}` : 'Not checked yet'}</span></div>
         <div><strong>Reporting (Cloud Sync)</strong><span>{reportingStatus.available === true
           ? `On${reportingStatus.last_success_at || reportingStatus.last_synced_at || reportingStatus.last_run_at ? ` · last sync ${localDate(String(reportingStatus.last_success_at || reportingStatus.last_synced_at || reportingStatus.last_run_at))}` : ''}`
-          : reportingStatus.available === false ? 'Not available on this Bar' : 'Not checked yet'}</span><button type="button" className="bar-recovery-button" disabled={purposeBusy} onClick={() => { setPurposeBusy(true); void loadPurposeRows().finally(() => setPurposeBusy(false)) }}>Refresh</button></div>
-        <div><strong>Encrypted backup (Cloud Sync)</strong><span>{cloudSummaryLine}</span><button type="button" className="bar-recovery-button" onClick={openCloudSetup}>Manage</button></div>
+          : reportingStatus.available === false ? 'Not available on this Bar' : 'Not checked yet'}</span></div>
+        <div><strong>Encrypted backup (Cloud Sync)</strong><span>{cloudSummaryLine}</span></div>
       </div>
       <div className="bar-recovery-actions">
-        <button type="button" className="bar-recovery-button bar-recovery-button--primary" disabled={protection.nextAction.target === 'none'} onClick={(event) => runNextAction(event.currentTarget)}>{protection.nextAction.label}</button>
+        <button type="button" id="bar-recovery-primary-action" className="bar-recovery-button bar-recovery-button--primary" disabled={protection.nextAction.target === 'none'
+          || (['save', 'copy'].includes(protection.nextAction.target) && !['reconnect_drive', 'review_space'].includes(protection.nextAction.kind)
+            && (blocked || busy || pending || readState !== 'verified' || !recoveryIdentityReady))} onClick={(event) => runNextAction(event.currentTarget)}>{protection.nextAction.label}</button>
         <a className="bar-recovery-button bar-recovery-emergency-link" href="#bar-recovery-emergency">I need to recover my Bar</a>
       </div>
       {protection.nextAction.hint && <p className="bar-recovery-help">{protection.nextAction.hint}</p>}
     </section>
+    <details className="bar-recovery-details" id="bar-recovery-owner-tools">
+      <summary>Protection controls and advanced details</summary>
+      <div className="bar-recovery-actions">
+        <button type="button" className="bar-recovery-button" onClick={openCloudSetup}>Manage recovery account</button>
+        <button type="button" className="bar-recovery-button" disabled={purposeBusy} onClick={() => { setPurposeBusy(true); void window.api?.barLocal?.refreshEntitlement?.().catch(() => {}).finally(() => { void loadPurposeRows(); setPurposeBusy(false) }) }}>{purposeBusy ? 'Checking…' : 'Check licence'}</button>
+        <button type="button" className="bar-recovery-button" disabled={purposeBusy} onClick={() => { setPurposeBusy(true); void loadPurposeRows().finally(() => setPurposeBusy(false)) }}>Refresh reporting status</button>
+      </div>
     <div className="bar-recovery-summary bar-recovery-protection" aria-label="Protection">
       <div className="bar-recovery-card">
         <span>Backup on this PC</span>
@@ -1539,14 +1562,17 @@ export default function BarRecoveryPanel({
         <small>Covers a database problem on a healthy computer. {backupState === 'verified' ? `Schedule ${backupHealth} · last successful run ${lastSuccessfulRun}.` : 'Backup status could not be verified — differs from “no backups”.'}{readState === 'verified' && restoreEvidenceStatus === 'verified' ? ` Last isolated restore verified ${localDate(lastRestore.completed_at)}.` : ''}{record(backupSnapshot.disk).backup_state === 'critical' ? ` Backup drive critically full${typeof record(backupSnapshot.disk).backup_free_bytes === 'number' ? ` (${(Number(record(backupSnapshot.disk).backup_free_bytes) / 1024 ** 3).toFixed(1)} GB free)` : ''} — copy backups to another drive; trading continues.` : record(backupSnapshot.disk).backup_state === 'warning' ? ' Backup drive space is low — copy backups to another drive soon.' : ''}</small>
         <button type="button" className="bar-recovery-button" disabled={blocked || busy || pending || readState !== 'verified' || !recoveryIdentityReady} onClick={(event) => void openAudit('base', event.currentTarget)}>Back up now</button>
       </div>
-      <div className="bar-recovery-card">
+      <div className="bar-recovery-card" id="bar-recovery-copy-card" tabIndex={-1}>
         <span>Copy on another drive</span>
         <strong>{readState !== 'verified' || recoveryCopyState === 'unknown' ? 'Unknown' : recoveryCopyState === 'available' ? 'Recovery set present' : recoveryCopyState === 'incomplete' ? 'Recovery set incomplete' : recoveryCopyState === 'none' ? 'No recovery set yet' : 'Destination not configured'}</strong>
         <small>Covers losing this PC’s disk. {readState === 'verified' ? String(recoveryCopy.message || 'Choose a separate folder, then copy the recovery set off this PC. A folder on the same disk does not survive PC loss.') : 'Recovery-set copy status could not be verified.'}{status.copy_destination ? ` Destination: ${String(status.copy_destination)} — a configured folder alone does not prove a separate physical drive; confirm the drive before relying on this copy.` : ''}</small>
         {destinationNotice && <small role="status">{destinationNotice}</small>}
+        {recoveryCopyState === 'unavailable' && <small>Reconnect the registered drive, then check status. Keep existing copies and select a different destination only if needed.</small>}
+        {recoveryCopyState === 'unavailable' && <button type="button" className="bar-recovery-button" onClick={onRefresh}>Check copy status</button>}
+        {protection.diskBackupState === 'critical' && Boolean(status.copy_destination) && <button type="button" className="bar-recovery-button" disabled={blocked || busy || pending || readState !== 'verified'} onClick={chooseRecoveryDestination}>Choose a different recovery folder…</button>}
         {!status.copy_destination
           ? <button type="button" className="bar-recovery-button" disabled={blocked || busy || pending || readState !== 'verified'} onClick={chooseRecoveryDestination}>Choose recovery folder…</button>
-          : <button type="button" className="bar-recovery-button" disabled={blocked || busy || pending || readState !== 'verified'} onClick={(event) => void openAudit('copy', event.currentTarget)}>Copy to another drive</button>}
+          : <button type="button" className="bar-recovery-button" disabled={blocked || busy || pending || readState !== 'verified' || recoveryCopyState === 'unavailable'} onClick={(event) => void openAudit('copy', event.currentTarget)}>Copy to another drive</button>}
       </div>
       <div className="bar-recovery-card">
         <span>Standby PC</span>
@@ -1565,11 +1591,12 @@ export default function BarRecoveryPanel({
             : <button type="button" id="bar-cloud-card-action" className="bar-recovery-button" onClick={openCloudSetup}>{cloudStage === 'setup_required' ? 'Review setup' : cloudStage === 'link' ? 'Link this Bar' : cloudStage === 'first_backup' ? 'Create first backup' : cloudStage === 'protected' ? 'Review status' : 'Set up cloud backup'}</button>}
       </div>
     </div>
+    </details>
     {(statusState === 'unavailable' || backupState === 'unavailable') && <p role="status" className="bar-recovery-help">Recovery status unavailable. Try again with Refresh status above — if it still fails, send the support code from Status details for support.</p>}
     {cloudSetupOpen && <section className="bar-recovery-cloud-stage" aria-labelledby="bar-cloud-stage-title">
       <div className="bar-recovery-actions">
         <h3 id="bar-cloud-stage-title" tabIndex={-1} ref={cloudStageHeadingRef}>{cloudStageTitle}</h3>
-        <button type="button" className="bar-recovery-button" onClick={() => { setCloudSetupOpen(false); document.getElementById('bar-cloud-card-action')?.focus() }}>Close</button>
+        <button type="button" className="bar-recovery-button" onClick={() => { setCloudSetupOpen(false); (cloudTriggerRef.current?.isConnected ? cloudTriggerRef.current : document.getElementById('bar-recovery-primary-action'))?.focus() }}>Close</button>
       </div>
       {!recoveryAuthSession && record(recoveryAuthConfig.service_session).signed_in === true && <div role="status" className="bar-recovery-pending"><strong>A protected recovery session is still stored by this Bar service.</strong> Sign in as the local Bar owner to review or remove it. <button type="button" className="bar-recovery-button" onClick={() => void revokeSavedServiceSession()} disabled={blocked || recoveryAuthBusy}>{recoveryAuthBusy ? 'Removing…' : 'Remove protected service session'}</button></div>}
       {recoveryAuthSession && <p className="bar-recovery-help">Recovery account: <strong>{recoveryAuthSession.email}</strong>{record(recoveryAuthConfig.service_session).signed_in === true ? ' · protected automatic-upload session saved on this Bar service' : ''} <button type="button" className="bar-recovery-button" onClick={() => void signOutRecoveryAccount()} disabled={blocked || recoveryAuthBusy}>{recoveryAuthBusy ? 'Signing out…' : 'Sign out and remove saved session'}</button></p>}
@@ -1819,6 +1846,8 @@ export default function BarRecoveryPanel({
 
     <details id="bar-recovery-history" className="bar-recovery-details">
       <summary>Backup history and verification</summary>
+      {evidenceTimeline.length > 0 && <><h4 className="bar-recovery-section-title">Latest recorded activity</h4>
+        <div className="bar-recovery-list">{evidenceTimeline.map((item) => <div key={item.id}><strong>{localDate(item.created_at)}</strong><span>{item.label}</span></div>)}</div></>}
       {readState !== 'verified' ? <p className="bar-recovery-help">Recovery-point history is unavailable until the authenticated status read succeeds.</p>
         : packages.length === 0 ? <p className="bar-recovery-help">No recovery points are recorded yet. Create a recovery base after backup storage is configured.</p>
           : <><div className="bar-recovery-list">{timelinePage.items.map((item, index) => {
@@ -1863,6 +1892,7 @@ export default function BarRecoveryPanel({
         <li>Only after the old authority is fenced and the restored data and device journals are reconciled should the existing Welcome/setup activation route authorize the replacement writer. Reconnect each till to the verified replacement and inspect saved operations before trading; live and physical qualification are still pending.</li>
       </ol>
     </details>
+    <BarRecoveryHelp />
     {auditIntent && <div className="bar-recovery-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeAuditDialog() }}>
       <div
         role="dialog"

@@ -41,7 +41,7 @@ const BAR_LOCAL_RESUME_TAB_KEY = "hpos:bar-local:resume-tab:v1";
  * @typedef {{id: string, outlet_id: string | null, items: unknown, line_count?: number, created_at: string, updated_at: string, table_name?: string | null, tab_name?: string | null, customer_name?: string | null, waiter_name?: string | null, waiter_id?: string | null, opened_by_name?: string | null, status?: string, tab_version?: number | null, version?: number | null, financial_complete?: boolean, _financial_complete?: boolean, financial_snapshot?: unknown, _pending_sync?: boolean, [field: string]: unknown}} HposOpenTabExpectedView
  * @typedef {{operationId: string | null, kind: 'split' | 'transfer', tenantId: string | null, outletId: string | null, sourceTabId: string | null, actorId: string | null, expectedVersion: unknown, payload: Record<string, unknown>, payloadFingerprint: string | undefined, request: Record<string, unknown> | null, createdAt: unknown, lastCheckedAt: unknown, outcome: unknown, authoritativeResult: unknown, lastCode: unknown, [field: string]: unknown}} HposRecoveryEnvelopeExpectedView
  * @typedef {{key: string, kind: 'split' | 'transfer', corrupt: true, raw: string, envelope?: undefined} | {key: string, kind: 'split' | 'transfer', corrupt: false, legacy: boolean, envelope: HposRecoveryEnvelopeExpectedView}} HposRecoveryListItemExpectedView
- * @typedef {{outcome: 'needs_review', corrupt: true, operationId?: undefined, lastCode?: undefined, lastCheckedAt?: undefined}} HposCorruptRecoveryPendingExpectedView
+ * @typedef {{outcome: 'needs_review', corrupt: true, operationId?: undefined, lastCode?: undefined, lastCheckedAt?: undefined, storageError?: boolean}} HposCorruptRecoveryPendingExpectedView
  * @typedef {{staff_user_id?: string | null, staff_name?: string | null, pos_shift_id?: string, pos_shift?: {id: string, status?: string, outlet_id?: string | null}}} HposTransferChoiceExpectedView
  */
 
@@ -130,6 +130,18 @@ export default function HposOpenChecks() {
   const [repeatSelected, setRepeatSelected] = useState(/** @type {string[]} */ ([]));
   const [repeatBusy, setRepeatBusy] = useState(false);
   const [repeatError, setRepeatError] = useState("");
+  const repeatInFlight = useRef(false);
+  const repeatGeneration = useRef(0);
+  const [pendingTabAdd, setPendingTabAdd] = useState(/** @type {any} */ (null));
+  const [tabAddRecoveryBusy, setTabAddRecoveryBusy] = useState(false);
+  const tabAddRecoveryFlight = useRef(false);
+  useEffect(() => () => { repeatGeneration.current += 1; }, [user?.id, settings?.outlet_id]);
+  const closeRepeat = () => {
+    repeatGeneration.current += 1;
+    setRepeatTab(null);
+    setRepeatPreview(null);
+    setRepeatError("");
+  };
   const [splitLinesLoading, setSplitLinesLoading] = useState(false);
   const [splitBusy, setSplitBusy] = useState(false);
   const [splitError, setSplitError] = useState("");
@@ -157,10 +169,12 @@ export default function HposOpenChecks() {
   const actorId = sharedTillOperatorId || user?.id || null;
   const actorRole = user?.role || null;
   const [inbox, setInbox] = useState(/** @type {HposRecoveryListItemExpectedView[]} */ ([]));
+  const [inboxStorageError, setInboxStorageError] = useState(false);
 
   const refreshInbox = useCallback(() => {
-    const { envelopes } = listRecoveryEnvelopes({ tenantId });
+    const { envelopes, storageError } = listRecoveryEnvelopes({ tenantId });
     setInbox(envelopes);
+    setInboxStorageError(storageError);
   }, [tenantId]);
 
   /** @param {HposOpenTabExpectedView | null} tab */
@@ -170,7 +184,12 @@ export default function HposOpenChecks() {
       setSplitQuarantine("");
       return;
     }
-    const { envelope, corrupt, raw } = readRecoveryEnvelope("split", { tenantId, sourceTabId: tab.id });
+    const { envelope, corrupt, raw, storageError } = readRecoveryEnvelope("split", { tenantId, sourceTabId: tab.id });
+    if (storageError) {
+      setSplitPending({ outcome: TAB_RECOVERY_OUTCOMES.NEEDS_REVIEW, corrupt: true, storageError: true });
+      setSplitQuarantine("");
+      return;
+    }
     if (corrupt) {
       const qkey = quarantineRecoveryRecord("split", { sourceTabId: tab.id, raw });
       setSplitPending({ outcome: TAB_RECOVERY_OUTCOMES.NEEDS_REVIEW, corrupt: true });
@@ -188,7 +207,12 @@ export default function HposOpenChecks() {
       setTransferQuarantine("");
       return;
     }
-    const { envelope, corrupt, raw } = readRecoveryEnvelope("transfer", { tenantId, sourceTabId: tab.id });
+    const { envelope, corrupt, raw, storageError } = readRecoveryEnvelope("transfer", { tenantId, sourceTabId: tab.id });
+    if (storageError) {
+      setTransferPending({ outcome: TAB_RECOVERY_OUTCOMES.NEEDS_REVIEW, corrupt: true, storageError: true });
+      setTransferQuarantine("");
+      return;
+    }
     if (corrupt) {
       const qkey = quarantineRecoveryRecord("transfer", { sourceTabId: tab.id, raw });
       setTransferPending({ outcome: TAB_RECOVERY_OUTCOMES.NEEDS_REVIEW, corrupt: true });
@@ -252,6 +276,9 @@ export default function HposOpenChecks() {
       setTabsReadFailed(false);
       setUnverifiedTabCount(unverifiedCount);
       if (localAuthority) {
+        const pendingAdd = await repeatApi?.getPendingTabAdd();
+        if (generation !== loadGenerationRef.current) return;
+        setPendingTabAdd(pendingAdd || null);
         try {
           const recoveries = await localOpenChecksApi?.listPendingMerges() || [];
           if (generation !== loadGenerationRef.current) return;
@@ -261,7 +288,7 @@ export default function HposOpenChecks() {
           setMergeRecoveries([]);
           setError(recoveryReadError?.message || "Saved local tab-merge recovery could not be read.");
         }
-      } else setMergeRecoveries([]);
+      } else { setMergeRecoveries([]); setPendingTabAdd(null); }
       const holds = new Set();
       for (const lock of mesh?.activeLocks || []) {
         if (lock?.resourceKind === 'pos-tab' && lock?.resourceId) holds.add(String(lock.resourceId));
@@ -275,7 +302,7 @@ export default function HposOpenChecks() {
     } finally {
       if (generation === loadGenerationRef.current && !quiet) setLoading(false);
     }
-  }, [localAuthority, localOpenChecksApi]);
+  }, [localAuthority, localOpenChecksApi, repeatApi]);
 
   useEffect(() => {
     load();
@@ -402,30 +429,33 @@ export default function HposOpenChecks() {
   /** @param {HposOpenTabExpectedView} tab */
   const openRepeat = async (tab) => {
     if (!repeatApi || !canControl(tab) || tab._pending_local_add === true) return;
+    const generation = ++repeatGeneration.current;
     setRepeatTab(tab);
     setRepeatPreview(null);
     setRepeatSelected([]);
     setRepeatError("");
     try {
       const preview = await repeatApi.getTabRepeatPreview(tab.id);
+      if (generation !== repeatGeneration.current) return;
       setRepeatPreview(preview);
       setRepeatSelected(preview.mode === "last-round"
         ? preview.items.filter((/** @type {any} */ item) => item.selectable).map((/** @type {any} */ item) => item.tabLineId)
         : []);
     } catch (previewError) {
+      if (generation !== repeatGeneration.current) return;
       setRepeatError(/** @type {any} */ (previewError)?.message || "The round could not be previewed. Refresh Open tabs and try again.");
     }
   };
 
   const confirmRepeat = async () => {
-    if (!repeatApi || !repeatPreview || repeatBusy || !repeatSelected.length) return;
+    if (!repeatApi || !repeatPreview || repeatInFlight.current || !repeatSelected.length) return;
+    repeatInFlight.current = true;
     setRepeatBusy(true);
     setRepeatError("");
     try {
       const result = await repeatApi.repeatTabRound(repeatPreview, repeatSelected);
       if (result?.success) {
-        setRepeatTab(null);
-        setRepeatPreview(null);
+        closeRepeat();
         await load({ quiet: true });
       } else {
         setRepeatError(result?.error || "The local Bar refused to add these lines. Close and preview the round again.");
@@ -433,7 +463,24 @@ export default function HposOpenChecks() {
     } catch (confirmError) {
       setRepeatError(/** @type {any} */ (confirmError)?.message || "The repeat could not be confirmed. Close and preview the round again.");
     } finally {
+      repeatInFlight.current = false;
       setRepeatBusy(false);
+    }
+  };
+
+  const recoverTabAdd = async () => {
+    if (!repeatApi || !pendingTabAdd || tabAddRecoveryFlight.current) return;
+    tabAddRecoveryFlight.current = true;
+    setTabAddRecoveryBusy(true);
+    try {
+      const result = await repeatApi.resolvePendingTabAdd(pendingTabAdd.operationId, pendingTabAdd.stage === "addition_refused");
+      await load({ quiet: true });
+      if (!result?.success) setError(result?.error || "The saved addition was refused. Review the original attempt.");
+    } catch (recoveryError) {
+      setError(recoveryError?.message || "The saved addition remains unconfirmed. Keep its original operation.");
+    } finally {
+      tabAddRecoveryFlight.current = false;
+      setTabAddRecoveryBusy(false);
     }
   };
 
@@ -950,6 +997,18 @@ export default function HposOpenChecks() {
           The active business, outlet, or operator changed. Earlier-scope tabs are hidden until the local read refreshes; no empty-list conclusion is available yet.
         </HposNotice>
       )}
+      {localAuthority && pendingTabAdd && (
+        <section className="hpos-service-inbox" aria-live="polite">
+          <h2>Saved tab addition</h2>
+          <p className="hpos-service-dialog__hint">Tab {String(pendingTabAdd.tabId).slice(0, 8)}… · operation {String(pendingTabAdd.operationId).slice(0, 8)}…</p>
+          <p>{pendingTabAdd.stage === "addition_refused"
+            ? "The local authority refused this addition. Dismiss the refused attempt to review the open tab."
+            : "The addition may already have committed. Check or retry the original operation before adding more lines."}</p>
+          <HposButton disabled={tabAddRecoveryBusy} onClick={() => void recoverTabAdd()}>
+            {tabAddRecoveryBusy ? "Checking…" : pendingTabAdd.stage === "addition_refused" ? "Dismiss refused attempt" : "Check status / retry original"}
+          </HposButton>
+        </section>
+      )}
       {localAuthority && mergeRecoveries.length > 0 && (
         <section className="hpos-service-inbox" aria-live="polite">
           <h2>Saved tab merges needing a status check ({mergeRecoveries.length})</h2>
@@ -973,6 +1032,7 @@ export default function HposOpenChecks() {
           })}
         </section>
       )}
+      {inboxStorageError && <HposNotice tone="warning">Saved operations could not be read. Needs review. Restore local storage access and check again before starting another operation.</HposNotice>}
       {inbox.length > 0 && (
         <section className="hpos-service-inbox" data-testid="recovery-inbox" aria-live="polite">
           <h2>Unresolved operations ({inbox.length})</h2>
@@ -1203,7 +1263,7 @@ export default function HposOpenChecks() {
               </>
             )}
             {splitError && <HposNotice tone="error">{splitError}</HposNotice>}
-            {splitQuarantine && <HposNotice tone="warning">A damaged local split record was quarantined ({splitQuarantine}). Outcome not confirmed: keep this record and ask support to inspect it before posting any correction.</HposNotice>}
+            {(splitQuarantine || splitPending?.corrupt) && <HposNotice tone="warning">{splitPending?.storageError ? "Local split storage could not be read." : splitQuarantine ? `A damaged local split record was quarantined (${splitQuarantine}).` : "A damaged local split record could not be quarantined."} Outcome not confirmed. Keep the record and ask support to inspect it before posting any correction.</HposNotice>}
             {splitPending?.operationId && (
               <div className="hpos-service-recovery" data-testid="split-recovery-panel">
                 <p><strong>Original attempt:</strong> {describeRecoveryEnvelope(splitPending)} · status {splitPending.outcome}{splitPending.lastCode ? ` (${splitPending.lastCode})` : ""}</p>
@@ -1246,7 +1306,7 @@ export default function HposOpenChecks() {
             <button
               type="button"
               className="hpos-service-dialog__close"
-              onClick={() => { setRepeatTab(null); setRepeatPreview(null); setRepeatError(""); }}
+              onClick={closeRepeat}
               disabled={repeatBusy}
               aria-label="Close"
             >
@@ -1292,7 +1352,7 @@ export default function HposOpenChecks() {
                 {!repeatPreview.items.length && <p>This tab has no open lines to repeat.</p>}
                 <footer>
                   <HposButton
-                    onClick={() => { setRepeatTab(null); setRepeatPreview(null); setRepeatError(""); }}
+                    onClick={closeRepeat}
                     disabled={repeatBusy}
                   >
                     Cancel
@@ -1319,7 +1379,7 @@ export default function HposOpenChecks() {
             <h2 id="transfer-waiter-title">{localAuthority ? "Transfer tab to staff" : "Transfer waiter"}</h2>
             <p className="hpos-service-dialog__hint">Tab: {transferTab.table_name || transferTab.tab_name || "Open tab"}. Only its currently assigned waiter (or verified Till operator) can confirm this transfer.</p>
             {transferError && <HposNotice tone="error">{transferError}</HposNotice>}
-            {transferQuarantine && <HposNotice tone="warning">A damaged local transfer record was quarantined ({transferQuarantine}). Outcome not confirmed: keep this record and ask support to inspect it before posting any correction.</HposNotice>}
+            {(transferQuarantine || transferPending?.corrupt) && <HposNotice tone="warning">{transferPending?.storageError ? "Local transfer storage could not be read." : transferQuarantine ? `A damaged local transfer record was quarantined (${transferQuarantine}).` : "A damaged local transfer record could not be quarantined."} Outcome not confirmed. Keep the record and ask support to inspect it before posting any correction.</HposNotice>}
             {transferPending?.operationId && (
               <div className="hpos-service-recovery" data-testid="transfer-recovery-panel">
                 <p><strong>Original attempt:</strong> {describeRecoveryEnvelope(transferPending)} · status {transferPending.outcome}{transferPending.lastCode ? ` (${transferPending.lastCode})` : ""}</p>

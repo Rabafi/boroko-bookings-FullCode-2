@@ -89,9 +89,12 @@ function PageLoader() {
 
 /** @type {ServiceWorkerRegistration|null} */
 let swRegistration = null
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(serviceWorkerUrl(), { updateViaCache: 'none' })
+    // An installed shell opens locally. Explicit update checks remain in More.
+    // Registration is needed once to provision a new device.
+    navigator.serviceWorker.getRegistration()
+      .then(existing => existing || navigator.serviceWorker.register(serviceWorkerUrl(), { updateViaCache: 'none' }))
       .then((registration) => {
         swRegistration = registration
         setServiceWorkerRegistration(registration)
@@ -111,13 +114,8 @@ if ('serviceWorker' in navigator) {
             }
           })
         })
-        void checkForAppUpdate()
       })
       .catch(() => {})
-  })
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void checkForAppUpdate()
   })
 
   let reloadingForUpdate = false

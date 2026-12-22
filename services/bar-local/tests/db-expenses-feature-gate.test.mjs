@@ -28,7 +28,7 @@ test('expenses require the accounting workforce entitlement at SQL level (0256)'
 })
 
 test('expenses work when the bundle is held; replay is never re-judged (0256)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await seedAccounts(h)
   const env = h.envelope('expense.create', expensePayload())
   const created = await h.callWith(h.runtime, 'cmd_expense_create', env, { tokenHash: h.managerTokenHash })

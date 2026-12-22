@@ -2,6 +2,8 @@
 import { state } from '../state.js'
 import { requireAdmin } from './infrastructure.js'
 import { getRuntimeProductId } from '../../shared/productIdentity.js'
+import { commercialInvoiceExecutionPolicy } from '../../shared/commercialInvoicePolicy.js'
+import { localBarModeActive } from '../barNetworkPolicy.js'
 
 function requireOnline() {
   if (!state.isOnline) throw new Error('Commercial billing requires an online connection')
@@ -30,6 +32,8 @@ async function callBillingRpc(name, payload) {
 /** Posts a subscription invoice from the canonical license price snapshot. */
 /** @param {unknown} payload @returns {Promise<unknown>} */
 export async function generateCommercialInvoice(payload) {
+  const policy = commercialInvoiceExecutionPolicy({ productId: getRuntimeProductId(), localBarActive: localBarModeActive() })
+  if (!policy.allowed) throw new Error(policy.reason || 'Commercial invoice posting is unavailable.')
   requireOnline()
   assertBillingPayload(payload, 'Commercial invoice')
   return callBillingRpc('admin_generate_commercial_invoice', payload)

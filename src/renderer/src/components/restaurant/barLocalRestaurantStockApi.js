@@ -1,5 +1,6 @@
 import { createLocalHposStockApi } from '../hospitality-pos/bar-local/nativeStockApi.js'
 import { classifySuggestions } from './purchaseSuggestionClassifier.js'
+import { buildPlanningBalances } from './stockPlanningReview.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DECIMAL_QUANTITY = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/
@@ -1272,7 +1273,7 @@ export function createBarLocalRestaurantStockApi(bridge, expectedScope, options 
           || !Number.isSafeInteger(data.trading_days) || data.trading_days < 0
           || !Number.isSafeInteger(data.horizon_days)
           || !['known', 'unknown'].includes(data.inbound_state)
-          || !isDateOnly(data.window_start) || !isDateOnly(data.window_end)) {
+          || !isDateOnly(data.window_start) || !isDateOnly(data.window_end) || !isDateOnly(data.as_of_date)) {
           throw new Error('The replenishment snapshot is incomplete or outside this outlet. Refresh before planning.')
         }
         if (result.pagination.has_more) {
@@ -1293,8 +1294,45 @@ export function createBarLocalRestaurantStockApi(bridge, expectedScope, options 
           windowEnd: data.window_end,
           horizonDays: data.horizon_days,
           inboundState: data.inbound_state,
+          businessDate: data.as_of_date,
           snapshot_watermark: result.snapshot_watermark
         }
+      },
+      // Reconcile the aggregate against the scoped base-unit balance and every
+      // lot. The aggregate alone cannot identify expired sale-eligible stock.
+      async getPlanningBalances(snapshot) {
+        const [stock, lots, orders] = await Promise.all([
+          read('stock.list'), read('stock.lot_balances'), read('purchase_orders.list')
+        ])
+        if (stock.watermark !== snapshot.snapshot_watermark || lots.watermark !== snapshot.snapshot_watermark
+          || orders.watermark !== snapshot.snapshot_watermark
+          || (lots.business_date && lots.business_date !== snapshot.businessDate)) {
+          throw new Error('Stock changed while loading planning evidence. Refresh before planning.')
+        }
+        const open = orders.rows.filter(row => ['ordered', 'partially_received'].includes(String(row.status)))
+        if (orders.rows.some(row => !['ordered', 'partially_received', 'received', 'cancelled', 'draft'].includes(String(row.status)))
+          || open.length > 200) throw new Error('Open purchase order coverage cannot be verified for planning.')
+        const details = []
+        for (let i = 0; i < open.length; i += 8) {
+          const batch = await Promise.all(open.slice(i, i + 8).map(async (row) => {
+            const id = String(row.purchase_order_id || '')
+            if (!UUID.test(id)) throw new Error('An open purchase order has an invalid identity.')
+            const reply = await bridge.query('purchase_order.get', { purchase_order_id: id })
+            const detail = reply?.data
+            if (reply?.complete !== true || !Array.isArray(reply.unavailable) || reply.unavailable.length
+              || reply.snapshot_watermark !== snapshot.snapshot_watermark || reply.scope?.business_id !== expected.business_id
+              || reply.scope?.outlet_id !== expected.outlet_id || reply.scope?.actor_staff_id !== expected.actor_staff_id
+              || !isObjectRecord(detail) || detail.purchase_order_id !== id || detail.version !== row.version
+              || detail.status !== row.status || !Array.isArray(detail.lines)) {
+              throw new Error('Purchase orders changed while loading planning evidence. Refresh before planning.')
+            }
+            return detail
+          }))
+          details.push(...batch)
+        }
+        return buildPlanningBalances({ stockRows: stock.rows, lotRows: lots.rows,
+          orderRows: details, replenishmentRows: snapshot.rows, businessDate: snapshot.businessDate,
+          horizonDays: snapshot.horizonDays, inboundState: snapshot.inboundState })
       }
     }
   }

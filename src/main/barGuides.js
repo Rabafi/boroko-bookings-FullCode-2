@@ -42,6 +42,7 @@ export function getBarGuideManifestPath({ packaged = false, resourcesPath = '', 
 
 /** @param {string} documentId @returns {unknown} */
 export function getBarGuideDefinition(documentId) {
+  if (!Object.prototype.hasOwnProperty.call(BAR_GUIDE_DOCUMENTS, documentId)) throw new Error('Unknown Bar guide.')
   const definition = BAR_GUIDE_DOCUMENTS[/** @type {keyof typeof BAR_GUIDE_DOCUMENTS} */ (documentId)]
   if (!definition) throw new Error('Unknown Bar guide.')
   return definition

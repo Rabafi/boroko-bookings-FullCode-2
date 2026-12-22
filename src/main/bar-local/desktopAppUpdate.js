@@ -1,15 +1,16 @@
 // @ts-check
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 /**
- * Offline desktop application update delivery for local Bar.
+ * Signed desktop application update delivery for local Bar.
  *
  * This is deliberately separate from the signed local *service* package path
  * (`services/bar-local`). A desktop update is a signed NSIS installer selected
- * by an authorised operator from local media. Nothing here contacts a hosted
- * release feed, and no package is published. The signed manifest is verified
+ * obtained from the approved release channel or selected from local media.
+ * This module never publishes packages. The signed manifest is verified
  * against a pinned Ed25519 trust key before any file is copied or executed.
  */
 
@@ -72,13 +73,28 @@ export function desktopUpdatePackageIdentity({ product, version, manifestSha256,
 }
 
 /**
- * Read the pinned desktop-update trust from the process environment. Absence is
- * reported honestly; it is never replaced with a generated or bundled key.
+ * Packaged builds use their staged public trust exclusively. Development can
+ * use an explicitly configured public key. Neither path generates a key.
  * @param {NodeJS.ProcessEnv} [env]
  * @param {(file: string) => string} [readText]
+ * @param {string} [packagedTrustFile]
  * @returns {DesktopUpdateTrust|null}
  */
-export function readDesktopUpdateTrust(env = process.env, readText = (file) => '') {
+export function readDesktopUpdateTrust(env = process.env, readText = (file) => '', packagedTrustFile = undefined) {
+  if (packagedTrustFile) {
+    try {
+      const bundle = JSON.parse(readText(packagedTrustFile))
+      if (bundle.schema_version !== 1 || bundle.configured !== true ||
+          typeof bundle.key_id !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(bundle.key_id) ||
+          typeof bundle.public_key_pem !== 'string' || !/^-----BEGIN PUBLIC KEY-----\r?\n/.test(bundle.public_key_pem) ||
+          typeof bundle.spki_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(bundle.spki_sha256)) return null
+      const key = createPublicKey(bundle.public_key_pem)
+      if (key.asymmetricKeyType !== 'ed25519') return null
+      const fingerprint = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex')
+      if (fingerprint !== bundle.spki_sha256) return null
+      return { key_id: bundle.key_id, public_key_pem: bundle.public_key_pem }
+    } catch { return null }
+  }
   const keyFile = typeof env.BAR_DESKTOP_UPDATE_PUBLIC_KEY_FILE === 'string'
     ? env.BAR_DESKTOP_UPDATE_PUBLIC_KEY_FILE.trim() : ''
   const keyId = typeof env.BAR_DESKTOP_UPDATE_KEY_ID === 'string'
@@ -111,7 +127,7 @@ export function compareDesktopVersions(left, right) {
 /** @param {string} file */
 async function sha256File(file) {
   const hash = createHash('sha256')
-  hash.update(await readFile(file))
+  for await (const chunk of createReadStream(file)) hash.update(chunk)
   return hash.digest('hex')
 }
 
@@ -179,6 +195,26 @@ function normalizeManifest(raw) {
   }
 }
 
+/** Verify signed metadata before an online transport may request an installer.
+ * @param {unknown} raw
+ * @param {{productId:string, currentVersion:string, trust:DesktopUpdateTrust|null}} options
+ */
+export function verifyDesktopUpdateManifest(raw, { productId, currentVersion, trust }) {
+  if (!trust) return { ok: /** @type {false} */ (false), code: 'UPDATE_SIGNING_UNAVAILABLE', message: 'Desktop update signing trust is not configured.' }
+  const normalized = normalizeManifest(raw)
+  if (!normalized.ok) return { ok: /** @type {false} */ (false), code: 'UPDATE_MANIFEST_INVALID', message: normalized.message }
+  const manifest = normalized.manifest
+  if (manifest.product !== productId) return { ok: /** @type {false} */ (false), code: 'UPDATE_PRODUCT_MISMATCH', message: 'This update is for a different application.' }
+  if (manifest.signature.key_id !== trust.key_id) return { ok: /** @type {false} */ (false), code: 'UPDATE_SIGNING_KEY_MISMATCH', message: 'The desktop update signing key is not trusted.' }
+  const digest = desktopUpdateSigningPayloadSha256(manifest)
+  if (!verifyDetachedSignature(trust, digest, manifest.signature.value)) return { ok: /** @type {false} */ (false), code: 'UPDATE_SIGNATURE_INVALID', message: 'The desktop update signature is not valid.' }
+  const order = compareDesktopVersions(manifest.version, currentVersion)
+  if (order === null) return { ok: /** @type {false} */ (false), code: 'UPDATE_VERSION_INVALID', message: 'The installed version is not supported.' }
+  if (order <= 0) return { ok: /** @type {false} */ (false), code: 'UPDATE_NOT_NEWER', message: 'The release is not newer than the installed version.' }
+  if (compareDesktopVersions(currentVersion, manifest.min_version) === -1) return { ok: /** @type {false} */ (false), code: 'UPDATE_INCOMPATIBLE', message: `Install the approved intermediate version ${manifest.min_version} first.` }
+  return { ok: /** @type {true} */ (true), manifest, manifestSha256: digest }
+}
+
 /**
  * Verify a selected package folder and return the validated manifest plus the
  * absolute installer path. No file is copied here.
@@ -202,27 +238,9 @@ export async function verifyDesktopUpdatePackage({ sourceDir, productId, current
   try { raw = JSON.parse(await readFile(manifestPath, 'utf8')) } catch {
     return { ok: /** @type {false} */ (false), code: 'UPDATE_MANIFEST_INVALID', message: 'The desktop update manifest is not valid JSON.' }
   }
-  const normalized = normalizeManifest(raw)
-  if (!normalized.ok) return { ok: /** @type {false} */ (false), code: 'UPDATE_MANIFEST_INVALID', message: normalized.message }
-  const manifest = normalized.manifest
-  if (manifest.product !== productId) {
-    return { ok: /** @type {false} */ (false), code: 'UPDATE_PRODUCT_MISMATCH', message: `This package is for ${manifest.product}, not this application (${productId}).` }
-  }
-  if (manifest.signature.key_id !== trust.key_id) {
-    return { ok: /** @type {false} */ (false), code: 'UPDATE_SIGNING_KEY_MISMATCH', message: 'The desktop update was signed by a key that is not trusted by this installation.' }
-  }
-  const digest = desktopUpdateSigningPayloadSha256(manifest)
-  if (!verifyDetachedSignature(trust, digest, manifest.signature.value)) {
-    return { ok: /** @type {false} */ (false), code: 'UPDATE_SIGNATURE_INVALID', message: 'The desktop update signature is not valid. The package may have been altered or signed by an untrusted key.' }
-  }
-  const order = compareDesktopVersions(manifest.version, currentVersion)
-  if (order === null) return { ok: /** @type {false} */ (false), code: 'UPDATE_VERSION_INVALID', message: 'The installed or package version is not a supported numeric version.' }
-  if (order <= 0) {
-    return { ok: /** @type {false} */ (false), code: 'UPDATE_NOT_NEWER', message: `The package version ${manifest.version} is not newer than the installed version ${currentVersion}.` }
-  }
-  if (compareDesktopVersions(currentVersion, manifest.min_version) === -1) {
-    return { ok: /** @type {false} */ (false), code: 'UPDATE_INCOMPATIBLE', message: `This update requires version ${manifest.min_version} or newer; this computer runs ${currentVersion}. Install the intermediate approved release first.` }
-  }
+  const checked = verifyDesktopUpdateManifest(raw, { productId, currentVersion, trust })
+  if (!checked.ok) return checked
+  const { manifest, manifestSha256: digest } = checked
   const installerPath = path.join(sourceRoot, manifest.installer.file)
   const installerInfo = await lstat(installerPath).catch(() => null)
   if (!installerInfo?.isFile() || installerInfo.isSymbolicLink()) {
@@ -475,7 +493,7 @@ export async function readDesktopUpdateState({ stagingDir, currentVersion, produ
     }
   }
   if (!trust) {
-    return { ...base, availability: 'not_configured', message: 'Desktop update signing trust is not configured. Ask an administrator to provision the approved release public key; no hosted update feed is used.' }
+    return { ...base, availability: 'not_configured', message: 'Desktop update signing trust is not configured. Ask an administrator to provision the approved release public key before checking or importing updates.' }
   }
   const verified = await verifyStagedDesktopUpdate({ stagingDir: stagingRoot, currentVersion, productId, trust })
   if (!verified.ok) return { ...base, availability: 'failed', message: verified.message }

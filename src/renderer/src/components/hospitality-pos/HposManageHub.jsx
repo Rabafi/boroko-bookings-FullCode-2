@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   BookOpen,
@@ -39,6 +39,11 @@ import { isCommercialFeatureIncluded } from '../../../../shared/commercialAccess
 import { BAR_POS_ADDON_CATALOG, getBarAddonDisplayPrice, getBarAddonForFeature } from '../../../../shared/commercialEntitlements';
 import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
 import { buildTodayTasks, classifyTodaySectionError, formatTodayCheckedAt, groupTodayTasks, todayTaskReasonText } from './bar-local/todayTasks.js';
+import { loadDailySalesBriefing, loadBriefingWeekdayComparison, loadReviewedBriefingCashDifference } from './bar-local/dailyBriefing.js';
+import { createBriefingPublisher, verifiedBriefingAuthority } from './bar-local/publishedBriefing.js';
+import { loadTodayAccountingChecks } from './bar-local/todayAccountingChecks.js';
+import { centsToMoney } from './bar-local/tenderMath.js';
+import { buildProtectionSnapshot } from './barRecoveryProtection.js';
 import { createBarLocalAccountsPayableApi } from '../restaurant-accounting/barLocalAccountsPayableApi.js';
 import { formatCommercialMoney } from '../../../../shared/commercialPackages';
 import { BAR_BASE_SETUP_STAGE_KEYS, getHposMoreItems } from '../../../../shared/barModeProfile';
@@ -414,7 +419,84 @@ export default function HposManageHub() {
   useEffect(() => { loadDailyOpening(); }, [loadDailyOpening]);
 
   // Today (W14a): verified local reads only, per-section failure isolation.
-  const [todaySnapshot,setTodaySnapshot]=useState(null);
+  const todayScopeKey=[localBarAuthority?'local':'hosted',String(settings?.lodge_id||settings?.id||''),String(settings?.outlet_id||''),String(user?.id||''),String(user?.role||''),canAccessCapability(access,'pos.view')?'pos':'',canAccessCapability(access,'inventory.view')?'stock':'',canAccessCapability(access,'pos.cashup')?'cashup':'',canAccessCapability(access,'pos.reports')?'reports':'',canAccessCapability(access,'accounting.manage')?'accounting':'',canAccessCapability(access,'backup.manage')&&canAccessCapability(access,'system.health')?'protection':''].join('|');
+  const [storedTodaySnapshot,setTodaySnapshot]=useState(null);
+  const todaySnapshot=storedTodaySnapshot?.scope===todayScopeKey?storedTodaySnapshot:null;
+  const [briefing,setBriefing]=useState(null);
+  const [publishedBriefing,setPublishedBriefing]=useState(null);
+  const [publicationNotice,setPublicationNotice]=useState('');
+  const [publicationBusy,setPublicationBusy]=useState(false);
+  const [publicationRevision,setPublicationRevision]=useState(0);
+  const briefingGeneration=useRef(0);
+  const canReadBriefing=canAccessCapability(access,'pos.reports');
+  const canReadBriefingCash=canAccessCapability(access,'pos.cashup');
+  const canReadExpenseBriefing=canAccessCapability(access,'accounting.read');
+  const briefingScope=JSON.stringify([localBarAuthority,settings?.lodge_id||settings?.id,settings?.outlet_id,user?.id,user?.role,canReadBriefing,canReadExpenseBriefing,canReadBriefingCash]);
+  const loadBriefing=useCallback(async()=>{
+    const generation=++briefingGeneration.current;
+    if(!localBarAuthority||!window.api?.barLocal||!canReadBriefing){setBriefing(null);return}
+    try{
+      const expected={businessId:String(settings?.lodge_id||settings?.id||''),outletId:String(settings?.outlet_id||''),actorStaffId:String(user?.id||'')};
+      const value=typeof window.api.barLocal.dailyBriefing==='function'
+        ?await window.api.barLocal.dailyBriefing()
+        :await loadDailySalesBriefing((n,f)=>window.api.barLocal.query(n,f),expected,()=>generation===briefingGeneration.current);
+      if(value?.scope?.business_id!==expected.businessId||value?.scope?.outlet_id!==expected.outletId
+        ||value?.scope?.actor_staff_id!==expected.actorStaffId)throw new Error('The briefing session changed.');
+      if(generation===briefingGeneration.current){
+        setBriefing({scope:briefingScope,state:'ok',value,comparison:value.comparison??null});
+        if(canReadBriefingCash){
+          void loadReviewedBriefingCashDifference((n,f)=>window.api.barLocal.query(n,f),value,()=>generation===briefingGeneration.current)
+            .then(cashDifference=>{if(generation===briefingGeneration.current&&cashDifference)setBriefing(s=>s?.scope===briefingScope&&s.state==='ok'?{...s,cashDifference}:s)})
+            .catch(()=>{/* Cash review is optional and must not hide sales. */});
+        }
+        if(!Object.prototype.hasOwnProperty.call(value,'comparison')){
+          void loadBriefingWeekdayComparison((n,f)=>window.api.barLocal.query(n,f),value,()=>generation===briefingGeneration.current)
+            .then(comparison=>{if(generation===briefingGeneration.current&&comparison)setBriefing(s=>s?.scope===briefingScope&&s.state==='ok'?{...s,comparison}:s)})
+            .catch(()=>{/* Optional historical coverage is unavailable. */});
+        }
+      }
+    }catch(e){if(generation===briefingGeneration.current)setBriefing({scope:briefingScope,state:'failed'})}
+  },[localBarAuthority,canReadBriefing,canReadBriefingCash,settings?.lodge_id,settings?.id,settings?.outlet_id,user?.id,user?.role,briefingScope]);
+  useEffect(()=>{void loadBriefing();return()=>{briefingGeneration.current+=1}},[loadBriefing]);
+  const canPublishBriefing=localBarAuthority&&user?.role==='owner'&&canAccessCapability(access,'settings.manage')&&canReadBriefing;
+  useEffect(()=>{
+    let current=true;
+    setPublishedBriefing(null);
+    if(canReadBriefing&&briefing?.scope===briefingScope&&briefing.state==='ok'&&window.api?.barLocal){
+      const day=briefing.value.businessDate;
+      void Promise.all([window.api.barLocal.query('briefing.snapshot',{business_date:day}),window.api.barLocal.getStatus()]).then(([result,status])=>{
+        const authority=verifiedBriefingAuthority(status,briefing.value.scope);
+        if(current&&result?.complete===true&&result.scope?.business_id===briefing.value.scope.business_id
+          &&result.scope?.outlet_id===briefing.value.scope.outlet_id&&result.scope?.actor_staff_id===briefing.value.scope.actor_staff_id
+          &&authority?.business_id===result.scope.business_id&&authority?.active_outlet_id===result.scope.outlet_id
+          &&result.data?.authority_id===authority.authority_id&&result.data?.authority_epoch===authority.authority_epoch
+          &&result.data?.business_date===day)setPublishedBriefing({scope:briefingScope,snapshot:result.data});
+      }).catch(()=>{/* A published snapshot is optional. */});
+    }
+    return()=>{current=false};
+  },[briefing,briefingScope,canReadBriefing,publicationRevision]);
+  useEffect(()=>{setPublicationNotice('')},[briefingScope]);
+  const publishBriefing=async()=>{
+    if(!canPublishBriefing||publicationBusy||briefing?.scope!==briefingScope||briefing.state!=='ok')return;
+    const generation=briefingGeneration.current;
+    setPublicationBusy(true);setPublicationNotice('');
+    try{
+      const status=await window.api.barLocal.getStatus();
+      const authority=verifiedBriefingAuthority(status,briefing.value.scope);
+      if(!authority||generation!==briefingGeneration.current)throw new Error('The local owner session changed. Refresh the briefing.');
+      const publisher=createBriefingPublisher(window.api.barLocal,{businessId:authority.business_id,outletId:authority.active_outlet_id,
+        staffId:briefing.value.scope.actor_staff_id,authorityId:authority.authority_id,epoch:authority.authority_epoch},localStorage);
+      const pending=publisher.pending();
+      const day=pending?.payload?.business_date||briefing.value.businessDate;
+      const dates=briefing.comparison?.days?.map(d=>d.date)||[];
+      if(!window.confirm(pending?`Retry the saved publication for ${day}?`:`Publish the verified sales summary for ${day} through Cloud Sync? It includes sales, returns, tax, tips and ${dates.length} comparison dates. Expenses and profit are excluded. Cloud Sync must already be enabled.`))return;
+      if(pending)await publisher.retry();else await publisher.publish(day,dates);
+      if(generation!==briefingGeneration.current)return;
+      setPublicationNotice('Summary committed to the local Cloud Sync queue. Phone access depends on successful delivery.');
+      setPublicationRevision(n=>n+1);
+    }catch(e){setPublicationNotice(e?.message||'Publication could not be confirmed. Retry the saved operation.');}
+    finally{setPublicationBusy(false);}
+  };
   const [practiceBusy,setPracticeBusy]=useState(false);
   const [practiceNotice,setPracticeNotice]=useState('');
   const [practiceError,setPracticeError]=useState('');
@@ -437,7 +519,6 @@ export default function HposManageHub() {
     // lives on globalThis because this surface mounts once per window.
     const todayFence=globalThis.__hposTodayFence??={generation:0,scopeKey:'',hasPublished:false};
     const todayGeneration=++todayFence.generation;
-    const todayScopeKey=[localBarAuthority?'local':'hosted',String(settings?.lodge_id||settings?.id||''),String(settings?.outlet_id||''),String(user?.id||''),canAccessCapability(access,'pos.cashup')?'cashup':'',canAccessCapability(access,'accounting.manage')?'accounting':''].join('|');
     if(todayFence.scopeKey!==todayScopeKey){todayFence.scopeKey=todayScopeKey;if(todayFence.hasPublished)setTodaySnapshot(null)}
     if(!localBarAuthority||!window.api?.barLocal){setTodaySnapshot(null);setTodayLoading(false);return}
     setTodayLoading(true);
@@ -448,6 +529,16 @@ export default function HposManageHub() {
       collect('intents',async()=>{if(typeof bridge.getOpenIntents!=='function')throw new Error('unavailable');const rows=await bridge.getOpenIntents();if(!Array.isArray(rows))throw new Error('invalid');return rows}),
       collect('tabs',()=>loadCompleteBarList((n,f)=>bridge.query(n,f),'tabs.list',{status:'open'})),
       collect('lowStock',()=>loadCompleteBarList((n,f)=>bridge.query(n,f),'stock.list',{low_only:true})),
+      (async()=>{
+        if(!canAccessCapability(access,'backup.manage')||!canAccessCapability(access,'system.health')){sections.protection={state:'denied'};return}
+        await collect('protection',async()=>{
+          const [backupEnvelope,recoveryEnvelope]=await Promise.all([bridge.adminBackups(),bridge.adminRecoveryStatus()]);
+          const backup=backupEnvelope?.data||backupEnvelope;
+          const recovery=(recoveryEnvelope?.data||recoveryEnvelope)?.recovery;
+          if(!Array.isArray(backup?.packages)||!Array.isArray(recovery?.packages))throw new Error('Incomplete local protection evidence');
+          return buildProtectionSnapshot({statusState:'verified',status:recovery,backupState:'verified',backup}).nextAction;
+        });
+      })(),
       (async()=>{
         if(!canAccessCapability(access,'pos.cashup')){sections.cashups={state:'denied'};return}
         await collect('cashups',()=>loadCompleteBarList((n,f)=>bridge.query(n,f),'cashup.pending',{}));
@@ -460,12 +551,18 @@ export default function HposManageHub() {
           return loaded.summary;
         });
       })(),
+      (async()=>{
+        if(!canAccessCapability(access,'accounting.manage')){sections.accountingChecks={state:'denied'};return}
+        await collect('accountingChecks',()=>loadTodayAccountingChecks((n,f)=>bridge.query(n,f),{
+          businessId:String(settings?.lodge_id||settings?.id||''),outletId:String(settings?.outlet_id||''),actorStaffId:String(user?.id||'')
+        }));
+      })(),
     ]);
     if(todayGeneration!==todayFence.generation) return;
     todayFence.hasPublished=true;
-    setTodaySnapshot({sections,asOf:new Date().toISOString()});
+    setTodaySnapshot({scope:todayScopeKey,sections,asOf:new Date().toISOString()});
     setTodayLoading(false);
-  },[localBarAuthority,access,settings?.lodge_id,settings?.id,settings?.outlet_id,user?.id]);
+  },[localBarAuthority,access,settings?.lodge_id,settings?.id,settings?.outlet_id,user?.id,todayScopeKey]);
   useEffect(()=>{void loadToday()},[loadToday]);
   const todayTasks=useMemo(()=>buildTodayTasks({
     now:Date.now(),
@@ -474,15 +571,20 @@ export default function HposManageHub() {
     lowStockCount:todaySnapshot?.sections?.lowStock?.state==='ok'?todaySnapshot.sections.lowStock.value.length:0,
     cashupPendingCount:todaySnapshot?.sections?.cashups?.state==='ok'?todaySnapshot.sections.cashups.value.length:0,
     billsSummary:todaySnapshot?.sections?.bills?.state==='ok'?todaySnapshot.sections.bills.value:null,
+    accountingChecks:todaySnapshot?.sections?.accountingChecks?.state==='ok'?todaySnapshot.sections.accountingChecks.value:null,
+    protectionIssue:todaySnapshot?.sections?.protection?.state==='ok'?{label:todaySnapshot.sections.protection.value.label,reasonCode:todaySnapshot.sections.protection.value.kind}:null,
   }),[todaySnapshot]);
-  const todayGroups=useMemo(()=>groupTodayTasks(todayTasks,3),[todayTasks]);
-  const TODAY_ROUTES={ 'till-recovery':'/hpos/pos', 'low-stock':'/hpos/stock', 'open-tabs':'/hpos/checks', cashups:'/hpos/cash', 'due-bills':'/restaurant/accounts-payable' };
+  const criticalTodayTasks=useMemo(()=>todayTasks.filter(t=>t.kind==='unresolved-payment'),[todayTasks]);
+  const ordinaryTodayTasks=useMemo(()=>todayTasks.filter(t=>t.kind!=='unresolved-payment'),[todayTasks]);
+  const todayGroups=useMemo(()=>groupTodayTasks(ordinaryTodayTasks,3),[ordinaryTodayTasks]);
+  const TODAY_ROUTES={ 'till-recovery':'/hpos/pos', 'low-stock':'/hpos/stock', 'open-tabs':'/hpos/checks', cashups:'/hpos/cash', 'due-bills':'/restaurant/accounts-payable', 'local-protection':'/hpos/system-health?tab=recovery', bank:'/restaurant/bank-reconciliation',payroll:'/restaurant/payroll',documents:'/restaurant/accounts-payable',close:'/restaurant/balance-sheet' };
   const TODAY_LABELS={ 'before-opening':'Before opening', 'during-shift':'During shift', 'before-close':'Before close' };
-  const TODAY_SECTION_LABELS={intents:'unresolved payments',tabs:'open tabs',lowStock:'low stock',bills:'supplier bills',cashups:'cash-up reviews'};
+  const TODAY_ACCOUNTING_LABELS={'bank-review':'Bank reconciliation checks','documents-review':'Draft supplier documents','payroll-review':'Unfinished payroll runs','close-review':'Journal close checks'};
+  const TODAY_SECTION_LABELS={intents:'unresolved payments',tabs:'open tabs',lowStock:'low stock',bills:'supplier bills',cashups:'cash-up reviews',protection:'local protection',accountingChecks:'accounting checks'};
   const todaySectionNotes=(stage)=>{
-    const names=stage==='during-shift'?['intents','tabs','lowStock','bills']:stage==='before-close'?['cashups']:[];
+    const names=stage==='during-shift'?['intents','tabs','lowStock','bills','accountingChecks']:stage==='before-close'?['cashups']:['protection'];
     const denied=[];const failed=[];
-    for(const name of names){const s=todaySnapshot?.sections?.[name]?.state;if(s==='denied')denied.push(TODAY_SECTION_LABELS[name]);else if(s==='failed')failed.push(TODAY_SECTION_LABELS[name])}
+    for(const name of names){const section=todaySnapshot?.sections?.[name];const s=section?.state;if(s==='denied')denied.push(TODAY_SECTION_LABELS[name]);else if(s==='failed'||(name==='accountingChecks'&&s==='ok'&&Object.values(section.value.groups).some(v=>v===null)))failed.push(TODAY_SECTION_LABELS[name])}
     return {denied,failed};
   };
 
@@ -549,25 +651,80 @@ export default function HposManageHub() {
 
       {localBarAuthority&&<section className="hpos-manage-group" aria-label="Today">
         <h2>Today</h2>
+        {criticalTodayTasks.length>0&&<div aria-label="Unresolved payments">
+          <h3>Unresolved payments</h3>
+          {criticalTodayTasks.map(task=><button key={task.id} type="button" className="hpos-manage-setup-link" onClick={()=>navigate('/hpos/pos')}>
+            <span><strong>Unresolved payment — check previous result</strong><small>{todayTaskReasonText(task)}</small></span><ArrowUpRight size={17}/>
+          </button>)}
+        </div>}
+        {briefing?.scope===briefingScope&&briefing.state==='ok'&&(()=>{
+          const b=briefing.value;
+          const amount=(cents)=>`${b.currency} ${centsToMoney(cents)}`;
+          return <div className="hpos-manage-readiness"><div>
+            <strong>Sales briefing · {b.businessDate}</strong>
+            <small>Recorded sales after returns {amount(b.amounts.net_recorded_sales)} · {b.count} completed sale(s)</small>
+            <small>Returns {amount(b.amounts.returns)} · Tax {amount(b.amounts.tax)} · Tips {amount(b.amounts.tips)}</small>
+            <small>Average completed sale {b.averageCents===null?'Unavailable':amount(b.averageCents)}. Recorded totals include tax and tips.</small>
+            {canReadBriefingCash&&<small>Reviewed cash difference {briefing.cashDifference
+              ?`${amount(briefing.cashDifference.differenceCents)} · ${briefing.cashDifference.count} reviewed count(s)`
+              :'Unavailable until all counts are independently reviewed.'}</small>}
+            {briefing.comparison?<details className="text-sm">
+              <summary>Four comparable weekdays · Median {amount(briefing.comparison.medianCents)}</summary>
+              <small>{briefing.comparison.deltaCents===0?'No change':`${amount(Math.abs(briefing.comparison.deltaCents))} ${briefing.comparison.deltaCents<0?'below':'above'} median`}
+                {briefing.comparison.percentBps!==null&&` · ${(Math.abs(briefing.comparison.percentBps)/100).toFixed(2)}%`}. Median rounded to the nearest cent. Closed-shift windows match. Opening hours are not recorded here.</small>
+              {briefing.comparison.days.map(day=><button key={day.date} type="button" className="block underline"
+                onClick={()=>navigate(`/hpos/reports?briefingDate=${encodeURIComponent(day.date)}`)}>{day.date} · {amount(day.netCents)}</button>)}
+            </details>:<small>Weekday comparison unavailable without four verified comparable days and an unchanged reporting setup.</small>}
+            {canReadExpenseBriefing&&briefing.value.expenses?.length>0&&<details className="text-sm">
+              <summary>Posted expense documents · Largest account changes</summary>
+              <small>Compares posting dates with the four matching weekdays. Payroll, COGS and manual journals are excluded.</small>
+              {briefing.value.expenses.map(account=><div key={account.code} className="mt-2">
+                <strong>{account.code} · {account.name}</strong>
+                <small>Posted {amount(account.currentCents)} · Weekday median {amount(account.medianCents)} · Change {amount(account.deltaCents)}</small>
+                {account.sources.slice(0,6).map(source=><button key={source.journalId} type="button" className="block underline"
+                  onClick={()=>navigate(`/restaurant/general-ledger?briefingDate=${encodeURIComponent(source.date)}&account=${encodeURIComponent(account.code)}&journal=${encodeURIComponent(source.journalId)}`)}>
+                  {source.date} · {amount(source.amountCents)} · Review journal {source.journalId.slice(0,8)}
+                </button>)}
+                {account.sources.length>6&&<small>{account.sources.length} source postings. Open the ledger to review additional records.</small>}
+              </div>)}
+            </details>}
+            <small>Local report checked {formatTodayCheckedAt(b.asOf,Date.now())||'at the last refresh'} · {b.timezone}</small>
+            {publishedBriefing?.scope===briefingScope&&<details className="text-sm">
+              <summary>Published owner summary · Revision {publishedBriefing.snapshot.revision}</summary>
+              {(()=>{const s=publishedBriefing.snapshot;const money=c=>`${s.currency} ${centsToMoney(c)}`;return <>
+                <small>{s.business_date} · {s.timezone} · Published {s.published_at}</small>
+                <small>{money(s.amounts.net_recorded_sales)} net recorded sales · {s.count} completed sales</small>
+                <small>Returns {money(s.amounts.returns)} · Tax {money(s.amounts.tax)} · Tips {money(s.amounts.tips)}</small>
+                <small>Average completed sale {s.average_cents===null?'Unavailable':money(s.average_cents)}</small>
+                {s.comparison&&<small>Four comparable weekdays · Median {money(s.comparison.medianCents)} · Change {money(s.comparison.deltaCents)}</small>}
+                <small>Expenses and profit are excluded. Phone access depends on successful Cloud Sync delivery.</small>
+              </>})()}
+            </details>}
+            {canPublishBriefing&&<small>Publish a fixed sales summary to the approved owner view through Cloud Sync. Expenses and profit are excluded.</small>}
+            {publicationNotice&&<small role="status">{publicationNotice}</small>}
+          </div><div><button type="button" onClick={()=>navigate(`/hpos/reports?briefingDate=${encodeURIComponent(b.businessDate)}`)}>Review sales</button>
+            {canPublishBriefing&&<button type="button" disabled={publicationBusy} onClick={()=>void publishBriefing()}>{publicationBusy?'Checking…':'Publish owner summary'}</button>}</div></div>;
+        })()}
+        {briefing?.scope===briefingScope&&briefing.state==='failed'&&<p className="text-sm text-slate-500">Sales briefing unavailable. <button type="button" className="underline" onClick={()=>void loadBriefing()}>Retry</button></p>}
         {todayLoading&&!todaySnapshot?<p className="text-sm text-slate-500">Checking today’s work…</p>:todaySnapshot&&(()=>{
           const stages=['before-opening','during-shift','before-close'];
           const notesByStage=Object.fromEntries(stages.map((s)=>[s,todaySectionNotes(s)]));
-          const visibleStages=stages.filter((s)=>todayTasks.some((t)=>t.stage===s)||notesByStage[s].denied.length>0||notesByStage[s].failed.length>0);
-          const footer=<p className="text-xs text-slate-500">Checked {formatTodayCheckedAt(todaySnapshot.asOf,Date.now())||'just now'} · <button type="button" className="font-bold underline" onClick={()=>void loadToday()}>Refresh</button></p>;
-          if(visibleStages.length===0)return <><p className="text-sm text-slate-600 flex items-center gap-2"><CheckCircle2 size={16} /> Today’s checks are clear — nothing needs attention right now.</p>{footer}</>;
+          const visibleStages=stages.filter((s)=>ordinaryTodayTasks.some((t)=>t.stage===s)||notesByStage[s].denied.length>0||notesByStage[s].failed.length>0);
+          const footer=<p className="text-xs text-slate-500">Checked {formatTodayCheckedAt(todaySnapshot.asOf,Date.now())||'just now'} · <button type="button" className="font-bold underline" onClick={()=>{void loadToday();void loadBriefing()}}>Refresh</button></p>;
+          if(visibleStages.length===0)return <>{criticalTodayTasks.length===0&&<p className="text-sm text-slate-600 flex items-center gap-2"><CheckCircle2 size={16} /> Today’s checks are clear — nothing needs attention right now.</p>}{footer}</>;
           return <>{visibleStages.map((stage)=>(
             <div key={stage}>
               <h3>{TODAY_LABELS[stage]}</h3>
               {notesByStage[stage].denied.length>0&&<p className="text-sm text-slate-500">Not available here: {notesByStage[stage].denied.join(', ')} (package or role).</p>}
               {notesByStage[stage].failed.length>0&&<p className="text-sm font-semibold text-[#8b3027]">Couldn’t check: {notesByStage[stage].failed.join(', ')}. Refresh to retry.</p>}
-              {(todayShowAll[stage]?todayTasks.filter(t=>t.stage===stage):todayGroups[stage].visible).map(task=>(
-                <button key={task.id} type="button" className="hpos-manage-setup-link" onClick={()=>navigate(TODAY_ROUTES[task.actionKey]||'/hpos/pos')}>
-                  <span><strong>{task.kind==='unresolved-payment'?'Unresolved payment — check previous result':task.kind==='old-tab'?'Tab open over 3 hours':task.kind==='open-tabs'?`${todaySnapshot.sections.tabs?.value?.length||0} open tab(s) remain`:task.kind==='low-stock'?'Products below reorder level':task.kind==='due-bills'?'Supplier bills due':task.kind==='overdue-bills'?'Supplier bills overdue':task.kind==='cashup-review'?'Cash-ups awaiting review':task.kind}</strong><small>{todayTaskReasonText(task)}</small></span>
+              {(todayShowAll[stage]?ordinaryTodayTasks.filter(t=>t.stage===stage):todayGroups[stage].visible).map(task=>(
+                <button key={task.id} type="button" className="hpos-manage-setup-link" onClick={()=>navigate(task.actionKey==='close'?`${TODAY_ROUTES.close}?closePeriod=${encodeURIComponent(task.entityRef)}`:TODAY_ROUTES[task.actionKey]||'/hpos/pos')}>
+                  <span><strong>{task.kind==='protection-review'?task.label:task.kind==='unresolved-payment'?'Unresolved payment — check previous result':task.kind==='old-tab'?'Tab open over 3 hours':task.kind==='open-tabs'?`${todaySnapshot.sections.tabs?.value?.length||0} open tab(s) remain`:task.kind==='low-stock'?'Products below reorder level':task.kind==='due-bills'?'Supplier bills due':task.kind==='overdue-bills'?'Supplier bills overdue':task.kind==='cashup-review'?'Cash-ups awaiting review':TODAY_ACCOUNTING_LABELS[task.kind]||task.kind}</strong><small>{todayTaskReasonText(task)}</small></span>
                   <ArrowUpRight size={17} />
                 </button>
               ))}
               {!todayShowAll[stage]&&todayGroups[stage].overflow>0&&<button type="button" className="text-sm font-bold underline" onClick={()=>setTodayShowAll(s=>({...s,[stage]:true}))}>View all ({todayGroups[stage].overflow} more)</button>}
-              {todayShowAll[stage]&&todayTasks.filter(t=>t.stage===stage).length>todayGroups[stage].visible.length&&<button type="button" className="text-sm font-bold underline" onClick={()=>setTodayShowAll(s=>({...s,[stage]:false}))}>Show fewer</button>}
+              {todayShowAll[stage]&&ordinaryTodayTasks.filter(t=>t.stage===stage).length>todayGroups[stage].visible.length&&<button type="button" className="text-sm font-bold underline" onClick={()=>setTodayShowAll(s=>({...s,[stage]:false}))}>Show fewer</button>}
             </div>
           ))}{footer}</>;
         })()}

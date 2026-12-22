@@ -26,6 +26,7 @@ function envelope(setup, payload, overrides = {}) {
 test('cloud sync admin routes enforce capability, redact credentials, validate loopback and report transport failure honestly', async (t) => {
   const h = await createApiHarness(t, {
     env: {
+      BAR_LOCAL_NETWORK_POLICY: 'reporting_only',
       BAR_LOCAL_CLOUD_SYNC_TRANSPORT: 'local_test',
       BAR_LOCAL_CLOUD_SYNC_KEY: SECRET,
       BAR_LOCAL_CLOUD_SYNC_KEY_ID: KEY_ID,

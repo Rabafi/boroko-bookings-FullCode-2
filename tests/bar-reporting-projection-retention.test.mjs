@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // F10/F17 projection persistence rules (reporting clients):
 //  * retain the last VERIFIED projection, labelled with its evidence time,
@@ -15,8 +15,7 @@ import { fileURLToPath } from 'node:url'
 //  * pin revocation to the confirmed server response.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const barOwnerSource = readFileSync(path.join(root, 'manager-pwa/src/lib/barOwner.js'), 'utf8')
-const api = await import(`data:text/javascript;base64,${Buffer.from(barOwnerSource).toString('base64')}`)
+const api = await import(pathToFileURL(path.join(root, 'manager-pwa/src/lib/barOwner.js')).href)
 
 test('projection scope keys bind retention to one Bar and one period', () => {
   const a = api.projectionScopeKey({ key_id: 'bar-1', from: '2026-12-01', to: '2026-12-13' })
@@ -53,7 +52,8 @@ test('PWA projection retains same-scope verified data on failure and clears on s
   assert.match(component, /Showing the last verified stock and cash-up report/)
   // Session change clears; sign-out clears both projections (not sales only).
   assert.match(component, /useEffect\(\(\) => \{ clearProjection\(\) \}, \[session\?\.token, clearProjection\]\)/)
-  assert.match(component, /setSession\(null\); setBars\(\[\]\); setSelectedKey\(''\); clearProjection\(\)/)
+  assert.match(component, /setSession\(null\); setBars\(\[\]\); setBarsLoaded\(false\); setSelectedKey\(''\)/)
+  assert.match(component, /if \(erase\) \{ try \{ localStorage\.removeItem\(OWNER_VAULT_KEY\)/)
   // Revocation is pinned to the confirmed response: clear before the
   // following Bar-list refresh, with a distinct message if that refresh fails.
   const revokeRegion = component.slice(component.indexOf('const revoke = async'), component.indexOf('const copyCode'))

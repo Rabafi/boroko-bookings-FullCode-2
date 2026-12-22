@@ -880,6 +880,10 @@ export async function createEncryptedBackup(options: CreateBackupOptions): Promi
   const manifestPath = path.join(destination, manifestFileNameFor(fileName))
   const spec = options.command ?? createPgDumpSpec(options.target)
   const spawned = spawnCommand(spec)
+  // A command can fail before the encryption stream finishes. Observe its
+  // rejection immediately, then await the original promise below so failure
+  // still propagates through the cleanup path.
+  void spawned.completion.catch(() => {})
   let proof: { sha256: string; plaintextSha256: string; plaintextBytes: number; bytes: number }
   try {
     proof = await encryptReadableToFile({

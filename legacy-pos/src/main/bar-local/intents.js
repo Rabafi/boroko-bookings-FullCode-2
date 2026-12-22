@@ -252,8 +252,17 @@ function validateJournalRecord(value, location) {
     if (!record.envelope || typeof record.envelope !== 'object' || Array.isArray(record.envelope)) {
       throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has no command envelope`);
     }
+    if (record.envelope.operation_id !== record.operation_id
+      || operationPayloadHash(record.envelope) !== record.payload_hash
+      || (record.approval_hash != null && approvalPayloadHash(record.envelope) !== record.approval_hash)) {
+      throw new IntentJournalError('JOURNAL_CORRUPT', `${location} does not match its command envelope`);
+    }
     if (typeof record.payload_hash !== 'string' || !HASH_RE.test(record.payload_hash)) {
       throw new IntentJournalError('JOURNAL_CORRUPT', `${location} has an invalid payload hash`);
+    }
+    if (operationPayloadHash(record.envelope) !== record.payload_hash
+      || (record.approval_hash != null && approvalPayloadHash(record.envelope) !== record.approval_hash)) {
+      throw new IntentJournalError('JOURNAL_CORRUPT', `${location} does not match its repaired command envelope`);
     }
     if (record.approval_hash !== undefined && record.approval_hash !== null
       && (typeof record.approval_hash !== 'string' || !HASH_RE.test(record.approval_hash))) {

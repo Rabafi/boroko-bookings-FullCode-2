@@ -1,9 +1,12 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { CheckSquare, Trash2, Send, AlertTriangle, X, RefreshCw, Filter } from 'lucide-react'
 import { callAdminApi } from '../utils/adminApi'
-import { decodeBulkOutcome } from '../utils/adminAuditScope'
 import { normalizeLeadStage } from '../utils/commandCentralCards'
 import { ErrorNotice } from './shared/ErrorNotice'
+import { useAuth } from '../app-context'
+import { commandCentralOperatorScope } from './command-central/operatorScope'
+import { buildBulkReview } from './command-central/bulkReview'
+import { createCcReadFence } from './command-central/readFence'
 
 const ENTITY_TYPES = [
   { id: 'ticket', label: 'Support Tickets', fetchKey: 'getSupportTickets', statusField: 'status', labelField: 'title' },
@@ -16,6 +19,13 @@ const STATUS_OPTIONS = {
 }
 
 export default function BulkActions() {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = commandCentralOperatorScope(user, authRuntimeStatus)
+  return scope ? <ScopedBulkActions key={scope} operatorId={String(user?.id)} /> : <p>Sign in to review bulk work.</p>
+}
+
+/** @param {{operatorId:string}} props */
+function ScopedBulkActions({ operatorId }) {
   const [entityType, setEntityType] = useState('lead')
   const [rows, setRows] = useState([])
   const [selectedIds, setSelectedIds] = useState([])
@@ -24,9 +34,11 @@ export default function BulkActions() {
   const [action, setAction] = useState('')
   const [newStatus, setNewStatus] = useState('')
   const [message, setMessage] = useState('')
-  const [executing, setExecuting] = useState(false)
-  const [result, setResult] = useState(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [review, setReview] = useState(/** @type {ReturnType<typeof buildBulkReview>|null} */ (null))
+  const readFence = useRef(createCcReadFence())
+  readFence.current.setScope(entityType)
+  useLayoutEffect(() => { const fence = readFence.current; return () => fence.invalidate() }, [])
 
   const entityMeta = ENTITY_TYPES.find(e => e.id === entityType)
 
@@ -38,18 +50,24 @@ export default function BulkActions() {
     setAction('')
     setNewStatus('')
     setMessage('')
-    setResult(null)
     setConfirmOpen(false)
   }, [])
 
   const loadRows = useCallback(async () => {
+    const request = readFence.current.begin()
     setLoading(true)
     setError(null)
     try {
       const data = await callAdminApi(entityMeta.fetchKey, [{}], {})
+      if (!readFence.current.isCurrent(request)) return
       if (data?.ok === false || data?.success === false) throw new Error(data.error || 'Failed to load')
-      setRows(Array.isArray(data) ? data : (data?.leads || data?.tickets || []))
-    } catch (e) { setError(e?.message || 'Failed to load'); setRows([]) }
+      const list = Array.isArray(data) ? data : entityType === 'lead' ? data?.leads : data?.tickets
+      if (!Array.isArray(list)) throw new Error('The target list is unavailable.')
+      setRows(list)
+    } catch (e) {
+      if (!readFence.current.isCurrent(request)) return
+      setError(e?.message || 'Failed to load'); setRows([])
+    }
     setLoading(false)
   }, [entityType, entityMeta])
 
@@ -61,35 +79,12 @@ export default function BulkActions() {
   const selectVisible = () => setSelectedIds(rows.map(r => r.id))
   const clearSelection = () => setSelectedIds([])
 
-  const execute = async () => {
-    setExecuting(true)
-    try {
-      let res
-      if (action === 'status') {
-        res = await callAdminApi('bulkUpdateStatus', [entityType, selectedIds, newStatus])
-      } else if (action === 'delete') {
-        res = await callAdminApi('bulkDelete', [entityType, selectedIds])
-      } else if (action === 'notify') {
-        res = await callAdminApi('bulkNotify', [entityType, selectedIds, message])
-      }
-      // Decode the envelope BEFORE any reload: a refusal is a failure with
-      // its message kept visible — never a silent success after refresh.
-      const decoded = decodeBulkOutcome(res)
-      setResult(decoded)
-      if (decoded.ok) {
-        setSelectedIds([])
-        setAction('')
-        setConfirmOpen(false)
-        await loadRows()
-      } else {
-        // Rejected: keep action + selection intact for an informed retry.
-        setConfirmOpen(false)
-      }
-    } catch (e) {
-      setResult({ ok: false, message: e?.message || 'Bulk action failed. Selection kept.', affected: null })
-      setConfirmOpen(false)
-    }
-    setExecuting(false)
+  // Legacy bulkUpdateStatus, bulkDelete and bulkNotify return aggregate counts.
+  // They cannot reconcile a partial outcome by target and operation ID.
+  const openReview = () => {
+    setReview(buildBulkReview({ rows, ids: selectedIds, entityType, action,
+      value: action === 'status' ? newStatus : action === 'notify' ? message : '', operatorId }))
+    setConfirmOpen(true)
   }
 
   const getRowLabel = (row) => {
@@ -141,15 +136,6 @@ export default function BulkActions() {
         </ErrorNotice>
       )}
 
-      {/* Batch outcome — rendered outside the selection section so a
-          failure (or success) stays visible across refresh and selection
-          changes until the next batch or an entity switch. */}
-      {result && (
-        <div className={`text-xs p-3 rounded-xl border ${result.ok ? 'bg-green-950/30 border-green-900/40 text-green-300' : 'bg-red-950/30 border-red-900/40 text-red-300'}`} role="status">
-          {result.message || (result.ok ? 'Bulk action completed.' : 'Bulk action failed.')}
-          {!result.ok && <span className="block mt-1 text-red-300/80">Your selection and chosen action were kept — review and retry, or clear the selection.</span>}
-        </div>
-      )}
 
       {/* Entity type selector */}
       <div className="flex gap-2">
@@ -189,28 +175,31 @@ export default function BulkActions() {
                   placeholder="Notification message..."
                   className="flex-1 text-xs bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-1.5" />
               )}
-              <button onClick={() => setConfirmOpen(true)}
+              <button onClick={openReview}
                 disabled={!action || (action === 'status' && !newStatus) || (action === 'notify' && !message.trim())}
                 className="text-xs px-4 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-500 transition-colors disabled:opacity-50 flex items-center gap-1">
                 {action === 'delete' ? <Trash2 size={10} /> : action === 'notify' ? <Send size={10} /> : <CheckSquare size={10} />}
-                Execute
+                Review
               </button>
             </div>
           ) : (
             <div className="bg-gray-800 rounded-lg p-3 space-y-3">
               <div className="flex items-center gap-2">
                 <AlertTriangle size={14} className="text-amber-400" />
-                <span className="text-xs text-amber-300 font-semibold">Confirm bulk action</span>
+                <span className="text-xs text-amber-300 font-semibold">Local bulk review</span>
               </div>
               <p className="text-xs text-gray-300">
                 {action === 'status' && `Update ${selectedIds.length} ${entityType}(s) to "${newStatus}"`}
                 {action === 'delete' && `Soft-delete ${selectedIds.length} ${entityType}(s) — they will be marked as lost/dropped`}
                 {action === 'notify' && `Send notification to ${selectedIds.length} ${entityType}(s)`}
               </p>
+              {review?.ok ? <ul className="max-h-40 overflow-auto text-xs text-gray-400">{review.review.targets.map(target => <li key={target.id}>{target.id} · {target.lodgeId || 'company not reported'} · revision {target.revision}</li>)}</ul>
+                : <p className="text-xs text-amber-300">{review?.error || 'Review unavailable.'}</p>}
+              <p className="text-xs text-amber-300">Execution is unavailable until the service can reauthorize each target and retain a durable per-target receipt. No action has been sent.</p>
               <div className="flex gap-2">
-                <button onClick={execute} disabled={executing}
+                <button disabled
                   className={`text-xs px-4 py-1.5 rounded-lg text-white transition-colors disabled:opacity-50 ${action === 'delete' ? 'bg-red-600 hover:bg-red-500' : 'bg-purple-600 hover:bg-purple-500'}`}>
-                  {executing ? 'Executing...' : 'Confirm'}
+                  Execution unavailable
                 </button>
                 <button onClick={() => setConfirmOpen(false)}
                   className="text-xs px-4 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 transition-colors">

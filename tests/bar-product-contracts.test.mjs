@@ -366,7 +366,7 @@ test('delisted stock is hidden from operational lists across surfaces', () => {
   assert.match(menu, /Movement history is preserved for audit\./)
   // The Array.isArray guard now wraps the filtered set instead of
   // normalizing to [] inline; delisted rows are still filtered out.
-  assert.match(menu, /if \(Array\.isArray\(inventoryRows\)\) \{\s*\n\s*setInventoryItems\(inventoryRows\.filter\(\(row\) => row\?\.is_active !== false\)\);/)
+  assert.match(menu, /if \(Array\.isArray\(inventoryRows\)\) \{\s*setAllInventoryItems\(inventoryRows\);\s*setInventoryItems\(inventoryRows\.filter\(\(row\) => row\?\.is_active !== false\)\);/)
   const wizard = read('src/renderer/src/components/hospitality-pos/HposProductWizard.jsx')
   assert.match(wizard, /\(Array\.isArray\(stock\) \? stock : \[\]\)\.filter\(\(row\) => row\?\.is_active !== false\)/)
   const stock = read('src/renderer/src/components/hospitality-pos/HposStock.jsx')

@@ -36,7 +36,7 @@ async function handoverShift(h, shiftId) {
 }
 
 test('open Till shift blocks drawer submit atomically; clean submit and approval then commit (R09)', async (t) => {
-  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const periodId = await openPeriod(h)
   const shiftId = await h.openShift('0.00')
 

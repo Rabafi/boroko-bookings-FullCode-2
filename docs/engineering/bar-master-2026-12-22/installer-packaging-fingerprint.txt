@@ -1,0 +1,6 @@
+Built source 099ca9c268ca3d5ea06d86cbd94860cf81f9f1555905296c6bcae846b1acddf9
+Pre-NSIS source 10a562a7e75b9c23c8ae01f26512606189159ab8f1c3d2ff811571ef31521719
+Changed only test inputs: scripts/test-bar-local-ui.mjs, services/bar-local/tests/daily-briefing-rendered.test.mjs
+These test files are outside the configured packaged files and local service stage.
+The local service stage and migration hashes were independently verified.
+After NSIS c7646efeca4a13e6c72add9f732163b5172cdbeb9387e9d6039cfee4d761f94d

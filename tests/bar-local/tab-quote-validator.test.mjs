@@ -238,7 +238,9 @@ test('W08 denomination draft is preserved across count-mode switches (controlled
   const cashup = readFileSync(new URL('../../src/renderer/src/components/hospitality-pos/HposMyCashup.jsx', import.meta.url), 'utf8')
   assert.match(cashup, /const \[denomCounts, setDenomCounts\] = useState\(null\)/)
   assert.match(cashup, /counts=\{denomCounts\} onCountsChange=\{setDenomCounts\}/)
-  assert.match(cashup, /if \(denomCounts == null\) setCashCount\(''\)/, 'a preserved draft keeps its transferred total on return')
+  assert.match(cashup, /countMode === 'manual'\) manualDraftRef\.current = cashCount; setCashCount\(''\); setCountMode\('denominations'\)/, 'returning restores the denomination total through the mounted controlled input')
+  assert.match(input, /onTotalCents\(parsed\.totalCents\)/, 'the preserved controlled counts re-emit their exact total')
   // Manual totals are still never fabricated into counts.
-  assert.match(cashup, /counts are never fabricated from it/)
+  assert.match(cashup, /manualDraftRef\.current = cashCount/)
+  assert.doesNotMatch(cashup, /setDenomCounts\(.*cashCount/)
 })

@@ -27,9 +27,8 @@ import HposStock from './src/renderer/src/components/hospitality-pos/HposStock.j
 const f = window.__nativeStockFixture
 const apply = (request) => {
   const row = f.rows[0]
-  if (request.command === 'stock.batch.record') row.current_stock = request.payload.lines[0].quantity
   if (request.command === 'stock.waste') row.current_stock = String(Number(row.current_stock) - Number(request.payload.quantity))
-  row.stock_version += 1; row.updated_at = String(row.stock_version)
+  if (request.command === 'stock.waste') { row.stock_version += 1; row.updated_at = String(row.stock_version) }
 }
 window.api = { barLocal: {
   readHposMenu: async (kind) => ({ complete: true, rows: kind === 'stock' ? f.rows : kind === 'outlets' ? [f.outlet] : [], groups: [] }),
@@ -44,11 +43,11 @@ window.api = { barLocal: {
       return { outcome: 'unknown', operation_id: request.operation_id }
     }
     apply(request)
-    return { outcome: 'committed_local', result: {} }
+    return { outcome: 'committed_local', receipt: { operation_id: request.operation_id }, result: {} }
   },
   retryOperation: async (id) => {
     f.retries.push(id); apply(f.commands.find((request) => request.operation_id === id)); f.pending = []
-    return { outcome: 'committed_local', result: {} }
+    return { outcome: 'committed_local', receipt: { operation_id: id }, result: {} }
   }
 } }
 createRoot(document.getElementById('root')).render(
@@ -106,6 +105,6 @@ test('rendered original Hpos Stock recovers one saved count and requires a disti
   assert.deepEqual(result.retries, [result.commands[0].operation_id])
   assert.equal(result.commands[1].command, 'stock.waste')
   assert.equal(result.approvals[0].operation_id, result.commands[1].operation_id)
-  assert.equal(result.rows[0].current_stock, '13')
+  assert.equal(result.rows[0].current_stock, '18', 'recording the count does not change stock before review')
   assert.deepEqual(errors, [])
 })

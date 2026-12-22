@@ -1566,3 +1566,20 @@ html[data-hpos-density="compact"] .hpos-primary-rail{width:76px}html[data-hpos-d
 .hpos-money-ledger{overflow-x:visible}
 .hpos-report-ledger-head--with-action,.hpos-report-ledger-row--with-action{min-width:0}
 }
+.hpos-product-margin-preview {
+  grid-column: 1 / -1;
+  padding: 12px 14px;
+  border: 1px solid #d9ccd3;
+  border-radius: 12px;
+  background: #fffdfb;
+  color: #493d45;
+  font-size: 13px;
+}
+.hpos-product-margin-preview summary { cursor: pointer; font-weight: 800; }
+.hpos-product-margin-preview > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px;
+}
+.hpos-product-margin-preview p { margin: 10px 0; }
+.hpos-product-margin-preview [role="status"] { font-weight: 700; }

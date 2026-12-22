@@ -39,11 +39,11 @@ test('RS12 encrypted-recovery and reporting purposes are gated in admin.ts', () 
   }
   const runAt = admin.indexOf("if (pathname === '/v1/admin/cloud-sync/run')")
   assert.ok(admin.slice(runAt, runAt + 800).includes("assertNetworkPurpose(ctx, 'reporting',"))
-  // Purpose semantics (@5a closed transport allowlist): licence allows
-  // licence_only|full; recovery requires full; reporting allows
-  // reporting_only|full; unlisted actions fail closed.
+  // Direct public licence and recovery paths remain closed until Cloud Sync
+  // supports those purposes. Reporting stays policy-gated.
   assert.match(admin, /NETWORK_PURPOSE_TRANSPORTS/)
-  assert.match(admin, /licence: \{ policies: \['licence_only', 'full'\]/)
+  assert.match(admin, /licence: \{ policies: \[\] as readonly string\[\]/)
+  assert.match(admin, /encrypted_recovery: \{\s*policies: \[\] as readonly string\[\]/)
   assert.match(admin, /reporting: \{ policies: \['reporting_only', 'full'\]/)
 })
 

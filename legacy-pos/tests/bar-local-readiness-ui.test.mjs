@@ -43,3 +43,73 @@ test('Legacy returns and voids refuse stale readiness before approval', () => {
   }
   assert.doesNotMatch(source, /selectedSale\.status !== 'completed'[^\n]*!readiness\?\.ready/);
 });
+
+test('Legacy return and void handlers executed with stale or unknown readiness never request approval', async () => {
+  // Behavioral execution (not source ordering): run the real handler bodies
+  // in a VM with recording stubs and prove the approval bridge is untouched
+  // until readiness is current, then prove a ready session still approves.
+  const returnHandler = source.slice(source.indexOf('const submitReturn ='), source.indexOf('const submitSaleVoid ='));
+  const voidHandler = source.slice(source.indexOf('const submitSaleVoid ='), source.indexOf('const submitPostCloseReturn ='));
+  assert.ok(returnHandler.length > 0 && voidHandler.length > 0, 'return/void handlers extracted');
+
+  function loadHandlers(readinessValue) {
+    const calls = { approval: [], commands: [], errors: [] };
+    const lineId = '55555555-5555-4555-8555-555555555555';
+    const context = {
+      getReadinessState: context_getReadinessState,
+      readiness: readinessValue,
+      selectedSale: {
+        sale_id: '44444444-4444-4444-8444-444444444444', receipt_number: 7, status: 'completed',
+        lines: [{ sale_line_id: lineId, name: 'Stout', remaining_quantity: '2' }]
+      },
+      canReturnBarSaleLines: () => true,
+      canVoidRemainingBarSale: () => true,
+      barReturnQuantityWithinRemaining: () => true,
+      QUANTITY_SIX: /^\d+(?:\.\d{1,6})?$/,
+      returnDraft: { lineQuantities: { [lineId]: '1' }, reason: 'Wrong item', disposition: 'restock' },
+      returnApprovalPin: '482915',
+      busy: false,
+      pending: null,
+      setError: (message) => calls.errors.push(message),
+      setNotice: () => {},
+      setBusy: () => {},
+      setReturnApprovalPin: () => {},
+      setReturnDraft: () => {},
+      setPanelVersion: () => {},
+      requestBarLocalApprovalExpected: async (command) => {
+        calls.approval.push(command);
+        return { approval_id: '66666666-6666-4666-8666-666666666666' };
+      },
+      runCommand: async (command) => { calls.commands.push(command); },
+      crypto: { randomUUID: () => '77777777-7777-4777-8777-777777777777' },
+      window: { confirm: () => true }
+    };
+    vm.runInNewContext(
+      `${returnHandler}\n${voidHandler}\nglobalThis.submitReturn = submitReturn; globalThis.submitSaleVoid = submitSaleVoid;`,
+      context
+    );
+    return { handlers: context, calls };
+  }
+
+  const context_getReadinessState = context.getReadinessState;
+  assert.equal(typeof context_getReadinessState, 'function');
+
+  for (const stale of [
+    null,
+    { checkedAt: Date.now() - 45000, ready: true, blockers: [], unavailableAt: null },
+    { checkedAt: Date.now(), ready: false, blockers: ['database'], unavailableAt: null }
+  ]) {
+    const { handlers, calls } = loadHandlers(stale);
+    await handlers.submitReturn({ preventDefault() {} });
+    await handlers.submitSaleVoid();
+    assert.deepEqual(calls.approval, [], `no approval may be requested when readiness is ${JSON.stringify(stale)}`);
+    assert.deepEqual(calls.commands, []);
+    assert.ok(calls.errors.some((message) => /Trading is paused/.test(message)), 'operator is told trading is paused');
+  }
+
+  const ready = loadHandlers({ checkedAt: Date.now(), ready: true, blockers: [], unavailableAt: null });
+  await ready.handlers.submitReturn({ preventDefault() {} });
+  await ready.handlers.submitSaleVoid();
+  assert.deepEqual(ready.calls.approval, ['sale.return', 'sale.void'], 'a current ready result reaches approval exactly once per workflow');
+  assert.deepEqual(ready.calls.commands, ['sale.return', 'sale.void']);
+});

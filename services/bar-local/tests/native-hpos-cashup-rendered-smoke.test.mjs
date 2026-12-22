@@ -21,17 +21,19 @@ const browserExecutable = process.env.BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH || (() 
 const entry = `
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { SettingsContext, AccessContext } from './src/renderer/src/app-context.jsx'
+import { SettingsContext, AccessContext, AuthContext } from './src/renderer/src/app-context.jsx'
 import HposCashClose from './src/renderer/src/components/hospitality-pos/HposCashClose.jsx'
 
 window.__cashupFixture = { approved: false, calls: [] }
-const scope = { business_id: 'business-1', outlet_id: 'outlet-1', actor_staff_id: 'manager-1', role: 'owner', device_id: 'device-1' }
+const scope = { business_id: '11111111-1111-4111-8111-111111111111', outlet_id: '22222222-2222-4222-8222-222222222222', actor_staff_id: '33333333-3333-4333-8333-333333333333', role: 'owner', device_id: '44444444-4444-4444-8444-444444444444' }
 const envelope = (data) => ({ data, complete: true, unavailable: [], pagination: { next_cursor: null, has_more: false }, snapshot_watermark: 4, scope, as_of: '2026-11-05T10:00:00.000Z' })
 const api = {
   async getOpenIntents() { return [] },
   async retryOperation() { throw new Error('No saved review in this fixture') },
   async query(name, filters) {
     window.__cashupFixture.calls.push({ kind: 'query', name, filters })
+    if (name === 'bootstrap') return envelope([])
+    if (name === 'outlets.admin_list') return envelope([{id:scope.outlet_id,name:'Main Bar',code:'main',type:'bar',cash_model:'personal_bank',active:true,version:1,is_current:true}])
     if (name === 'cashup.pending') return envelope(window.__cashupFixture.approved ? [] : [{
       cashup_id: 'cashup-1', shift_id: 'shift-1', staff_id: 'cashier-1', cashier_name: 'Cashier One',
       counted_cash: '18.25', expected_cash: '18.25', variance: '0.00', counted_card: '0.00', status: 'submitted',
@@ -53,11 +55,11 @@ const api = {
 const rejectCloud = new Proxy({}, { get(_target, name) { throw new Error('Cloud API accessed: ' + String(name)) } })
 window.api = { barLocal: api, pos: rejectCloud, outlets: rejectCloud }
 function App() {
-  return <SettingsContext.Provider value={{ settings: { authority_mode: 'bar_local', outlet_id: 'outlet-1', outlet_name: 'Main Bar', cash_model: 'personal', currency: 'P' }, setSettings() {} }}>
-    <AccessContext.Provider value={{ capabilities: { 'pos.cashup': true }, effectiveCapabilities: { 'pos.cashup': true }, entitlement: { product_id: 'hospitality-pos', commercial_package_key: 'bar_pos' }, allowedOutletIds: ['outlet-1'], refreshEntitlement: async () => ({}) }}>
+  return <AuthContext.Provider value={{user:{id:scope.actor_staff_id,lodge_id:scope.business_id,role:'owner',localAuthority:true}}}><SettingsContext.Provider value={{ settings: { authority_mode: 'bar_local', outlet_id: scope.outlet_id, device_id:scope.device_id, outlet_name: 'Main Bar', cash_model: 'personal', currency: 'P' }, setSettings() {} }}>
+    <AccessContext.Provider value={{ capabilities: { 'pos.cashup': true }, effectiveCapabilities: { 'pos.cashup': true }, entitlement: { product_id: 'hospitality-pos', commercial_package_key: 'bar_pos' }, allowedOutletIds: [scope.outlet_id], refreshEntitlement: async () => ({}) }}>
       <HposCashClose />
     </AccessContext.Provider>
-  </SettingsContext.Provider>
+  </SettingsContext.Provider></AuthContext.Provider>
 }
 createRoot(document.getElementById('root')).render(<App />)
 `
@@ -87,7 +89,7 @@ test('rendered established Cash & Close reviews through local query and approval
   await page.getByRole('button', { name: 'Approve & close shift' }).click()
   await page.getByRole('textbox', { name: 'Manager PIN' }).fill('1234')
   await page.getByRole('button', { name: 'Approve & close shift' }).click()
-  await page.getByText('Cash-up approved and the Till shift is closed.').waitFor()
+  await page.getByText('Cash-up review committed by the local Bar authority; the Till shift is closed.').waitFor()
   assert.deepEqual(errors, [])
   const calls = await page.evaluate(() => window.__cashupFixture.calls)
   const approval = calls.find((call) => call.kind === 'approval').request

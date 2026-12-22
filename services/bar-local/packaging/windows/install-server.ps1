@@ -46,6 +46,7 @@ param(
     [string]$AllowedOrigins = '',
     [switch]$InitDb,
     [switch]$Upgrade,
+    [switch]$ConfirmDeviceQueuesReconciled,
     [switch]$PreservePostgresConfiguration,
     [switch]$ResumeExisting,
     [switch]$SkipFirewall,
@@ -672,6 +673,34 @@ if (-not $pgInitialized) {
 if ($Upgrade -and -not $pgInitialized) {
     throw "-Upgrade was supplied but no PostgreSQL cluster exists at $PgDataDir."
 }
+$upgradeProof = $null
+if ($PSBoundParameters.ContainsKey('Upgrade') -and $Upgrade -and -not $ResumeExisting) {
+    if (-not $ConfirmDeviceQueuesReconciled) {
+        throw 'Before -Upgrade, reconcile saved operations on every till and confirm with -ConfirmDeviceQueuesReconciled. Offline device queues cannot be inspected by the server.'
+    }
+    if ($existingEnvironment.Count -eq 0 -or -not $existingEnvironment.ContainsKey('BAR_LOCAL_ADMIN_DATABASE_URL')) {
+        throw 'The protected installed service.env and its local backup connection are required to verify an upgrade checkpoint.'
+    }
+    $upgradePreflight = Join-Path $ServiceRoot 'scripts\prepare-server-upgrade.mjs'
+    if (-not (Test-Path -LiteralPath $upgradePreflight -PathType Leaf)) {
+        throw 'The approved server upgrade preflight is missing from the new service package.'
+    }
+    $upgradeEnvironment = @{}
+    foreach ($key in $existingEnvironment.Keys) { $upgradeEnvironment[$key] = $existingEnvironment[$key] }
+    $upgradeEnvironment['BAR_LOCAL_UPGRADE_EXPECTED_DATABASE'] = $DbName
+    $upgradeEnvironment['BAR_LOCAL_UPGRADE_EXPECTED_PORT'] = [string]$DbPort
+    $upgradeEnvironment['BAR_LOCAL_UPGRADE_EXPECTED_DATA_DIR'] = $PgDataDir
+    $upgradeEnvironment['BAR_LOCAL_MIGRATIONS_DIR'] = Join-Path $InstallDir 'db\migrations'
+    $upgradeEnvironment['BAR_LOCAL_BACKUP_KEY'] = ''
+    Write-Step 'Verifying the existing authority and restoring a fresh encrypted checkpoint'
+    $upgradeProof = Invoke-WithEnvironment -Environment $upgradeEnvironment -ScriptBlock {
+        $output = & $NodePath $upgradePreflight prepare
+        if ($LASTEXITCODE -ne 0) { throw 'The server upgrade checkpoint could not be verified. No service files were copied.' }
+        return ($output -join "`n")
+    }
+    if ([string]::IsNullOrWhiteSpace($upgradeProof)) { throw 'The server upgrade checkpoint returned no proof.' }
+    $null = $upgradeProof | ConvertFrom-Json
+}
 if ($PreservePostgresConfiguration -and -not $Upgrade) {
     throw '-PreservePostgresConfiguration is available only for an explicit -Upgrade of an existing Bar installation.'
 }
@@ -783,6 +812,14 @@ try {
         $existingBarService.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
         $stoppedExistingBarService = $true
         Write-Note 'Existing Bar service stopped for the upgrade.'
+    }
+    if ($null -ne $upgradeProof) {
+        # Recheck the exact checkpoint and authority after stopping the service.
+        $upgradeEnvironment['BAR_LOCAL_UPGRADE_PROOF'] = $upgradeProof
+        Invoke-WithEnvironment -Environment $upgradeEnvironment -ScriptBlock {
+            $null = & $NodePath $upgradePreflight recheck
+            if ($LASTEXITCODE -ne 0) { throw 'The stopped-server upgrade recheck failed. Preserve the checkpoint and investigate before restarting.' }
+        }
     }
     Copy-ServiceTree -Source $ServiceRoot -Destination $InstallDir
     # PostgreSQL's archiver executes the protected Node/CLI payload. It receives

@@ -1,5 +1,9 @@
 // @ts-check
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
+import { useAuth } from '../app-context'
+import { commandCentralOperatorScope } from './command-central/operatorScope'
+import { createCcReadFence } from './command-central/readFence'
+import { prepareReleaseIntent, completeReleaseIntent, isConfirmedReleaseIntent, isDefinitiveReleaseRefusal, reconcileReleaseIntent } from '../utils/releaseIntentJournal'
 import { Rocket, Clock, CheckCircle, AlertTriangle, AlertCircle, RefreshCw, Calendar, Plus, Pause, Play, ArrowUp, X } from 'lucide-react'
 import Pagination, { usePagination } from './shared/Pagination'
 import { useToast } from './shared/Toast'
@@ -10,7 +14,6 @@ import { compareVersions } from '../../../shared/releases/releaseVersion.js'
 import {
   validateRolloutPercentage, describeRolloutCohort, releaseIdentityKey, sameReleaseIdentity,
   findReleaseByIdentity, needsArtifactApproval, releaseActionAvailability,
-  releaseIntentFingerprint, reuseOrMintOperationId
 } from '../utils/ccReleaseRecovery'
 
 const timeAgo = sharedTimeAgo
@@ -78,14 +81,22 @@ function FeaturesTab() {
   const [error, setError] = useState(null)
   const [expiring, setExpiring] = useState(false)
   const [filter, setFilter] = useState('all')
+  const featureFence = useRef(createCcReadFence())
+  const expiryBusy = useRef(false)
+  useLayoutEffect(() => () => featureFence.current.invalidate(), [])
   const toast = useToast()
 
   const load = useCallback(async () => {
+    const request = featureFence.current.begin()
     setLoading(true)
     setError(null)
-    try { const data = await window.api.admin.getScheduledReleases(); setReleases(data || []) }
-    catch (err) { setError(err?.message || 'Failed to load') }
-    setLoading(false)
+    try {
+      const data = await window.api.admin.getScheduledReleases()
+      if (!featureFence.current.isCurrent(request)) return
+      if (!Array.isArray(data)) throw new Error('Feature release list is unavailable.')
+      setReleases(data)
+    } catch (err) { if (featureFence.current.isCurrent(request)) setError(err?.message || 'Failed to load') }
+    if (featureFence.current.isCurrent(request)) setLoading(false)
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -95,11 +106,18 @@ function FeaturesTab() {
   const { page, setPage, totalPages, paginated } = usePagination(filtered)
 
   const runExpiry = async () => {
+    if (expiryBusy.current) return
+    expiryBusy.current = true
     setExpiring(true)
-    const result = await window.api.admin.expireOverdueFeatures()
-    toast.success(`Expired ${result?.count || 0} overdue feature(s)`)
-    load()
-    setExpiring(false)
+    try {
+      const result = await window.api.admin.expireOverdueFeatures()
+      if (result?.ok !== true || !Number.isSafeInteger(result.count) || result.count < 0) {
+        throw new Error(result?.error || 'Feature expiry outcome is unknown. Review feature status before retrying.')
+      }
+      toast.success(`Expired ${result.count} overdue feature(s)`)
+      await load()
+    } catch (err) { setError(err?.message || 'Feature expiry outcome is unknown. Review feature status before retrying.') }
+    finally { expiryBusy.current = false; setExpiring(false) }
   }
 
   return (
@@ -175,7 +193,8 @@ function FeaturesTab() {
   )
 }
 
-function AppVersionsTab() {
+/** @param {{actorId:string}} props */
+function AppVersionsTab({ actorId }) {
   const [confirmRelease, setConfirmRelease] = useState(/** @type {any} */ (null))
   // Array.isArray below checks only the container, not the RPC row shapes.
   const [releases, setReleases] = useState(/** @type {unknown[]} */ ([]))
@@ -192,8 +211,6 @@ function AppVersionsTab() {
   const [editingPctText, setEditingPctText] = useState('')
   const [stagingRelease, setStagingRelease] = useState(/** @type {any} */ (null))
   const [stagingPctText, setStagingPctText] = useState('')
-  // Retained operation ID for the frozen intent; reused on retry, cleared only on confirmation.
-  const [pendingOperation, setPendingOperation] = useState(/** @type {{fingerprint: string, operationId: string}|null} */ (null))
   const [discovery, setDiscovery] = useState(/** @type {any} */ (null))
   const [discoveryStale, setDiscoveryStale] = useState(false)
   const [discoveryError, setDiscoveryError] = useState(/** @type {string|null} */ (null))
@@ -201,29 +218,53 @@ function AppVersionsTab() {
   const [recoveryTag, setRecoveryTag] = useState('')
   const [busyAction, setBusyAction] = useState(/** @type {string|null} */ (null))
   const [history, setHistory] = useState(/** @type {any} */ (null))
-  // out-of-order guard (no useRef; token object stored in a state slot)
-  const [reqSeq] = useState(() => ({ current: 0 }))
+  const listFence = useRef(createCcReadFence())
+  const discoveryFence = useRef(createCcReadFence())
+  const actionFence = useRef(createCcReadFence())
+  const historyFence = useRef(createCcReadFence())
+  const busyRef = useRef(false)
+  const [discoveryAllowed, setDiscoveryAllowed] = useState(false)
+  for (const fence of [listFence, discoveryFence, actionFence, historyFence]) fence.current.setScope(productId)
+  useLayoutEffect(() => () => {
+    for (const fence of [listFence, discoveryFence, actionFence, historyFence]) fence.current.invalidate()
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const readStatus = window.api?.barLocal?.getStatus
+    if (typeof readStatus === 'function') {
+      readStatus().then(status => {
+        if (active) setDiscoveryAllowed(status?.active_workspace === 'cloud' && status?.workspace_switching !== true
+          && status?.authority_mode !== 'bar_local' && status?.workspace_isolation !== 'dedicated_bar')
+      }).catch(() => { if (active) setDiscoveryAllowed(false) })
+    }
+    return () => { active = false }
+  }, [])
 
   const adminApi = () => (typeof window !== 'undefined' && window.api && window.api.admin) ? window.api.admin : {}
 
   const load = useCallback(async () => {
     const requestedProduct = productId
-    const seq = ++reqSeq.current
+    if (!listFence.current.hasScope(requestedProduct)) return
+    const request = listFence.current.begin()
     setLoading(true)
     setError(null)
     try {
       const r = await window.api.admin.getReleases(requestedProduct)
       // ignore late responses after a product switch / newer request
-      if (seq !== reqSeq.current || requestedProduct !== productId) return
-      setReleases(Array.isArray(r) ? /** @type {unknown[]} */ (r) : [])
-    } catch (e) { if (seq === reqSeq.current) setError(e?.message || 'Failed to load') }
-    if (seq === reqSeq.current) setLoading(false)
-  }, [productId, reqSeq])
+      if (!listFence.current.isCurrent(request)) return
+      if (!Array.isArray(r)) throw new Error('Release list is unavailable.')
+      setReleases(r.filter(row => row?.product_id === requestedProduct))
+    } catch (e) { if (listFence.current.isCurrent(request)) setError(e?.message || 'Failed to load') }
+    if (listFence.current.isCurrent(request)) setLoading(false)
+  }, [productId])
 
   useEffect(() => { load() }, [load])
 
   const loadDiscovery = useCallback(async () => {
     const requestedProduct = productId
+    if (!discoveryFence.current.hasScope(requestedProduct)) return
+    const request = discoveryFence.current.begin()
     const api = adminApi()
     if (typeof api.getReleaseDiscoveryState !== 'function') {
       setDiscoveryStale(true); setDiscoveryError('Discovery state is unavailable from this build.')
@@ -231,7 +272,7 @@ function AppVersionsTab() {
     }
     try {
       const rows = await api.getReleaseDiscoveryState(requestedProduct)
-      if (requestedProduct !== productId) return // out-of-order guard
+      if (!discoveryFence.current.isCurrent(request)) return
       if (!Array.isArray(rows)) {
         // Preserve last known discovery as stale; never show another product's row or a fabricated "never".
         setDiscoveryStale(true); setDiscoveryError(rows?.error || 'Discovery state could not be loaded.')
@@ -240,7 +281,7 @@ function AppVersionsTab() {
       setDiscovery(rows.find((r) => r?.product_id === requestedProduct) || null)
       setDiscoveryStale(false); setDiscoveryError(null)
     } catch (e) {
-      if (requestedProduct !== productId) return
+      if (!discoveryFence.current.isCurrent(request)) return
       setDiscoveryStale(true); setDiscoveryError(e?.message || 'Discovery state could not be loaded.')
     }
   }, [productId])
@@ -248,39 +289,44 @@ function AppVersionsTab() {
   useEffect(() => { loadDiscovery() }, [loadDiscovery])
 
   const create = async () => {
-    if (!newRelease.version.trim()) return
+    if (!newRelease.version.trim() || busyRef.current || !actionFence.current.hasScope(productId)) return
+    busyRef.current = true
+    const request = actionFence.current.begin()
     setCreating(true)
     try {
       setError(null); setNotice(null)
       const result = /** @type {{ok?: boolean, error?: string} | null} */ (await window.api.admin.createRelease({ ...newRelease, product_id: productId }))
+      if (!actionFence.current.isCurrent(request)) return
       if (!result?.ok) throw new Error(result?.error || 'Release creation failed. Check the release list before retrying.')
       // success only after authoritative result; keep form data on failure
       setShowCreate(false)
       setNewRelease({ version: '', release_notes: '', channel: 'stable', force_update: false, min_version: '', product_id: productId })
       setNotice('Draft created. Run Check for releases to verify artifacts, then review and approve.')
       await load()
-    } catch (e) { setError(e?.message || 'Release creation failed. Check the release list before retrying.') }
-    finally { setCreating(false) }
+    } catch (e) { if (actionFence.current.isCurrent(request)) setError(e?.message || 'Release creation failed. Check the release list before retrying.') }
+    finally { if (actionFence.current.isCurrent(request)) { busyRef.current = false; setCreating(false) } }
   }
 
   // ---- Release automation: discovery + authoritative activation ----
   const checkForReleases = async (tagOrVersion) => {
-    if (checking) return
+    if (!discoveryAllowed || busyRef.current || !actionFence.current.hasScope(productId)) return
+    busyRef.current = true
+    const request = actionFence.current.begin()
     setChecking(true); setError(null); setNotice(null)
     try {
       const api = adminApi()
       if (typeof api.checkForReleases !== 'function') throw new Error('Check for releases is unavailable')
       const requestedProduct = productId
       const result = await api.checkForReleases(requestedProduct, tagOrVersion ? { tagOrVersion } : {})
-      if (requestedProduct !== productId) return // out-of-order guard
+      if (!actionFence.current.isCurrent(request)) return
       if (!result?.ok) {
         const detail = Array.isArray(result?.results) && result.results[0]?.error ? (result.results[0].error.message || JSON.stringify(result.results[0].error)) : null
         throw new Error(result?.error || detail || 'Release discovery failed. Retry or re-authenticate.')
       }
       setNotice('Release check complete. Review verified drafts before approving.')
       await load(); await loadDiscovery()
-    } catch (e) { setError(e?.message || 'Release discovery failed. Retry or re-authenticate.') }
-    finally { setChecking(false) }
+    } catch (e) { if (actionFence.current.isCurrent(request)) setError(e?.message || 'Release discovery failed. Retry or re-authenticate.') }
+    finally { if (actionFence.current.isCurrent(request)) { busyRef.current = false; setChecking(false) } }
   }
 
   // Row actions always act on the ROW's product/version/revision/fingerprint,
@@ -288,15 +334,13 @@ function AppVersionsTab() {
   // not widen rollout (or retire) a different product's release.
   const rowProductId = (rel) => rel?.product_id || productId
 
-  const mintOperationId = () => (typeof globalThis.crypto?.randomUUID === 'function'
-    ? globalThis.crypto.randomUUID()
-    : `cc-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`)
+  const mintOperationId = () => typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : ''
 
   // Single governed adapter for every release mutation (approve staged/full/
   // artifact, adjust percentage, pause, resume, retire). The legacy
   // updateRelease adapters are gone from this surface: they carried no
   // expected revision/fingerprint and matched by version only.
-  // The operation ID is minted once per frozen intent and retained in state
+  // The operation ID is persisted once per frozen intent
   // until the server confirms, so a dropped acknowledgement retries with the
   // SAME id and identical payload (server replays without double-applying).
   const applyAction = async (rel, action, rolloutPctValue) => {
@@ -311,13 +355,14 @@ function AppVersionsTab() {
       pct = checked.value
     }
     if (action === 'approve_full') pct = 100
-    const fingerprint = releaseIntentFingerprint(rel, action, pct ?? null)
-    const { operationId } = reuseOrMintOperationId(pendingOperation, fingerprint, mintOperationId)
-    setPendingOperation({ fingerprint, operationId })
+    if (busyRef.current || !actionFence.current.hasScope(productId) || rowProductId(rel) !== productId) return null
     const key = `${releaseIdentityKey(rel)}:${action}`
-    if (busyAction) return null
+    busyRef.current = true
+    const request = actionFence.current.begin()
     setBusyAction(key); setError(null); setNotice(null)
     try {
+      const intent = prepareReleaseIntent(window.localStorage, actorId, rel, action, pct ?? null, mintOperationId)
+      const operationId = intent.operationId
       const api = adminApi()
       const result = /** @type {{ok?: boolean, error?: string, code?: string, reauthRequired?: boolean} | null} */ (await api.applyReleaseAction({
         product_id: rowProductId(rel), version: rel.version, action,
@@ -326,16 +371,18 @@ function AppVersionsTab() {
         operation_id: operationId,
         ...((action === 'approve_artifact' || action === 'approve_staged' || action === 'approve_full') && rel.artifact_fingerprint ? { expected_artifact_fingerprint: rel.artifact_fingerprint } : {})
       }))
-      if (!result?.ok) {
+      const confirmed = isConfirmedReleaseIntent(result, rel, action, operationId)
+      if (confirmed || isDefinitiveReleaseRefusal(result)) completeReleaseIntent(window.localStorage, intent)
+      if (!actionFence.current.isCurrent(request)) return null
+      if (!confirmed) {
         const reauth = result?.reauthRequired ? ' Re-authenticate Command Central (fresh reauthentication required) and retry with this same reviewed intent.' : ''
-        throw new Error((result?.error || `Could not ${action}`) + reauth)
+        throw new Error((result?.error || `Release outcome is unknown (operation ${operationId}). Review the audit before retrying the same intent.`) + reauth)
       }
-      setPendingOperation((prev) => (prev?.fingerprint === fingerprint ? null : prev))
       setNotice(`${action} confirmed for v${rel.version}.`)
       await load(); await loadDiscovery()  // success after authoritative result; refresh list
       return result
-    } catch (e) { setError(e?.message || `Could not ${action}`); return null }
-    finally { setBusyAction(null) }
+    } catch (e) { if (actionFence.current.isCurrent(request)) setError(e?.message || `Could not ${action}`); return null }
+    finally { if (actionFence.current.isCurrent(request)) { busyRef.current = false; setBusyAction(null) } }
   }
 
   // Adjust percentage: re-match the frozen full identity against the current
@@ -374,12 +421,29 @@ function AppVersionsTab() {
     const api = adminApi()
     if (typeof api.getReleaseAudit !== 'function') { setError('Release history is unavailable from this build.'); return }
     const requestedProduct = rowProductId(rel)
+    if (!historyFence.current.hasScope(requestedProduct)) return
+    const request = historyFence.current.begin()
     try {
       const rows = await api.getReleaseAudit(requestedProduct, rel.version, 50)
-      if (requestedProduct !== productId) return // out-of-order guard
-      setHistory({ productId: requestedProduct, version: rel.version, revision: rel.revision ?? null, rows: Array.isArray(rows) ? rows : (rows?.rows || []) })
+      if (!historyFence.current.isCurrent(request)) return
+      if (rows?.ok === false || (!Array.isArray(rows) && !Array.isArray(rows?.rows))) throw new Error('Release audit history is unavailable.')
+      const events = Array.isArray(rows) ? rows : rows.rows
+      if (reconcileReleaseIntent(window.localStorage, actorId, rel, events)) {
+        setNotice('The pending local release operation was reconciled with its matching audit event.')
+      }
+      setHistory({ productId: requestedProduct, version: rel.version, revision: rel.revision ?? null, rows: events })
     }
-    catch (e) { setError(e?.message || 'Could not load audit history') }
+    catch (e) { if (historyFence.current.isCurrent(request)) setError(e?.message || 'Could not load audit history') }
+  }
+
+  const selectProduct = (next) => {
+    for (const fence of [listFence, discoveryFence, actionFence, historyFence]) fence.current.setScope(next)
+    busyRef.current = false
+    setProductId(next); setReleases([]); setDiscovery(null); setDiscoveryStale(false); setDiscoveryError(null)
+    setHistory(null); setEditingRelease(null); setStagingRelease(null); setConfirmRelease(null)
+    setError(null); setNotice(null); setCreating(false); setChecking(false); setBusyAction(null)
+    setShowCreate(false); setRecoveryTag('')
+    setNewRelease({ version: '', release_notes: '', channel: 'stable', force_update: false, min_version: '', product_id: next })
   }
 
   const labelForProduct = (pid) => pid === 'hotel' ? 'HotelOS' : pid === 'hospitality-pos' ? 'Restaurant & Bar POS' : 'LodgingOS'
@@ -391,13 +455,13 @@ function AppVersionsTab() {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <select value={productId} onChange={e => { setProductId(e.target.value); setReleases([]); setDiscovery(null); setDiscoveryStale(false); setDiscoveryError(null); setHistory(null); setEditingRelease(null); setStagingRelease(null); setPendingOperation(null); setConfirmRelease(null); setError(null); setNotice(null) }} className="text-xs bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-1.5">
+          <select value={productId} onChange={e => selectProduct(e.target.value)} className="text-xs bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-1.5">
             <option value="lodge-camp">LodgingOS</option><option value="hotel">HotelOS</option><option value="hospitality-pos">Hospitality POS</option>
           </select>
           <p className="text-xs text-gray-400">{releases.length} app versions</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => checkForReleases(recoveryTag.trim() || undefined)} disabled={checking}
+          <button onClick={() => checkForReleases(recoveryTag.trim() || undefined)} disabled={checking || !discoveryAllowed}
             className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 transition-colors flex items-center gap-1">
             <RefreshCw size={12} className={checking ? 'animate-spin' : ''} /> {checking ? 'Checking...' : 'Check for releases'}
           </button>
@@ -414,12 +478,13 @@ function AppVersionsTab() {
       <div className="flex items-center gap-2">
         <input type="text" value={recoveryTag} onChange={e => setRecoveryTag(e.target.value)} placeholder="exact tag or version, e.g. v1.4.0"
           className="w-72 bg-gray-800 border border-gray-700 text-white text-xs rounded-lg px-3 py-1.5" />
-        <button onClick={() => checkForReleases(recoveryTag.trim() || undefined)} disabled={checking || !recoveryTag.trim()}
+        <button onClick={() => checkForReleases(recoveryTag.trim() || undefined)} disabled={checking || !discoveryAllowed || !recoveryTag.trim()}
           className="text-xs px-3 py-1.5 rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-white disabled:opacity-50">
           Reconcile existing release
         </button>
         <span className="text-[10px] text-gray-500">Recovery for releases published before this system was enabled. Same verification + draft review; never auto-approves.</span>
       </div>
+      {!discoveryAllowed && <p className="text-xs text-amber-300">Direct release discovery is unavailable in local or unverified workspaces. Review retained release evidence locally.</p>}
       {/* GitHub publication status + verification + last successful check + rollout status are shown separately */}
       <div className="flex flex-wrap items-center gap-3 text-[10px] text-gray-400 bg-gray-800 rounded-lg px-3 py-2">
         <span>Product: <b className="text-gray-200">{productLabel}</b> <span className="text-gray-500">(binary desktop releases — separate from feature expiry)</span></span>
@@ -622,6 +687,14 @@ function AppVersionsTab() {
 }
 
 export default function Releases() {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = commandCentralOperatorScope(user, authRuntimeStatus)
+  if (!scope || !user?.id) return <p className="text-sm text-amber-300">Sign in to view releases.</p>
+  return <ScopedReleases key={scope} actorId={String(user.id)} />
+}
+
+/** @param {{actorId:string}} props */
+function ScopedReleases({ actorId }) {
   const [tab, setTab] = useState('features')
 
   return (
@@ -639,7 +712,7 @@ export default function Releases() {
         ))}
       </div>
       {tab === 'features' && <FeaturesTab />}
-      {tab === 'versions' && <AppVersionsTab />}
+      {tab === 'versions' && <AppVersionsTab actorId={actorId} />}
     </div>
   )
 }

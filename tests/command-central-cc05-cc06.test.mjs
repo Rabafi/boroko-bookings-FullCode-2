@@ -17,6 +17,18 @@ import {
   buildWorkList, isLeadWorkStage, isLiveWorkStatus, normalizeWorkItemStates
 } from '../src/renderer/src/components/command-central/workList.js'
 
+test('large cached work lists rank valid dates first and break equal dates by stable identity', () => {
+  const rows = [
+    { id: 'z', status: 'open', created_at: 'invalid' },
+    { id: 'b', status: 'open', created_at: '2026-12-22T10:00:00Z' },
+    { id: 'a', status: 'open', created_at: '2026-12-22T10:00:00Z' },
+    { id: 'c', status: 'open', created_at: '2026-12-22T09:00:00Z' }
+  ]
+  const result = buildWorkList({ data: { urgent_tickets: rows } })
+  assert.deepEqual(result.items.map((item) => item.entityId), ['c', 'a', 'b', 'z'])
+  assert.equal(result.countsBySource.failed_devices, null)
+})
+
 // ── CC03 destination alignment ─────────────────────────────────────────────
 
 test('sidebar regroups into six everyday destinations plus Advanced footer', () => {

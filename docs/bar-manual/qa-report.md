@@ -1,5 +1,13 @@
 # Candidate v2 QA report — Tsa Bonno Bar customer manual and quick-start
 
+## 22 December reviewed cash briefing
+
+The focused rendered test passed with fictional data. S35 provides a raw and annotated candidate capture. The approved PDFs and manifest remain unchanged. Layout review and packaged offline guide verification remain open.
+
+## 22 December source review
+
+The manuscript and quick-start contain updated workflow instructions. Local rendered checks passed for price check and product preview. The approved PDF pair and matching layout runtime were unavailable, so page inspection, approval and packaged offline access remain open. No candidate has been promoted.
+
 Review date: 06 October 2026  
 Product: hospitality-pos 1.5.7  
 Operating mode: Bar  

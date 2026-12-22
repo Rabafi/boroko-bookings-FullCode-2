@@ -1,0 +1,1 @@
+Removed generated C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\dist\hospitality-pos\win-unpacked; 724850730 bytes; all key resource hashes matched NSIS extraction evidence; C free 3658301440. Installer retained.

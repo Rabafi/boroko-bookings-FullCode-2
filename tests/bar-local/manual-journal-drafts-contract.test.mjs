@@ -18,11 +18,11 @@ const envelope = (filters) => ({
   filters
 })
 
-test('accounting.manual_journal_drafts is registered at accounting.read and counted in the handshake (96 queries)', () => {
+test('accounting.manual_journal_drafts is registered at accounting.read and counted in the handshake', () => {
   const definition = getQuery('accounting.manual_journal_drafts')
   assert.equal(definition.version, 1)
   assert.equal(definition.capability, 'accounting.read')
-  assert.equal(Object.keys(QUERIES).length, 96, 'adding the drafts list moves the query handshake 95 -> 96')
+  assert.equal(Object.keys(QUERIES).length, 104, 'published briefing extends the query registry')
   assert.ok(modernQueries.has('accounting.manual_journal_drafts'), 'modern client allowlist must offer the query')
   assert.ok(legacyQueries.has('accounting.manual_journal_drafts'), 'legacy client allowlist must offer the query')
 })

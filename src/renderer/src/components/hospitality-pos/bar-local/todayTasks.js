@@ -22,6 +22,8 @@ export const OLD_TAB_MS = 3 * 60 * 60 * 1000
  *   lowStockCount?: number,
  *   cashupPendingCount?: number,
  *   billsSummary?: Record<string, unknown>|null,
+ *   accountingChecks?: {period:string,groups:Record<string,number|null>}|null,
+ *   protectionIssue?: {label:string, reasonCode:string}|null,
  * }} snapshot
  * @returns {Array<{kind:string, id:string, stage:string, urgency:number, reasonCode:string, entityRef:string|null, asOf:string, requiredCapability:string|null, actionKey:string}>}
  */
@@ -95,6 +97,31 @@ export function buildTodayTasks(snapshot) {
     })
   }
 
+  const accounting = snap.accountingChecks
+  if (accounting && /^\d{4}-(0[1-9]|1[0-2])$/.test(accounting.period)) {
+    const definitions = [
+      ['bank', 'during-shift', 'bank-checks'], ['documents', 'during-shift', 'document-checks'],
+      ['payroll', 'before-close', 'payroll-checks'], ['close', 'before-close', 'close-checks']
+    ]
+    for (const [kind, stage, reason] of definitions) {
+      const count = accounting.groups?.[kind]
+      if (!Number.isSafeInteger(count) || count <= 0) continue
+      push({ kind: `${kind}-review`, id: `accounting:${kind}:${accounting.period}`, stage, urgency: 2,
+        reasonCode: reason, entityRef: accounting.period, requiredCapability: 'accounting.manage', actionKey: kind })
+    }
+  }
+
+  // The caller supplies only a verified local protection action.
+  const protection = snap.protectionIssue
+  if (protection && ['save_now', 'setup_copy', 'reconnect_drive', 'retry_copy', 'check_key', 'test_backup', 'review_result'].includes(protection.reasonCode)) {
+    push({
+      kind: 'protection-review', id: 'protection:local', stage: 'before-opening',
+      urgency: 2, reasonCode: 'protection-incomplete', entityRef: null,
+      requiredCapability: 'backup.manage', actionKey: 'local-protection',
+      label: protection.label
+    })
+  }
+
   tasks.sort((a, b) =>
     (TODAY_STAGES.indexOf(String(a.stage)) - TODAY_STAGES.indexOf(String(b.stage)))
     || (Number(a.urgency) - Number(b.urgency))
@@ -144,13 +171,20 @@ const TODAY_REASON_TEXT = Object.freeze({
   'bills-due-today': 'Due today',
   'bills-due-in-seven-days': 'Due within 7 days',
   'bills-overdue': 'Past its due date',
-  'cashup-awaiting-review': 'Awaiting manager review'
+  'cashup-awaiting-review': 'Awaiting manager review',
+  'bank-checks': 'Review this month’s bank reconciliation checks',
+  'document-checks': 'Review draft supplier documents for this month',
+  'payroll-checks': 'Review unfinished payroll runs for this month',
+  'close-checks': 'Review this month’s journal checks'
 })
 
 /** Operator-readable reason line for a Today task (never the raw reasonCode). */
 export function todayTaskReasonText(task) {
+  if (task?.kind === 'protection-review') return 'Review the latest local protection check'
   const code = String(task?.reasonCode || '')
-  return TODAY_REASON_TEXT[code] || String(task?.kind || '')
+  const reason = TODAY_REASON_TEXT[code] || String(task?.kind || '')
+  return ['bank-checks','document-checks','payroll-checks','close-checks'].includes(code) && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(task?.entityRef || ''))
+    ? `${reason} · ${task.entityRef}` : reason
 }
 
 /** Top tasks per stage with critical blockers always retained. */

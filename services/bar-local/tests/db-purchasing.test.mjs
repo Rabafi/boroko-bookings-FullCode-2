@@ -36,7 +36,7 @@ async function createPurchaseOrder(h, supplierId, lines, operationId = undefined
 }
 
 test('purchasing supports suppliers, approved orders, partial receipts and guarded completion', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro'] })
   const productA = await createProduct(h, 'PUR-A', 'Purchase Product A')
   const productB = await createProduct(h, 'PUR-B', 'Purchase Product B', '0')
 

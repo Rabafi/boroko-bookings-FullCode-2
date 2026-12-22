@@ -47,7 +47,8 @@ function makeHarness(overrides = {}) {
     dispatchGovernedReset: async (input) => {
       calls.dispatch += 1
       calls.dispatchArgs.push(input)
-      return { success: true, status: 'committed', deleted_counts: { ...COUNTS } }
+      return { success: true, status: 'committed', operation_id: 'op-fixed-1',
+        preview_id: '33333333-3333-4333-8333-333333333333', preview_digest: 'digest-1', deleted_counts: { ...COUNTS } }
     },
     lookupReceipt: async (input) => {
       calls.lookup += 1
@@ -229,6 +230,7 @@ test('CC24 timeout-after-commit recovers the exact receipt under the same operat
     harness.calls.dispatch += 1
     committed.set(input.operationId, {
       success: true, status: 'committed', operation_id: input.operationId,
+      preview_id: input.binding.previewId, preview_digest: input.binding.previewDigest,
       deleted_counts: { ...COUNTS }
     })
     throw new Error('network timeout: response lost after commit')
@@ -237,7 +239,7 @@ test('CC24 timeout-after-commit recovers the exact receipt under the same operat
     harness.calls.lookup += 1
     harness.calls.lookupArgs.push(input)
     const result = committed.get(input.operationId)
-    return result ? { success: true, found: true, status: 'completed', result } : null
+    return result ? { success: true, found: true, status: 'completed', operation_id: input.operationId, result } : null
   }
   const runner = createTestResetRunner(harness.deps)
   const result = await runner(LODGE_A, harness.payload())
@@ -248,6 +250,41 @@ test('CC24 timeout-after-commit recovers the exact receipt under the same operat
   assert.equal(harness.calls.lookup, 1)
   assert.equal(harness.calls.lookupArgs[0].operationId, 'op-fixed-1')
   assert.equal(harness.calls.lookupArgs[0].previewId, '33333333-3333-4333-8333-333333333333')
+})
+
+test('CC24 malformed response reconciles only an explicit matching committed receipt', async () => {
+  for (const receipt of [
+    null,
+    { success: true, status: 'completed', operation_id: 'other', result: { success: true } },
+    { success: true, status: 'completed', operation_id: 'op-fixed-1', result: {} }
+  ]) {
+    const harness = makeHarness()
+    harness.deps.dispatchGovernedReset = async () => { harness.calls.dispatch++; return {} }
+    harness.deps.lookupReceipt = async () => { harness.calls.lookup++; return receipt }
+    const runner = createTestResetRunner(harness.deps)
+    await assert.rejects(runner(LODGE_A, harness.payload()), /outcome is unknown \(operation op-fixed-1\)/)
+    assert.equal(harness.calls.dispatch, 1)
+    assert.equal(harness.calls.lookup, 1)
+    assert.equal(harness.calls.refresh, 0)
+  }
+  const harness = makeHarness()
+  harness.deps.dispatchGovernedReset = async () => { harness.calls.dispatch++; return null }
+  harness.deps.lookupReceipt = async () => ({ success: true, status: 'completed', operation_id: 'op-fixed-1',
+    result: { success: true, status: 'committed', operation_id: 'op-fixed-1', preview_id: harness.binding.previewId, preview_digest: harness.binding.previewDigest } })
+  const result = await createTestResetRunner(harness.deps)(LODGE_A, harness.payload())
+  assert.equal(result.recovered_from_lost_response, true)
+  assert.equal(harness.calls.dispatch, 1)
+})
+
+test('CC24 a committed response for a different preview remains unknown', async () => {
+  const harness = makeHarness()
+  harness.deps.dispatchGovernedReset = async () => {
+    harness.calls.dispatch++
+    return { success: true, status: 'committed', operation_id: 'op-fixed-1', preview_id: 'other', preview_digest: 'digest-1' }
+  }
+  await assert.rejects(createTestResetRunner(harness.deps)(LODGE_A, harness.payload()), /outcome is unknown/)
+  assert.equal(harness.calls.lookup, 1)
+  assert.equal(harness.calls.refresh, 0)
 })
 
 test('CC24 lost response with no receipt stays unknown under the same operation id', async () => {

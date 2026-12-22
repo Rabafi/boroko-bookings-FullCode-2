@@ -21,8 +21,17 @@ const hposNavSource = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 
 
 const terminalSource = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'components', 'hospitality-pos', 'HposTerminal.jsx'), 'utf8')
 
-function createHarness({ packaged = false, shellError = '', fsModule = fs } = {}) {
+function createHarness({ packaged = true, includeDocuments = true, shellError = '', fsModule = fs } = {}) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tsa-bonno-bar-guides-'))
+  const guideRoot = path.join(tempRoot, 'bar-guides')
+  // IPC behavior uses isolated fixture bytes. Approval and package parity
+  // remain separate tests against the real release files and manifest.
+  if (includeDocuments) {
+    fs.mkdirSync(guideRoot)
+    for (const definition of Object.values(BAR_GUIDE_DOCUMENTS)) {
+      fs.writeFileSync(path.join(guideRoot, definition.filename), '%PDF-1.4\nfixture ' + definition.id)
+    }
+  }
   const documentsPath = path.join(tempRoot, 'documents')
   fs.mkdirSync(documentsPath, { recursive: true })
   const handlers = new Map()
@@ -35,7 +44,7 @@ function createHarness({ packaged = false, shellError = '', fsModule = fs } = {}
   const BrowserWindow = { fromWebContents: (sender) => ({ sender }) }
   const dialog = { showSaveDialog: async (win, options) => { dialogCalls.push({ win, options }); return dialogResults.shift() || { canceled: true } } }
   registerBarGuideIpc({ ipcMain, app, shell, BrowserWindow, dialog, fsModule, buildProductId: 'hospitality-pos', currentDir: path.join(root, 'src', 'main'), resourcesPath: tempRoot })
-  return { tempRoot, documentsPath, handlers, openedPaths, dialogCalls, dialogResults }
+  return { tempRoot, guideRoot, documentsPath, handlers, openedPaths, dialogCalls, dialogResults }
 }
 
 function getHandler(harness, channel) {
@@ -76,10 +85,16 @@ test('hospitality-pos packages only the approved Bar guide pair and manifest', (
 })
 
 test('Bar guide resolver accepts fixed IDs and rejects arbitrary identifiers or paths', () => {
-  const resolved = resolveBarGuideFile('bar-manual', { currentDir: path.join(root, 'src', 'main') })
-  assert.equal(path.basename(resolved.path), BAR_GUIDE_DOCUMENTS['bar-manual'].filename)
-  assert.throws(() => resolveBarGuideFile('../output/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf', { currentDir: path.join(root, 'src', 'main') }), /Unknown Bar guide/)
-  assert.throws(() => resolveBarGuideFile('file:///customer.pdf', { currentDir: path.join(root, 'src', 'main') }), /Unknown Bar guide/)
+  const harness = createHarness()
+  const options = { packaged: true, resourcesPath: harness.tempRoot }
+  try {
+    const resolved = resolveBarGuideFile('bar-manual', options)
+    assert.equal(path.basename(resolved.path), BAR_GUIDE_DOCUMENTS['bar-manual'].filename)
+    assert.throws(() => resolveBarGuideFile('../output/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf', options), /Unknown Bar guide/)
+    assert.throws(() => resolveBarGuideFile('file:///customer.pdf', options), /Unknown Bar guide/)
+  } finally {
+    cleanupHarness(harness)
+  }
 })
 
 test('existing directory package contains the approved guide pair', (t) => {
@@ -127,13 +142,13 @@ test('Bar guide handlers execute open and save successfully for both document ID
     for (const definition of Object.values(BAR_GUIDE_DOCUMENTS)) {
       const openResult = await open({ sender: 'test-web-contents' }, definition.id)
       assert.deepEqual(openResult, { success: true, documentId: definition.id })
-      assert.equal(harness.openedPaths.at(-1), path.join(pdfRoot, definition.filename))
+      assert.equal(harness.openedPaths.at(-1), path.join(harness.guideRoot, definition.filename))
 
       const destination = path.join(harness.documentsPath, definition.filename)
       harness.dialogResults.push({ canceled: false, filePath: destination })
       const saveResult = await save({ sender: 'test-web-contents' }, definition.id)
       assert.deepEqual(saveResult, { success: true, documentId: definition.id, filePath: destination })
-      assert.equal(sha256(destination), sha256(path.join(pdfRoot, definition.filename)))
+      assert.equal(sha256(destination), sha256(path.join(harness.guideRoot, definition.filename)))
       assert.equal(harness.dialogCalls.at(-1).options.title, 'Save ' + definition.label)
       assert.equal(harness.dialogCalls.at(-1).options.defaultPath, destination)
     }
@@ -191,7 +206,7 @@ test('Bar guide open reports viewer failures safely for both document IDs', asyn
 })
 
 test('Bar guide handlers report missing packaged files without opening a dialog', async () => {
-  const harness = createHarness({ packaged: true })
+  const harness = createHarness({ packaged: true, includeDocuments: false })
   try {
     const open = getHandler(harness, 'barGuides:open')
     const save = getHandler(harness, 'barGuides:save')

@@ -1,0 +1,464 @@
+{
+  "old": {
+    "files": 83,
+    "controls": 1515
+  },
+  "current": {
+    "files": 169,
+    "controls": 2267,
+    "unverified": 2218,
+    "excluded": 49
+  },
+  "added": [
+    "src/renderer/src/components/hospitality-pos/bar-local/tenderMath.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/SalesAlternativesDialog.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/salesSuggestions.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/basketEdits.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/PriceCheckDialog.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/productSearchIndex.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/nativeTillApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposLocalOps.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposOpenChecksApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposDisplaysApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposFloorApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/repeatRound.js",
+    "src/renderer/src/components/restaurant/barLocalWorkforceAttendanceApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/BarLocalWorkActionBanner.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/workAction.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposMyShiftApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/LedgerReconciliation.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/ledgerReconciliation.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/dailyBriefing.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposReservationsApi.js",
+    "src/renderer/src/components/hospitality-pos/DenominationCountInput.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposCashupApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposDrawerApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposDelegatedCashupApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalOutletAdminApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/drawerCloseBlockers.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposExpenseApi.js",
+    "src/renderer/src/components/hospitality-pos/RecurringExpensePanel.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposRecurringExpenseApi.js",
+    "src/renderer/src/components/restaurant/barLocalRestaurantStockApi.js",
+    "src/renderer/src/components/restaurant/stockPlanningReview.js",
+    "src/renderer/src/components/restaurant/purchaseSuggestionClassifier.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/nativeStockApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/countVariancePatterns.js",
+    "src/renderer/src/components/restaurant/barLocalStockProApi.js",
+    "src/renderer/src/components/restaurant/barLocalWorkforceScheduleApi.js",
+    "src/renderer/src/components/restaurant/RestaurantLocalTips.jsx",
+    "src/renderer/src/components/restaurant/barLocalTipsApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposVoucherApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposStationsApi.js",
+    "src/renderer/src/components/restaurant/replenishmentPlan.js",
+    "src/renderer/src/components/restaurant/barLocalPurchasingApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposKitchenApi.js",
+    "src/renderer/src/components/restaurant/barLocalStaffPerformanceApi.js",
+    "src/renderer/src/components/restaurant/barLocalRecipesApi.js",
+    "src/renderer/src/components/hospitality-pos/BarLocalModifierManager.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/ProductMarginPreview.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/productMargin.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/productCatalogueAssist.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/CataloguePriceBatch.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposControlApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposTeamLocalApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposStaffLocalApi.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposCustomerApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalAccountingApi.js",
+    "src/renderer/src/components/restaurant-accounting/AccountingPromptDialog.jsx",
+    "src/renderer/src/components/restaurant-accounting/trialBalanceResponse.js",
+    "src/renderer/src/components/restaurant-accounting/localAccountingCsv.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalBalanceSheetApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalGeneralLedgerApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalManualJournalApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalAccountsPayableApi.js",
+    "src/renderer/src/components/restaurant-accounting/apExactAmounts.js",
+    "src/renderer/src/components/restaurant-accounting/bankStatementParser.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalBankReconciliationApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalTaxReturnsApi.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalBudgetsApi.js",
+    "src/renderer/src/components/restaurant-accounting/PayrollComparisonPanel.jsx",
+    "src/renderer/src/components/restaurant-accounting/payrollComparison.js",
+    "src/renderer/src/components/restaurant-accounting/barLocalPayrollApi.js",
+    "src/renderer/src/components/restaurant/barLocalMultiOutletApi.js",
+    "src/renderer/src/components/hospitality-pos/LocalCatalogueTransfer.jsx",
+    "src/renderer/src/components/hospitality-pos/LocalBarReportingSetup.jsx",
+    "src/renderer/src/components/hospitality-pos/barReportingStatusPersistence.js",
+    "src/renderer/src/components/BarTrialAddonToggles.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposSetupReadiness.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposDevicePreferencesApi.js",
+    "src/renderer/src/components/hospitality-pos/BarReplacementConnection.jsx",
+    "src/renderer/src/components/hospitality-pos/BarRecoveryPanel.tsx",
+    "src/renderer/src/components/hospitality-pos/BarRecoveryHelp.jsx",
+    "src/renderer/src/components/hospitality-pos/barRecoveryTimeline.js",
+    "src/renderer/src/components/hospitality-pos/barRecoveryIncident.js",
+    "src/renderer/src/components/hospitality-pos/barRecoveryKeyCheck.js",
+    "src/renderer/src/components/hospitality-pos/barRecoveryProtection.js",
+    "src/renderer/src/components/hospitality-pos/barRecoveryAudit.js",
+    "src/renderer/src/components/hospitality-pos/HposNoticeCenter.jsx"
+  ],
+  "removed": [],
+  "changed": [
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposTerminal.jsx",
+      "oldControls": 88,
+      "newControls": 127
+    },
+    {
+      "file": "src/renderer/src/components/shared/POSReceipt.jsx",
+      "oldControls": 6,
+      "newControls": 9
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposTillOperatorDialog.jsx",
+      "oldControls": 7,
+      "newControls": 7
+    },
+    {
+      "file": "src/renderer/src/components/shared/ErrorNotice.jsx",
+      "oldControls": 1,
+      "newControls": 1
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposOpenChecks.jsx",
+      "oldControls": 24,
+      "newControls": 43
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposUi.jsx",
+      "oldControls": 1,
+      "newControls": 1
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposMyShift.jsx",
+      "oldControls": 19,
+      "newControls": 29
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposReports.jsx",
+      "oldControls": 22,
+      "newControls": 23
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposServiceReservations.jsx",
+      "oldControls": 29,
+      "newControls": 29
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposMyCashup.jsx",
+      "oldControls": 10,
+      "newControls": 17
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposCashupProofs.jsx",
+      "oldControls": 4,
+      "newControls": 4
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposSharedShiftClose.jsx",
+      "oldControls": 13,
+      "newControls": 31
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposDrawerMovements.jsx",
+      "oldControls": 12,
+      "newControls": 15
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposCashClose.jsx",
+      "oldControls": 16,
+      "newControls": 31
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/hposCashupState.js",
+      "oldControls": 0,
+      "newControls": 0
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposDrawerClose.jsx",
+      "oldControls": 11,
+      "newControls": 26
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantWorkspace.jsx",
+      "oldControls": 1,
+      "newControls": 1
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposExpenses.jsx",
+      "oldControls": 27,
+      "newControls": 47
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantFinanceOverview.jsx",
+      "oldControls": 2,
+      "newControls": 2
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantInventoryLots.jsx",
+      "oldControls": 25,
+      "newControls": 52
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/BarWorkforceSchedule.jsx",
+      "oldControls": 16,
+      "newControls": 17
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantGrowthControls.jsx",
+      "oldControls": 24,
+      "newControls": 33
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantCommercialControl.jsx",
+      "oldControls": 24,
+      "newControls": 24
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantStations.jsx",
+      "oldControls": 8,
+      "newControls": 9
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantPurchaseSuggestions.jsx",
+      "oldControls": 6,
+      "newControls": 14
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantKitchenAnalytics.jsx",
+      "oldControls": 4,
+      "newControls": 4
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantPrepBatches.jsx",
+      "oldControls": 28,
+      "newControls": 31
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantStaffPerformance.jsx",
+      "oldControls": 3,
+      "newControls": 3
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantRecipeVariance.jsx",
+      "oldControls": 4,
+      "newControls": 4
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantCombos.jsx",
+      "oldControls": 27,
+      "newControls": 28
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantReservations.jsx",
+      "oldControls": 36,
+      "newControls": 36
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantOwnerDigest.jsx",
+      "oldControls": 1,
+      "newControls": 1
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantAlerts.jsx",
+      "oldControls": 3,
+      "newControls": 3
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantChecklists.jsx",
+      "oldControls": 5,
+      "newControls": 5
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantCustomers.jsx",
+      "oldControls": 12,
+      "newControls": 12
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantDailyClose.jsx",
+      "oldControls": 2,
+      "newControls": 2
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantShifts.jsx",
+      "oldControls": 7,
+      "newControls": 10
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantPurchasing.jsx",
+      "oldControls": 41,
+      "newControls": 49
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantStock.jsx",
+      "oldControls": 38,
+      "newControls": 41
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantRecipes.jsx",
+      "oldControls": 16,
+      "newControls": 18
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposMenu.jsx",
+      "oldControls": 39,
+      "newControls": 50
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposProductWizard.jsx",
+      "oldControls": 29,
+      "newControls": 34
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantKitchen.jsx",
+      "oldControls": 7,
+      "newControls": 8
+    },
+    {
+      "file": "src/renderer/src/components/restaurant/RestaurantTables.jsx",
+      "oldControls": 13,
+      "newControls": 13
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposControl.jsx",
+      "oldControls": 23,
+      "newControls": 26
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposFloorPlan.jsx",
+      "oldControls": 7,
+      "newControls": 7
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposKitchen.jsx",
+      "oldControls": 13,
+      "newControls": 13
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposStock.jsx",
+      "oldControls": 55,
+      "newControls": 68
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/hposStockState.js",
+      "oldControls": 0,
+      "newControls": 0
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposTeam.jsx",
+      "oldControls": 15,
+      "newControls": 16
+    },
+    {
+      "file": "src/renderer/src/components/Staff.jsx",
+      "oldControls": 55,
+      "newControls": 74
+    },
+    {
+      "file": "src/renderer/src/components/shared/UsageUpgradePrompt.jsx",
+      "oldControls": 5,
+      "newControls": 5
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposCustomers.jsx",
+      "oldControls": 12,
+      "newControls": 14
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantChartOfAccounts.jsx",
+      "oldControls": 16,
+      "newControls": 19
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantAccountingUi.jsx",
+      "oldControls": 4,
+      "newControls": 4
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantGeneralLedger.jsx",
+      "oldControls": 28,
+      "newControls": 40
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantAccountsPayable.jsx",
+      "oldControls": 46,
+      "newControls": 61
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantBankReconciliation.jsx",
+      "oldControls": 31,
+      "newControls": 55
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantTaxReturns.jsx",
+      "oldControls": 29,
+      "newControls": 39
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantBudgets.jsx",
+      "oldControls": 14,
+      "newControls": 26
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantBalanceSheet.jsx",
+      "oldControls": 7,
+      "newControls": 8
+    },
+    {
+      "file": "src/renderer/src/components/restaurant-accounting/RestaurantPayroll.jsx",
+      "oldControls": 58,
+      "newControls": 120
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposBusinessControl.jsx",
+      "oldControls": 52,
+      "newControls": 52
+    },
+    {
+      "file": "src/renderer/src/components/MultiOutletPos.jsx",
+      "oldControls": 57,
+      "newControls": 82
+    },
+    {
+      "file": "src/renderer/src/components/DataManagement.jsx",
+      "oldControls": 11,
+      "newControls": 12
+    },
+    {
+      "file": "src/renderer/src/components/StarterBackup.jsx",
+      "oldControls": 27,
+      "newControls": 27
+    },
+    {
+      "file": "src/renderer/src/components/DataImport.jsx",
+      "oldControls": 28,
+      "newControls": 28
+    },
+    {
+      "file": "src/renderer/src/components/Settings.jsx",
+      "oldControls": 68,
+      "newControls": 132
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposSystemHealth.jsx",
+      "oldControls": 76,
+      "newControls": 113
+    },
+    {
+      "file": "src/renderer/src/components/POSDisplays.jsx",
+      "oldControls": 10,
+      "newControls": 12
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposLayout.jsx",
+      "oldControls": 21,
+      "newControls": 21
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposNav.jsx",
+      "oldControls": 24,
+      "newControls": 24
+    }
+  ],
+  "scope": "Static source inventory only; semantic review and current guide approval remain outstanding."
+}

@@ -1,0 +1,120 @@
+// @ts-check
+// Only structured, reviewed classifications participate in grouping. Free text,
+// device names, customer input and stack traces are deliberately never read.
+const CAUSES = new Set(['cloud-sync-scope', 'local-outcome-unknown', 'authentication-required', 'forbidden',
+  'insufficient-disk', 'update-package-invalid', 'network-policy', 'stock-unavailable', 'recovery-unverified'])
+const WORKFLOWS = new Set(['cloud-sync', 'sale', 'recovery', 'licence', 'setup', 'update', 'stock'])
+const CLASSES = new Set(['timeout', 'permission', 'configuration', 'storage', 'unavailable', 'integrity', 'unknown'])
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|rc)(?:\.\d{1,4})?)?$/
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0
+const token = (value) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? value : null
+const version = (value) => typeof value === 'string' && VERSION.test(value) ? value : null
+const time = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null
+
+/** Project explicitly permitted structured incident evidence. Installation and
+ * attempt IDs are used only for deduplication and are never returned in keys.
+ * Unknown or unverified installations do not enter the denominator.
+ * @param {{signals?:unknown,installations?:unknown,authorizedAuthorities?:unknown,now?:number,minSample?:number,windowMs?:number}} input
+ */
+export function groupSupportIncidents({ signals, installations, authorizedAuthorities, now = Date.now(), minSample = 5, windowMs = 30 * 86400000 }) {
+  if (!Array.isArray(signals) || !Array.isArray(installations) || !Array.isArray(authorizedAuthorities)
+    || !Number.isSafeInteger(minSample) || minSample < 1 || !Number.isFinite(windowMs) || windowMs <= 0) return []
+  const authorized = new Set(authorizedAuthorities.map(token).filter(Boolean))
+  const eligible = new Map()
+  const latest = new Map()
+  for (const row of installations) {
+    if (!row || typeof row !== 'object') continue
+    const authority = token(row.authority_id), app = version(row.app_version), component = version(row.component_version)
+    const at = time(row.observed_at)
+    if (!authority || !authorized.has(authority) || at === null || at > now || now - at > windowMs) continue
+    const prior = latest.get(authority)
+    const classification = row.verified === true && row.eligible === true && app && component ? JSON.stringify([app, component]) : null
+    if (!prior || at > prior.at) latest.set(authority, { at, classification })
+    else if (at === prior.at && classification !== prior.classification) latest.set(authority, { at, classification: null })
+  }
+  for (const [authority, observation] of latest) {
+    if (!observation.classification) continue
+    const key = observation.classification
+    if (!eligible.has(key)) eligible.set(key, new Set())
+    eligible.get(key).add(authority)
+  }
+  const attempts = new Map()
+  for (const row of signals) {
+    if (!row || typeof row !== 'object') continue
+    const authority = token(row.authority_id), attempt = token(row.attempt_id)
+    const app = version(row.app_version), component = version(row.component_version), at = time(row.observed_at)
+    if (!authority || !authorized.has(authority) || !attempt || !app || !component || at === null || at > now
+      || now - at > windowMs || row.verified !== true || !CAUSES.has(row.cause) || !WORKFLOWS.has(row.workflow)
+      || !CLASSES.has(row.failure_class)) continue
+    const key = JSON.stringify([row.cause, app, component, row.workflow, row.failure_class])
+    const identity = JSON.stringify([key, authority, attempt])
+    const previous = attempts.get(identity)
+    const resolvedAt = row.resolved === true && row.resolution_verified === true ? at : null
+    attempts.set(identity, { key, authority, first: previous ? Math.min(previous.first, at) : at,
+      last: previous ? Math.max(previous.last, at) : at,
+      resolvedAt: resolvedAt === null ? previous?.resolvedAt ?? null : Math.max(previous?.resolvedAt ?? 0, resolvedAt) })
+  }
+  const groups = new Map()
+  for (const entry of [...attempts.values()].sort((a, b) => a.first - b.first || compare(a.key, b.key))) {
+    if (!groups.has(entry.key)) groups.set(entry.key, { attempts: 0, resolved: 0, first: entry.first, last: entry.last, sites: new Set(), priorResolved: new Map(), recurrence: 0 })
+    const group = groups.get(entry.key)
+    group.attempts++; group.last = Math.max(group.last, entry.last); group.sites.add(entry.authority)
+    if ((group.priorResolved.get(entry.authority) ?? Infinity) < entry.first) group.recurrence++
+    if (entry.resolvedAt !== null) { group.resolved++; group.priorResolved.set(entry.authority, Math.max(group.priorResolved.get(entry.authority) ?? 0, entry.resolvedAt)) }
+  }
+  return [...groups.entries()].sort(([a], [b]) => compare(a, b)).map(([key, group]) => {
+    const [cause, appVersion, componentVersion, workflow, failureClass] = JSON.parse(key)
+    const population = eligible.get(JSON.stringify([appVersion, componentVersion])) || new Set()
+    const affected = [...group.sites].filter((id) => population.has(id)).length
+    return { key, cause, appVersion, componentVersion, workflow, failureClass, occurrences: group.attempts,
+      installations: group.sites.size, firstSeen: new Date(group.first).toISOString(), lastSeen: new Date(group.last).toISOString(),
+      verifiedResolutions: group.resolved, recurrence: group.recurrence, eligible: population.size,
+      affectedEligible: affected, association: population.size >= minSample ? affected / population.size : null }
+  })
+}
+
+/** A retained, hash-checked Bar snapshot can establish only the fields it
+ * contains. Missing steps and incident history stay unknown.
+ * @param {unknown} envelope @param {string} businessId @param {number} [now]
+ */
+export function projectSupportSnapshot(envelope, businessId, now = Date.now()) {
+  if (!envelope || typeof envelope !== 'object') return null
+  const wrapper = /** @type {Record<string, any>} */ (envelope)
+  const s = wrapper.snapshot
+  const observed = time(s?.observed_at)
+  if (!s || s.kind !== 'bar-support-snapshot' || s.version !== 1 || s.complete !== true || s.business_id !== businessId
+    || !token(s.authority_id) || !Number.isSafeInteger(s.revision) || s.revision < 1 || wrapper.revision !== s.revision
+    || observed === null || observed > now) return null
+  const ack = typeof s.licence?.installation_ack === 'boolean' ? s.licence.installation_ack : null
+  const assigned = ['assigned', 'unassigned'].includes(s.licence?.assignment_state) ? s.licence.assignment_state : null
+  const pending = Number.isSafeInteger(s.local_state?.pending_operations) && s.local_state.pending_operations >= 0 ? s.local_state.pending_operations : null
+  const date = (value) => {
+    const at = time(value)
+    return at === null || at > observed ? null : new Date(at).toISOString()
+  }
+  return { businessId, revision: s.revision, observedAt: new Date(observed).toISOString(),
+    generation: Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : null,
+    freshness: now - observed > 86400000 ? 'stale' : 'known', appVersion: version(s.product_version),
+    licenceAssignment: assigned, licenceAcknowledged: ack, pendingOperations: pending,
+    lastReportingReceipt: date(s.categories?.reporting?.last_verified_at),
+    lastRecoveryEvidence: date(s.categories?.recovery?.last_verified_at),
+    lastSyncAttempt: null, incidentCoverage: 'unknown', protectionCoverage: 'unknown' }
+}
+
+/** Local draft text only. It never sends a message or suggests a remote fix.
+ * @param {ReturnType<typeof projectSupportSnapshot>} snapshot @param {number|null} openCases
+ */
+export function supportDraftForSnapshot(snapshot, openCases) {
+  if (!snapshot) return ''
+  const show = (value) => value === null ? 'Unknown' : String(value)
+  const next = snapshot.freshness === 'stale' ? 'Request a fresh authorized support snapshot.'
+    : snapshot.licenceAssignment === 'assigned' && snapshot.licenceAcknowledged === false ? 'Review licence installation acknowledgement in Licensing.'
+      : snapshot.pendingOperations > 0 ? 'Review local operations in System Health before retrying.'
+        : 'Review the selected company’s open cases and verify the reported symptom.'
+  return ['Support review', 'Symptom: Awaiting confirmation', 'Confirmed impact: Unknown',
+    `Known state: snapshot ${snapshot.revision}, observed ${snapshot.observedAt} (${snapshot.freshness}); app ${show(snapshot.appVersion)}.`,
+    `Licence assignment: ${show(snapshot.licenceAssignment)}; acknowledgement: ${show(snapshot.licenceAcknowledged)}; pending local operations: ${show(snapshot.pendingOperations)}; open cases: ${show(openCases)}.`,
+    `Last reporting receipt: ${show(snapshot.lastReportingReceipt)}; last Sync attempt: Unknown.`,
+    `Last recovery evidence: ${show(snapshot.lastRecoveryEvidence)}. Incident history and protection coverage: Unknown.`,
+    'Attempted safe steps: None recorded in this snapshot.', `Recommended next action: ${next}`].join('\n')
+}

@@ -34,6 +34,7 @@ const MAX_INBOX_ENTRIES = 100
 const SHA256_RE = /^[a-f0-9]{64}$/i
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+
 export interface UpdateCheckpointContext {
   readonly version: string
   readonly manifestPath: string

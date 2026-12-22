@@ -415,6 +415,7 @@ function CapabilityRoute({ capability, children }) {
 
 // ── Update Banner ─────────────────────────────────────────────────────────────
 function UpdateBanner() {
+  const navigate = useNavigate()
   const UPDATE_SNOOZE_KEY = 'bb_update_snooze_until'
   const [state, setState] = useState(null) // null | 'available' | 'downloading' | 'ready' | 'error'
   const [updateInfo, setUpdateInfo] = useState(null)
@@ -424,6 +425,7 @@ function UpdateBanner() {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [snoozed, setSnoozed] = useState(false)
   const listenersAdded = useRef(false)
+  const localOfferActive = useRef(false)
 
   const formatBytes = (bytes = 0) => {
     if (bytes < 1024) return `${bytes} B`
@@ -453,6 +455,7 @@ function UpdateBanner() {
 
     window.api.updates.getState().then((info) => {
       if (!info?.phase || ['idle', 'checking', 'uptodate'].includes(info.phase)) return
+      localOfferActive.current = info.localBar === true
       const snoozedNow = isSnoozed() && info.phase === 'available'
       setSnoozed(snoozedNow)
       setUpdateInfo(info)
@@ -465,11 +468,19 @@ function UpdateBanner() {
     }).catch(() => {})
 
     const cleanupAvailable = window.api.updates.onAvailable((info) => {
+      localOfferActive.current = info.localBar === true
       setSnoozed(isSnoozed())
       setUpdateInfo(info)
       setMessage('New version available')
       setState('available')
       setMinimized(isSnoozed())
+    })
+    const cleanupNotAvailable = window.api.updates.onNotAvailable((info) => {
+      if (info.localBar && localOfferActive.current) {
+        localOfferActive.current = false
+        setState(null)
+        setMinimized(false)
+      }
     })
     const cleanupProgress = window.api.updates.onProgress((p) => {
       setSnoozed(false)
@@ -493,6 +504,7 @@ function UpdateBanner() {
     return () => {
       listenersAdded.current = false
       cleanupAvailable?.()
+      cleanupNotAvailable?.()
       cleanupProgress?.()
       cleanupReady?.()
       cleanupError?.()
@@ -631,9 +643,12 @@ function UpdateBanner() {
 
             <div className="flex items-center gap-2">
               {state === 'available' && (
-                <button type="button" onClick={downloadUpdate} className="btn-primary flex-1 justify-center">
+                <button type="button" onClick={updateInfo?.localBar ? () => {
+                  navigate('/hpos/system-health')
+                  setState(null)
+                } : downloadUpdate} className="btn-primary flex-1 justify-center">
                   <Download size={15} />
-                  Download update
+                  {updateInfo?.localBar ? 'Review in System Health' : 'Download update'}
                 </button>
               )}
               {state === 'ready' && (

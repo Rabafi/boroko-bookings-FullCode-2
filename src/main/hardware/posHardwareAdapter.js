@@ -2,6 +2,9 @@ import fs from 'fs'
 import net from 'net'
 import os from 'os'
 import { ECOSYSTEM_BRAND } from '../../shared/brandIdentity.js'
+import { localBarModeActive } from '../barNetworkPolicy.js'
+import { isLocalHardwareTarget, isLocalTerminalBridgeUrl } from '../../shared/localHardwareNetwork.js'
+export { isLocalHardwareHost, isLocalTerminalBridgeUrl } from '../../shared/localHardwareNetwork.js'
 import {
   appendTerminalDispatch,
   claimTerminalDispatch,
@@ -463,6 +466,9 @@ export async function sendRawEscPos(settings = {}, payload) {
   if (!target || (target.type === 'network' && !target.host) || (target.type === 'path' && !target.path)) {
     return { success: false, error: 'Set an ESC/POS network host, device path, or Windows printer share first.' }
   }
+  if (localBarModeActive() !== false && !isLocalHardwareTarget(target)) {
+    return { success: false, error: 'Use a local printer address or local device path for this Bar. Public printer destinations are unavailable.' }
+  }
 
   const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload || [])
   try {
@@ -743,6 +749,12 @@ export async function sendPaymentTerminalTotal(settings = {}, data = {}) {
   // surface only and are gated in production.
   const isTest = data?.test === true
   const preNormalized = normalizePosHardwareSettings(settings)
+  if (localBarModeActive() !== false && preNormalized.payment_terminal_mode !== 'manual'
+    && preNormalized.payment_terminal_provider && preNormalized.payment_terminal_bridge_url
+    && !isLocalTerminalBridgeUrl(preNormalized.payment_terminal_bridge_url)) {
+    return { success: false, approved: false, unresolved: false, not_charged_local_bridge_required: true,
+      error: 'This Bar requires a local payment terminal bridge. Configure a local address before sending a payment. The terminal was not charged.' }
+  }
   const willDispatch = !isTest
     && preNormalized.payment_terminal_mode !== 'manual'
     && Boolean(preNormalized.payment_terminal_provider)
@@ -1127,6 +1139,11 @@ async function sendPaymentTerminalTotalInner(settings = {}, data = {}) {
       error: `Provider ${normalized.payment_terminal_provider} is saved, but no local bridge/API URL is configured.`
     }
   }
+  const localOnly = localBarModeActive() !== false
+  if (localOnly && !isLocalTerminalBridgeUrl(normalized.payment_terminal_bridge_url)) {
+    return { success: false, approved: false, unresolved: false, not_charged_local_bridge_required: true,
+      error: 'The workspace changed before dispatch. The terminal was not charged. Configure a local payment bridge and review the payment.' }
+  }
 
   const payload = {
     type: data.test ? 'test_sale' : 'sale',
@@ -1144,6 +1161,7 @@ async function sendPaymentTerminalTotalInner(settings = {}, data = {}) {
   try {
     const response = await fetch(normalized.payment_terminal_bridge_url, {
       method: 'POST',
+      ...(localOnly ? { redirect: /** @type {RequestRedirect} */ ('error') } : {}),
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
       signal: controller.signal

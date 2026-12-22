@@ -51,7 +51,7 @@ const operationStatus = async (h, tokenHash, operationId) => {
 test('claim stamps licence policy evidence; replay keeps it; wind-down and refusal semantics hold (0258)', async (t) => {
   // Accounting workforce held on a perpetual v1 grant: a GL source posting
   // is required for financial events under this policy.
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await seedAccounts(h)
 
   const shiftId = await h.openShift('100.00')

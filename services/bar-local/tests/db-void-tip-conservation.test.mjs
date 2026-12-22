@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHarness,sha256Json} from './harness.mjs'
 
 test('void refunds the unallocated tip with the original tenders and preserves allocated tip liabilities',async t=>{
- const h=await createHarness(t,{entitlementFeatures:['bar_growth_multi_outlet','bar_accounting_workforce']})
+ const h=await createHarness(t,{entitlementFeatures:['bar_stock_purchasing_pro', 'bar_growth_multi_outlet','bar_accounting_workforce']})
  await h.migrator.query(`INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES
   ('1000','Cash','asset'),('2300','Tips payable','liability'),('4000','Sales revenue','revenue')`)
  const shift=await h.openShift('0.00')
@@ -40,7 +40,7 @@ test('void refunds the unallocated tip with the original tenders and preserves a
 })
 
 test('F02: tip-only void after a full item return refunds the unallocated tip exactly once',async t=>{
- const h=await createHarness(t,{entitlementFeatures:['bar_growth_multi_outlet','bar_accounting_workforce']})
+ const h=await createHarness(t,{entitlementFeatures:['bar_stock_purchasing_pro', 'bar_growth_multi_outlet','bar_accounting_workforce']})
  await h.migrator.query(`INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES
   ('1000','Cash','asset'),('2300','Tips payable','liability'),('4000','Sales revenue','revenue')`)
  const shift=await h.openShift('0.00')

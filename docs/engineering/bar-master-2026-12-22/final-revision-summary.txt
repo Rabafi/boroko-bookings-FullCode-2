@@ -1,0 +1,5 @@
+test:bar-local-ui 1
+typecheck:bar-local-finance 0
+typecheck:bar-local-storage 0
+typecheck:bar-local-service 0
+build 0

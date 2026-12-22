@@ -355,7 +355,9 @@ test('CC19-A next step separates stale heartbeat with good sync from failed queu
   assert.equal(deviceNextStep({ heartbeatAt: null, lastSyncAt: null }, { now: NOW }).kind, 'no-signal')
   assert.equal(deviceNextStep({ heartbeatAt: '2026-12-14T08:30:00Z', failed: 0, pending: 0, reconciliation: 'mismatch', syncReady: true }, { now: NOW }).kind, 'mismatch')
   assert.equal(deviceNextStep({ heartbeatAt: '2026-12-14T08:30:00Z', failed: 0, pending: 4, reconciliation: 'clear', syncReady: true }, { now: NOW }).kind, 'pending')
-  assert.equal(deviceNextStep({ heartbeatAt: '2026-12-14T08:30:00Z', lastSyncAt: '2026-12-14T08:00:00Z', failed: 0, pending: 0, reconciliation: 'clear', syncReady: true }, { now: NOW }).kind, 'healthy')
+  assert.equal(deviceNextStep({ heartbeatAt: '2026-12-14T08:30:00Z', lastSyncAt: '2026-12-14T08:00:00Z', failed: 0, pending: 0, unresolved: 0, reconciliation: 'clear', syncReady: true }, { now: NOW }).kind, 'healthy')
+  assert.equal(deviceNextStep({ heartbeatAt: '2026-12-14T08:30:00Z', failed: null, pending: null, syncReady: null }, { now: NOW }).kind, 'unknown')
+  assert.equal(deviceNextStep({ heartbeatAt: '2026-12-15T08:30:00Z' }, { now: NOW }).kind, 'unknown')
 })
 
 test('CC19 customer link resolves by complete lodge id only, and stale selection prunes on scope loss', () => {

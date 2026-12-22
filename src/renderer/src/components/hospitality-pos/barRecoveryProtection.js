@@ -299,17 +299,27 @@ function chooseNextAction(facts) {
       target: 'refresh'
     }
   }
-  const hasPcSave = facts.pcSave.value != null
   const hasBase = facts.physicalBase.value?.base != null
   const scheduleHealth = facts.schedule.read === 'available' && facts.schedule.value ? facts.schedule.value.health : 'unknown'
-  if ((!hasPcSave && !hasBase) || scheduleHealth === 'failed' || scheduleHealth === 'schedule_missing') {
+  if (facts.diskBackupState === 'critical') {
+    return {
+      kind: 'review_space', label: 'Review backup drive space', target: 'copy',
+      hint: 'The backup drive is critically full. Review available space and preserve existing backups on another drive before starting a new save.'
+    }
+  }
+  if (!hasBase || scheduleHealth === 'failed') {
     return {
       kind: 'save_now',
       label: 'Save a backup now',
-      hint: facts.diskBackupState === 'critical'
-        ? 'The backup drive is critically full. Save a backup, then copy backups to another drive; trading continues.'
-        : 'No usable local save is confirmed yet. Saving now creates the first recovery base on this PC.',
+      hint: !hasBase ? 'No authenticated recovery base for this Bar is confirmed. Save a recovery base on this PC.'
+        : 'The latest scheduled backup needs attention. Existing saves remain available while you review a new backup.',
       target: 'save'
+    }
+  }
+  if (scheduleHealth === 'schedule_missing') {
+    return {
+      kind: 'review_schedule', label: 'Review backup schedule', target: 'history',
+      hint: 'A recovery base exists, but the scheduled backup is not configured. Review the recorded attempts and setup before relying on automatic backups.'
     }
   }
   const copyState = facts.independentCopy.value?.state
@@ -345,11 +355,13 @@ function chooseNextAction(facts) {
       target: 'keys'
     }
   }
-  if (facts.lastTest.value == null && hasBase) {
+  if (hasBase && (facts.lastTest.value == null || !facts.lastTest.value.sourceIsLatestBase)) {
     return {
       kind: 'test_backup',
-      label: 'Test a backup',
-      hint: 'No isolated restore test is confirmed yet. Testing restores into a temporary database and leaves live trading data unchanged.',
+      label: 'Test the latest recovery base',
+      hint: facts.lastTest.value == null
+        ? 'No isolated restore test is confirmed yet. Testing uses a temporary database and leaves live trading data unchanged.'
+        : 'An older base was tested. Test the latest base in isolation before relying on its recovery coverage.',
       target: 'test'
     }
   }

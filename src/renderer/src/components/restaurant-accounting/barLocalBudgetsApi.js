@@ -1,4 +1,5 @@
 // @ts-check
+import { formatCentsSigned } from './bankStatementParser.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -6,7 +7,8 @@ const isRecord = (value) => value !== null && typeof value === 'object' && !Arra
 function cents(value, field) {
   const match = /^(-?)(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.exec(String(value))
   if (!match) throw new Error(`The local budget ${field} is invalid. Refresh before relying on the result.`)
-  return (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0') || 0))
+  const absolute = BigInt(match[2]) * 100n + BigInt((match[3] || '').padEnd(2, '0') || '0')
+  return match[1] === '-' ? -absolute : absolute
 }
 
 /** Adapter for the established Accounting Pro budgets page. */
@@ -85,7 +87,7 @@ export function createBarLocalBudgetsApi(bridge, expectedScope) {
       }))
       const lines = budget.lines.map((line) => {
         if (!isRecord(line) || typeof line.account_code !== 'string' || typeof line.amount !== 'string'
-          || !accountMap.has(line.account_code) || cents(line.amount, 'amount') < 0) throw new Error('The selected budget contains an invalid or inactive account line.')
+          || !accountMap.has(line.account_code) || cents(line.amount, 'amount') < 0n) throw new Error('The selected budget contains an invalid account line.')
         return { account_code: line.account_code, amount: line.amount, description: String(line.description || '') }
       })
       const journals = await list('accounting.journal_entries', { from: budget.period_start, to: budget.period_end })
@@ -100,12 +102,12 @@ export function createBarLocalBudgetsApi(bridge, expectedScope) {
           const account = accountMap.get(line.account_code)
           if (!account) continue
           const signed = ['revenue', 'liability', 'equity'].includes(account.type) ? credit - debit : debit - credit
-          actuals.set(account.code, (actuals.get(account.code) || 0) + signed)
+          actuals.set(account.code, (actuals.get(account.code) || 0n) + signed)
         }
       }
       return { ...budget, lines: lines.map((line) => ({ ...line, account_name: accountMap.get(line.account_code).name,
-        account_type: accountMap.get(line.account_code).type, actual_amount: ((actuals.get(line.account_code) || 0) / 100).toFixed(2),
-        variance: (((actuals.get(line.account_code) || 0) - cents(line.amount, 'amount')) / 100).toFixed(2) })), snapshot_watermark: detail.watermark }
+        account_type: accountMap.get(line.account_code).type, actual_amount: formatCentsSigned(actuals.get(line.account_code) || 0n),
+        variance: formatCentsSigned((actuals.get(line.account_code) || 0n) - cents(line.amount, 'amount')) })), snapshot_watermark: detail.watermark }
     },
     async submit(payload, operationKey) {
       if (!isRecord(payload) || !/^[a-z0-9][a-z0-9:_-]{0,180}$/i.test(String(operationKey || ''))

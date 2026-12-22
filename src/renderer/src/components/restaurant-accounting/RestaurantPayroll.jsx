@@ -3,6 +3,7 @@ import { Calculator, Check, Download, Printer, RefreshCw, Send, Settings2, Users
 import { useAccess, useAuth, useSettings } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { createBarLocalPayrollApi, derivePayrollReviewExceptions } from './barLocalPayrollApi.js'
+import PayrollComparisonPanel from './PayrollComparisonPanel'
 import { BarAddonBadge, HposPageHero } from '../hospitality-pos/HposUi'
 import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, today, unwrap } from './RestaurantAccountingUi'
 
@@ -79,6 +80,7 @@ function LocalBarPayroll(){
   social_security_rate_percent:'',pension_rate_percent:'',health_fixed_amount:'',source_reference:'',source_document_hash:''})
  const [time,setTime]=useState({staff_id:'',regular_hours:'',overtime_hours:'0',source_reference:''})
  const [rosterForm,setRosterForm]=useState({staff_id:'',disposition:'included',reason:''}),[exportReason,setExportReason]=useState('')
+ const [supersedeReason,setSupersedeReason]=useState('')
  const loadRequest=useRef(0),rosterRequest=useRef(0),detailRequest=useRef(0),activeScope=useRef(scopeKey)
  activeScope.current=scopeKey
 
@@ -174,7 +176,7 @@ function LocalBarPayroll(){
    if(activeScope.current!==requestScope)return
    setError(cause instanceof Error?cause.message:'The payroll operation was not confirmed. Retry the same saved operation before continuing.')
    try{setPending(api.pending(window.localStorage));setPendingError('')}catch(readError){setPending(null);setPendingError(readError instanceof Error?readError.message:'Saved payroll recovery data could not be read.')}
-  }finally{if(activeScope.current===requestScope){if(actionKey==='retry'||actionKey.includes('-approve:')||actionKey.startsWith('finalise:'))setManagerPin('');setBusy('')}}
+  }finally{if(activeScope.current===requestScope){if(actionKey==='retry'||actionKey.includes('-approve:')||actionKey.startsWith('finalise:')||actionKey.startsWith('supersede:'))setManagerPin('');setBusy('')}}
  }
  const retrySaved=()=>{
   const saved=pending
@@ -229,7 +231,7 @@ function LocalBarPayroll(){
   &&data?.configurations?.some(row=>row.status==='approved'&&row.effective_from<=period.period_start&&(!row.effective_to||row.effective_to>=period.period_end))
   &&expenseAccounts.some(row=>row.account_code===period.expense_account_code)
   &&liabilityAccounts.some(row=>row.account_code===period.payable_account_code)&&period.pay_date>=period.period_end)
- const unresolvedApprovalNeedsPin=pending&&!pending.approval_id&&(pending.command?.endsWith('.approve')||pending.command==='accounting.payroll_run.finalise')
+ const unresolvedApprovalNeedsPin=pending&&!pending.approval_id&&(pending.command?.endsWith('.approve')||pending.command==='accounting.payroll_run.finalise'||pending.command==='accounting.payroll.run.supersede')
 
  return <div className="hpos-page-frame hpos-accounting-page">
   <HposPageHero eyebrow="Accounting & Workforce" title="Payroll" description="Run payroll from the local Bar database using approved employee terms, hours, and business-supplied rules."
@@ -345,7 +347,15 @@ function LocalBarPayroll(){
       <div className="mb-3 flex flex-wrap gap-3 text-sm"><span><b>Status:</b> {detail.status}</span><span><b>Gross:</b> {money(detail.gross_total,currency)}</span><span><b>Deductions:</b> {money(detail.deductions_total,currency)}</span><span><b>Net:</b> {money(detail.net_total,currency)}</span>{detail.journal_entry_id&&<span><b>Journal:</b> {detail.journal_entry_id}</span>}</div>
       {detail.roster_complete?<AccountingNotice type="success">The snapshot has a complete, verified inclusion/exclusion roster.</AccountingNotice>:<AccountingNotice type="warning">This legacy or incomplete roster snapshot is review-only; posting and exports are disabled.</AccountingNotice>}
       {detail.roster_complete&&<div className="mb-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th>Employee</th><th>Disposition</th><th>Hours / terms version</th><th className="text-right">Gross</th><th className="text-right">Deductions</th><th className="text-right">Net</th></tr></thead><tbody>{detail.roster.map(row=>{const line=detail.lines.find(item=>item.staff_id===row.staff_id);return <tr key={row.staff_id} className="border-b"><td className="py-2">{row.staff_name}</td><td>{row.disposition}<br/><small>{row.reason}</small></td><td>{line?`${line.regular_hours} regular · ${line.overtime_hours} overtime · terms v${line.terms_version} · hours v${line.time_input_version}`:'Excluded from calculation'}</td><td className="text-right">{line?money(line.gross,currency):'—'}</td><td className="text-right">{line?money(line.deductions,currency):'—'}</td><td className="text-right">{line?money(line.net,currency):'—'}</td></tr>})}</tbody></table></div>}
+      {detail.roster_complete&&<PayrollComparisonPanel api={api} current={detail} runs={data.runs} watermark={data.snapshot_watermark}/>}
       {detail.status==='prepared'&&detail.roster_complete&&canManage&&canApprove&&<AccountingButton disabled={!canSubmitPayrollOperation('accounting.payroll_run.finalise',`finalise:${detail.id}:v${detail.version}`)||!managerPinValid} busy={busy===`finalise:${detail.id}`} onClick={()=>approveAndPost(detail)}>Approve and post to local ledger</AccountingButton>}
+      {detail.status==='prepared'&&detail.roster_complete&&canManage&&canApprove&&<div className="mt-4 border-t border-slate-200 pt-4">
+       <label className={labelClass}>Reason for replacing this unposted snapshot<input className={inputClass} maxLength={500} value={supersedeReason} onChange={e=>setSupersedeReason(e.target.value)}/></label>
+       <p className="mt-2 text-xs text-slate-600">A different manager must approve. The original remains in history. Correct and approve source records before calculating a new snapshot.</p>
+       <AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.run.supersede',`supersede:${detail.id}:v${detail.version}`)||!managerPinValid||supersedeReason.trim().length<8}
+        busy={busy===`supersede:${detail.id}`} onClick={()=>void commitAction(`supersede:${detail.id}`,()=>api.supersede(window.localStorage,detail,supersedeReason,managerPin),'The unposted snapshot was superseded and remains in history. Review source records before calculating again.',detail.id,'accounting.payroll.run.supersede')}>Approve supersession</AccountingButton>
+      </div>}
+      {detail.status==='superseded'&&<AccountingNotice type="warning">This original snapshot was superseded. It cannot be posted or exported. Calculate a new snapshot after reviewing and approving the source records.</AccountingNotice>}
       {detail.status==='finalised'&&detail.roster_complete&&canExport&&<div className="mt-4 border-t border-slate-200 pt-4"><label className={labelClass}>Reason for audited export<input required minLength="8" className={inputClass+' mt-1 max-w-xl'} value={exportReason} onChange={event=>setExportReason(event.target.value)}/></label><div className="mt-3 flex flex-wrap gap-2"><AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.export',`export:register:${detail.id}:v${detail.version}`)||exportReason.trim().length<8} busy={busy===`export:register:${detail.id}`} onClick={()=>exportRun('register')}><Download size={14}/>Register CSV</AccountingButton><AccountingButton tone="secondary" disabled={!canSubmitPayrollOperation('accounting.payroll.export',`export:payment:${detail.id}:v${detail.version}`)||exportReason.trim().length<8} busy={busy===`export:payment:${detail.id}`} onClick={()=>exportRun('payment')}><Download size={14}/>Payment instructions CSV</AccountingButton></div><p className="mt-2 text-xs text-slate-600">Exporting payment instructions does not make a payment. Confirm settlement outside this local payroll workflow.</p></div>}
      </>}
     </AccountingPanel>}

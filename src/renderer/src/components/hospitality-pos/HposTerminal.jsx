@@ -55,6 +55,10 @@ import HposTillOperatorDialog from "./HposTillOperatorDialog";
 import { POSReceipt } from "../shared/POSReceipt";
 import { createLocalHposTillApi } from "./bar-local/nativeTillApi.js";
 import { buildProductSearchIndex, countUnfilteredMatches, filterIndexedProducts, lookupBarcode } from "./bar-local/productSearchIndex.js";
+import PriceCheckDialog from "./bar-local/PriceCheckDialog";
+import { parseQuickQuantity, undoBasketAddition } from "./bar-local/basketEdits.js";
+import { compatibleSalesAlternatives, decodeSalesSuggestions, visibleSalesSuggestions } from "./bar-local/salesSuggestions.js";
+import SalesAlternativesDialog from "./bar-local/SalesAlternativesDialog";
 import { buildTerminalFingerprintInput, cashOptions, centsToMoney, moneyToCents } from "./bar-local/tenderMath.js";
 import {
   createBarcodeScannerDecoder,
@@ -362,6 +366,8 @@ function writeTerminalOutletPreference(lodgeId, outletId) {
  *   item: HposTerminalMenuItem,
  *   onAdd: (item: HposTerminalMenuItem) => void,
  *   onAddQty?: (item: HposTerminalMenuItem) => void,
+ *   onPriceCheck?: (item: HposTerminalMenuItem) => void,
+ *   onAlternatives?: (item: HposTerminalMenuItem) => void,
  *   onToggleFavourite?: (menuItemId: string) => void,
  *   isFavourite?: boolean,
  *   stockSetupRequired?: boolean,
@@ -373,7 +379,7 @@ function writeTerminalOutletPreference(lodgeId, outletId) {
  *   inBasketQty?: number
  * }} props
  */
-function ProductCard({ item, onAdd, onAddQty, onToggleFavourite, isFavourite = false, stockSetupRequired = false, statusUnknown = false, lowStock = null, finishedStock = false, syncBlocked = false, pendingSync = false, inBasketQty = 0 }) {
+function ProductCard({ item, onAdd, onAddQty, onPriceCheck, onAlternatives, onToggleFavourite, isFavourite = false, stockSetupRequired = false, statusUnknown = false, lowStock = null, finishedStock = false, syncBlocked = false, pendingSync = false, inBasketQty = 0 }) {
   const isSoldOut =
     item.is_available === false || item.available === false || item.sold_out;
   const blocked = isSoldOut || finishedStock || syncBlocked || stockSetupRequired || statusUnknown;
@@ -595,6 +601,19 @@ function ProductCard({ item, onAdd, onAddQty, onToggleFavourite, isFavourite = f
           fill={isFavourite ? "#c95635" : "transparent"}
         />
       </button>
+      {onPriceCheck && (
+        <button type="button" aria-label={`Price check for ${item.name}`}
+          onClick={() => onPriceCheck(item)}
+          style={{ position: "relative", zIndex: 3, alignSelf: "flex-start", minHeight: 36,
+            border: "1px solid rgba(55,70,57,.2)", borderRadius: 8, background: "#fffdf8",
+            color: "var(--bb-text)", cursor: "pointer", fontSize: 12, fontWeight: 700 }}>
+          Price check
+        </button>
+      )}
+      {onAlternatives && (isSoldOut || finishedStock) && !statusUnknown && (
+        <button type="button" className="hpos-button" style={{ position: "relative", zIndex: 3 }}
+          onClick={() => onAlternatives(item)}>Find alternatives</button>
+      )}
       {inBasketQty > 0 && (
         <span
           aria-hidden="true"
@@ -1150,7 +1169,7 @@ export default function HposTerminal() {
   const [lastAdded, setLastAdded] = useState(/** @type {null | {key: string | number, at: number}} */ (null));
   // One-level local undo for the most recent basket add (mis-taps only —
   // never touches a paid order). Snackbars auto-expire; no financial state.
-  const [undoAdd, setUndoAdd] = useState(/** @type {null | {menuItemId: string, lineId: string | number, name: string, at: number}} */ (null));
+  const [undoAdd, setUndoAdd] = useState(/** @type {null | {menuItemId: string, lineId: string | number, name: string, at: number, quantity:number, previousQuantity:number}} */ (null));
   const [lastRemoved, setLastRemoved] = useState(/** @type {null | {line: HposCartLine, index: number}} */ (null));
   const [favourites, setFavourites] = useState(/** @type {string[]} */ ([]));
   const [openTabCount, setOpenTabCount] = useState(0);
@@ -1343,6 +1362,27 @@ export default function HposTerminal() {
   // Long-press multi-add: open a short qty sheet for rounds (2/3/4/6).
   const [multiAddItem, setMultiAddItem] = useState(/** @type {HposTerminalMenuItem | null} */ (null));
   const [multiAddQty, setMultiAddQty] = useState("2");
+  const [priceCheck, setPriceCheck] = useState(null);
+  const [alternativeItem, setAlternativeItem] = useState(/** @type {HposTerminalMenuItem|null} */ (null));
+  const closePriceCheck = useCallback(() => setPriceCheck(null), []);
+  const [scanQuantityInput, setScanQuantityInput] = useState("2");
+  const [scanQuantity, setScanQuantity] = useState(null);
+  const [scanQuantityOpen, setScanQuantityOpen] = useState(false);
+  const scanQuantityRef = useRef(null);
+  const clearScanQuantity = useCallback(() => {
+    scanQuantityRef.current = null;
+    setScanQuantity(null);
+    setScanQuantityOpen(false);
+  }, []);
+  const armScanQuantity = () => {
+    const quantity = parseQuickQuantity(scanQuantityInput);
+    if (quantity === null) return;
+    const armed = { quantity, expires: Date.now() + 15000 };
+    scanQuantityRef.current = armed;
+    setScanQuantity(armed);
+    setScanQuantityOpen(false);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  };
   // This shift's sold-item chips (device-local): max 12 unique product ids.
   const [recentSold, setRecentSold] = useState([]);
   const [shiftPaceItems, setShiftPaceItems] = useState(0);
@@ -3489,6 +3529,92 @@ export default function HposTerminal() {
     }
   }, [activeCategory, favourites.length]);
   const productIndex = useMemo(() => buildProductSearchIndex(tillMenuItems), [tillMenuItems]);
+  // Suggestions are an optional, device-local display preference. The source
+  // projection is rebuilt outside scanner and checkout handlers.
+  const suggestionKey = localAuthority && lodgeId && selectedOutlet?.id
+    ? `hpos:suggestions:${lodgeId}:${selectedOutlet.id}` : "";
+  const [suggestionPreference, setSuggestionPreference] = useState(/** @type {{key:string, enabled:boolean}|null} */ (null));
+  const [suggestionData, setSuggestionData] = useState(/** @type {{key:string, menu:unknown, aggregate:ReturnType<typeof decodeSalesSuggestions>}|null} */ (null));
+  const suggestionsEnabled = Boolean(suggestionKey && suggestionPreference?.key === suggestionKey && suggestionPreference.enabled);
+  useEffect(() => {
+    let enabled = false;
+    try { enabled = Boolean(suggestionKey && localStorage.getItem(suggestionKey) === "enabled"); } catch {}
+    setSuggestionPreference({ key: suggestionKey, enabled });
+    setSuggestionData(null);
+  }, [suggestionKey]);
+  const toggleSuggestions = () => {
+    if (!suggestionKey || !canAccessCapability(access, "pos.manage")) return;
+    const enabled = !suggestionsEnabled;
+    try { localStorage.setItem(suggestionKey, enabled ? "enabled" : "disabled"); }
+    catch { return; }
+    setSuggestionPreference({ key: suggestionKey, enabled });
+    if (!enabled) setSuggestionData(null);
+  };
+  const suggestionActor = verifiedOperator?.id || user?.id || "";
+  const suggestionScope = `${suggestionKey}:${suggestionActor}`;
+  const emptyBasket = cart.length === 0;
+  useEffect(() => {
+    if (!suggestionsEnabled || !suggestionActor || !window.api?.barLocal) {
+      setSuggestionData(null);
+      return;
+    }
+    if (!emptyBasket) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const bridge = window.api.barLocal;
+        const result = await bridge.query("sales.suggestions", {});
+        const refreshResult = await bridge.getCatalogueSnapshot({ force: true });
+        const aggregate = decodeSalesSuggestions(result, refreshResult.snapshot, {
+          businessId: lodgeId, outletId: selectedOutlet?.id, staffId: suggestionActor
+        });
+        if (active) setSuggestionData(aggregate ? { key: suggestionScope, menu: tillMenuItems, aggregate } : null);
+      } catch { if (active) setSuggestionData(null); }
+    };
+    const timer = window.setTimeout(() => void refresh(), 1500);
+    const interval = window.setInterval(() => void refresh(), 300000);
+    return () => { active = false; window.clearTimeout(timer); window.clearInterval(interval); };
+  }, [suggestionsEnabled, suggestionActor, suggestionScope, lodgeId, selectedOutlet?.id, emptyBasket, tillMenuItems]);
+  const suggestionAggregate = suggestionData?.key === suggestionScope && suggestionData.menu === tillMenuItems && suggestionsEnabled
+    && suggestionData.aggregate && suggestionData.aggregate.validUntil > Date.now() ? suggestionData.aggregate : null;
+  useEffect(() => {
+    if (!suggestionData?.aggregate) return;
+    const timer = window.setTimeout(() => setSuggestionData(null),
+      Math.max(0, suggestionData.aggregate.validUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [suggestionData]);
+  const suggestionCatalogue = useMemo(() => {
+    if (!suggestionsEnabled) return [];
+    return tillMenuItems.map((item) => ({
+      id: item.id, priceCents: moneyToCents(item.price), available: item.is_available === true && item.available !== false
+        && !item.sold_out && !isFinishedStock(item),
+      stockVerified: getStockIssue(item) === "ok" && (stockReadiness.status === "local" || stockReadiness.status === "ready"),
+      restricted: Boolean(Reflect.get(item, "restricted") || Reflect.get(item, "age_restricted") || Reflect.get(item, "requires_approval")),
+      archived: Boolean(item.archived_at)
+    }));
+  }, [suggestionsEnabled, tillMenuItems, isFinishedStock, getStockIssue, stockReadiness.status]);
+  const suggestedItems = useMemo(() => {
+    if (!suggestionAggregate) return [];
+    const selected = cart.map((line) => line.menu_item_id);
+    const catalogue = suggestionCatalogue;
+    const anchor = selected[0];
+    const candidates = anchor ? visibleSalesSuggestions({
+      aggregate: suggestionAggregate, scope: suggestionAggregate.scope, revision: suggestionAggregate.revision,
+      anchor, selected, catalogue
+    }).map((row) => row.id) : suggestionAggregate.favourites.filter((id) =>
+      catalogue.some((item) => item.id === id && item.available && item.stockVerified && Number.isSafeInteger(item.priceCents) && item.priceCents > 0));
+    return candidates.map((id) => tillMenuItems.find((item) => item.id === id)).filter(Boolean).slice(0, 3);
+  }, [suggestionAggregate, cart, tillMenuItems, suggestionCatalogue]);
+  const alternatives = useMemo(() => {
+    if (!alternativeItem || !suggestionsEnabled) return [];
+    const source = { ...alternativeItem, priceCents: moneyToCents(alternativeItem.price) };
+    const catalogue = tillMenuItems.map((item) => ({ ...item, priceCents: moneyToCents(item.price),
+      available: item.is_available === true && item.available !== false && !item.sold_out && !isFinishedStock(item),
+      stockVerified: getStockIssue(item) === "ok" && (stockReadiness.status === "local" || stockReadiness.status === "ready"),
+      restricted: Boolean(Reflect.get(item, "restricted") || Reflect.get(item, "age_restricted") || Reflect.get(item, "requires_approval")),
+      archived: Boolean(item.archived_at) }));
+    return compatibleSalesAlternatives(source, catalogue).map((row) => ({ ...row, item: tillMenuItems.find((item) => item.id === row.id) }));
+  }, [alternativeItem, suggestionsEnabled, tillMenuItems, isFinishedStock, getStockIssue, stockReadiness.status]);
   const filtered = useMemo(() => filterIndexedProducts(productIndex, {
     query: search,
     category: activeCategory,
@@ -3502,9 +3628,10 @@ export default function HposTerminal() {
     [activeCategory, productIndex, search]
   );
 
-  /** @type {(item: HposTerminalMenuItem) => void} */
+  /** @type {(item: HposTerminalMenuItem, quantity?:number) => boolean} */
   const addToCart = useCallback(
-    (item) => {
+    (item, quantity = 1) => {
+      if (parseQuickQuantity(quantity) === null) return false;
       // A completed sale is acknowledged until the operator begins the next one.
       registerTillActivity();
       setSuccessMessage("");
@@ -3518,16 +3645,16 @@ export default function HposTerminal() {
       const issue = getStockIssue(item);
       if (issue === "unknown") {
         setSubmitError("Stock status is unavailable. Refresh before selling.");
-        return;
+        return false;
       }
       if (issue === "issue") {
         setSubmitError(`${item.name || "Product"} needs stock setup before it can be sold.`);
-        return;
+        return false;
       }
       const syncBlock = provisionalBlock(item);
       if (syncBlock) {
         setSubmitError(syncBlock);
-        return;
+        return false;
       }
       setLastAdded({ key: item.id, at: Date.now() });
       // Automatic sold-out: never let the basket exceed the counted stock.
@@ -3537,18 +3664,18 @@ export default function HposTerminal() {
       const existingQty = existing
         ? Number(existing.quantity || 0)
         : 0;
-      const onHandBlock = onHandRefusal(item.id, item.depletion_qty || 1, item.name, existingQty + 1, item.category);
+      const onHandBlock = onHandRefusal(item.id, item.depletion_qty || 1, item.name, existingQty + quantity, item.category);
       if (onHandBlock) {
         setSubmitError(onHandBlock);
-        return;
+        return false;
       }
       const lineId = existing ? existing.id : Date.now();
-      setUndoAdd({ menuItemId: item.id, lineId, name: item.name, at: Date.now() });
+      setUndoAdd({ menuItemId: item.id, lineId, name: item.name, at: Date.now(), quantity, previousQuantity: existingQty });
       setCart((prev) => {
         const current = prev.find((c) => c.menu_item_id === item.id);
         if (current) {
           return prev.map((c) =>
-            c.menu_item_id === item.id ? { ...c, quantity: c.quantity + 1 } : c,
+            c.menu_item_id === item.id ? { ...c, quantity: c.quantity + quantity } : c,
           );
         }
         return [
@@ -3558,7 +3685,7 @@ export default function HposTerminal() {
             menu_item_id: item.id,
             item_name: item.name,
             unit_price: Number(item.price || 0),
-            quantity: 1,
+            quantity,
             modifiers: [],
             modifier_total: 0,
             inventory_item_id: item.inventory_item_id || null,
@@ -3572,6 +3699,7 @@ export default function HposTerminal() {
         ];
       });
       playTillBeep();
+      return true;
     },
     [cart, location.state?.tabId, onHandRefusal, provisionalBlock, registerTillActivity, getStockIssue],
   );
@@ -3717,16 +3845,33 @@ export default function HposTerminal() {
       }
       setLastNotFoundBarcode(null);
       setScanRecovery(null);
-      addToCart(resolved.item);
+      const armed = scanQuantityRef.current;
+      const quantity = armed && armed.expires > Date.now() ? armed.quantity : 1;
+      if (!addToCart(resolved.item, quantity)) return;
+      if (armed) clearScanQuantity();
       reportScanner({
         level: "success",
         code: "scan_added",
-        message: `${resolved.item.name || "Product"} added.`,
+        message: `${quantity} × ${resolved.item.name || "Product"} added.`,
       });
       setSearch("");
     },
-    [addToCart, registerTillActivity, reportScanner, resolveBarcodeScan],
+    [addToCart, clearScanQuantity, registerTillActivity, reportScanner, resolveBarcodeScan],
   );
+
+  useEffect(() => {
+    if (!scanQuantity) return undefined;
+    const timer = window.setTimeout(clearScanQuantity, Math.max(0, scanQuantity.expires - Date.now()));
+    const escape = (event) => { if (event.key === "Escape") clearScanQuantity(); };
+    window.addEventListener("keydown", escape);
+    return () => { window.clearTimeout(timer); window.removeEventListener("keydown", escape); };
+  }, [scanQuantity, clearScanQuantity]);
+  useEffect(() => {
+    clearScanQuantity();
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    setLastRemoved(null);
+    setUndoAdd(null);
+  }, [user?.id, verifiedOperator?.id, selectedOutlet?.id, showPayment, clearScanQuantity]);
 
   // A wedge scanner is a keyboard, so capture fast keystrokes at page level
   // when Till controls have focus. Editable payment/PIN fields suspend it.
@@ -3734,6 +3879,7 @@ export default function HposTerminal() {
     const decoder = barcodeDecoderRef.current;
     const suspended = () =>
       showPayment ||
+      Boolean(priceCheck) ||
       showShiftStart ||
       showOperatorUnlock ||
       modifierLineId != null ||
@@ -3783,7 +3929,7 @@ export default function HposTerminal() {
       clearIdleTimer();
       decoder.reset();
     };
-  }, [completedReceipt, handleCompletedScan, modifierLineId, scannerSettings.barcode_scanner_enabled, showOperatorUnlock, showPayment, showShiftStart, scannerOptions]);
+  }, [completedReceipt, handleCompletedScan, modifierLineId, priceCheck, scannerSettings.barcode_scanner_enabled, showOperatorUnlock, showPayment, showShiftStart, scannerOptions]);
 
   // Barcode / exact name search: Enter completes a manual search or a scan
   // that happened while the search field was focused.
@@ -3794,12 +3940,15 @@ export default function HposTerminal() {
       if (!q) return false;
       const barcodeResult = resolveBarcodeScan(q);
       if (barcodeResult.success) {
-        addToCart(barcodeResult.item);
+        const armed = scanQuantityRef.current;
+        const quantity = armed && armed.expires > Date.now() ? armed.quantity : 1;
+        if (!addToCart(barcodeResult.item, quantity)) return true;
+        if (armed) clearScanQuantity();
         setSearch("");
         reportScanner({
           level: "success",
           code: "scan_added",
-          message: `${barcodeResult.item.name || "Product"} added.`,
+          message: `${quantity} × ${barcodeResult.item.name || "Product"} added.`,
         });
         return true;
       }
@@ -3830,7 +3979,7 @@ export default function HposTerminal() {
       setSearch("");
       return true;
     },
-    [addToCart, reportScanner, resolveBarcodeScan, tillMenuItems],
+    [addToCart, clearScanQuantity, reportScanner, resolveBarcodeScan, tillMenuItems],
   );
 
   /** @type {(id: string | number, qty: number) => void} */
@@ -3964,8 +4113,13 @@ export default function HposTerminal() {
 
   const undoRemove = useCallback(() => {
     if (!lastRemoved) return;
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
     const { line, index } = lastRemoved;
+    const block = onHandRefusal(line.menu_item_id, line.depletion_qty || 1, line.item_name, line.quantity, line.category);
+    if (block) {
+      setSubmitError(block);
+      return;
+    }
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
     setLastRemoved(null);
     setCart((prev) => {
       if (prev.some((c) => c.id === line.id)) return prev;
@@ -3973,7 +4127,7 @@ export default function HposTerminal() {
       next.splice(Math.min(index, next.length), 0, line);
       return next;
     });
-  }, [lastRemoved]);
+  }, [lastRemoved, onHandRefusal]);
 
   const clearCart = useCallback(() => {
     registerTillActivity();
@@ -3981,6 +4135,7 @@ export default function HposTerminal() {
   }, [registerTillActivity]);
 
   const applyClearCart = useCallback(() => {
+    clearScanQuantity();
     setPendingConfirm(null);
     setSubmitError("");
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
@@ -3989,7 +4144,7 @@ export default function HposTerminal() {
     setCart([]);
     // Next customer: put the caret back in search so they can scan or type.
     requestAnimationFrame(() => searchRef.current?.focus());
-  }, []);
+  }, [clearScanQuantity]);
 
   // Payment open with a tender still untaken → soft role=status nudge after
   // 90s. Any tender/method change restarts the clock; closing payment clears it.
@@ -4020,31 +4175,19 @@ export default function HposTerminal() {
   // Multi-add sheet: rounds of 2/3/4/6 without leaving the grid.
   const applyMultiAdd = useCallback(() => {
     if (!multiAddItem) return;
-    const qty = Math.max(1, Math.min(99, Number(multiAddQty) || 1));
-    for (let i = 0; i < qty; i += 1) addToCart(multiAddItem);
+    const qty = parseQuickQuantity(multiAddQty);
+    if (qty === null || !addToCart(multiAddItem, qty)) return;
     setMultiAddItem(null);
     setMultiAddQty("2");
   }, [addToCart, multiAddItem, multiAddQty]);
 
   // One-level local undo for the most recent basket add (mis-taps only —
-  // never touches a paid order). Reverses exactly that +1 or new line.
+  // never touches a paid order). Preserve any subsequent edits.
   const undoLastAdd = useCallback(() => {
     if (!undoAdd) return;
     registerTillActivity();
     setSubmitError("");
-    setCart((prev) => {
-      const next = [];
-      for (const line of prev) {
-        if (line.menu_item_id === undoAdd.menuItemId && line.id === undoAdd.lineId) {
-          if (Number(line.quantity || 0) > 1) {
-            next.push({ ...line, quantity: Number(line.quantity || 0) - 1 });
-          }
-          continue;
-        }
-        next.push(line);
-      }
-      return next;
-    });
+    setCart((prev) => undoBasketAddition(prev, undoAdd));
     setUndoAdd(null);
     setLastAdded(null);
   }, [registerTillActivity, undoAdd]);
@@ -5832,6 +5975,24 @@ export default function HposTerminal() {
                 {barOnly ? "Sell" : "New check"}
               </div>
             </div>
+            {localAuthority && <div style={{ position: "relative", flexShrink: 0 }}>
+              <button type="button" className="hpos-secondary-action" onClick={() => scanQuantity ? clearScanQuantity() : setScanQuantityOpen((open) => !open)}>
+                {scanQuantity ? `${scanQuantity.quantity} × next scan · Cancel` : "Scan quantity"}
+              </button>
+              {scanQuantityOpen && <div role="group" aria-label="Next scan quantity"
+                style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, background: "#fffdfb", color: "#342d31",
+                  padding: 12, border: "1px solid #d9ccd3", borderRadius: 10, minWidth: 180, boxShadow: "0 8px 24px #0002" }}>
+                <label>Quantity for next scan
+                  <input autoFocus inputMode="numeric" value={scanQuantityInput}
+                    onChange={(event) => setScanQuantityInput(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); armScanQuantity() }
+                      if (event.key === "Escape") clearScanQuantity() }} />
+                </label>
+                <button type="button" disabled={parseQuickQuantity(scanQuantityInput) === null} onClick={armScanQuantity}>Arm next scan</button>
+                <button type="button" onClick={clearScanQuantity}>Cancel</button>
+                {parseQuickQuantity(scanQuantityInput) === null && <p>Enter a whole quantity from 1 to 99.</p>}
+              </div>}
+            </div>}
             <div style={{ position: "relative", flex: 1, maxWidth: "360px" }}>
               <Search
                 size={14}
@@ -6588,6 +6749,27 @@ export default function HposTerminal() {
               </div>
             )}
 
+          {localAuthority && suggestionKey && (
+            <div style={{ padding: "8px 16px", borderBottom: "1px solid rgba(55,70,57,.08)" }}>
+              {canAccessCapability(access, "pos.manage") && (
+                <button type="button" onClick={toggleSuggestions} aria-pressed={suggestionsEnabled}
+                  className="hpos-button">
+                  Sales suggestions on this till · {suggestionsEnabled ? "On" : "Off"}
+                </button>
+              )}
+              {suggestedItems.length > 0 && (
+                <div aria-label="Sales suggestions" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <span>{emptyBasket ? "Popular in this period" : "Often sold together"}</span>
+                  {suggestedItems.map((item) => item && (
+                    <button key={item.id} type="button" className="hpos-button"
+                      onClick={() => addToCart(item)}>
+                      {item.name} · {currency} {centsToMoney(moneyToCents(item.price) ?? 0)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div
             style={{
               display: "flex",
@@ -6915,6 +7097,8 @@ export default function HposTerminal() {
                     key={item.id}
                     item={item}
                     onAdd={addToCart}
+                    onPriceCheck={localAuthority && localTillApi && !showPayment ? setPriceCheck : undefined}
+                    onAlternatives={suggestionsEnabled && !showPayment ? setAlternativeItem : undefined}
                     onAddQty={(item) => {
                       setMultiAddItem(item);
                       setMultiAddQty("2");
@@ -9152,6 +9336,18 @@ export default function HposTerminal() {
           }}
           onCancel={() => setPendingConfirm(null)}
         />
+        {priceCheck && localAuthority && localTillApi && (
+          <PriceCheckDialog item={priceCheck} api={posApi} currency={currency} onClose={closePriceCheck}
+            stockLabel={salesLeftForCount(priceCheck.id, priceCheck.depletion_qty || 1) === null
+              ? "Stock quantity unavailable"
+              : `Available units at last stock check · ${Math.max(0, salesLeftForCount(priceCheck.id, priceCheck.depletion_qty || 1))}`} />
+        )}
+        {alternativeItem && suggestionsEnabled && !showPayment && (
+          <SalesAlternativesDialog item={alternativeItem} alternatives={alternatives} currency={currency}
+            onClose={() => setAlternativeItem(null)} onSelect={(item) => {
+              if (addToCart(item)) setAlternativeItem(null);
+            }} />
+        )}
         {multiAddItem && (
           <div
             role="dialog"
@@ -9221,6 +9417,7 @@ export default function HposTerminal() {
                 type="number"
                 min="1"
                 max="99"
+                step="1"
                 inputMode="numeric"
                 value={multiAddQty}
                 onChange={(event) => setMultiAddQty(event.target.value)}
@@ -9238,6 +9435,8 @@ export default function HposTerminal() {
                   marginBottom: 12,
                 }}
               />
+              {parseQuickQuantity(multiAddQty) === null && <p role="alert">Enter a whole quantity from 1 to 99.</p>}
+              {submitError && <p role="alert">{submitError}</p>}
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button
                   type="button"
@@ -9262,6 +9461,7 @@ export default function HposTerminal() {
                 <button
                   type="button"
                   onClick={applyMultiAdd}
+                  disabled={parseQuickQuantity(multiAddQty) === null}
                   style={{
                     minHeight: 44,
                     padding: "0 16px",

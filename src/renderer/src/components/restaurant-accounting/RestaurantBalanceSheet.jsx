@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router'
 import { RefreshCw } from 'lucide-react'
 import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, firstOfMonth, inputClass, labelClass, money, runIdempotent, today, unwrap } from './RestaurantAccountingUi'
 import { useAccess } from '../../app-context'
@@ -10,6 +11,7 @@ import { canAccessCapability } from '../../../../shared/accessControl'
 import { downloadLocalAccountingCsv } from './localAccountingCsv.js'
 function Rows({rows,valueKey='balance'}){return rows?.length?<div className="divide-y divide-slate-100">{rows.map(r=><div key={r.id||r.account_id} className="flex justify-between gap-4 py-2 text-sm"><span><b>{r.code}</b> — {r.name}{!r.is_active&&<small className="ml-2 text-slate-400">(inactive)</small>}</span><b>{money(r[valueKey])}</b></div>)}</div>:<EmptyState title="No activity"/>}
 export default function RestaurantBalanceSheet(){
+ const location=useLocation()
  const access=useAccess(),canClose=canAccessCapability(access,'accounting.close')
  const local=useLocalAccountingScope()
  const localApi=useMemo(()=>{ if(!local.isLocalBar||!local.localScopeVerified) return null; try{ return createBarLocalBalanceSheetApi(window.api.barLocal, local.localScope) }catch{ return null } },[local.isLocalBar,local.localScopeVerified,local.localScopeKey])
@@ -19,7 +21,14 @@ export default function RestaurantBalanceSheet(){
  // A7: the local close month is an explicit operator choice. It used to be
  // derived from the statement report's start date, so changing the report
  // range silently retargeted prepare/close/reopen at a different month.
- const [closeMonth,setCloseMonth]=useState(()=>today().slice(0,7))
+ const [closeMonth,setCloseMonth]=useState(()=>{
+   const requested=new URLSearchParams(location.search).get('closePeriod')
+   return /^\d{4}-(0[1-9]|1[0-2])$/.test(requested||'')?requested:today().slice(0,7)
+ })
+ useEffect(()=>{
+   const requested=new URLSearchParams(location.search).get('closePeriod')
+   if(/^\d{4}-(0[1-9]|1[0-2])$/.test(requested||''))setCloseMonth(requested)
+ },[location.search])
  const localCloseMonthValid=/^\d{4}-(0[1-9]|1[0-2])$/.test(closeMonth)
  const loadGenerationRef=useRef(0)
  const [closeError,setCloseError]=useState('')

@@ -15,7 +15,7 @@ import {
   verifyBackupPackage,
   verifyRestoredDatabase
 } from '../dist/operations/backup.js'
-import { applyStagedUpdate, createEd25519UpdateTrust, validateUpdatePackage } from '../dist/operations/updates.js'
+import { createEd25519UpdateTrust, validateUpdatePackage } from '../dist/operations/updates.js'
 import { buildNetworkStatus } from '../dist/operations/network.js'
 import { assertClusterIdentity, connectionConfig, loadTarget } from './lib/db-target.mjs'
 
@@ -70,7 +70,7 @@ function usage() {
     '  backup            Encrypt a pg_dump custom backup and write its SHA-256 manifest.',
     '  verify-restore    Restore into an isolated bar_local_test database and verify financial invariants.',
     '  check-update      Validate a signed-package checklist and local update manifest.',
-    '  apply-update      Apply a validated staged update after creating or confirming a checkpoint.',
+    '  apply-update      Show the authenticated administration or elevated installer route.',
     '  network-status    Report bind, TLS, service readiness, authority and honest topology limitations.',
     '',
     'Run a command with --help for its options.'
@@ -127,23 +127,7 @@ function commandUsage(command) {
     ].join('\n')
   }
   if (command === 'apply-update') {
-    return [
-      'Usage: bar-operations.mjs apply-update',
-      '  --manifest PATH',
-      '  --package-root DIR',
-      '  --installed-version X.Y.Z',
-      '  --schema-version N',
-      '  --contract-version N',
-      '  --service-version X.Y.Z',
-      '  --disk-dir DIR',
-      '  --install-dir DIR',
-      '  --staging-dir DIR',
-      '  --data-dirs DIR[,DIR]',
-      '  --checkpoint-manifest PATH',
-      '  OR supply --backup-destination DIR, --host, --port, --database, --user and backup key options',
-      '  --key-file PATH',
-      '  --pg-dump PATH'
-    ].join('\n')
+    return 'Use authenticated Bar administration for signed file updates. For migration changes, use the approved elevated server installer with -Upgrade.'
   }
   if (command === 'network-status') {
     return [
@@ -480,36 +464,9 @@ async function checkUpdateCommand(flags) {
 }
 
 async function applyUpdateCommand(flags) {
-  const installDir = path.resolve(stringFlag(flags, 'install-dir', { required: true }))
-  const stagingDir = path.resolve(stringFlag(flags, 'staging-dir', { required: true }))
-  const dataDirs = stringFlag(flags, 'data-dirs')
-    ? stringFlag(flags, 'data-dirs').split(',').map((value) => path.resolve(value.trim())).filter(Boolean)
-    : undefined
-  const validationOptions = await updateOptions(flags)
-  await validateUpdatePackage(validationOptions)
-  const checkpointManifest = stringFlag(flags, 'checkpoint-manifest')
-  const backupDestination = stringFlag(flags, 'backup-destination')
-  let checkpoint = null
-  if (checkpointManifest) {
-    const verified = await verifyBackupPackage(path.resolve(checkpointManifest))
-    checkpoint = { path: path.resolve(checkpointManifest), sha256: verified.sha256 }
-  } else if (backupDestination) {
-    const report = await backupCommand(new Map([
-      ...flags,
-      ['destination', backupDestination]
-    ]))
-    checkpoint = { path: report.backup.manifest_path, sha256: report.backup.manifest_sha256 }
-  } else {
-    throw new CliError('UPDATE_CHECKPOINT_REQUIRED', 'Supply --checkpoint-manifest or a fresh backup destination before applying an update.')
-  }
-  const report = await applyStagedUpdate({
-    ...validationOptions,
-    installDir,
-    stagingDir,
-    dataDirs,
-    checkpoint: async () => checkpoint
-  })
-  return report
+  void flags
+  throw new CliError('UPDATE_ADMIN_REQUIRED',
+    'Apply signed file updates through the authenticated Bar administration service so open work and an isolated restore are checked. For schema changes, use the approved elevated server installer with -Upgrade.')
 }
 
 async function networkCommand(flags) {

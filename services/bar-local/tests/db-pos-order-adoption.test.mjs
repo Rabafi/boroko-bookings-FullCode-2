@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHarness, sha256Json } from './harness.mjs'
 
 test('explicit POS order post adopts the automatic sale journal without a second event (F01)', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type) VALUES
        ('1000','Cash','asset'), ('2100','Tax payable','liability'), ('4000','Sales revenue','revenue')`
@@ -76,7 +76,7 @@ test('explicit POS order post adopts the automatic sale journal without a second
 })
 
 test('F01 race: concurrent explicit posts of one sale still adopt exactly one journal', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await h.migrator.query(
     `INSERT INTO bar_local.accounting_accounts (code, name, type) VALUES
        ('1000','Cash','asset'), ('2100','Tax payable','liability'), ('4000','Sales revenue','revenue')`

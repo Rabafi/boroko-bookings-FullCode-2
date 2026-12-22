@@ -9,10 +9,9 @@
  * misconfiguration, where sending nothing is the safe side.
  *
  * Closed purposes (§2 item 3a): every Main egress names its purpose.
- *   - 'licence' — licence-only delivery transport. Allowed under
- *                 'licence_only' or 'full', mirroring the service gate.
- *   - 'sync'    — encrypted-recovery Cloud Sync transport. Allowed only
- *                 under 'full', mirroring the service recovery purpose.
+ *   - 'licence' and 'sync' — direct Main-process exchange is refused for
+ *                 local Bar or an unknown workspace. Public exchange belongs
+ *                 to the Cloud Sync worker.
  *   - 'nonsync' — everything else (SMTP above all). REFUSED whenever a
  *                 local Bar authority is active, even under 'full': a
  *                 local Bar may use the internet for its sync purposes
@@ -63,6 +62,29 @@ export function localBarModeActive() {
   } catch { return null }
 }
 
+/** Direct release discovery contacts public GitHub and may write hosted drafts. */
+export function assertDirectReleaseDiscoveryAllowed() {
+  if (localBarModeActive() !== false) {
+    throw networkPolicyError('Direct release discovery is unavailable for local or unverified Bar workspaces. Review retained release evidence locally.')
+  }
+}
+
+/** @param {string} integration */
+export function assertDirectHostedIntegrationAllowed(integration) {
+  if (localBarModeActive() !== false) {
+    throw networkPolicyError(`${integration} is unavailable for local or unverified Bar workspaces. Use the local workflow or an approved Cloud Sync purpose.`)
+  }
+}
+
+/** Hosted Supabase transport used by cloud workspaces. Local Bar never uses it.
+ * @param {RequestInfo | URL} input @param {RequestInit} [init] */
+export async function fetchHostedWorkspace(input, init) {
+  if (localBarModeActive() !== false) {
+    throw networkPolicyError('Hosted workspace requests are disabled while local Bar is active. Use Cloud Sync for approved public exchange.')
+  }
+  return globalThis.fetch(input, init)
+}
+
 function networkPolicyError(message) {
   const error = new Error(message)
   error.code = 'NETWORK_POLICY'
@@ -78,6 +100,10 @@ function networkPolicyError(message) {
  */
 export function assertExternalNetworkAllowed(purpose = 'nonsync', options = {}) {
   const policy = barNetworkPolicy()
+  const localBar = options.localBarActive !== undefined ? options.localBarActive : localBarModeActive()
+  if ((purpose === 'licence' || purpose === 'sync') && localBar !== false) {
+    throw networkPolicyError('Direct Main-process public exchange is unavailable for local Bar. Use the approved Cloud Sync worker or local recovery paths.')
+  }
   if (purpose === 'licence') {
     if (policy === 'full' || policy === 'licence_only') return
     throw networkPolicyError(
@@ -95,7 +121,6 @@ export function assertExternalNetworkAllowed(purpose = 'nonsync', options = {}) 
   if (purpose !== 'nonsync') {
     throw networkPolicyError('Unknown network purpose refused by the Bar network policy. No traffic was sent.')
   }
-  const localBar = options.localBarActive !== undefined ? options.localBarActive : localBarModeActive()
   if (localBar === true) {
     throw networkPolicyError(
       'Email and other non-sync internet sending are not available on a local Bar, even when network access is on for Cloud Sync. '

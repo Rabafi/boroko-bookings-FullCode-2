@@ -184,6 +184,7 @@ test('committed local Bar sale reaches the isolated owner receiver and existing-
 
     const config = (await import('../dist/config.js')).loadConfig({
       BAR_LOCAL_ALLOW_TEST_DB: '1', BAR_LOCAL_NETWORK_ROLE: 'single_host', BAR_LOCAL_HTTP_HOST: '127.0.0.1',
+      BAR_LOCAL_NETWORK_POLICY: 'reporting_only',
       BAR_LOCAL_DB_HOST: h.target.host, BAR_LOCAL_DB_PORT: String(h.target.port), BAR_LOCAL_DB_NAME: h.target.database,
       BAR_LOCAL_RUNTIME_USER: process.env.BAR_LOCAL_RUNTIME_USER || 'bar_local_runtime',
       BAR_LOCAL_RUNTIME_PASSWORD: process.env.BAR_LOCAL_RUNTIME_PASSWORD ?? process.env.BAR_LOCAL_DB_PASSWORD,

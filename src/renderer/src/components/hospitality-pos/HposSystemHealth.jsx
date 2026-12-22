@@ -164,6 +164,8 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
   const [restoreConfirm, setRestoreConfirm] = useState('');
   const [applyConfirm, setApplyConfirm] = useState('');
   const [desktopConfirm, setDesktopConfirm] = useState('');
+  const [onlineDesktopOffer, setOnlineDesktopOffer] = useState('');
+  const desktopOfferScope = useRef('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -228,6 +230,10 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
       setError('The active Bar or outlet changed while status was loading. Refresh to verify the current scope.');
       setLoading(false);
       return;
+    }
+    if (desktopOfferScope.current !== afterScope) {
+      desktopOfferScope.current = afterScope;
+      setOnlineDesktopOffer('');
     }
     const backupPayload = backupResult.status === 'fulfilled' ? unwrapLocalAdminRecord(backupResult.value) : {};
     const recoveryEnvelope = recoveryResult.status === 'fulfilled' ? unwrapLocalAdminRecord(recoveryResult.value) : {};
@@ -592,7 +598,7 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
         <div className="bar-admin-details-content">
         <div className="hpos-section-heading">
           <span><Monitor size={18} /></span>
-          <div><h2>Desktop application update</h2><p>A signed offline installer is verified against the pinned release key, checked for product and version compatibility, and blocked while local work is unresolved. No hosted release feed is used.</p></div>
+          <div><h2>Desktop application update</h2><p>Signed installers from an approved online release or local package are checked for product and version compatibility. Installation is blocked while local work is unresolved.</p></div>
           <HposStatusBadge tone={desktopUpdate.availability === 'ready' || desktopUpdate.availability === 'failed' || desktopUpdate.availability === 'not_configured' ? 'warning' : 'neutral'}>
             {localAdminText(desktopUpdate.availability || 'Status unavailable')}
           </HposStatusBadge>
@@ -605,10 +611,26 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
         {/** @type {string | null | undefined} */ (desktopUpdate.notes) && <p className="hpos-help-text">Release notes: {localAdminText(desktopUpdate.notes)}</p>}
         {!canManageUpdates && <p className="hpos-help-text">Your local session does not include desktop update permission.</p>}
         <div className="hpos-device-actions">
+          <HposButton onClick={() => void runAction('Online desktop update check', async () => {
+            const result = await window.api.updates.check();
+            if (!result.success) return { ok: false, message: localAdminText(result.error) || 'Online update check is unavailable.' };
+            const version = 'latestVersion' in result && result.updateAvailable ? localAdminText(result.latestVersion) : '';
+            setOnlineDesktopOffer(version);
+            return { ok: true, version: version || 'No newer signed release found' };
+          })} disabled={busy || loading || !canManageUpdates}>
+            Check approved online release
+          </HposButton>
+          {onlineDesktopOffer && <HposButton onClick={() => void runAction('Online desktop update download', async () => {
+            const result = await window.api.updates.download();
+            if (!result.success) return { ok: false, message: localAdminText(result.error) || 'The signed update could not be downloaded.' };
+            setOnlineDesktopOffer('');
+            return { ok: true, status: 'Signed update staged' };
+          })} disabled={busy || loading || !canManageUpdates}>Download signed update {onlineDesktopOffer}</HposButton>}
           <HposButton onClick={() => void runAction('Desktop update package', () => window.api.barLocal.desktopUpdateSelectPackage())} disabled={busy || loading || !canManageUpdates}>
             Choose signed desktop update package
           </HposButton>
         </div>
+        <p className="hpos-help-text">Online checks require the enabled network policy and an authorized local manager. Releases are verified against the installed signing key before staging. Offline packages remain available.</p>
         <p className="hpos-help-text">
           Installing requires no unresolved local operations and creates an encrypted pre-upgrade backup first. The application closes while the signed installer runs; keep the installer package for recovery.
         </p>

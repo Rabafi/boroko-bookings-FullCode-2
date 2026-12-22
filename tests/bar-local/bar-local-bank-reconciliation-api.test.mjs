@@ -74,6 +74,23 @@ test('local bank adapter rejects a statement line already reconciled or with no 
   assert.deepEqual(api.getCandidates(data, ids.line), [])
 })
 
+test('bank candidate totals remain exact when intermediate ledger sums exceed safe integers', async () => {
+  const api = createBarLocalBankReconciliationApi(fakeBridge(), scope)
+  const data = await api.load()
+  data.lines[0].amount = '0.01'
+  data.payments = []
+  const largeDebit = { account_code: '1000', debit: '999999999999.99', credit: '0.00' }
+  const largeCredit = { account_code: '1000', debit: '0.00', credit: '999999999999.99' }
+  data.journals = [{
+    id: ids.journalEntry, entry_date: '2026-11-05', description: 'Synthetic offsetting lines',
+    lines: [...Array(100).fill(largeDebit), ...Array(100).fill(largeCredit),
+      { account_code: '1000', debit: '0.01', credit: '0.00' }]
+  }]
+  assert.deepEqual(api.getCandidates(data, ids.line).map(candidate => candidate.id), [ids.journalEntry])
+  data.lines[0].amount = '0.02'
+  assert.deepEqual(api.getCandidates(data, ids.line), [])
+})
+
 test('local bank commands keep the original operation ID and payload after an ambiguous reply', async () => {
   const previousStorage = globalThis.localStorage
   const values = new Map()

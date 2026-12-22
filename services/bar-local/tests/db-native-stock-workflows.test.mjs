@@ -7,7 +7,7 @@ const item = (name, opening = '0') => ({ name, category: 'Drinks', unit: 'bottle
   reorder_level: '2', unit_cost: '1.2500', opening_stock: opening })
 
 test('native counted-stock creation replays once, stays off the menu, and edits preserve financial and stock identity', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro'] })
   const envelope = h.envelope('catalogue.stock_item.save', item('Native stock', '12'))
   const created = await h.call('cmd_catalogue_stock_item_save', envelope)
   assert.equal(created.ok, true, JSON.stringify(created.error))
@@ -46,7 +46,7 @@ test('native counted-stock creation replays once, stays off the menu, and edits 
 })
 
 test('native stock batches replay atomically and refuse every count line when one baseline changed', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro'] })
   const ids = []
   for (const name of ['First stock', 'Second stock']) {
     const created = await h.call('cmd_catalogue_stock_item_save', h.envelope('catalogue.stock_item.save', item(name, '10')))
@@ -76,9 +76,9 @@ test('native stock batches replay atomically and refuse every count line when on
   const first = await h.call('cmd_stock_batch_record', counted)
   assert.equal(first.ok, true, JSON.stringify(first.error))
   assert.equal((await h.call('cmd_stock_batch_record', counted)).replayed, true)
-  const history = await h.query('stock.history', { counts_only: true })
-  assert.equal(history.data.length, 2, 'no-variance counts still have one auditable line each')
-  assert.equal(history.data.every((row) => Number(row.delta) === 0 && row.expected_qty === row.actual_qty), true)
+  const reviews = await h.query('stock.counts')
+  assert.equal(reviews.data.length, 2, 'no-variance counts still have one auditable line each')
+  assert.equal(reviews.data.every((row) => row.status === 'no_variance' && row.baseline_quantity === row.counted_quantity), true)
   const lotBalances = await h.query('stock.lot_balances')
   assert.equal(lotBalances.data.filter((row) => ids.includes(row.product_id)).reduce((sum, row) => sum + Number(row.remaining_quantity), 0), 27)
   await assert.rejects(h.call('cmd_stock_batch_record', { ...delivery, payload: { ...delivery.payload, notes: 'Changed payload' } }),

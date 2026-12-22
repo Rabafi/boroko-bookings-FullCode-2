@@ -1,0 +1,41 @@
+{
+  "installer_sha256": "0ffe8c551c9a6743503b62061ec9a4a0b9abc8af630509485349f8ab7d40a8d2",
+  "service_files_checked": 2307,
+  "service_mismatches": [],
+  "stage_manifest_equal": true,
+  "compare": [
+    {
+      "name": "app.asar",
+      "extracted": "b3dc9d5cea39e2b2c58dfc73f6295c5b91875852dfead5636b20dd8bfcf5fd4a",
+      "unpacked": "b3dc9d5cea39e2b2c58dfc73f6295c5b91875852dfead5636b20dd8bfcf5fd4a"
+    },
+    {
+      "name": "product.json",
+      "extracted": "b4ad2cbde0fd16e8832a6b8b93f44e824b021f9a0e2518eb9e93b07a9bf2c73b",
+      "unpacked": "b4ad2cbde0fd16e8832a6b8b93f44e824b021f9a0e2518eb9e93b07a9bf2c73b"
+    },
+    {
+      "name": "bar-local-server/manifest.json",
+      "extracted": "1a2eaafdc191bc60d444d96e3ebe094b5a9d82cd759b3efc06fa4f9fae7fb8dd",
+      "unpacked": "1a2eaafdc191bc60d444d96e3ebe094b5a9d82cd759b3efc06fa4f9fae7fb8dd"
+    },
+    {
+      "name": "bar-desktop-update-trust/trust.json",
+      "extracted": "07b73175f88391e70eca237200abe8d34dfcb2e9c6d7ea7bc9204cce24d83ca7",
+      "unpacked": "07b73175f88391e70eca237200abe8d34dfcb2e9c6d7ea7bc9204cce24d83ca7"
+    },
+    {
+      "name": "bar-guides/document-manifest.json",
+      "extracted": "1bd37b47c5f884d6c2cc0931195acf447d1f0c28fe5ae5c2efe35465ab4e15e8",
+      "unpacked": "1bd37b47c5f884d6c2cc0931195acf447d1f0c28fe5ae5c2efe35465ab4e15e8"
+    }
+  ],
+  "guide_files": [
+    "document-manifest.json"
+  ],
+  "trust": {
+    "schema_version": 1,
+    "configured": false
+  },
+  "source_fingerprint": "fe2593fc1aed5d4a246b3096f6769a090b7fc159ac0f305638bb6e7bfda25a10"
+}

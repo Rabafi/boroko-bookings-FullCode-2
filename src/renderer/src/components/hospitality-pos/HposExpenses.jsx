@@ -15,6 +15,7 @@ import { useAccess, useAuth, useSettings } from '../../app-context';
 import { unpackTransport } from '../../transportUnpack';
 import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
 import { submitLocalExpense, submitLocalExpenseVoid } from './bar-local/hposExpenseApi.js';
+import RecurringExpensePanel from './RecurringExpensePanel';
 import { canAccessCapability } from '../../../../shared/accessControl';
 
 import { clearPendingExpenseIntent, readPendingExpenseIntent, readPendingExpenseVoidIntent } from './bar-local/hposExpenseApi.js';
@@ -32,6 +33,7 @@ const monthStart = () => {
 };
 const EMPTY = { date: today(), category: 'Food & beverage', description: '', amount: '', notes: '', evidence_ref: '', reference_number: '', source_kind: 'direct', payment_method: 'cash' };
 const CATEGORIES = ['Food & beverage', 'Utilities', 'Payroll', 'Maintenance', 'Transport', 'Marketing', 'Cleaning', 'Licences', 'Other'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export default function HposExpenses() {
   const access = useAccess();
@@ -45,6 +47,12 @@ export default function HposExpenses() {
   const expenseAccounts = accountOptions.expense;
   const paymentAccounts = accountOptions.payment;
   const [localDraft, setLocalDraft] = useState({ date: today(), category: CATEGORIES[0], description: '', amount: '', expense_account_code: '', payment_account_code: '', reference: '' });
+  const [suggestion, setSuggestion] = useState('');
+  const [appliedSuggestion, setAppliedSuggestion] = useState('');
+  const businessId = String(settings?.lodge_id || settings?.business_id || settings?.id || user?.lodge_id || '');
+  const outletId = String(settings?.outlet_id || '');
+  const staffId = String(user?.id || '');
+  const recurringAvailable = localAuthority && UUID.test(businessId) && UUID.test(outletId) && UUID.test(staffId) && !!window.api?.barLocal?.query;
   const [pendingLocalExpense, setPendingLocalExpense] = useState(() => readPendingExpenseIntent(window.localStorage));
   const [pendingLocalVoid, setPendingLocalVoid] = useState(() => readPendingExpenseVoidIntent(window.localStorage));
   const [voidDraft, setVoidDraft] = useState(() => {
@@ -69,6 +77,22 @@ export default function HposExpenses() {
   }, [localAuthority]);
   const canManage = canAccessCapability(access, 'expenses.manage');
   const canManageLocal = canAccessCapability(access, 'accounting.manage');
+  useEffect(() => {
+    setSuggestion('');
+    if (!recurringAvailable || !canManageLocal || !localDraft.category.trim()) return undefined;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void window.api.barLocal.query('accounting.expense.recurring', { kind: 'classification', category: localDraft.category.trim() })
+        .then((result) => {
+          if (!active || result?.complete !== true || result.pagination?.has_more !== false || !Array.isArray(result.unavailable)
+            || result.unavailable.length || result.scope?.business_id !== businessId || result.scope?.outlet_id !== outletId
+            || result.scope?.actor_staff_id !== staffId || !Array.isArray(result.data) || result.data.length !== 1) return;
+          const code = result.data[0]?.account_code;
+          if (expenseAccounts.some(account => account.account_code === code)) setSuggestion(code);
+        }).catch(() => {});
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [recurringAvailable, canManageLocal, localDraft.category, businessId, outletId, staffId, expenseAccounts]);
   const [expenses, setExpenses] = useState([]);
   const [readCompleteness, setReadCompleteness] = useState({ source: 'unknown', complete: false });
   const [loading, setLoading] = useState(true);
@@ -399,10 +423,16 @@ export default function HposExpenses() {
         <p>The local authority checks the accounting period, writes the expense and posts both journal lines atomically.</p>
         <div className="hpos-form-grid">
           <label>Date<input type="date" required value={localDraft.date} onChange={(event) => setLocalDraft({ ...localDraft, date: event.target.value })} /></label>
-          <label>Category<input required maxLength={80} value={localDraft.category} onChange={(event) => setLocalDraft({ ...localDraft, category: event.target.value })} /></label>
+          <label>Category<input required maxLength={80} value={localDraft.category} onChange={(event) => {
+            const category = event.target.value;
+            setLocalDraft(old => ({ ...old, category, expense_account_code: appliedSuggestion && old.expense_account_code === appliedSuggestion ? '' : old.expense_account_code }));
+            setAppliedSuggestion('');
+          }} /></label>
           <label className="is-wide">Description<input required maxLength={500} value={localDraft.description} onChange={(event) => setLocalDraft({ ...localDraft, description: event.target.value })} placeholder="What was purchased and why?" /></label>
           <label>Amount ({currency})<input required inputMode="decimal" value={localDraft.amount} onChange={(event) => setLocalDraft({ ...localDraft, amount: event.target.value })} /></label>
-          <label>Expense account<select required value={localDraft.expense_account_code} onChange={(event) => setLocalDraft({ ...localDraft, expense_account_code: event.target.value })}><option value="">Select active expense account</option>{expenseAccounts.map((account) => <option key={account.account_code} value={account.account_code}>{account.account_code} - {account.name}</option>)}</select></label>
+          <label>Expense account<select required value={localDraft.expense_account_code} onChange={(event) => { setLocalDraft({ ...localDraft, expense_account_code: event.target.value }); setAppliedSuggestion(''); }}><option value="">Select active expense account</option>{expenseAccounts.map((account) => <option key={account.account_code} value={account.account_code}>{account.account_code} - {account.name}</option>)}</select>
+            {suggestion && !localDraft.expense_account_code && <button type="button" onClick={() => { setLocalDraft(old => ({ ...old, expense_account_code: suggestion })); setAppliedSuggestion(suggestion); }}>Used last time · {suggestion}</button>}
+          </label>
           <label>Payment account<select required value={localDraft.payment_account_code} onChange={(event) => setLocalDraft({ ...localDraft, payment_account_code: event.target.value })}><option value="">Select asset or liability account</option>{paymentAccounts.map((account) => <option key={account.account_code} value={account.account_code}>{account.account_code} - {account.name}</option>)}</select></label>
           <label>Reference<input maxLength={120} value={localDraft.reference} onChange={(event) => setLocalDraft({ ...localDraft, reference: event.target.value })} placeholder="Receipt or supplier reference" /></label>
         </div>
@@ -410,6 +440,10 @@ export default function HposExpenses() {
         {error && <HposNotice tone="error">{error}</HposNotice>}
         <div className="hpos-modal-actions"><HposButton type="submit" tone="primary" disabled={saving || expenseAccounts.length === 0 || paymentAccounts.length === 0}>{saving ? 'Posting…' : 'Post local expense'}</HposButton></div>
       </form>}
+
+      {recurringAvailable && canManageLocal && <RecurringExpensePanel key={`${businessId}:${outletId}:${staffId}`}
+        bridge={window.api.barLocal} businessId={businessId} outletId={outletId} staffId={staffId}
+        expenseAccounts={expenseAccounts} paymentAccounts={paymentAccounts} />}
 
       <section className="hpos-money-kpis">
         {[['Posted spend', readCompleteness.complete ? formatMoney(total) : 'Unavailable'], ['Entries', filtered.length], ['Average posted expense', readCompleteness.complete ? formatMoney(average) : 'Unavailable'], ['Largest posted', readCompleteness.complete ? formatMoney(Math.max(0, ...postedRows.map((expense) => Number(expense.amount || 0)))) : 'Unavailable']].map(([label, value], index) => (

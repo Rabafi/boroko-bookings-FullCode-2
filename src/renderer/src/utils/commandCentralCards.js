@@ -153,7 +153,7 @@ export function resolveSupportSavePlan(input = {}) {
  * @returns {string}
  */
 export function supportIntentFingerprint(ticketId, plan) {
-  return `${ticketId}|${plan.kind}|${plan.status}|${plan.body}|${plan.internal ? 'internal' : 'customer'}`
+  return JSON.stringify([ticketId, plan.kind, plan.status, plan.body, plan.internal === true])
 }
 
 // ── CC12 effective-access decision chain ────────────────────────────────────
@@ -967,10 +967,10 @@ export function notificationEventTransportView(event) {
     sourceLabel: `${leadText(event?.entity_type) || 'unknown source'}${leadText(event?.entity_id) ? ` · ${leadText(event.entity_id)}` : ''} via ${leadText(event?.rule_key) || 'unknown rule'}`,
     attemptLabel: attempt !== undefined ? String(attempt) : 'not reported',
     recipientCountLabel: countLabel(recipients),
-    providerEvidenceLabel: provider ? String(provider) : (dispatchedAt ? `Operator-marked dispatched at ${dispatchedAt} (no provider receipt reported)` : 'no provider evidence reported'),
-    retryLabel: leadText(first(payload.retry_status, payload.retryStatus)) || (dispatched ? 'operator acknowledgement recorded' : 'awaiting operator acknowledgement'),
+    providerEvidenceLabel: provider ? String(provider) : (dispatchedAt ? `Dispatch flag timestamp ${dispatchedAt} (no provider receipt reported)` : 'no provider evidence reported'),
+    retryLabel: leadText(first(payload.retry_status, payload.retryStatus)) || 'not reported',
     lastErrorCategoryLabel: lastError ? String(lastError) : 'none reported',
-    operatorStateLabel: dispatched ? 'Operator-marked dispatched — acknowledgement is not provider proof' : 'Awaiting operator acknowledgement'
+    operatorStateLabel: dispatched ? 'Dispatch flag recorded — not provider proof or operator acknowledgement' : 'Operator acknowledgement not reported'
   }
 }
 

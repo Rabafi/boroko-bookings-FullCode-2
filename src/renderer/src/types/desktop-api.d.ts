@@ -207,6 +207,7 @@ export type DesktopUpdateProgressReadView = {
 };
 
 export type DesktopUpdateStateReadView = {
+  localBar?: boolean;
   phase: 'idle' | 'checking' | 'available' | 'uptodate' | 'downloading' | 'ready' | 'error';
   currentVersion: string;
   version: string | null;
@@ -1064,6 +1065,8 @@ export interface DesktopApi {
     setup(name: string, email: string, password: string): Promise<unknown>;
     getCompanies(params?: { page?: number; pageSize?: number; search?: string; deleted?: boolean; sort?: string; direction?: 'asc' | 'desc' } | null): Promise<unknown>;
     getCompanyEvidencePack(lodgeId: string): Promise<unknown>;
+    getLocalCompanySupportEvidence(lodgeId: string): Promise<ReturnType<typeof import('../../../shared/commandCentralIncidents.js').projectSupportSnapshot>>;
+    getCurrentLocalSupportEvidence(): Promise<ReturnType<typeof import('../../../shared/commandCentralIncidents.js').projectSupportSnapshot>>;
     getLicenses(): Promise<unknown>;
     createLicense(data: unknown): Promise<unknown>;
     issueSubscriptionContract(payload: unknown): Promise<unknown>;

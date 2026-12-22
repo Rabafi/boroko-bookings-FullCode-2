@@ -6,6 +6,7 @@ import { readJson, readJsonWithText } from './http.js';
 import { hashOwnerPassword, verifyOwnerPassword, dummyOwnerPasswordVerify, normalizeOwnerEmail, assertOwnerPassword } from './password.js';
 import { digest, equalSignature, seal, sign, unseal } from './ownerCrypto.js';
 import { createRateLimiter } from './rate-limit.js';
+import { projectPublishedBriefing } from './ownerBriefingProjection.js';
 import type { Pool, PoolClient } from './pg.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 interface OwnerReceiverOptions {
@@ -243,6 +244,26 @@ export async function startOwnerReceiver(options: OwnerReceiverOptions) {
                 // must never make a quiet outlet on the same authority look fresh.
                 const rows = await pool.query('SELECT l.key_id,l.authority_id,l.business_id,l.business_name,l.active,l.revoked,l.created_at,w.last_ingested_at,w.ingested_events::text,w.max_ingested_sequence::text FROM bar_owner.links l LEFT JOIN LATERAL (SELECT max(e.received_at) AS last_ingested_at, count(*) AS ingested_events, max(e.commit_sequence) AS max_ingested_sequence FROM cloud_ingest.events e WHERE e.authority_id=l.authority_id AND e.business_id=l.business_id AND e.outlet_id=l.outlet_id) w ON true WHERE l.owner_id=$1 ORDER BY l.created_at DESC', [owner.id]);
                 send(200, { ok: true, email: owner.email, server_time: new Date().toISOString(), bars: rows.rows.map(row => ({ ...row, stale: !row.last_ingested_at || Date.now() - new Date(row.last_ingested_at).getTime() > 20 * 60000 })) });
+                return;
+            }
+            const briefing = /^\/v1\/owner\/bars\/([A-Za-z0-9._:-]{1,120})\/briefing$/.exec(url.pathname);
+            if (req.method === 'GET' && briefing) {
+                const keyId = keyIdentifier(briefing[1]);
+                const day = url.searchParams.get('date');
+                if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day + 'T00:00:00Z'))
+                    || new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) !== day) throw new Refusal(400, 'Choose a valid briefing date.');
+                const link = (await pool.query('SELECT authority_id,business_id,outlet_id,active,revoked FROM bar_owner.links WHERE key_id=$1 AND owner_id=$2', [keyId, owner.id])).rows[0];
+                if (!link) throw new Refusal(404, 'This Bar was not found.');
+                if (!link.active || link.revoked) throw new Refusal(403, 'This Bar connection is not active.');
+                const event = (await pool.query(`SELECT payload->'snapshot' AS snapshot,authority_epoch::text,received_at
+                  FROM cloud_ingest.events WHERE authority_id=$1 AND business_id=$2 AND outlet_id=$3
+                    AND event_type='briefing.published' AND payload #>> '{snapshot,business_date}'=$4::text
+                  ORDER BY commit_sequence DESC,event_index DESC LIMIT 1`, [link.authority_id, link.business_id, link.outlet_id, day])).rows[0];
+                const snapshot = event ? projectPublishedBriefing(event.snapshot, { authorityId: link.authority_id,
+                    businessId: link.business_id, outletId: link.outlet_id, epoch: Number(event.authority_epoch), date: day }) : null;
+                if (event && !snapshot) throw new Refusal(409, 'The received briefing could not be verified.');
+                send(200, { ok: true, bar: { key_id: keyId, business_id: link.business_id, outlet_id: link.outlet_id },
+                    period: { from: day, to: day }, snapshot, received_at: event?.received_at ?? null });
                 return;
             }
             const sales = /^\/v1\/owner\/bars\/([A-Za-z0-9._:-]{1,120})\/sales$/.exec(url.pathname);

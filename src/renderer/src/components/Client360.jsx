@@ -1,5 +1,9 @@
 // @ts-check
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useAuth } from '../app-context'
+import { client360Scope } from './command-central/client360Scope'
+import { createCcReadFence } from './command-central/readFence'
+import SupportEvidencePanel from './command-central/SupportEvidencePanel'
 import { Building2, CreditCard, LifeBuoy, Activity, Server, FileText, Clock, CheckCircle, AlertTriangle, AlertCircle, XCircle, RefreshCw, Mail, Phone, MapPin, Calendar, TrendingUp, Users, ArrowLeft, Banknote, Download } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
 import { useScopedRead } from '../utils/useScopedRead'
@@ -67,12 +71,28 @@ function Field({ label, value }) {
 
 /** @param {{company: Client360CompanyExpectedView, licenses: Client360LicenseExpectedView[], onBack: () => void}} props */
 export default function Client360({ company, licenses, onBack }) {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = client360Scope(company?.lodge_id, user, authRuntimeStatus)
+  if (!scope) return <div className="space-y-4"><button onClick={onBack}>Back to Companies</button><p>Sign in to view this company.</p></div>
+  // Remount on a scope change so prior detail, tab and export state cannot
+  // appear under a different company or operator session.
+  return <Client360Scoped key={scope} scope={scope} company={company} licenses={licenses} onBack={onBack} />
+}
+
+/** @param {{scope:string,company:Client360CompanyExpectedView,licenses:Client360LicenseExpectedView[],onBack:()=>void}} props */
+function Client360Scoped({ scope, company, licenses, onBack }) {
   const [activeTab, setActiveTab] = useState('overview')
   const [evidenceBusy, setEvidenceBusy] = useState(false)
   const [evidenceError, setEvidenceError] = useState('')
   const [evidenceNotice, setEvidenceNotice] = useState('')
 
   const lodgeId = company?.lodge_id
+  const evidenceFence = useRef(createCcReadFence())
+  evidenceFence.current.setScope(scope)
+  useLayoutEffect(() => {
+    const fence = evidenceFence.current
+    return () => fence.invalidate()
+  }, [])
 
   // CC07 single selected target: one scoped detail loader keyed by company.
   // The CC04 guard drops every result that is no longer current, so a slow
@@ -80,11 +100,15 @@ export default function Client360({ company, licenses, onBack }) {
   // fleet rollup and lodge financial summary bridges still return the whole
   // portfolio (no lodge-scoped variant exists), so those two reads are
   // filtered to this company here until scoped authority reads land.
-  const detailKey = lodgeId ? `client360:${lodgeId}` : null
+  const detailKey = lodgeId ? `client360:${lodgeId}:${scope}` : null
   const { data: detail, error: detailError, loading, reload } = useScopedRead(
     detailKey,
-    async (key) => {
-      const id = key.slice('client360:'.length)
+    async () => {
+      const id = lodgeId
+      const localStatus = await window.api?.barLocal?.getStatus?.()
+      if (localStatus?.authority_mode === 'bar_local') {
+        return { ok: true, value: { localOnly: true, invoices: [], tickets: [], activityLogs: [], devices: [], financialSummary: null, warnings: null } }
+      }
       const { data, errors } = await safeLoadAll(
         window.api.admin.getInvoicesByLodge?.(id) || Promise.reject(new Error('Booking invoice API is unavailable. Restart or update the desktop app.')),
         window.api.admin.getSupportTickets?.({ lodge_id: id }) || Promise.resolve([]),
@@ -117,11 +141,13 @@ export default function Client360({ company, licenses, onBack }) {
   // this button never claims a live or versioned support snapshot.
   const downloadEvidencePack = async () => {
     if (!lodgeId || evidenceBusy) return
+    const request = evidenceFence.current.begin()
     setEvidenceBusy(true)
     setEvidenceError('')
     setEvidenceNotice('')
     try {
       const pack = await window.api.admin.getCompanyEvidencePack?.(lodgeId)
+      if (!evidenceFence.current.isCurrent(request)) return
       if (!pack || pack.kind !== 'command-central-company-evidence-pack') {
         throw new Error('Evidence pack API is unavailable in this desktop build. Restart or update the desktop app.')
       }
@@ -136,9 +162,10 @@ export default function Client360({ company, licenses, onBack }) {
       URL.revokeObjectURL(url)
       setEvidenceNotice('Evidence pack downloaded. It lists its own limitations — it is an interim bundle assembled from Command Central reads, not a Bar support snapshot.')
     } catch (error) {
+      if (!evidenceFence.current.isCurrent(request)) return
       setEvidenceError((/** @type {{message?: string}} */ (error))?.message || 'Evidence pack export failed')
     } finally {
-      setEvidenceBusy(false)
+      if (evidenceFence.current.isCurrent(request)) setEvidenceBusy(false)
     }
   }
 
@@ -177,6 +204,13 @@ export default function Client360({ company, licenses, onBack }) {
   if (staleDevices.length > 0) risks.push({ label: 'Stale devices', color: 'text-amber-400', icon: Activity })
   if (urgentTickets.length > 0) risks.push({ label: `${urgentTickets.length} urgent ticket(s)`, color: 'text-orange-400', icon: LifeBuoy })
   if (company?.status === 'disabled') risks.push({ label: 'Account disabled', color: 'text-red-400', icon: XCircle })
+
+  if (detail?.localOnly) return <div className="space-y-4">
+    <button onClick={onBack} className="text-xs text-gray-400 hover:text-white">← Back to Companies</button>
+    <h2 className="text-xl font-bold text-white">{company.lodge_name || 'Company'}</h2>
+    <SupportEvidencePanel businessId={lodgeId} openCases={null} />
+    <p className="text-xs text-gray-400">Other company details and case history are unavailable from the local support snapshot.</p>
+  </div>
 
   if (error && !loading && invoices.length === 0 && tickets.length === 0) {
     return (
@@ -296,6 +330,8 @@ export default function Client360({ company, licenses, onBack }) {
       </div>
 
       {/* Tab content */}
+      {activeTab === 'overview' && <SupportEvidencePanel businessId={lodgeId}
+        openCases={detail && !detail.warnings ? openTickets.length : null} />}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Section title="License & Subscription" icon={CreditCard}>

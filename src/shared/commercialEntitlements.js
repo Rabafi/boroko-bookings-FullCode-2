@@ -77,7 +77,7 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     // Fallback display price only — the hosted catalogue version is the
     // pricing authority (F40; see 20261021090000_bar_addon_dependencies_and_prices.sql).
     annualPriceBwp: 2500,
-    priceCatalogVersion: '2026-10-21',
+    priceCatalogVersion: '2026-07-commercial-1',
     priceCurrency: 'BWP',
     priceEffectiveFrom: '2026-10-21',
     eligiblePropertyTypes: Object.freeze(['restaurant', 'bar']),
@@ -98,17 +98,13 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_ADDON,
     oneTimePriceBwp: 0,
     annualPriceBwp: 3500,
-    priceCatalogVersion: '2026-10-21',
+    priceCatalogVersion: '2026-07-commercial-1',
     priceCurrency: 'BWP',
     priceEffectiveFrom: '2026-10-21',
     eligiblePropertyTypes: Object.freeze(['restaurant', 'bar']),
     eligibleOperatingProfiles: Object.freeze(['bar_only']),
     eligiblePackageKeys: Object.freeze(['bar_pos']),
-    // Mirrors the hosted catalog dependency
-    // (20261021090000_bar_addon_dependencies_and_prices.sql): Accounting
-    // requires Stock & Purchasing Pro. One versioned definition, enforced
-    // identically in the shell, this catalog and the hosted grant sync (F14).
-    requiredAddonKeys: Object.freeze(['bar_stock_purchasing_pro']),
+    // Accounting requires Stock & Purchasing Pro, as in the hosted catalogue.
     includedFeatures: Object.freeze([
       'restaurant_accounting', 'workforce_management', 'workforce_scheduling',
       'staff_performance', 'performance', 'payroll', 'tips_payouts', 'expenses'
@@ -123,7 +119,7 @@ export const BAR_POS_ADDON_CATALOG = Object.freeze([
     billingBasis: COMMERCIAL_BILLING_BASIS.ANNUAL_ADDON,
     oneTimePriceBwp: 0,
     annualPriceBwp: 2000,
-    priceCatalogVersion: '2026-10-21',
+    priceCatalogVersion: '2026-07-commercial-1',
     priceCurrency: 'BWP',
     priceEffectiveFrom: '2026-10-21',
     eligiblePropertyTypes: Object.freeze(['restaurant', 'bar']),
@@ -160,13 +156,19 @@ export function deriveLocalAddonLists(catalog, { trialActive, enabledKeys, prefe
       || (included.length > 0 && included.every((feature) => enabledKeys.has(feature)))
   }
   const granted = (addon) => owned(addon) && preferenceEnabled(addon.addonKey) === true
-  const withDependencies = (check) => (addon) => (Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []).every((key) => {
-    const dependency = catalog.find((candidate) => candidate.addonKey === key)
-    return dependency ? check(dependency) : false
-  })
+  // Resolve the full dependency chain. Missing keys and cycles never enable
+  // an add-on, even when every member is commercially owned.
+  const available = (addon, visiting = new Set()) => {
+    if (!granted(addon) || visiting.has(addon.addonKey)) return false
+    const next = new Set(visiting).add(addon.addonKey)
+    return (Array.isArray(addon.requiredAddonKeys) ? addon.requiredAddonKeys : []).every((key) => {
+      const dependency = catalog.find((candidate) => candidate.addonKey === key)
+      return dependency ? available(dependency, next) : false
+    })
+  }
   return {
     ownedAddons: catalog.filter(owned).map((addon) => addon.addonKey),
-    enterpriseAddons: catalog.filter(granted).filter(withDependencies(granted)).map((addon) => addon.addonKey)
+    enterpriseAddons: catalog.filter((addon) => available(addon)).map((addon) => addon.addonKey)
   }
 }
 
@@ -527,7 +529,10 @@ export function getBarAddonDisplayPrice(addon) {
   const catalogVersion = typeof addon.priceCatalogVersion === 'string' ? addon.priceCatalogVersion.trim() : ''
   const currency = typeof addon.priceCurrency === 'string' ? addon.priceCurrency.trim() : ''
   const effectiveFrom = typeof addon.priceEffectiveFrom === 'string' ? addon.priceEffectiveFrom.trim() : ''
-  if (!Number.isFinite(amount) || amount < 0 || !catalogVersion || !currency || !effectiveFrom || Number.isNaN(Date.parse(effectiveFrom))) return null
+  if (addon.billingBasis && addon.billingBasis !== COMMERCIAL_BILLING_BASIS.ANNUAL_ADDON) return null
+  if (!Number.isFinite(amount) || amount < 0 || !catalogVersion || !/^[A-Z]{3}$/.test(currency) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) || Number.isNaN(Date.parse(effectiveFrom)) ||
+      new Date(effectiveFrom).toISOString().slice(0, 10) !== effectiveFrom) return null
   return { amount, currency, catalogVersion, effectiveFrom }
 }
 
@@ -560,7 +565,7 @@ export function resolveBarAddonState(input) {
     .map((entry) => entry.addonKey)
     .filter((key) => (isOwner ? ownedKeys.has(key) : enabledKeys.has(key)))
   const base = { visibleChoices, blockedBy: null }
-  if (!scopeVerified || licenseState === 'unknown') {
+  if (!scopeVerified || !addon || !['active', 'trial', 'licensed', 'expired'].includes(licenseState)) {
     return { ...base, reason: 'unverified', canToggle: false, canOpen: false, actionLabel: 'Check the local Bar connection, then try again.', action: 'check-connection' }
   }
   if (licenseState === 'expired') {
@@ -586,6 +591,9 @@ export function resolveBarAddonState(input) {
   }
   if (!preferenceOn) {
     return { ...base, reason: 'hidden-here', canToggle: isOwner, canOpen: false, actionLabel: isOwner ? 'Show on this till' : '', action: isOwner ? 'show-on-till' : 'none' }
+  }
+  if (!enabledKeys.has(addonKey)) {
+    return { ...base, reason: 'unverified', canToggle: false, canOpen: false, actionLabel: 'Refresh local add-on access before continuing.', action: 'check-connection' }
   }
   return { ...base, reason: 'operational', canToggle: isOwner, canOpen: true, actionLabel: '', action: 'none' }
 }

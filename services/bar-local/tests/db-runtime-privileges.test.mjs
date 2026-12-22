@@ -5,6 +5,8 @@ import { COMMAND_FUNCTIONS } from '../dist/commands.js'
 import { buildRuntimeSecurityStatements } from '../dist/operations/backup.js'
 
 const SERVICE_FUNCTIONS = [
+  'service_refresh_sale_suggestions',
+  'assert_operation_addon',
   'service_approval_candidates',
   'service_admin_audit',
   'service_admin_status',
@@ -54,6 +56,8 @@ const REPORT_FUNCTIONS = [
   'close_of_night_report',
   'query_business_profile',
   'query_cashier_promotions',
+  'query_ledger_reconciliation',
+  'query_sales_suggestions',
   'slow_movers_report',
   'stock_lot_balances_report'
 ]
@@ -126,14 +130,14 @@ test('runtime allowlist is exact, excludes helpers, and still commits financial 
   for (const fn of access) {
     assert.equal(fn.public_execute, false, `${fn.proname} must not be executable by PUBLIC`)
   }
-  for (const name of [...FAILOVER_FUNCTIONS, ...CLOUD_SYNC_FUNCTIONS, ...PROVISIONING_FUNCTIONS]) {
+  for (const name of ['assert_operation_addon', ...FAILOVER_FUNCTIONS, ...CLOUD_SYNC_FUNCTIONS, ...PROVISIONING_FUNCTIONS]) {
     const fn = byName.get(name)
     assert.ok(fn, `${name} must exist in the reviewed runtime function set`)
     assert.equal(fn.security_definer, true, `${name} must remain SECURITY DEFINER`)
     assert.ok(fn.function_config?.includes('search_path=pg_catalog, bar_local'), `${name} must pin its search_path`)
     assert.equal(fn.function_owner, 'bar_local_migrator', `${name} must remain owned by the migration role`)
   }
-  for (const helper of ['cmd_stock_movement', 'cmd_workforce_tip_payout_reverse_before_recovery', 'enforce_sale_discount_capability', 'assert_discount_policy', 'query_dispatch_legacy', 'query_dispatch_before_support_reports', 'support_reports_list', 'reverse_sale', 'reverse_sale_after_close', 'query_dispatch_before_post_close']) {
+  for (const helper of ['assert_owner_addon', 'cmd_stock_movement', 'cmd_workforce_tip_payout_reverse_before_recovery', 'enforce_sale_discount_capability', 'assert_discount_policy', 'query_dispatch_legacy', 'query_dispatch_before_support_reports', 'support_reports_list', 'reverse_sale', 'reverse_sale_after_close', 'query_dispatch_before_post_close']) {
     assert.equal(executable.has(helper), false, `${helper} must not be executable by the runtime role`)
   }
 

@@ -717,6 +717,20 @@ async function restoreFromRollback(entry: StageEntry): Promise<void> {
   }
 }
 
+/** Schema changes require the elevated installer and its restored checkpoint. */
+export async function assertRuntimeUpdateMigrationSafe(manifest: UpdateManifest, installDir: string): Promise<void> {
+  for (const file of manifest.files) {
+    if (!/(?:^|\/)db\/migrations\/\d{4}_[^/]+\.sql$/i.test(file.target)) continue
+    const installed = path.resolve(installDir, ...file.target.split('/'))
+    assertInside(installDir, installed, `files target ${file.target}`)
+    const info = await lstat(installed).catch(() => null)
+    if (!info?.isFile() || info.isSymbolicLink() || await hashFile(installed) !== file.sha256) {
+      throw new UpdateValidationError('UPDATE_REPROVISION_REQUIRED',
+        'This package changes the database migrations. Reconcile till queues, close shifts and tabs, then run the approved elevated Bar server installer with -Upgrade. The service cannot safely provision the schema.')
+    }
+  }
+}
+
 export async function applyStagedUpdate(options: UpdateApplyOptions): Promise<UpdateApplyReport> {
   const installDir = path.resolve(options.installDir)
   const stagingParent = path.resolve(options.stagingDir)
@@ -738,6 +752,7 @@ export async function applyStagedUpdate(options: UpdateApplyOptions): Promise<Up
 
   const validation = await validateUpdatePackage({ ...options, diskDir: stagingParent })
   const manifest = parseUpdateManifest(JSON.parse((await readFile(options.manifestPath, 'utf8'))))
+  await assertRuntimeUpdateMigrationSafe(manifest, installDir)
   const stageRoot = await mkdtemp(path.join(stagingParent, `update-${safeVersion(manifest.package.version)}-`))
   const entries: StageEntry[] = []
   const promoted: StageEntry[] = []
@@ -824,6 +839,8 @@ export async function applyStagedUpdate(options: UpdateApplyOptions): Promise<Up
     try {
       for (const entry of entries) {
         await writeFileAtomicFrom(entry.stagedPath, entry.targetPath, entry.artifact.mode ?? 0o600)
+        // Include this file in rollback even if the post-promotion hash fails.
+        promoted.push(entry)
         const promotedHash = await hashFile(entry.targetPath)
         if (promotedHash !== entry.artifact.sha256) {
           throw new UpdateValidationError(
@@ -831,7 +848,6 @@ export async function applyStagedUpdate(options: UpdateApplyOptions): Promise<Up
             `Promoted file ${entry.artifact.target} did not match its signed artifact hash.`
           )
         }
-        promoted.push(entry)
       }
     } catch (error) {
       const rollbackErrors: string[] = []

@@ -1,0 +1,239 @@
+{
+  "scope": "Local CPU projections only",
+  "recordedAt": "2026-12-22T02:15:35.398Z",
+  "host": {
+    "platform": "win32",
+    "release": "10.0.19044",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-6500U CPU @ 2.50GHz",
+    "node": "v24.14.0"
+  },
+  "method": "First invocation, five warm-ups, then 30 samples per path",
+  "results": [
+    {
+      "catalogueSize": 100,
+      "paths": [
+        {
+          "name": "index-build",
+          "firstMs": 0.07980000000000587,
+          "warmSamples": 30,
+          "p50Ms": 0.04070000000000107,
+          "p95Ms": 0.07810000000000628
+        },
+        {
+          "name": "barcode-lookup",
+          "firstMs": 0.017200000000002547,
+          "warmSamples": 30,
+          "p50Ms": 0.00039999999999906777,
+          "p95Ms": 0.0018000000000029104
+        },
+        {
+          "name": "search",
+          "firstMs": 0.04800000000000182,
+          "warmSamples": 30,
+          "p50Ms": 0.018799999999998818,
+          "p95Ms": 0.039600000000007185
+        },
+        {
+          "name": "scan-lookup",
+          "firstMs": 0.02200000000000557,
+          "warmSamples": 30,
+          "p50Ms": 0.00039999999999906777,
+          "p95Ms": 0.0006000000000057071
+        },
+        {
+          "name": "quantity-validation",
+          "firstMs": 0.08849999999999625,
+          "warmSamples": 30,
+          "p50Ms": 0.0009000000000014552,
+          "p95Ms": 0.009900000000001796
+        },
+        {
+          "name": "basket-undo",
+          "firstMs": 0.04549999999998988,
+          "warmSamples": 30,
+          "p50Ms": 0.002200000000001978,
+          "p95Ms": 0.007000000000005002
+        },
+        {
+          "name": "operator-switch-projection",
+          "firstMs": 0.03269999999999129,
+          "warmSamples": 30,
+          "p50Ms": 0.0018000000000029104,
+          "p95Ms": 0.02400000000000091
+        },
+        {
+          "name": "payment-feedback-projection",
+          "firstMs": 0.13680000000000803,
+          "warmSamples": 30,
+          "p50Ms": 0.0037999999999982492,
+          "p95Ms": 0.024600000000006617
+        },
+        {
+          "name": "close-blocker-preview",
+          "firstMs": 0.033900000000002706,
+          "warmSamples": 30,
+          "p50Ms": 0.0006000000000057071,
+          "p95Ms": 0.006500000000002615
+        },
+        {
+          "name": "close-quote-validation",
+          "firstMs": 0.07580000000000098,
+          "warmSamples": 30,
+          "p50Ms": 0.0040000000000048885,
+          "p95Ms": 0.011199999999988108
+        }
+      ]
+    },
+    {
+      "catalogueSize": 1000,
+      "paths": [
+        {
+          "name": "index-build",
+          "firstMs": 0.3155000000000001,
+          "warmSamples": 30,
+          "p50Ms": 0.9247000000000014,
+          "p95Ms": 1.8301999999999907
+        },
+        {
+          "name": "barcode-lookup",
+          "firstMs": 0.006700000000009254,
+          "warmSamples": 30,
+          "p50Ms": 0.0002999999999957481,
+          "p95Ms": 0.005400000000008731
+        },
+        {
+          "name": "search",
+          "firstMs": 0.6145999999999958,
+          "warmSamples": 30,
+          "p50Ms": 0.6788000000000096,
+          "p95Ms": 0.9166999999999916
+        },
+        {
+          "name": "scan-lookup",
+          "firstMs": 0.0018999999999920192,
+          "warmSamples": 30,
+          "p50Ms": 0.0002999999999957481,
+          "p95Ms": 0.00030000000000995897
+        },
+        {
+          "name": "quantity-validation",
+          "firstMs": 0.005099999999998772,
+          "warmSamples": 30,
+          "p50Ms": 0.00039999999999906777,
+          "p95Ms": 0.0005000000000023874
+        },
+        {
+          "name": "basket-undo",
+          "firstMs": 0.00730000000000075,
+          "warmSamples": 30,
+          "p50Ms": 0.0007999999999981355,
+          "p95Ms": 0.0009000000000014552
+        },
+        {
+          "name": "operator-switch-projection",
+          "firstMs": 0.0036999999999949296,
+          "warmSamples": 30,
+          "p50Ms": 0.0014000000000038426,
+          "p95Ms": 0.004199999999997317
+        },
+        {
+          "name": "payment-feedback-projection",
+          "firstMs": 0.05110000000000525,
+          "warmSamples": 30,
+          "p50Ms": 0.007800000000003138,
+          "p95Ms": 0.02729999999999677
+        },
+        {
+          "name": "close-blocker-preview",
+          "firstMs": 0.0027999999999934744,
+          "warmSamples": 30,
+          "p50Ms": 0.0009000000000014552,
+          "p95Ms": 0.0010999999999938836
+        },
+        {
+          "name": "close-quote-validation",
+          "firstMs": 0.017400000000009186,
+          "warmSamples": 30,
+          "p50Ms": 0.006599999999991724,
+          "p95Ms": 0.0069000000000016826
+        }
+      ]
+    },
+    {
+      "catalogueSize": 5000,
+      "paths": [
+        {
+          "name": "index-build",
+          "firstMs": 4.669000000000011,
+          "warmSamples": 30,
+          "p50Ms": 1.8478999999999814,
+          "p95Ms": 3.2002999999999986
+        },
+        {
+          "name": "barcode-lookup",
+          "firstMs": 0.0021000000000128694,
+          "warmSamples": 30,
+          "p50Ms": 0.00030000000000995897,
+          "p95Ms": 0.0004000000000132786
+        },
+        {
+          "name": "search",
+          "firstMs": 1.0135000000000218,
+          "warmSamples": 30,
+          "p50Ms": 0.35770000000002256,
+          "p95Ms": 0.3996999999999957
+        },
+        {
+          "name": "scan-lookup",
+          "firstMs": 0.0018000000000029104,
+          "warmSamples": 30,
+          "p50Ms": 0.00030000000000995897,
+          "p95Ms": 0.0004000000000132786
+        },
+        {
+          "name": "quantity-validation",
+          "firstMs": 0.004799999999988813,
+          "warmSamples": 30,
+          "p50Ms": 0.0003999999999848569,
+          "p95Ms": 0.0004000000000132786
+        },
+        {
+          "name": "basket-undo",
+          "firstMs": 0.007800000000003138,
+          "warmSamples": 30,
+          "p50Ms": 0.0007999999999981355,
+          "p95Ms": 0.001299999999986312
+        },
+        {
+          "name": "operator-switch-projection",
+          "firstMs": 0.0036000000000058208,
+          "warmSamples": 30,
+          "p50Ms": 0.0005999999999914962,
+          "p95Ms": 0.0006999999999948159
+        },
+        {
+          "name": "payment-feedback-projection",
+          "firstMs": 0.021199999999993224,
+          "warmSamples": 30,
+          "p50Ms": 0.003500000000002501,
+          "p95Ms": 0.008099999999984675
+        },
+        {
+          "name": "close-blocker-preview",
+          "firstMs": 0.002299999999991087,
+          "warmSamples": 30,
+          "p50Ms": 0.0004999999999881766,
+          "p95Ms": 0.0005000000000165983
+        },
+        {
+          "name": "close-quote-validation",
+          "firstMs": 0.014499999999998181,
+          "warmSamples": 30,
+          "p50Ms": 0.0033999999999991815,
+          "p95Ms": 0.0037000000000091404
+        }
+      ]
+    }
+  ]
+}

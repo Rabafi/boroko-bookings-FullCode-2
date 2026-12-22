@@ -1,0 +1,74 @@
+[
+  [
+    {
+      "version": "20261215131000"
+    },
+    {
+      "version": "20261215130000"
+    },
+    {
+      "version": "20261215129000"
+    },
+    {
+      "version": "20261215128000"
+    },
+    {
+      "version": "20261215127000"
+    },
+    {
+      "version": "20261215126000"
+    },
+    {
+      "version": "20261215125000"
+    },
+    {
+      "version": "20261215124000"
+    },
+    {
+      "version": "20261215123000"
+    },
+    {
+      "version": "20261215122000"
+    },
+    {
+      "version": "20261215121000"
+    },
+    {
+      "version": "20261215120000"
+    },
+    {
+      "version": "20261214122000"
+    },
+    {
+      "version": "20261214121000"
+    },
+    {
+      "version": "20261214120000"
+    },
+    {
+      "version": "20261210120000"
+    },
+    {
+      "version": "20261207160000"
+    },
+    {
+      "version": "20261207150000"
+    },
+    {
+      "version": "20261207140000"
+    },
+    {
+      "version": "20261205120000"
+    }
+  ],
+  [
+    {
+      "schema_name": "public",
+      "function_name": "bar_entitlement_delivery_finalize_v2"
+    },
+    {
+      "schema_name": "public",
+      "function_name": "bar_entitlement_delivery_reserve_v2"
+    }
+  ]
+]

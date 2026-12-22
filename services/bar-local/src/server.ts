@@ -9,6 +9,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { drainRecoveryJobs, startRecoverySchedule } from './operations/recoveryJobs.js'
+import { startSaleSuggestionRebuild } from './operations/saleSuggestions.js'
 import { loadConfig } from './config.js'
 import type { ServiceConfig } from './config.js'
 import { createPool, closePool } from './db.js'
@@ -18,12 +19,11 @@ import type { CloudRecoveryAuthoritySignerProvider, CloudRecoveryPackageProvider
 import { createCloudSyncController } from './operations/cloudSync.js'
 import { createCloudRecoveryRuntimeProvider } from './operations/cloudRecoveryRuntime.js'
 import type { CloudRecoverySchedulerInfrastructureV1 } from './operations/cloudRecoverySchedulerTransfer.js'
-import { createCloudRecoverySchedulerTransferDependencies } from './operations/cloudRecoverySchedulerTransfer.js'
 import { createCloudRecoveryServiceSessionProvider } from './operations/cloudRecoveryServiceSession.js'
 import type { CloudRecoveryServiceSessionProviderV1 } from './operations/cloudRecoveryServiceSession.js'
 import { createPostgresCloudRecoveryScheduleStore } from './operations/cloudRecoverySchedulePostgresStore.js'
 import { createCloudRecoveryPackageCollectorV1 } from './operations/cloudRecoveryCollector.js'
-import { createCloudRecoveryReadinessProvider, createCloudRecoveryScopeProvider, createExclusivePrimaryLeaseProvider, createFreshCheckpointTillCoverageVerifier } from './operations/cloudRecoveryLocalProviders.js'
+import { createCloudRecoveryScopeProvider, createExclusivePrimaryLeaseProvider, createFreshCheckpointTillCoverageVerifier } from './operations/cloudRecoveryLocalProviders.js'
 import { createFileAuthoritySignerProvider } from './operations/cloudRecoveryAuthoritySigner.js'
 import { createCheckpointSessionProvider, createCheckpointSessionStore } from './operations/cloudRecoveryCheckpointSession.js'
 import type { CloudRecoveryCollectorOptionsV1 } from './operations/cloudRecoveryCollector.js'
@@ -469,38 +469,10 @@ export async function startServer(options: StartServerOptions = {}) {
     : null)
   // Use only the owner session protected for this service identity. Even a
   // trusted scheduler dependency cannot substitute an Electron/renderer JWT.
-  const cloudRecoveryReadiness = createCloudRecoveryReadinessProvider({
-    config,
-    sessions: cloudRecoverySessions,
-    packages: cloudRecoveryPackages,
-    authority: cloudRecoveryAuthority,
-    leaseAvailable: true,
-    freshCheckpointCoverage: true
-  })
-  // F42: the cloud-recovery scheduler performs background internet egress;
-  // it runs only under the 'full' network policy.
-  const cloudRecoveryScheduler = options.cloudRecoveryScheduler && cloudRecoverySessions
-    && cloudRecoveryPackages && cloudRecoveryAuthority && config.networkPolicy === 'full'
-    ? createCloudRecoverySchedulerTransferDependencies({
-      config,
-      packages: cloudRecoveryPackages,
-      authority: cloudRecoveryAuthority,
-      sessions: cloudRecoverySessions,
-      infrastructure: {
-        interval_ms: options.cloudRecoveryScheduler.interval_ms,
-        ...(options.cloudRecoveryScheduler.now ? { now: options.cloudRecoveryScheduler.now } : {})
-      },
-      localAuthority: {
-        getScope: cloudRecoveryScope,
-        getReadiness: cloudRecoveryReadiness,
-        tryAcquirePrimaryLease: (scope: CloudRecoveryScopeV1) => cloudRecoveryLease.tryAcquire(scope)
-      }
-    })
-    : null
+  // Public recovery transport must be integrated with the Cloud Sync worker
+  // before a commissioned Bar can schedule uploads.
   const cloudRecoveryScheduleStore = createPostgresCloudRecoveryScheduleStore(pool)
-  const cloudRecoveryRuntime = createCloudRecoveryRuntimeProvider(cloudRecoveryScheduler
-    ? { ...cloudRecoveryScheduler, store: cloudRecoveryScheduleStore }
-    : undefined)
+  const cloudRecoveryRuntime = createCloudRecoveryRuntimeProvider()
   const cloudRecoveryAutomaticUpload = cloudRecoveryRuntime.getStatus()
   const app = createApp({ config, pool, logger, cloudSync, failover,
     cloudRecoveryAuthority,
@@ -523,26 +495,11 @@ export async function startServer(options: StartServerOptions = {}) {
   // §5 item 5: licence-only/offline Bars must not schedule reporting work.
   // The worker also re-gates run()/start() itself (cloudSync.ts); this keeps
   // the scheduler unarmed at the composition root too.
-  if (!config.recovery?.replacementCandidateMode && config.networkPolicy !== 'offline') cloudSync.start()
+  if (!config.recovery?.replacementCandidateMode && ['reporting_only', 'full'].includes(config.networkPolicy)) cloudSync.start()
   if (!config.recovery?.replacementCandidateMode) failover.start()
-  let cloudRecoveryStart: ReturnType<typeof cloudRecoveryRuntime.start> | null = null
-  if (!config.recovery?.replacementCandidateMode && cloudRecoveryScheduler) {
-    cloudRecoveryStart = cloudRecoveryRuntime.start()
-    void cloudRecoveryStart.then((status) => logger.info?.({
-      event: 'cloud_recovery.scheduler_status',
-      status: status.status,
-      scheduler_started: status.scheduler_started,
-      automatic_backup: status.automatic_backup,
-      missing_primitives: status.missing_primitives,
-      next_due_at: status.next_due_at ?? null,
-      last_recoverable_at: status.last_recoverable_at ?? null,
-      last_error: status.last_error ?? null
-    })).catch((error: unknown) => logger.error?.({
-      event: 'cloud_recovery.scheduler_start_failed',
-      error: error instanceof Error ? error.message.slice(0, 500) : 'Unknown startup error'
-    }))
-  }
   const stopRecoverySchedule = config.recovery?.replacementCandidateMode ? () => {} : startRecoverySchedule(config, logger)
+  const stopSaleSuggestionRebuild = config.training || config.recovery?.replacementCandidateMode
+    ? async () => {} : startSaleSuggestionRebuild(pool, () => failover.gate.allowWrites(), logger)
   const address = server.address()
   logger.info?.({
     event: 'service.started',
@@ -565,10 +522,10 @@ export async function startServer(options: StartServerOptions = {}) {
     async close(): Promise<void> {
       databaseWatchdog.stop()
       stopRecoverySchedule()
+      await stopSaleSuggestionRebuild()
       const closed = new Promise<void>((resolve) => server.close(() => resolve()))
       server.closeIdleConnections?.()
       await closed
-      if (cloudRecoveryStart) await cloudRecoveryStart.catch(() => undefined)
       if (!config.recovery?.replacementCandidateMode) {
         try {
           const cutoff = await cloudRecoveryScheduleStore.enqueueShutdownCutoff()
@@ -638,7 +595,6 @@ if (isEntryPoint) {
       requestRestart: () => { void shutdown('UPDATE_APPLY') },
       // Cadence only. Scope, lease, readiness and collector proofs are built by
       // the service; the scheduler stays disabled until readiness is complete.
-      cloudRecoveryScheduler: { interval_ms: 15 * 60_000 }
     })
   } catch (error) {
     console.error(JSON.stringify({ event: 'service.start_failed', message: error instanceof Error ? error.message : String(error) }))

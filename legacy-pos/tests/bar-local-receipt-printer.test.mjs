@@ -126,3 +126,58 @@ test('local receipt printer refuses invalid or incomplete authority data before 
   }), /could not verify the saved receipt/);
   assert.equal(printerCalls, 0);
 });
+
+function receiptFixtureRuntime({ printMode = 'escpos', logoDataUrl = '' } = {}) {
+  const receipt = {
+    sale_id: saleId, receipt_number: 42, receipt_series: 'BAR', created_at: '2026-10-21T08:00:00Z',
+    subtotal: '21.40', total: '21.40', discount: '0.00', tax: '2.80', tip: '0.00', tax_mode: 'exclusive',
+    receipt_footer_snapshot: null, receipt_footer_version: null,
+    lines: [{ name: 'Metsi', quantity: '2', unit_price: '10.70', line_total: '21.40', modifiers: [] }],
+    tenders: [{ method: 'cash', amount: '21.40' }]
+  };
+  const profileData = {
+    id: businessId, name: 'Fixture Bar', currency: 'BWP',
+    profile: { company_name: 'Fixture Bar (Pty) Ltd', logo_data_url: logoDataUrl }
+  };
+  const deviceData = { version: 3, preferences: { receipt_print_mode: printMode } };
+  return {
+    status: () => verifiedStatus(),
+    async query(name) {
+      if (name === 'sale.get') return verifiedEnvelope(receipt);
+      if (name === 'business.profile') return verifiedEnvelope(profileData);
+      if (name === 'device.receipt_profile') return verifiedEnvelope(deviceData);
+      throw new Error(`unexpected query ${name}`);
+    }
+  };
+}
+
+test('local receipt printer never kicks the drawer, including on reprint, and passes a verified logo under plain Node', async () => {
+  // 1x1 PNG: exercises the lazy nativeImage path. Under plain Node there is
+  // no Electron nativeImage, so the structural PNG checks must carry it and
+  // the module must not crash on import/use (the earlier static-import bug).
+  const logoDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const runtime = receiptFixtureRuntime({ logoDataUrl });
+  const printerRequests = [];
+  const printer = async (request) => { printerRequests.push(request); return { success: true }; };
+  await printVerifiedLocalBarReceipt({ runtime, saleId, printer });
+  await printVerifiedLocalBarReceipt({ runtime, saleId, printer }); // reprint of the same verified sale
+  assert.equal(printerRequests.length, 2);
+  for (const request of printerRequests) {
+    assert.equal(request.openDrawer, false, 'verified receipt printing must never pulse the cash drawer');
+    assert.equal(request.business.logo_data_url, logoDataUrl);
+    assert.equal(request.order.receipt_number, 'BAR-42');
+  }
+});
+
+test('local receipt printer in Windows mode returns the verified receipt without touching hardware', async () => {
+  let printerCalls = 0;
+  const result = await printVerifiedLocalBarReceipt({
+    runtime: receiptFixtureRuntime({ printMode: 'windows' }),
+    saleId,
+    async printer() { printerCalls += 1; return { success: true }; }
+  });
+  assert.equal(printerCalls, 0, 'Windows mode must not reach ESC/POS hardware (and cannot kick a drawer)');
+  assert.equal(result.success, true);
+  assert.match(result.message, /Windows printer mode/);
+  assert.equal(result.receipt.display_receipt_number, 'BAR-42');
+});

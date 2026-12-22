@@ -20,12 +20,13 @@ import {
   normalizeSubscriptionPlan
 } from '../../../shared/subscriptionPlans'
 import { formatLocalDate } from '../utils/localDate'
-import { getCommercialAddon, getCommercialAddonOffers, getCommercialOffers, isCommercialSelectionEligible } from '../../../shared/commercialEntitlements'
+import { getBarAddonDisplayPrice, getCommercialAddon, getCommercialAddonOffers, getCommercialOffers, isCommercialSelectionEligible } from '../../../shared/commercialEntitlements'
 import { formatCommercialMoney } from '../../../shared/commercialPackages'
 import { getProductFamilyLabel, resolveProductFamily } from '../../../shared/productIdentity'
 import { ErrorNotice } from './shared/ErrorNotice'
 import { createSubmitGuard, resolveLicensingAssignmentIntent } from '../utils/licensingAssignmentIntent'
 import { buildAccessDecisionChain } from '../utils/commandCentralCards'
+import RenewalPreparation from './command-central/RenewalPreparation'
 
 const PLAN_FLAGS = {
   Starter: {
@@ -808,7 +809,9 @@ function AssignmentDesk({ companies, licenses, onRefresh, prefill, clearPrefill 
                         }))}
                       />
                       <span>
-                        <span className="block text-sm text-white">{addon.displayName} <span className="text-emerald-300">— {formatCommercialMoney(addon.annualPriceBwp || addon.oneTimePriceBwp)}{addon.annualPriceBwp ? '/year' : ''}</span></span>
+                        <span className="block text-sm text-white">{addon.displayName} <span className="text-emerald-300">— {addon.productId === 'hospitality-pos'
+                          ? (getBarAddonDisplayPrice(addon)?.currency === 'BWP' ? `${formatCommercialMoney(getBarAddonDisplayPrice(addon)?.amount)}/year · bundled reference` : 'Price requires review')
+                          : `${formatCommercialMoney(addon.annualPriceBwp || addon.oneTimePriceBwp)}${addon.annualPriceBwp ? '/year' : ''}`}</span></span>
                         <span className="block text-[11px] text-gray-500">{addon.description}</span>
                       </span>
                     </label>
@@ -1348,6 +1351,7 @@ function ClientHealthDesk({ companies, licenses, tickets, onApprove }) {
 
   return (
     <div className="space-y-5">
+      <RenewalPreparation licenses={activeLicenses} />
       <div className="grid md:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-gray-700 bg-gray-800 p-5">
           <p className="text-2xl font-bold text-white">{activeLicenses.length}</p>

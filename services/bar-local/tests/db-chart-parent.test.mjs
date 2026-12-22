@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHarness } from './harness.mjs'
 
 test('A1 chart parent/description round-trip with cycle, type and version guards', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const upsert = (payload) => h.callWith(h.runtime, 'cmd_accounting_account_upsert', h.envelope('accounting.account.upsert', payload), { tokenHash: h.managerTokenHash })
 
   const parent = await upsert({ code: '1000', name: 'Cash', type: 'asset', active: true })

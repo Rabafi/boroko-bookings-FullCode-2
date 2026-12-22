@@ -1,7 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, writeFile, readdir, rm, lstat } from 'node:fs/promises'
 import path from 'node:path'
@@ -11,7 +9,6 @@ import { loadTarget, assertClusterIdentity } from '../scripts/lib/db-target.mjs'
 import { loadConfig, SERVICE_ROOT } from '../dist/config.js'
 import { createRecoveryBase, runPointInTimeDrill, recoveryStatus } from '../dist/operations/recovery.js'
 
-const exec = promisify(execFile)
 test('real encrypted physical base and archived WAL recover before later commit without changing live data', { timeout: 900000 }, async t => {
   const target = loadTarget()
   const h = await createHarness(t)
@@ -26,11 +23,15 @@ test('real encrypted physical base and archived WAL recover before later commit 
   let admin = await connect()
   const q = value => `'${value.replaceAll("'", "''")}'`
   const command = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(SERVICE_ROOT, 'scripts/wal-archive.mjs').replaceAll('\\', '/')}" archive --wal-name "%f" --source "%p" --archive-dir "${walDir.replaceAll('\\', '/')}" --key-file "${walKey.replaceAll('\\', '/')}"`
-  await admin.query('ALTER SYSTEM SET archive_mode = on')
+  assert.equal((await admin.query('SHOW archive_mode')).rows[0].archive_mode, 'on', 'isolated runner must enable archiving before startup')
   await admin.query(`ALTER SYSTEM SET archive_command = ${q(command)}`)
-  await admin.end()
-  await exec(path.join(process.env.BAR_LOCAL_PG_BIN, process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl'), ['-D', target.clusterData, '-l', path.join(root, 'source-postgres.log'), '-w', 'restart'], { windowsHide: true, timeout: 90000 })
-  admin = await connect(); t.after(() => admin.end())
+  await admin.query('SELECT pg_reload_conf()')
+  for (let i = 0; i < 100; i++) {
+    if ((await admin.query('SHOW archive_command')).rows[0].archive_command === command) break
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.equal((await admin.query('SHOW archive_command')).rows[0].archive_command, command)
+  t.after(() => admin.end())
   // V13 teardown: the fixture root (keys, WAL, bases, drill leftovers) is
   // disposable evidence only — remove it even on failure, after asserting
   // no drill clone process/data remains (checked below before cleanup).

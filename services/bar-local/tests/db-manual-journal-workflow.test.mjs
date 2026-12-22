@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHarness} from './harness.mjs'
 test('manual journals require independent evidence approval, preserve scope and post exactly once under concurrency',async(t)=>{
- const h=await createHarness(t,{entitlementFeatures:['bar_accounting_workforce']})
+ const h=await createHarness(t,{entitlementFeatures:['bar_stock_purchasing_pro', 'bar_accounting_workforce']})
  await h.migrator.query("INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES('1000','Cash','asset'),('4000','Revenue','revenue')")
  const payload={entry_date:new Date().toISOString().slice(0,10),description:'Approved opening journal',evidence_ref:'isolated-fixture-evidence',reference_number:null,lines:[{account_id:'1000',debit:'10.01',credit:'0.00',memo:null},{account_id:'4000',debit:'0.00',credit:'10.01',memo:null}]}
  const submit=h.envelope('accounting.manual.submit',payload)

@@ -36,7 +36,7 @@ async function addApproval(h, envelope, approverStaffId = h.ownerStaffId) {
 }
 
 test('AP invoices, approvals, payment locks and reversals stay balanced and period bound', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   const period = date.slice(0, 7)
   await seedAccounts(h)
@@ -268,7 +268,7 @@ test('AP invoices, approvals, payment locks and reversals stay balanced and peri
 })
 
 test('bank statements import idempotently and reconcile evidence exactly once', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   await seedAccounts(h)
 
@@ -413,7 +413,7 @@ test('bank statements import idempotently and reconcile evidence exactly once', 
 })
 
 test('tax codes version and tax return drafts snapshot only real local sources', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   const period = date.slice(0, 7)
   await seedAccounts(h)
@@ -542,7 +542,7 @@ test('tax codes version and tax return drafts snapshot only real local sources',
 })
 
 test('payroll stores minimised lines and finalises only with approval and open periods', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   const period = date.slice(0, 7)
   await seedAccounts(h)
@@ -742,7 +742,7 @@ test('payroll stores minimised lines and finalises only with approval and open p
 })
 
 test('budgets keep historical line versions and calculate actuals from journals', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   const date = await businessDate(h)
   await seedAccounts(h)
   const yearStart = `${date.slice(0, 4)}-01-01`
@@ -832,7 +832,7 @@ test('budgets keep historical line versions and calculate actuals from journals'
 })
 
 test('accounting tables and payroll details are not directly readable by the runtime role', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_growth_multi_outlet', 'bar_accounting_workforce'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_growth_multi_outlet', 'bar_accounting_workforce'] })
   await assert.rejects(
     () => h.runtime.query('SELECT 1 FROM bar_local.ap_invoices LIMIT 1'),
     /permission denied/i

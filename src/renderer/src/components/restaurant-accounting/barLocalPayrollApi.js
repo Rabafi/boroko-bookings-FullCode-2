@@ -11,10 +11,10 @@ const C = Object.freeze({
   configSave: 'accounting.payroll.config.upsert', configApprove: 'accounting.payroll.config.approve',
   timeSave: 'accounting.payroll.time.upsert', timeApprove: 'accounting.payroll.time.approve',
   rosterSave: 'accounting.payroll.roster.upsert', rosterApprove: 'accounting.payroll.roster.approve',
-  calculate: 'accounting.payroll.run.calculate', finalise: 'accounting.payroll_run.finalise',
+  calculate: 'accounting.payroll.run.calculate', finalise: 'accounting.payroll_run.finalise', supersede: 'accounting.payroll.run.supersede',
   export: 'accounting.payroll.export'
 })
-const approvalCommands = new Set([C.termsApprove, C.configApprove, C.timeApprove, C.rosterApprove, C.finalise])
+const approvalCommands = new Set([C.termsApprove, C.configApprove, C.timeApprove, C.rosterApprove, C.finalise, C.supersede])
 const knownCommands = new Set([...Object.values(C), 'accounting.payroll_run.create', 'accounting.payroll_run.prepare'])
 
 const centsText = (value, label = 'amount') => {
@@ -146,7 +146,7 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     }
   }
   const validRun = (row) => isRecord(row) && UUID.test(String(row.id || ''))
-    && ['draft', 'prepared', 'finalised'].includes(row.status)
+    && ['draft', 'prepared', 'finalised', 'superseded'].includes(row.status)
     && Number.isSafeInteger(row.version) && row.version >= 1
     && validPeriod(String(row.period_start || ''), String(row.period_end || ''))
     && DATE.test(String(row.pay_date || '')) && row.pay_date >= row.period_end
@@ -412,6 +412,14 @@ export function createBarLocalPayrollApi(bridge, expectedScope) {
     finalise(storage, run, pin) {
       if (!validRun(run) || run.roster_complete !== true || run.status !== 'prepared' || run.calculation_version !== 'local-payroll-v1' || !run.snapshot_hash) throw new Error('Review a verified complete employee roster before posting this payroll snapshot.')
       return dispatch(storage, `finalise:${run.id}:v${run.version}`, C.finalise, { payroll_run_id: run.id, expected_version: run.version }, pin)
+    },
+    supersede(storage, run, reason, pin) {
+      if (!validRun(run) || run.status !== 'prepared' || run.journal_entry_id || !run.snapshot_hash
+        || String(reason || '').trim().length < 8 || String(reason).trim().length > 500) {
+        throw new Error('Select an unposted prepared run and explain why a replacement is needed.')
+      }
+      return dispatch(storage, `supersede:${run.id}:v${run.version}`, C.supersede,
+        { payroll_run_id: run.id, expected_version: run.version, reason: String(reason).trim() }, pin)
     },
     export(storage, run, kind, reason) {
       if (!validRun(run) || run.roster_complete !== true || !['payment', 'register'].includes(kind) || String(reason || '').trim().length < 8) throw new Error('Review a verified complete employee roster and enter an audit reason before exporting payroll.')

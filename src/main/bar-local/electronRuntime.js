@@ -20,12 +20,14 @@ import { openSqliteIntentJournal } from './sqliteIntents.js'
 import { ServerSetupOrchestrator } from './serverSetup.js'
 import { importUpdatePackageDirectory } from './updates.js'
 import { installStagedDesktopUpdate, readDesktopUpdateState, readDesktopUpdateTrust, stageDesktopUpdatePackage, verifyStagedDesktopUpdate } from './desktopAppUpdate.js'
+import { createLocalDesktopReleaseController } from './desktopReleaseTransport.js'
 import { TrainingSupervisor } from './training.ts'
 import { readNativeHposMenu, retryNativeHposBarProduct, saveNativeHposBarProduct } from './nativeHposMenu.js'
 import { isLocalProfileId, linkLocalBarChooserDraft, readChooserProfiles, readLocalBarChooserEntry, writeLocalBarChooserSummary } from './chooserEntry.js'
 import { createControlRecoveryStore } from './controlRecovery.js'
 import { createCatalogueImportRecoveryStore } from './catalogueImportRecovery.js'
 import { createLocalBarReceiptEmailConfigStore } from './receiptEmailConfig.js'
+import { createDailyBriefingStore } from './dailyBriefingStore.js'
 import { WorkspaceHost } from '../workspaceHost.js'
 import { spawn } from 'node:child_process'
 // Default import keeps this module loadable under plain Node unit suites
@@ -1886,6 +1888,11 @@ export class BarLocalElectronRuntime {
     return this.#openIntents()
       .map((intent) => {
         const summary = { operation_id: intent.operation_id, command: intent.command, state: intent.state, created_at: intent.created_at }
+        if (['stock.batch.record','stock.waste','stock.stocktake','stock.count.apply','stock.liquor_count','catalogue.price.batch','accounting.expense.recurring','briefing.publish'].includes(intent.command)) {
+          const scope = Object.fromEntries(['business_id','authority_id','authority_epoch','outlet_id','device_id','actor_staff_id']
+            .map((key) => [key, intent[key]]))
+          return { ...summary, scope, payload_hash: intent.payload_hash, mode: intent.payload?.mode ?? null }
+        }
         // Close-report recovery needs only the immutable snapshot identity and
         // original authority scope. Never expose arbitrary saved financial
         // command payloads, approval hashes, PIN material or statement details.
@@ -3072,6 +3079,7 @@ export class BarLocalElectronRuntime {
     return createEntitlementDeliveryCoordinator({
       getScope: () => this.#entitlementDeliveryScope(),
       supportedFeatures: [...ENTITLEMENT_FEATURES],
+      publicTransportAvailable: false,
       getPolicy: () => this.networkPolicy(),
       // §2 completion: the coordinator's stable delivery identity is passed
       // through verbatim — client validates shape, service re-derives the
@@ -3806,6 +3814,9 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     publicRecoverySession = restored
     publicRecoverySessionLoaded = true
   }
+  const assertCloudSyncPublicExchange = () => {
+    throw new BarLocalAdapterError('NETWORK_POLICY', 'Public recovery and licence exchanges require an approved Cloud Sync worker integration. Local backups, recovery kits and signed grant import remain available.')
+  }
   const requirePublicRecoverySession = async () => {
     await ensurePublicRecoverySessionLoaded()
     if (!publicRecoverySession) throw new BarLocalAdapterError('CLOUD_RECOVERY_SIGN_IN_REQUIRED', 'Sign in to the verified recovery account before listing saved Bars.')
@@ -3822,6 +3833,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
       throw new BarLocalAdapterError('NETWORK_POLICY', 'Refreshing the recovery-account session over the internet is disabled by this Bar network policy. Local recovery paths remain available.')
     }
     if (publicRecoverySession.expires_at <= Date.now() + 30_000) {
+      assertCloudSyncPublicExchange()
       if (!publicRecoverySessionRefresh) {
         const revision = publicRecoverySessionRevision
         const previousSession = publicRecoverySession
@@ -3873,6 +3885,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     return { signed_in: true, email: signedIn.email, user_id: signedIn.user_id, project_origin: recoveryProject.origin }
   }
   const assertRecoveryAuthRequest = async (request) => {
+    assertCloudSyncPublicExchange()
     // NEXT-13 licence enrolment purpose: recovery-account auth (sign-up /
     // sign-in / verify / resend) is the account-to-business link step for
     // licence delivery, so it is allowed under 'full' and 'licence_only'.
@@ -3936,11 +3949,13 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     }
   })
   ipcMain.handle('barLocal:cloudRecoveryListOwnedBars', async () => {
+    assertCloudSyncPublicExchange()
     const session = await requirePublicRecoverySession()
     publicRecoveryOwnedBars = await publicBarRecovery.listOwnedBars(session.access_token)
     return publicRecoveryOwnedBars.map(({ authority_public_key_b64: _publicKey, authority_key_fingerprint: _fingerprint, ...bar }) => bar)
   })
   ipcMain.handle('barLocal:cloudRecoveryListRestorePoints', async (_event, requestedScope) => {
+    assertCloudSyncPublicExchange()
     const session = await requirePublicRecoverySession()
     const businessId = typeof requestedScope?.business_id === 'string' ? requestedScope.business_id : ''
     const authorityId = typeof requestedScope?.authority_id === 'string' ? requestedScope.authority_id : ''
@@ -3973,6 +3988,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
       || !Number.isFinite(Date.parse(targetTime)) || Date.parse(targetTime) > Date.now()) {
       throw new BarLocalAdapterError('RECOVERY_TIME_REQUIRED', 'Choose a valid restore time. The Welcome screen converts its local time-zone selection to an explicit timestamp.')
     }
+    assertCloudSyncPublicExchange()
     const points = await publicBarRecovery.listRestorePoints(session.access_token, exactOwnedScope)
     const selectedPoint = points.find(point => point.package_id === request.package_id)
     if (!selectedPoint) throw new BarLocalAdapterError('CLOUD_RECOVERY_POINT_UNAVAILABLE', 'Refresh the selected Bar’s signed recovery points and choose an exact point returned by the authenticated receiver.')
@@ -4987,6 +5003,9 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   ipcMain.handle('barLocal:logout', () => runtime.logout())
   ipcMain.handle('barLocal:startPairing', (_event, request) => runtime.startPairing(request))
   ipcMain.handle('barLocal:query', (_event, name, filters) => runtime.query(name, filters))
+  ipcMain.handle('barLocal:dailyBriefing', () => createDailyBriefingStore({
+    query: (name, filters) => runtime.query(name, filters), userDataPath: runtime.userDataPath, safeStorage: runtime.safeStorage
+  })())
   ipcMain.handle('barLocal:listDisplays', () => {
     const primaryId = screen.getPrimaryDisplay().id
     return screen.getAllDisplays().map((display, index) => ({
@@ -5704,7 +5723,26 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   // installer checksum are enforced, unresolved local work blocks installation,
   // and a pre-upgrade encrypted backup is required before the installer runs.
   const desktopUpdateStagingDir = () => join(runtime.userDataPath, 'desktop-updates')
-  const desktopUpdateTrust = () => readDesktopUpdateTrust(process.env, (file) => readFileSync(file, 'utf8'))
+  const desktopUpdateTrust = () => readDesktopUpdateTrust(process.env, (file) => readFileSync(file, 'utf8'),
+    app.isPackaged ? join(process.resourcesPath, 'bar-desktop-update-trust', 'trust.json') : undefined)
+  const desktopUpdateActive = () => !runtime.training && !runtime.switchingWorkspace && !runtime.desktopUpdateInProgress
+    && runtime.mode === AUTHORITY_MODES.BAR_LOCAL && (!workspaceHost || workspaceHost.isLocalBarActive())
+  const desktopUpdateCanShowOffer = async () => {
+    if (!desktopUpdateActive()) return false
+    try {
+      await runtime.adminStatus()
+      const policy = await runtime.networkPolicy()
+      return desktopUpdateActive() && policy === 'full'
+    } catch { return false }
+  }
+  const desktopRelease = buildProductId === 'hospitality-pos' ? createLocalDesktopReleaseController({
+    productId: buildProductId,
+    currentVersion: () => app.getVersion(),
+    trust: desktopUpdateTrust,
+    stagingDir: desktopUpdateStagingDir,
+    authorize: desktopUpdateCanShowOffer
+  }) : null
+  let desktopStageBusy = false
   const desktopUpdateStatus = () => readDesktopUpdateState({
     stagingDir: desktopUpdateStagingDir(),
     currentVersion: app.getVersion(),
@@ -5717,15 +5755,16 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     // authorization.
     await runtime.adminStatus()
     if (!dialog) throw new BarLocalAdapterError('SERVICE_UNAVAILABLE', 'The desktop update package picker is unavailable.')
-    const selection = await dialog.showOpenDialog({ properties: ['openDirectory'] })
-    if (selection.canceled || selection.filePaths.length !== 1) return { canceled: true }
-    return stageDesktopUpdatePackage({
-      sourceDir: selection.filePaths[0],
-      stagingDir: desktopUpdateStagingDir(),
-      productId: buildProductId,
-      currentVersion: app.getVersion(),
-      trust: desktopUpdateTrust()
-    })
+    if (desktopStageBusy) return { ok: false, code: 'UPDATE_ALREADY_IN_PROGRESS', message: 'A desktop update is already being staged.' }
+    desktopStageBusy = true
+    try {
+      const selection = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+      if (selection.canceled || selection.filePaths.length !== 1) return { canceled: true }
+      return await stageDesktopUpdatePackage({
+        sourceDir: selection.filePaths[0], stagingDir: desktopUpdateStagingDir(), productId: buildProductId,
+        currentVersion: app.getVersion(), trust: desktopUpdateTrust()
+      })
+    } finally { desktopStageBusy = false }
   }
   /** @param {unknown} request */
   let desktopUpdateInstallPromise = null
@@ -5820,6 +5859,27 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   // update IPC (and the login/chooser shell) can delegate to the same verified
   // local path instead of reporting a suspended workspace.
   runtime.desktopUpdateStatus = desktopUpdateStatus
+  runtime.desktopUpdateCanShowOffer = desktopUpdateCanShowOffer
+  runtime.desktopUpdateCheck = async (automatic = false) => {
+    if (runtime.training || runtime.switchingWorkspace || runtime.desktopUpdateInProgress || runtime.mode !== AUTHORITY_MODES.BAR_LOCAL
+      || (workspaceHost && !workspaceHost.isLocalBarActive())) return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'Sign in to the local Bar to check updates.' }
+    try { await runtime.adminStatus() } catch { return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'An authorized local manager must check updates.' } }
+    if (automatic && !await desktopUpdateCanShowOffer()) return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'Online updates are currently unavailable.' }
+    const state = await desktopUpdateStatus()
+    if (state.availability === 'ready') return { success: true, local: true, updateAvailable: true, latestVersion: state.version, state }
+    if (!desktopRelease) return { success: false, code: 'UPDATE_PRODUCT_MISMATCH', error: 'No local release channel is configured.' }
+    return desktopRelease.check({ automatic })
+  }
+  runtime.desktopUpdateDownload = async () => {
+    if (!desktopRelease) return { success: false, code: 'UPDATE_PRODUCT_MISMATCH', error: 'No local release channel is configured.' }
+    if (desktopStageBusy) return { success: false, code: 'UPDATE_ALREADY_IN_PROGRESS', error: 'A desktop update is already being staged.' }
+    desktopStageBusy = true
+    try {
+      const state = await desktopUpdateStatus()
+      if (state.availability === 'ready') return { success: true, local: true, alreadyStaged: true, state }
+      return await desktopRelease.download()
+    } finally { desktopStageBusy = false }
+  }
   runtime.desktopUpdateSelectPackage = desktopUpdateSelectPackage
   runtime.desktopUpdateInstall = desktopUpdateInstall
   ipcMain.handle('barLocal:desktopUpdateStatus', () => desktopUpdateStatus())

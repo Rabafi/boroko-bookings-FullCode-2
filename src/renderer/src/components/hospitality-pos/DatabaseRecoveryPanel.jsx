@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Database, HardDrive, Loader2 } from 'lucide-react'
 import { buildSignedOutDiagnosticSummary, classifySignedOutStatus } from '../../../../shared/systemHealthIssues'
+import BarRecoveryHelp from './BarRecoveryHelp'
 
 function formatFreeBytes(value) {
   const bytes = Number(value)
@@ -124,7 +125,7 @@ export default function DatabaseRecoveryPanel() {
     }
   }, [status?.disk?.state]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!status) return null
+  if (!status) return <BarRecoveryHelp />
   const disk = status.disk && typeof status.disk === 'object' ? status.disk : null
   const diskState = typeof disk?.state === 'string' ? disk.state : null
   const diskFree = formatFreeBytes(disk?.free_bytes)
@@ -133,7 +134,7 @@ export default function DatabaseRecoveryPanel() {
   const showReadyFlash = phase === 'ready' && readySince > 0 && Date.now() - readySince < 4000
   const showDiskWarning = diskState === 'warning' || diskState === 'critical'
 
-  if (!databaseDown && !showDiskWarning && !showReadyFlash) return null
+  if (!databaseDown && !showDiskWarning && !showReadyFlash) return <BarRecoveryHelp />
 
   const copy = PHASE_COPY[phase] || PHASE_COPY.unknown
   const signedOut = classifySignedOutStatus(status)
@@ -235,6 +236,7 @@ export default function DatabaseRecoveryPanel() {
           )}
         </section>
       )}
+      <BarRecoveryHelp />
     </div>
   )
 }

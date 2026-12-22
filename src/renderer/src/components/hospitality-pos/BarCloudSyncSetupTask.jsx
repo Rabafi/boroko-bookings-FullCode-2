@@ -83,8 +83,9 @@ export default function BarCloudSyncSetupTask({
   const stage = typeof saved.stage === 'string' ? saved.stage : 'not_started'
   const deferred = saved.deferredAt != null || stage === 'deferred'
   const currentIndex = Math.max(0, STAGES.findIndex(([id]) => id === stage))
-  const fullAllowed = policy === 'full'
-  const licenceAllowed = fullAllowed || policy === 'licence_only'
+  // Licence exchange requires a Cloud Sync worker integration. The direct
+  // hosted account path is unavailable in commissioned local mode.
+  const licenceAllowed = false
   const shownName = String(businessName || '').trim() || 'this Bar'
 
   const advance = (nextStage, issueCode) => {
@@ -118,11 +119,10 @@ export default function BarCloudSyncSetupTask({
   }
 
   return <section className="rounded-xl border border-[#ead7c7] bg-[#fffaf5] p-4" aria-labelledby="bar-cloud-sync-task-title">
-    <h2 id="bar-cloud-sync-task-title" className="font-bold">Connect Cloud Sync to get your licence and purchased add-ons</h2>
+    <h2 id="bar-cloud-sync-task-title" className="font-bold">Set up your licence and purchased add-ons</h2>
     <p className="mt-1 text-sm leading-6 text-slate-700">
-      For <strong>{shownName}</strong>: create an account or sign in, verify your email, confirm this Bar, and
-      receive your licence here. You can keep selling offline within your current access — this step never
-      blocks trading, clock-in, cash-up or staff switching.
+      For <strong>{shownName}</strong>, import the signed licence file while public licence delivery is
+      unavailable. You can keep selling offline within your current access.
     </p>
     <p className="mt-1 text-sm leading-6 text-slate-700">
       <strong>What is sent:</strong> your verified account identity, the exact business and authority proof for
@@ -132,11 +132,8 @@ export default function BarCloudSyncSetupTask({
     </p>
 
     {!licenceAllowed && policy && <p role="note" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
-      Account connection is paused by this Bar’s network policy ({policy}). Nothing will be sent.
+      Public account connection is unavailable until Cloud Sync supports licence delivery. Nothing will be sent.
       You can continue offline, or import a signed licence file after signing in as the owner.
-    </p>}
-    {policy === 'licence_only' && <p role="note" className="mt-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-950">
-      This Bar is set to licence-only connection: account and licence delivery may proceed, but reporting and encrypted cloud backup stay off unless separately enabled.
     </p>}
 
     {deferred ? <p className="mt-2 text-sm text-slate-700" role="status">

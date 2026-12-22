@@ -1017,9 +1017,11 @@ function cloudSyncStatusView(status: CloudSyncStatus | null, transport: string, 
 // Exported for the zero-attempt matrix tests (cloud-sync-policy): the
 // closed purpose table itself is the contract under test.
 export const NETWORK_PURPOSE_TRANSPORTS = {
-  licence: { policies: ['licence_only', 'full'], actions: ['sync_entitlement_grant'] },
+  // Direct hosted licence and recovery routes are closed for commissioned
+  // Bar. Their public exchange requires an approved Cloud Sync worker.
+  licence: { policies: [] as readonly string[], actions: ['sync_entitlement_grant'] },
   encrypted_recovery: {
-    policies: ['full'],
+    policies: [] as readonly string[],
     actions: ['status', 'list_restore_points', 'download', 'link', 'load_recovery_key', 'upload']
   },
   reporting: { policies: ['reporting_only', 'full'], actions: ['cloud_sync_upload'] }
@@ -1046,7 +1048,7 @@ export function assertNetworkPurpose(
       ? 'Local backups and the offline recovery kit remain available.'
       : 'Approved reporting batches stay queued locally for an authorised policy decision.'
   throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE,
-    `${purposeLabel} is disabled by this Bar network policy (${policy}). ${localAlternative} Ask support to change the network policy to widen egress.`,
+    `${purposeLabel} is unavailable on this Bar. ${localAlternative} Public exchanges require the approved Cloud Sync worker.`,
     { httpStatus: 403, details: { reason_code: 'NETWORK_POLICY', purpose } })
 }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHarness, sha256Json} from './harness.mjs'
 
 test('a fully item-returned sale can allocate its retained tip without changing financial history', async t => {
- const h=await createHarness(t,{entitlementFeatures:['bar_growth_multi_outlet','bar_accounting_workforce']})
+ const h=await createHarness(t,{entitlementFeatures:['bar_stock_purchasing_pro', 'bar_growth_multi_outlet','bar_accounting_workforce']})
  await h.migrator.query(`INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES ('1000','Cash','asset'),('2300','Tips payable','liability'),('4000','Sales revenue','revenue')`)
  const security=await h.migrator.query(`SELECT p.prosecdef, p.proconfig, r.rolname AS owner,
   has_function_privilege('bar_local_runtime',p.oid,'EXECUTE') AS runtime_execute,

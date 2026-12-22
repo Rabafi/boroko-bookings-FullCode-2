@@ -39,9 +39,9 @@ function DeviceDrawer({ device, onClose, onOpenCompany = null }) {
   const lodgeLabel = device.lodgeName || device.lodge_name || lodgeId || 'Unknown lodge'
   const clientType = device.clientType || device.client_type || 'unknown'
   const reconciliation = device.reconciliation || device.reconciliation_state || 'unknown'
-  const pending = device.pending ?? device.pending_queue_count ?? device.pending_queue ?? 0
-  const failed = device.failed ?? device.failed_queue_count ?? device.failed_queue ?? 0
-  const unresolved = device.unresolved ?? device.unresolved_local_count ?? device.unresolved ?? 0
+  const pending = device.pending ?? device.pending_queue_count ?? device.pending_queue ?? null
+  const failed = device.failed ?? device.failed_queue_count ?? device.failed_queue ?? null
+  const unresolved = device.unresolved ?? device.unresolved_local_count ?? null
   const syncReady = device.syncReady ?? device.replay_auth_ready ?? device.sync_ready
   const heartbeatAt = device.heartbeatAt || device.reported_at || null
   const lastSyncAt = device.lastSyncAt || device.last_successful_sync_at || device.last_sync_at || null
@@ -54,6 +54,7 @@ function DeviceDrawer({ device, onClose, onOpenCompany = null }) {
   const nextStep = deviceNextStep({
     failed,
     pending,
+    unresolved,
     heartbeatAt,
     lastSyncAt,
     reconciliation,
@@ -91,14 +92,14 @@ function DeviceDrawer({ device, onClose, onOpenCompany = null }) {
           <div className="border-t border-gray-700 pt-3">
             <p className="text-[10px] text-gray-500 uppercase mb-2">Sync Health</p>
             <div className="grid grid-cols-3 gap-2">
-              <div className={`rounded-lg p-2 text-center ${pending > 0 ? 'bg-amber-950/30 border border-amber-900/40' : 'bg-gray-750 border border-gray-700'}`}>
-                <p className="text-lg font-bold text-white">{pending}</p><p className="text-[9px] text-gray-400">Pending</p>
+              <div className={`rounded-lg p-2 text-center ${(pending ?? 0) > 0 ? 'bg-amber-950/30 border border-amber-900/40' : 'bg-gray-750 border border-gray-700'}`}>
+                <p className="text-lg font-bold text-white">{pending ?? '—'}</p><p className="text-[9px] text-gray-400">Pending</p>
               </div>
-              <div className={`rounded-lg p-2 text-center ${failed > 0 ? 'bg-red-950/30 border border-red-900/40' : 'bg-gray-750 border border-gray-700'}`}>
-                <p className={`text-lg font-bold ${failed > 0 ? 'text-red-400' : 'text-white'}`}>{failed}</p><p className="text-[9px] text-gray-400">Failed</p>
+              <div className={`rounded-lg p-2 text-center ${(failed ?? 0) > 0 ? 'bg-red-950/30 border border-red-900/40' : 'bg-gray-750 border border-gray-700'}`}>
+                <p className={`text-lg font-bold ${(failed ?? 0) > 0 ? 'text-red-400' : 'text-white'}`}>{failed ?? '—'}</p><p className="text-[9px] text-gray-400">Failed</p>
               </div>
-              <div className={`rounded-lg p-2 text-center ${unresolved > 0 ? 'bg-amber-950/30 border border-amber-900/40' : 'bg-gray-750 border border-gray-700'}`}>
-                <p className="text-lg font-bold text-white">{unresolved}</p><p className="text-[9px] text-gray-400">Unresolved</p>
+              <div className={`rounded-lg p-2 text-center ${(unresolved ?? 0) > 0 ? 'bg-amber-950/30 border border-amber-900/40' : 'bg-gray-750 border border-gray-700'}`}>
+                <p className="text-lg font-bold text-white">{unresolved ?? '—'}</p><p className="text-[9px] text-gray-400">Unresolved</p>
               </div>
             </div>
           </div>
@@ -276,17 +277,17 @@ function OverviewTab({ onOpenDevice, onOpenCompany, companies = [] }) {
               <div className="divide-y divide-gray-700">
                 {lodgeDevices.map(d => (
                   <div key={d.entryId || d.deviceId || d.device_id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-750 cursor-pointer" onClick={() => onOpenDevice(d)}>
-                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${(d.failed ?? 0) > 0 ? 'bg-red-500 animate-pulse' : d.stale ? 'bg-amber-500' : 'bg-green-500'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${(d.failed ?? 0) > 0 ? 'bg-red-500' : deviceNextStep(d).kind === 'healthy' ? 'bg-green-500' : 'bg-amber-500'}`} />
                     <div className="flex-1 min-w-0">
                       <span className="text-sm text-gray-200 font-mono text-xs">{(d.deviceId || d.device_id || 'unknown')?.slice(0, 12)}</span>
                       <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded ${(d.clientType || d.client_type) === 'desktop' ? 'bg-blue-500/10 text-blue-400' : 'bg-green-500/10 text-green-400'}`}>{d.clientType || d.client_type || 'unknown'}</span>
                       <p className="text-[10px] text-gray-500 mt-0.5">Heartbeat: {timeAgo(d.heartbeatAt) || 'never'} · Last confirmed sync: {timeAgo(d.lastSyncAt) || 'never'}</p>
                     </div>
                     <div className="flex items-center gap-4 text-xs">
-                      <div className="text-center"><p className={`font-mono ${(d.pending ?? 0) > 0 ? 'text-amber-400' : 'text-gray-500'}`}>{d.pending ?? 0}</p><p className="text-[10px] text-gray-600">Pending</p></div>
-                      <div className="text-center"><p className={`font-mono ${(d.failed ?? 0) > 0 ? 'text-red-400' : 'text-gray-500'}`}>{d.failed ?? 0}</p><p className="text-[10px] text-gray-600">Failed</p></div>
-                      <div className="text-center"><p className={`font-mono ${(d.unresolved ?? 0) > 0 ? 'text-orange-400' : 'text-gray-500'}`}>{d.unresolved ?? 0}</p><p className="text-[10px] text-gray-600">Unresolved</p></div>
-                      <div className="text-center">{(d.syncReady ?? d.sync_ready) ? <Wifi size={12} className="text-green-400 mx-auto" /> : <WifiOff size={12} className="text-red-400 mx-auto" />}<p className="text-[10px] text-gray-600">Ready</p></div>
+                      <div className="text-center"><p className={`font-mono ${(d.pending ?? 0) > 0 ? 'text-amber-400' : 'text-gray-500'}`}>{d.pending ?? '—'}</p><p className="text-[10px] text-gray-600">Pending</p></div>
+                      <div className="text-center"><p className={`font-mono ${(d.failed ?? 0) > 0 ? 'text-red-400' : 'text-gray-500'}`}>{d.failed ?? '—'}</p><p className="text-[10px] text-gray-600">Failed</p></div>
+                      <div className="text-center"><p className={`font-mono ${(d.unresolved ?? 0) > 0 ? 'text-orange-400' : 'text-gray-500'}`}>{d.unresolved ?? '—'}</p><p className="text-[10px] text-gray-600">Unresolved</p></div>
+                      <div className="text-center">{d.syncReady === true ? <Wifi size={12} className="text-green-400 mx-auto" /> : d.syncReady === false ? <WifiOff size={12} className="text-red-400 mx-auto" /> : <span className="text-gray-500">—</span>}<p className="text-[10px] text-gray-600">Auth ready</p></div>
                     </div>
                   </div>
                 ))}
@@ -420,7 +421,7 @@ function DevicesTab({ onOpenDevice, onOpenCompany, companies = [] }) {
                     <td className="px-4 py-3 text-right text-xs text-gray-400">{d.pending ?? '—'}</td>
                     <td className="px-4 py-3 text-right text-xs"><span className={(d.failed ?? 0) > 0 ? 'text-red-400 font-semibold' : 'text-gray-400'}>{d.failed ?? '—'}</span></td>
                     <td className="px-4 py-3 text-right text-xs text-gray-400">{d.unresolved ?? '—'}</td>
-                    <td className="px-4 py-3 text-center">{d.syncReady ? <span className="text-green-400 text-[10px]">Ready</span> : <span className="text-red-400 text-[10px]">Not Ready</span>}</td>
+                    <td className="px-4 py-3 text-center">{d.syncReady === true ? <span className="text-green-400 text-[10px]">Ready</span> : d.syncReady === false ? <span className="text-red-400 text-[10px]">Not Ready</span> : <span className="text-gray-400 text-[10px]">Unknown</span>}</td>
                     <td className="px-4 py-3 text-right text-[10px] text-gray-500">{d.heartbeatAt ? new Date(d.heartbeatAt).toLocaleString() : 'No signal'}</td>
                     <td className="px-4 py-3 text-right text-[10px] text-gray-500">{d.lastSyncAt ? new Date(d.lastSyncAt).toLocaleString() : 'Never confirmed'}</td>
                     <td className="px-4 py-3 text-right text-[10px] text-gray-500">{d.version || 'Not reported'}</td>

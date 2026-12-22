@@ -892,6 +892,7 @@ export async function runPointInTimeDrill(config: ServiceConfig, id: string, tar
   let port: number
   let recoveryManifest: RecoveryManifest
   const data = path.join(drillRoot, 'data')
+  let directDrill: ReturnType<typeof spawn> | undefined
   try {
     if (!ID.test(id)) throw new Error('Choose a valid recovery package identifier.')
     const packageRoot = path.join(recoveryRoot(config), id)
@@ -946,7 +947,21 @@ export async function runPointInTimeDrill(config: ServiceConfig, id: string, tar
     await writeFile(path.join(data, 'pg_hba.conf'), 'host all all 127.0.0.1/32 trust\nhost all all ::1/128 reject\n', { mode: 0o600 })
     await writeFile(path.join(data, 'recovery.signal'), '', { flag: 'wx', mode: 0o600 })
     drillPhase('pgctl-start:start')
-    await tool(binary(config, 'pg_ctl'), ['-D', data, '-l', path.join(drillRoot, 'postgres.log'), '-w', 'start'], process.env, 180000)
+    try {
+      await tool(binary(config, 'pg_ctl'), ['-D', data, '-l', path.join(drillRoot, 'postgres.log'), '-w', 'start'], process.env, 180000)
+    } catch (error) {
+      // Some managed Windows tokens cannot be restricted again by pg_ctl.
+      // Start only the newly materialised, nonce-owned drill. The existing
+      // readiness check still verifies its exact data path and recovery state.
+      if (process.platform !== 'win32' || !(error instanceof Error) || !/could not create restricted token: error code 87/i.test(error.message)) throw error
+      if (path.resolve(await realpath(data)).toLowerCase() !== path.resolve(data).toLowerCase()
+        || await lstat(path.join(data, 'postmaster.pid')).then(() => true, () => false)) throw error
+      const fd = openSync(path.join(drillRoot, 'postgres.log'), 'a')
+      try {
+        directDrill = spawn(binary(config, 'postgres'), ['-D', data], { env: process.env, windowsHide: true, stdio: ['ignore', fd, fd] })
+        directDrill.once('error', () => {})
+      } finally { closeSync(fd) }
+    }
     drillPhase('pgctl-start:done')
     let client: InstanceType<typeof pg.Client> | null = null
     let paused = false
@@ -995,6 +1010,7 @@ export async function runPointInTimeDrill(config: ServiceConfig, id: string, tar
         if (path.resolve(identity[1] ?? '').toLowerCase() !== path.resolve(data).toLowerCase() || Number(identity[3]) !== port) throw new Error('Refusing to stop a recovery process whose identity changed.')
         await tool(binary(config, 'pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], process.env, 60000)
       }
+      if (directDrill && directDrill.exitCode === null && !await lstat(path.join(data, 'postmaster.pid')).then(() => true, () => false)) directDrill.kill()
       if (reportToSave) reportToSave.cleanup.cluster_stopped = true
       let cleanupError: string | null = null
       const drillPathIsOwned = (await realpath(drillRoot)).toLowerCase() === path.resolve(drillRoot).toLowerCase()

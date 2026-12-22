@@ -1,0 +1,17 @@
+{
+  "installer_sha256": "445fc570af1a6a28129a6ba16ef17aac7d62f754c9b12dcdb4f1450574b1e41f",
+  "archive_integrity": "7-Zip t passed",
+  "archive_crc_and_size_checked": 2317,
+  "service_manifest_entries": 2311,
+  "service_sha256_checked": 2311,
+  "errors": [],
+  "stage_manifest_equal": true,
+  "source_fingerprint": "77790d8c00311d9c6028339df12a91510df26946c6793a7705fa19bf1e5bc5e3",
+  "guide_files": [
+    "document-manifest.json"
+  ],
+  "trust": {
+    "schema_version": 1,
+    "configured": false
+  }
+}

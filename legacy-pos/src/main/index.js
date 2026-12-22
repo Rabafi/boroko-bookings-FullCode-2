@@ -5,7 +5,8 @@ import fetch, { Headers, Request, Response } from 'cross-fetch';
 import WebSocket from 'ws';
 import path from 'path';
 import fs from 'fs';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { installBarRendererNetworkGuard } from '../../../src/main/barRendererNetworkGuard.js';
 import { createHash, randomUUID } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { normalizePosHardwareSettings } from '../shared/hardwareSettings.js';
@@ -31,7 +32,8 @@ import {
   printEscPosReceipt,
   openCashDrawer as openCashDrawerHardware,
   testPosHardwareDevice,
-  sendPaymentTerminalTotal
+  sendPaymentTerminalTotal,
+  setLegacyLocalHardwarePolicy
 } from './hardware/posHardwareAdapter.js';
 import { LOW_RESOURCE, getLowResourceConfig } from '../shared/lowResource.js';
 import { buildPosTotals, normalizeMoney } from '../shared/totals.js';
@@ -49,7 +51,7 @@ import {
   resolveLegacyQueuePayload
 } from './storage/secureQueueSecrets.js';
 import { createLegacyMeshController } from './mesh/legacyMesh.js';
-import { installLegacyBarLocalIpcFence, LegacyBarLocalRuntime, PROFILE_FILE, PROVISIONING_FILE } from './bar-local/runtime.js';
+import { installLegacyBarLocalIpcFence, LegacyBarLocalRuntime } from './bar-local/runtime.js';
 import { printVerifiedLocalBarReceipt } from './bar-local/receiptPrinter.js';
 
 const { autoUpdater } = autoUpdaterPkg;
@@ -907,6 +909,8 @@ function hasLegacyLocalBarProfile() {
   }
 }
 
+setLegacyLocalHardwarePolicy(hasLegacyLocalBarProfile);
+
 /** @param {string} url @param {string} key */
 function initSupabase(url, key) {
   if (hasLegacyLocalBarProfile()) return false;
@@ -1188,7 +1192,7 @@ function importLegacyMeshItems(items = []) {
 }
 
 function startLegacyMesh() {
-  if (legacyMeshController || !state.cacheDir) return;
+  if (legacyMeshController || !state.cacheDir || hasLegacyLocalBarProfile()) return;
   legacyMeshController = createLegacyMeshController({
     cacheDir: state.cacheDir,
     getLodgeId: () => state.lodgeId,
@@ -1196,6 +1200,7 @@ function startLegacyMesh() {
     readQueue: readSyncQueue,
     importCanonicalItems: importLegacyMeshItems,
     isCloudAdmissionAllowed: () => {
+      if (hasLegacyLocalBarProfile()) return false;
       const user = state.currentUser;
       const lodgeId = normalizeUuid(state.lodgeId);
       const admission = user?.business_classification;
@@ -1603,6 +1608,7 @@ function createWindow() {
       contextIsolation: true, nodeIntegration: false, sandbox: false
     }
   });
+  trackLegacyRenderer?.(mainWindow.webContents);
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
@@ -1626,6 +1632,7 @@ function createDisplayWindow(route, title) {
       contextIsolation: true, nodeIntegration: false, sandbox: false
     }
   });
+  trackLegacyRenderer?.(win.webContents);
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(`${process.env.ELECTRON_RENDERER_URL}/#/${route}`);
   } else {
@@ -2940,6 +2947,9 @@ function registerIpcHandlers() {
   });
 
   handleLegacyPosIpc('pos:test-hardware', async (_event, { kind, settings, business }) => {
+    if (kind === 'payment-terminal' && hasLegacyLocalBarProfile()) {
+      return { success: false, verified: false, error: 'Terminal bridge tests are unavailable on this Local Bar Legacy till. Verify the configured local terminal from the updated till.' }
+    }
     return testPosHardwareDevice(kind, settings || {}, business || {});
   });
 
@@ -3725,16 +3735,17 @@ function getBarLocalRuntime() {
 
 function barLocalFenceStatus() {
   // Fence status without forcing runtime construction on pure-cloud tills:
-  // only a saved local profile/provisioning marker means this device has
-  // committed to a local authority. Anything else constructs the runtime
+  // only a saved local marker under userData/bar-local (see
+  // hasLegacyLocalBarProfile: committed profile, legacy plaintext profile,
+  // device credential or provisioning record) means this device has
+  // committed to a local authority. Anything else is a pure-cloud till and
+  // keeps the fast path; a committed/corrupt till constructs the runtime
   // and defers to its own status (including corrupt-profile refusal).
-  if (!barLocalRuntime) {
-    const userDataPath = app.getPath('userData');
-    const committed = fs.existsSync(path.join(userDataPath, PROFILE_FILE))
-      || fs.existsSync(path.join(userDataPath, PROVISIONING_FILE));
-    if (!committed) {
-      return { authority_mode: 'cloud', workspace_choice_required: false, provisioning: false, restart_required: false };
-    }
+  // Checking userData directly for PROFILE_FILE/PROVISIONING_FILE missed
+  // the bar-local segment and reported a committed till as cloud until
+  // some other channel happened to construct the runtime first.
+  if (!barLocalRuntime && !hasLegacyLocalBarProfile()) {
+    return { authority_mode: 'cloud', workspace_choice_required: false, provisioning: false, restart_required: false };
   }
   return getBarLocalRuntime().status();
 }
@@ -3795,8 +3806,20 @@ function registerLegacyBarLocalIpc() {
 }
 
 // ── App Lifecycle ─────────────────────────────────────────────────────────────
+/** @type {ReturnType<typeof installBarRendererNetworkGuard>|null} */
+let trackLegacyRenderer = null;
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
+  let previousLocal = hasLegacyLocalBarProfile();
+  let generation = 1;
+  const workspace = () => {
+    const local = hasLegacyLocalBarProfile();
+    if (local !== previousLocal) { previousLocal = local; generation += 1; }
+    return local ? 'local_bar' : 'cloud';
+  };
+  trackLegacyRenderer = installBarRendererNetworkGuard(session.defaultSession.webRequest, workspace,
+    process.env.ELECTRON_RENDERER_URL, () => generation,
+    pathToFileURL(path.join(__dirname, '../renderer/index.html')).href);
   session.defaultSession.setCertificateVerifyProc((request, callback) => {
     callback(isGitHubUpdateCertificateHost(request.hostname || request.url) ? 0 : -3);
   });

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { acceptedMigrationChecksums, validateMigrationHistory } from '../scripts/lib/migrate.mjs'
+import { acceptedMigrationChecksums, validateMigrationHistory, ADMITTED_LINEAGE_GAPS } from '../scripts/lib/migrate.mjs'
 
 const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex')
 
@@ -44,6 +44,17 @@ test('history validation refuses unknown gaps, disorder and foreign migrations',
   assert.throws(() => validateMigrationHistory(files, ['0001_schema.sql', '0010_next.sql']), /Migration history gap/)
   assert.throws(() => validateMigrationHistory(files, ['0010_next.sql', '0001_schema.sql']), /out of order/)
   assert.throws(() => validateMigrationHistory(files, ['9999_foreign.sql']), /Migration history mismatch/)
+})
+
+test('all 31 predecessor gap subsets fail except the complete proved lineage', () => {
+  const gaps = [...ADMITTED_LINEAGE_GAPS].sort()
+  const files = ['0001_schema.sql', ...gaps, '0275_lineage_a_reconciliation.sql']
+  for (let mask = 1; mask < 1 << gaps.length; mask++) {
+    const removed = new Set(gaps.filter((_, index) => mask & (1 << index)))
+    const history = files.filter((file) => !removed.has(file))
+    if (removed.size === gaps.length) assert.deepEqual([...validateMigrationHistory(files, history)].sort(), gaps)
+    else assert.throws(() => validateMigrationHistory(files, history), /partial predecessor-lineage gap set/)
+  }
 })
 
 test('admits verified predecessor blobs only for their own repaired files', () => {

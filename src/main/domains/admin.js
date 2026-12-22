@@ -1510,10 +1510,9 @@ export async function addSupportTicketMessage(id, payload = {}) {
   // CC10: forward the renderer's stable operation ID to the deployed
   // 11-argument contract (20260805100000_support_inbox_operation_id_
   // idempotency.sql). A replay with the same ID and payload resolves to the
-  // original message instead of duplicating it. If the linked database has
-  // not been upgraded to that contract the call cannot have taken effect, so
-  // retrying once without the ID is safe; any other error is surfaced and
-  // the draft stays retained in the renderer. A requested 'closed' status is
+  // original message instead of duplicating it. A missing contract must
+  // fail closed because a retry without the ID would lose replay protection.
+  // A requested 'closed' status is
   // never silently downgraded to 'resolved' on this surface.
   const operationId = String(payload.operation_id || '').trim() || null;
   const messageParams = {
@@ -1528,11 +1527,11 @@ export async function addSupportTicketMessage(id, payload = {}) {
     p_metadata: payload.metadata || {},
     p_status: payload.status || null
   };
-  let { data, error } = await requireAdmin().rpc('add_lodge_support_ticket_message', operationId
+  const { data, error } = await requireAdmin().rpc('add_lodge_support_ticket_message', operationId
     ? { ...messageParams, p_operation_id: operationId }
     : messageParams);
   if (operationId && error && /p_operation_id|PGRST202|does not exist/i.test(String(error.message || ''))) {
-    ({ data, error } = await requireAdmin().rpc('add_lodge_support_ticket_message', messageParams));
+    throw new Error('Safe support replies require the database support update. Your draft is kept; ask an administrator to verify the update before retrying.');
   }
   if (error) throw new Error(error.message);
   if (data?.success === false) throw new Error(data.error || 'Could not send reply');
@@ -1760,11 +1759,12 @@ export async function getScheduledReleases() {
 }
 
 export async function expireOverdueFeatures() {
-  if (!state.isOnline) return 0
+  if (!state.isOnline) throw new Error('Feature expiry requires a verified connection. No expiry check was run.')
   const db = requireAdmin()
   const { data, error } = await db.rpc('expire_overdue_features')
-  if (error) return 0
-  return data || 0
+  if (error) throw new Error(error.message || 'Feature expiry outcome could not be verified. Review feature status before retrying.')
+  if (!Number.isSafeInteger(data) || data < 0) throw new Error('Feature expiry outcome is unknown. Review feature status before retrying.')
+  return data
 }
 
 /** @param {string} targetLodgeId @param {string} featureName @param {boolean} enabled @param {AdminExpectedRecordView} [metadata] */

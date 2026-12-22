@@ -141,6 +141,8 @@ test('every registered query has a version and validator accepted by the query e
       'accounting.payroll.roster': () => ({ period_start: '2026-11-01', period_end: '2026-11-30' }),
       'accounting.payroll.roster.snapshot': () => ({ record_id: randomUUID() }),
       'accounting.manual_journal': () => ({ draft_id: randomUUID() }),
+      'catalogue.price_preview': () => ({ ids: [randomUUID()], method: 'percent', amount: '10',
+        effective_date: null, tax_basis: 'exclusive', rounding: 'half_up' }),
       'accounting.period_close.checklist': () => ({ period: '2026-11' }),
       'sales.quote': () => ({ shift_id: randomUUID(), items: [{ combo_id: randomUUID(), combo_version: 1, quantity: '1', selections: [{ slot_id: randomUUID(), menu_item_id: randomUUID(), modifiers: [] }] }] }),
       'tabs.settlement_quote': () => ({ tab_id: randomUUID(), expected_version: 1 }),

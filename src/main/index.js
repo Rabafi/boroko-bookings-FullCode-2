@@ -19,9 +19,10 @@ import { handleStartupRetry } from './startupRetry.js'
 /** @typedef {{profiles?: unknown, active_lodge_id?: unknown}} StartupProfileRegistryExpectedData */
 /** @typedef {{lodge_mesh_secret?: unknown}} StartupMeshSettingsExpectedData */
 
-import { app, shell, BrowserWindow, ipcMain, Notification, dialog, Menu, nativeImage, screen, safeStorage, autoUpdater as electronAutoUpdater } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, Notification, dialog, Menu, nativeImage, screen, safeStorage, session as electronSession, autoUpdater as electronAutoUpdater } from 'electron'
+import { installBarRendererNetworkGuard } from './barRendererNetworkGuard.js'
 import { join, dirname, basename, resolve, relative as relativePath, isAbsolute } from 'path'
-import { fileURLToPath } from 'url'
+import { fileURLToPath, pathToFileURL } from 'url'
 import fs from 'fs'
 import crypto from 'crypto'
 import * as XLSX from '@e965/xlsx'
@@ -187,11 +188,14 @@ import { isBarOnlyMode } from '../shared/propertyTypes.js'
 import { cloudCompanySetupRefusal } from '../shared/barLocalCompanySetup.js'
 import { LOCAL_BAR_WORKSPACE_DIR } from '../shared/barLocalWorkspace.js'
 import { WorkspaceHost } from './workspaceHost.js'
+import { registerLocalBarModeDetector } from './barNetworkPolicy.js'
 import { createTillOperatorSessionStore, TILL_OPERATOR_SESSION_CODES } from './domains/tillOperatorSession.js'
 import { resolveSharedTillHistoryAccess } from './domains/tillOperatorHistory.js'
 import { calculatePosFinancialTruth, hasRecordedPosTenderEnvelope } from '../shared/posFinancialTruth.js'
 import { buildReportExportRows, escapeSpreadsheetCell, loadCertifiedLocalSalesReport, saveFrozenReportExport, validateReportExportRequest } from '../shared/barLocalPagination.js'
 import { summarizeWasteMovements } from '../shared/wasteSummary.js'
+import { projectSupportSnapshot } from '../shared/commandCentralIncidents.js'
+import { createCommandCentralSupportDraftStore, resolveAuthorizedSupportDraftScope } from './commandCentralSupportDraftStore.js'
 import {
   getBarTradingBackupAutomationStatus,
   configureBarTradingBackupAutomation,
@@ -237,6 +241,7 @@ import { writePosHistoryExcelArtifact, writePosHistoryJsonArtifact, writePosHist
 import { registerBarGuideIpc } from './barGuidesIpc.js'
 import { registerBarLocalIpc } from './bar-local/electronRuntime.js'
 import { localDesktopUpdateState } from './bar-local/desktopUpdateStatus.js'
+import { createLocalDesktopOfferNotifier } from './bar-local/desktopReleaseTransport.js'
 import { createProfileStoragePool, startProfileStorageHost, PROFILE_STORAGE_HOST_FLAG } from './bar-local/profileStorage.js'
 
 // A private storage host must stop here: no window, cloud bootstrap or single-instance lock.
@@ -432,6 +437,8 @@ if (process.argv.includes('--bar-training')) {
 // time. Hospitality POS starts at the neutral chooser; every other product is
 // an ordinary cloud application with no local Bar workspace.
 const workspaceHost = new WorkspaceHost({ state: BUILD_PRODUCT_ID === 'hospitality-pos' ? 'chooser' : 'cloud' })
+/** @type {ReturnType<typeof installBarRendererNetworkGuard> | null} */
+let trackBarRendererWindow = null
 /**
  * Cloud/Restaurant background work is allowed only while that workspace is
  * active. Other products have no second workspace and stay cloud-active.
@@ -502,6 +509,8 @@ function completeLocalWorkspaceHandoffs() {
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'mailto:'])
 /** @param {string} url @returns {boolean} */
 function isSafeExternalUrl(url) {
+  // Local Bar and the neutral chooser must not launch public web or mail apps.
+  if (!isCloudWorkspaceActive()) return false
   try {
     const parsed = new URL(url)
     if (ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) return true
@@ -3223,6 +3232,9 @@ const updateState = {
   error: ''
 }
 
+/** @type {import('../renderer/src/types/desktop-api.js').DesktopUpdateStateReadView|null} */
+let localDesktopOffer = null
+
 /** Existing updater object alternatives consumed by the notes normalizer; values stay unvalidated. */
 /** @typedef {{note?: unknown, text?: unknown, name?: unknown}} UpdateReleaseNotesExpectedReadView */
 /** @param {unknown} notes */
@@ -3287,8 +3299,9 @@ function initDesktopDeviceIdForUpdater() {
 /** @type {ReturnType<typeof createGatedUpdater>|null} */
 let gatedUpdater = null
 
-/** @param {BrowserWindow} mainWindow Created by createWindow at startup. */
-function setupAutoUpdater(mainWindow) {
+/** @param {BrowserWindow} mainWindow Created by createWindow at startup.
+ * @param {()=>{desktopUpdateCheck?:(automatic?:boolean)=>Promise<any>}|null} getLocalRuntime */
+function setupAutoUpdater(mainWindow, getLocalRuntime) {
   // Only run in production (not dev mode)
   if (is.dev) return
 
@@ -3390,6 +3403,25 @@ function setupAutoUpdater(mainWindow) {
   // Check on startup (after a short delay so the app feels snappy)
   setTimeout(() => { runGatedCheck(mainWindow, 'startup').catch(() => {}) }, 8000)
 
+  // Local Bar checks stay quiet offline and require a verified local manager.
+  const checkLocalDesktopRelease = createLocalDesktopOfferNotifier({
+    isLocalActive: () => workspaceHost.isLocalBarActive(),
+    check: async () => getLocalRuntime()?.desktopUpdateCheck?.(true),
+    onClear: () => {
+      localDesktopOffer = null
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send('update:not-available', { phase: 'uptodate', localBar: true })
+    },
+    onOffer: ({ version, releaseNotes }) => {
+      localDesktopOffer = {
+        phase: 'available', currentVersion: app.getVersion(), version,
+        releaseName: '', releaseDate: '', releaseNotes, progress: null, error: '', localBar: true
+      }
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send('update:available', localDesktopOffer)
+    }
+  })
+  setTimeout(checkLocalDesktopRelease, 10000)
+  setInterval(checkLocalDesktopRelease, 60000)
+
   // Then re-check every 4 hours (gated through Command Central rollout)
   setInterval(() => { runGatedCheck(mainWindow, 'periodic').catch(() => {}) }, 4 * 60 * 60 * 1000)
 
@@ -3472,6 +3504,7 @@ function createWindow() {
   // Electron's constructor type excludes an explicitly present undefined icon;
   // this call-boundary assertion retains the checked options and own property.
   const mainWindow = new BrowserWindow(/** @type {import('electron').BrowserWindowConstructorOptions} */ (mainWindowOptions))
+  trackBarRendererWindow?.(mainWindow.webContents)
   state.emitAuthRuntimeStatus = (status) => {
     if (BUILD_PRODUCT_ID === 'hospitality-pos' && !workspaceHost.isCloudActive()) return
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send('auth:runtime-status', status)
@@ -4009,6 +4042,7 @@ function openPosDisplayWindow(kind = 'customer', options = {}) {
   // The constructor omits undefined from its exact-optional icon type, while
   // runtime compatibility requires passing this checked object unchanged.
   const displayWindow = new BrowserWindow(/** @type {import('electron').BrowserWindowConstructorOptions} */ (displayWindowOptions))
+  trackBarRendererWindow?.(displayWindow.webContents)
   rememberPosDisplayWindow(displayKind, displayWindow)
 
   displayWindow.webContents.setWindowOpenHandler((details) => {
@@ -5014,6 +5048,11 @@ async function runManagedBackupPolicy(force = false) {
 }
 
 app.whenReady().then(async () => {
+  if (BUILD_PRODUCT_ID === 'hospitality-pos') {
+    trackBarRendererWindow = installBarRendererNetworkGuard(electronSession.defaultSession.webRequest, () => workspaceHost.state,
+      is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined, () => workspaceHost.generation,
+      pathToFileURL(join(currentDir, '../renderer/index.html')).href)
+  }
   if (!hasSingleInstanceLock) return
   electronApp.setAppUserModelId(BUILD_PRODUCT.appId)
 
@@ -5054,6 +5093,9 @@ app.whenReady().then(async () => {
    * on the returned runtime instance; its public class declaration omits them.
    * @typedef {import('./bar-local/electronRuntime.js').BarLocalElectronRuntime & {
    *   desktopUpdateStatus?: () => Promise<DesktopUpdateStatusProducerExpectedView>,
+   *   desktopUpdateCheck?: (automatic?: boolean) => Promise<any>,
+   *   desktopUpdateCanShowOffer?: () => Promise<boolean>,
+   *   desktopUpdateDownload?: () => Promise<any>,
    *   desktopUpdateInstall?: (request: unknown) => unknown
    * }} BarLocalRuntimeWithDesktopUpdatesExpectedView
    */
@@ -5119,6 +5161,9 @@ app.whenReady().then(async () => {
       onWorkspaceStart: hostManagedWorkspaces ? onWorkspaceStart : null,
       onWorkspaceSelected: hostManagedWorkspaces ? onWorkspaceSelected : null
     })
+    // A newly opened chooser and a switching workspace have no proven cloud
+    // authority. Fence hosted transports until the cloud workspace is active.
+    if (hostManagedWorkspaces) registerLocalBarModeDetector(() => !workspaceHost.isCloudActive())
     if (barLocalRuntime.training && barLocalRuntime.status().configured) {
       await barLocalRuntime.trainingSupervisor?.start(barLocalRuntime)
     }
@@ -5197,6 +5242,7 @@ app.whenReady().then(async () => {
     if (is.dev) return { success: true, updateAvailable: false, dev: true }
     if (!isCloudWorkspaceActive()) {
       try {
+        if (workspaceHost.isLocalBarActive() && barLocalRuntime?.desktopUpdateCheck) return await barLocalRuntime.desktopUpdateCheck(false)
         const state = await localDesktopUpdateStatus()
         return {
           success: true,
@@ -5245,6 +5291,7 @@ app.whenReady().then(async () => {
     if (is.dev) return { success: true, dev: true }
     if (!isCloudWorkspaceActive()) {
       try {
+        if (workspaceHost.isLocalBarActive() && barLocalRuntime?.desktopUpdateDownload) return await barLocalRuntime.desktopUpdateDownload()
         const state = await localDesktopUpdateStatus()
         if (state.availability === 'ready') return { success: true, local: true, alreadyStaged: true, state }
         return {
@@ -5277,8 +5324,13 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('update:getState', async () => {
     if (isCloudWorkspaceActive()) return { ...updateState }
+    if (workspaceHost.isLocalBarActive()) {
+      if (localDesktopOffer && await barLocalRuntime?.desktopUpdateCanShowOffer?.()) return { ...localDesktopOffer }
+      return { phase: 'idle', currentVersion: app.getVersion(), version: null, releaseName: '', releaseDate: '', releaseNotes: '', progress: null, error: '' }
+    }
     const state = await localDesktopUpdateStatus()
-    return { ...state, phase: state.availability, error: state.availability === 'failed' || state.availability === 'not_configured' ? state.message : '' }
+    return { ...state, phase: state.availability === 'ready' ? 'available' : state.availability,
+      localBar: workspaceHost.isLocalBarActive(), error: state.availability === 'failed' || state.availability === 'not_configured' ? state.message : '' }
   })
 
   if (hostManagedWorkspaces) {
@@ -6440,6 +6492,47 @@ app.whenReady().then(async () => {
   ipcMain.handle('admin:getCompanyEvidencePack', async (_, lodgeId) => {
     try { requireMasterAdmin(); await requireCapability('command_central.companies.manage'); return await db.getCompanyEvidencePack(lodgeId) }
     catch (e) { console.error('[admin:getCompanyEvidencePack]', (/** @type {ErrorMessageReadView|null|undefined} */ (e))?.message || e); throw e }
+  })
+  async function readLocalCompanySupportEvidence(lodgeId, includeAuthority = false) {
+    requireMasterAdmin()
+    await requireCapability('command_central.companies.manage')
+    const target = assertCommandCentralTarget(lodgeId)
+    const before = barLocalRuntime?.status()
+    if (!barLocalRuntime || before?.authority_mode !== 'bar_local' || before.training
+      || !before.session_active || !before.session?.business_id) return null
+    const business = before.session.business_id
+    const mappedCompany = before.adapter?.identity?.lodge_id || business
+    if (mappedCompany !== target) return null
+    const authority = before.adapter?.authority
+    if (!authority?.authority_id || !Number.isSafeInteger(authority.authority_epoch)) return null
+    const response = await barLocalRuntime.adminGetSupportSnapshot()
+    const after = barLocalRuntime.status()
+    const retained = /** @type {{snapshot?:{authority_id?:unknown,generation?:unknown}}|null} */ (response?.snapshot || null)
+    if (after.authority_mode !== 'bar_local' || !after.session_active
+      || after.session?.business_id !== business || after.session?.device_id !== before.session.device_id
+      || (after.adapter?.identity?.lodge_id || business) !== target
+      || after.adapter?.authority?.authority_id !== authority.authority_id
+      || after.adapter?.authority?.authority_epoch !== authority.authority_epoch
+      || retained?.snapshot?.authority_id !== authority.authority_id || retained.snapshot.generation !== authority.authority_epoch
+      || (after.session?.staff?.staff_id || after.session?.staff?.id) !== (before.session.staff?.staff_id || before.session.staff?.id)) return null
+    const projected = projectSupportSnapshot(response?.snapshot, business)
+    return projected ? { ...projected, businessId: target, ...(includeAuthority ? { authorityId: authority.authority_id } : {}) } : null
+  }
+  ipcMain.handle('admin:getLocalCompanySupportEvidence', (_, lodgeId) => readLocalCompanySupportEvidence(lodgeId))
+  const supportDraftStore = createCommandCentralSupportDraftStore({ userDataPath: app.getPath('userData'), safeStorage })
+  const authorizedSupportDraftScope = (lodgeId) => resolveAuthorizedSupportDraftScope({
+    getActor: requireMasterAdmin, getGeneration: () => state.authSessionGeneration,
+    readEvidence: (id) => readLocalCompanySupportEvidence(id, true),
+    requireCapability: () => requireCapability('command_central.companies.manage')
+  }, lodgeId)
+  ipcMain.handle('admin:getLocalCompanySupportDraft', async (_, lodgeId) => supportDraftStore.read(await authorizedSupportDraftScope(lodgeId)))
+  ipcMain.handle('admin:saveLocalCompanySupportDraft', async (_, lodgeId, text, revision) =>
+    supportDraftStore.save(await authorizedSupportDraftScope(lodgeId), text, revision))
+  ipcMain.handle('admin:getCurrentLocalSupportEvidence', () => {
+    requireMasterAdmin()
+    const status = barLocalRuntime?.status()
+    const businessId = status?.authority_mode === 'bar_local' ? status.adapter?.identity?.lodge_id || status.session?.business_id : null
+    return businessId ? readLocalCompanySupportEvidence(businessId) : null
   })
   ipcMain.handle('admin:getLicenses', async () => {
     try { requireMasterAdmin(); await requireCapability('command_central.licensing.manage'); return await db.getLicenses() }
@@ -14067,7 +14160,7 @@ app.whenReady().then(async () => {
 
   const mainWindow = createWindow()
   try { console.log('[BOOT] main window created'); } catch {}
-  setupAutoUpdater(mainWindow)
+  setupAutoUpdater(mainWindow, () => barLocalRuntime)
 
   setTimeout(() => {
     if (!isCloudWorkspaceActive()) return

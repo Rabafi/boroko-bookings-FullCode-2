@@ -26,7 +26,7 @@ test('wizard keeps Products and Stock as views over one flow', () => {
   assert.match(source, /BAR_PACK_SIZES/)
   assert.match(source, /Packs need an active Bar outlet/)
   // Plain-language review.
-  assert.match(source, /One sale removes/)
+  assert.match(source, /One sale consumes/)
   // Save & add another retains defaults.
   assert.match(source, /Save & add another/)
   // Barcode scanning per field; singles and packs never bulk-overwritten.
@@ -35,8 +35,8 @@ test('wizard keeps Products and Stock as views over one flow', () => {
   assert.match(source, /opening stock is never replayed/i)
   assert.match(source, /opening_stock: editing \|\| form\.stockChoice !== "create" \? 0/)
   // Early duplicate detection with recovery.
-  assert.match(source, /Already exists/)
-  assert.match(source, /Use existing product/)
+  assert.match(source, /Catalogue match:/)
+  assert.match(source, /Open existing product/)
   // No staged legacy fallback: a missing atomic contract preserves the
   // request and names the required update instead of writing legacy rows.
   assert.equal(/saveLegacyStaged|compatibility mode/i.test(source), false)

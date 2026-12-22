@@ -21,7 +21,13 @@ export function createHposLocalOps(bridge, options = {}) {
   for (const name of ['query', 'command', 'getOpenIntents', 'retryOperation']) {
     if (!bridge || typeof bridge[name] !== 'function') throw new TypeError('The local Bar operation bridge is incomplete. Refresh before continuing.')
   }
-  const storage = options.storage === undefined ? globalThis.localStorage : options.storage
+  /** @type {Storage|null|undefined} */
+  let storage = options.storage
+  if (storage === undefined) {
+    // Accessing localStorage itself can throw where storage is denied;
+    // that is the no-storage case below, which refuses before dispatch.
+    try { storage = globalThis.localStorage ?? null } catch { storage = null }
+  }
   const scopeKey = String(options.scopeKey || 'hpos:bar-local')
   /** @type {Promise<any[]>|null} */
   let intentsFlight = null
@@ -58,8 +64,19 @@ export function createHposLocalOps(bridge, options = {}) {
   }
 
   const keyFor = (/** @type {string} */ key) => `${scopeKey}:${key}`
+  const removeIntent = (/** @type {string} */ key) => {
+    // Only called after an authoritative committed/refused outcome. A
+    // denied cleanup must not mask that outcome; the stale record can only
+    // replay the same operation id, never mint a new one.
+    try { storage?.removeItem(keyFor(key)) } catch {}
+  }
   const readIntent = (/** @type {string} */ key) => {
-    const raw = storage?.getItem(keyFor(key))
+    let raw
+    try {
+      raw = storage?.getItem(keyFor(key))
+    } catch {
+      throw new Error('A saved local operation record could not be read and was left untouched. Do not start another operation or clear it; have the local authority record reconciled first.')
+    }
     if (raw === null || raw === undefined) return null
     let value
     try {
@@ -93,7 +110,11 @@ export function createHposLocalOps(bridge, options = {}) {
       const id = operationId || globalThis.crypto?.randomUUID?.()
       if (!uuidPattern.test(String(id || ''))) throw new Error('A stable local operation ID could not be created. Nothing was saved.')
       intent = { command, operation_id: String(id), payload }
-      storage?.setItem(keyFor(key), JSON.stringify(intent))
+      try {
+        storage?.setItem(keyFor(key), JSON.stringify(intent))
+      } catch {
+        throw new Error('The local operation could not be saved safely. Nothing was sent.')
+      }
       if (!readIntent(key)) throw new Error('The local operation could not be saved safely. Nothing was sent.')
     }
 
@@ -107,12 +128,12 @@ export function createHposLocalOps(bridge, options = {}) {
       : await bridge.command({ command, operation_id: intent.operation_id, payload })
 
     if (result?.outcome === 'committed_local') {
-      storage?.removeItem(keyFor(key))
+      removeIntent(key)
       const receipt = result.result || result.receipt || null
       return { success: true, ok: true, outcome: 'committed_local', replayed: result.replayed === true, result: receipt, receipt: result.receipt || receipt }
     }
     if (result?.outcome === 'refused') {
-      storage?.removeItem(keyFor(key))
+      removeIntent(key)
       return { success: false, ok: false, outcome: 'refused', code: result.error?.code || 'LOCAL_COMMAND_REFUSED',
         error: result.error?.message || 'The local Bar refused this action.', error_object: result.error || null }
     }

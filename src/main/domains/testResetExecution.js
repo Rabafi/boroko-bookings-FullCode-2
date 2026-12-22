@@ -117,12 +117,20 @@ export function createTestResetRunner(deps) {
 
     const operationId = asText(deps.operationIdFactory())
     if (!operationId) throw new Error('A stable operation identifier is required for the governed reset. No reset was performed.')
+    const isCommittedResult = (/** @type {any} */ result) => result?.success === true && result.status === 'committed'
+      && asText(result.operation_id) === operationId && asText(result.preview_id) === previewId
+      && asText(result.preview_digest) === previewDigest
 
     /** @type {Record<string, unknown>} */
     let data
     let recovered = false
     try {
       data = await deps.dispatchGovernedReset({ targetLodgeId, payload, binding, operationId })
+      // A missing or malformed response can follow a committed transaction.
+      // Reconcile it exactly like a lost response before reporting success.
+      if (!data || (data.success !== false && !isCommittedResult(data))) {
+        throw new Error('Governed reset returned no explicit outcome')
+      }
     } catch (error) {
       const rpcError = /** @type {{code?: unknown, message?: unknown}|null|undefined} */ (error)
       if (isGovernedTestResetContractAbsentError(rpcError)) {
@@ -137,8 +145,11 @@ export function createTestResetRunner(deps) {
       } catch {
         receipt = null
       }
-      if (receipt && receipt.success === true && receipt.status === 'completed') {
-        data = receipt.result && typeof receipt.result === 'object' ? receipt.result : receipt
+      if (receipt && receipt.success === true && receipt.status === 'completed'
+        && asText(receipt.operation_id) === operationId
+        && receipt.result && typeof receipt.result === 'object'
+        && isCommittedResult(receipt.result)) {
+        data = receipt.result
         recovered = true
       } else {
         const detail = asText(rpcError?.message) || 'network response lost'

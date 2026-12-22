@@ -6,6 +6,8 @@ import { ErrorNotice } from "../shared/ErrorNotice";
 import { createLocalHposStationsApi } from "./bar-local/hposStationsApi.js";
 import { BAR_PRODUCT_CATEGORIES, BAR_PACK_SIZES, BAR_COUNTED_UNITS } from "../../../../shared/barModeProfile";
 import { createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
+import { catalogueAssistance } from "./bar-local/productCatalogueAssist.js";
+import ProductMarginPreview from "./bar-local/ProductMarginPreview";
 
 /**
  * Unified product-creation flow launched from Products and Stock alike.
@@ -112,9 +114,12 @@ export default function HposProductWizard({
   templatePacks = null,
   initialAvailable = true,
   hasRecipe = false,
+  recipePreview = null,
   modifierGroups = [],
   onManageModifiers = null,
   onEditExisting = null,
+  onReviewStock = null,
+  onUseTemplate = null,
   onClose = null,
   onSaved = null,
 }) {
@@ -156,7 +161,7 @@ export default function HposProductWizard({
         reorderLevel: "",
         unitCost: "",
         sellingPrice: "",
-        depletionQty: templateProduct.depletion_qty ?? "1",
+        depletionQty: "1",
         pack6: templatePacks?.pack6 === true,
         pack12: templatePacks?.pack12 === true,
         pack24: templatePacks?.pack24 === true,
@@ -194,6 +199,7 @@ export default function HposProductWizard({
   }));
   const [menuItems, setMenuItems] = useState([]);
   const [inventoryItems, setInventoryItems] = useState([]);
+  const [allInventoryItems, setAllInventoryItems] = useState([]);
   const [outlets, setOutlets] = useState([]);
   const [prepStations, setPrepStations] = useState([]);
   const [prepStationsVerified, setPrepStationsVerified] = useState(!localAuthority);
@@ -202,9 +208,11 @@ export default function HposProductWizard({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [publicationNotice, setPublicationNotice] = useState("");
+  const [publicationKey, setPublicationKey] = useState("");
   const [scanTarget, setScanTarget] = useState(/** @type {'barcode'|'pack6Barcode'|'pack12Barcode'|'pack24Barcode'|null} */ (null));
   const [scanStatus, setScanStatus] = useState("");
   const [unknownOutcome, setUnknownOutcome] = useState(false);
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [localListsVerified, setLocalListsVerified] = useState(!localAuthority);
   const localSaveInFlight = useRef(false);
   // After a failed save, the operation key retires only when the operator
@@ -220,7 +228,7 @@ export default function HposProductWizard({
   };
   /** @param {Partial<HposWizardForm>} patch */
   const set = (patch) => {
-    if (localAuthority && (unknownOutcome || localSaveInFlight.current)) return;
+    if (unknownOutcome || localSaveInFlight.current) return;
     setForm((current) => {
       const next = { ...current, ...patch };
       if (failedRef.current && businessKey(next) !== lastSubmittedRef.current) {
@@ -247,6 +255,7 @@ export default function HposProductWizard({
         throw new Error("The local product and stock lists could not be verified together. Reopen this form to refresh them.");
       }
       setMenuItems(menu.rows);
+      setAllInventoryItems(stock.rows);
       setInventoryItems(stock.rows.filter((row) => row.is_active !== false));
       setOutlets(outlets.rows);
       setLocalListsVerified(true);
@@ -258,6 +267,7 @@ export default function HposProductWizard({
       window.api?.outlets?.getAll?.() ?? [],
     ]);
     setMenuItems(Array.isArray(menu) ? menu : []);
+    setAllInventoryItems(Array.isArray(stock) ? stock : []);
     // Delisted stock is never offered for linking: deleting its product
     // delists it, and re-creating the product mints fresh stock instead.
     setInventoryItems(
@@ -368,17 +378,28 @@ export default function HposProductWizard({
   );
   const nameNeedle = form.name.trim().toLowerCase();
   const barcodeNeedle = form.barcode.trim();
-  const duplicateProduct = useMemo(() => {
-    if (editing) return null;
-    return (
-      menuItems.find((row) => {
-        if (editing && String(row.id) === String(initialProduct?.id)) return false;
-        if (nameNeedle && String(row.name || "").trim().toLowerCase() === nameNeedle) return true;
-        if (barcodeNeedle && String(row.barcode || "").trim() === barcodeNeedle) return true;
-        return false;
-      }) || null
-    );
-  }, [menuItems, nameNeedle, barcodeNeedle, editing, initialProduct]);
+  const assistance = useMemo(() => catalogueAssistance({
+    items: menuItems, name: form.name, code: form.barcode, editingId: initialProduct?.id, category: form.category
+  }), [menuItems, form.name, form.barcode, form.category, initialProduct?.id]);
+  const duplicateProduct = assistance.barcodeMatches[0] || null;
+  const packBarcodeMatches = useMemo(() => {
+    if (form.mode !== "product") return [];
+    const seen = new Set([form.barcode.trim().toLowerCase()].filter(Boolean));
+    return [6, 12, 24].filter((size) => form[`pack${size}`]).flatMap((size) => {
+      const code = String(form[`pack${size}Barcode`] || "").trim().toLowerCase();
+      if (!code) return [];
+      const repeated = seen.has(code);
+      seen.add(code);
+      const existing = menuItems.find((row) => String(row.barcode || "").trim().toLowerCase() === code
+        && !(row.template_parent_product_id === initialProduct?.id && Number(row.template_pack_size) === size));
+      return repeated || existing ? [{ size, existing, repeated }] : [];
+    });
+  }, [form, menuItems, initialProduct?.id]);
+  const stockBarcodeMatch = useMemo(() => {
+    const code = form.barcode.trim().toLowerCase();
+    if (!code || form.stockChoice !== "create" || editing) return null;
+    return allInventoryItems.find((row) => String(row.barcode || "").trim().toLowerCase() === code) || null;
+  }, [allInventoryItems, form.barcode, form.stockChoice, editing]);
   const duplicateStock = useMemo(() => {
     if (editing || form.stockChoice !== "create") return null;
     const stockNeedle = String(form.stockName || "").trim().toLowerCase() || nameNeedle;
@@ -416,20 +437,30 @@ export default function HposProductWizard({
     if (form.mode === "stock-only") {
       return "Stock-only: counted but not sold directly. No selling price or packs.";
     }
+    if (hasRecipe) {
+      return recipePreview ? `One sale consumes ${recipePreview.lines.map((line) => `${line.quantity} ${line.unit} ${line.name}`).join(", ")} (recipe version ${recipePreview.version}).`
+        : "Ingredient quantities are unavailable. Refresh the verified recipe before relying on this preview.";
+    }
     if (form.stockChoice === "none") {
       return "No stock tracking: each sale records revenue only and depletes nothing. Mark the product unavailable yourself when the tray runs out.";
     }
+    if (!form.stockChoice || (form.stockChoice === "link" && !linkedStock)) return "Choose a verified stock source to preview consumption.";
     const unit = (form.stockChoice === "link" ? linkedStock?.unit : null) || form.unit || "unit";
-    const perSale = Number.isFinite(depletion) && depletion > 0 ? depletion : 1;
+    if (!Number.isFinite(depletion) || depletion <= 0) return "Enter a positive quantity to preview stock consumption.";
+    const perSale = depletion;
     const packs = BAR_PACK_SIZES.filter((size) => form[`pack${size}`]);
     const packText = packs.length && outletIsBeverage
-      ? ` A ${packs.map((size) => (size === 24 ? "case of 24" : `${size}-pack`)).join(", ")} removes ${packs.join(", ")} ${unit}s.`
+      ? ` ${packs.map((size) => `A ${size === 24 ? "case of 24" : `${size}-pack`} consumes ${size * perSale} ${unit}${size * perSale === 1 ? "" : "s"}.`).join(" ")}`
       : "";
-    return `One sale removes ${perSale} ${unit}${perSale === 1 ? "" : "s"}.${packText}`;
-  }, [form, depletion, outletIsBeverage, linkedStock]);
+    return `One sale consumes ${perSale} ${unit}${perSale === 1 ? "" : "s"}.${packText}`;
+  }, [form, depletion, outletIsBeverage, linkedStock, hasRecipe, recipePreview]);
 
   const validate = () => {
     if (!form.name.trim()) return "Enter the product name.";
+    if (initialProduct?.archived_at && !restoreConfirmed) return "Confirm that saving should restore this archived product.";
+    if (duplicateProduct) return "This barcode belongs to another product. Review that product or enter a unique barcode.";
+    if (packBarcodeMatches.length) return "A pack barcode is already in use. Review the matching product or enter a unique barcode.";
+    if (stockBarcodeMatch) return "This barcode belongs to an existing stock item. Review it or choose a unique barcode.";
     if (!String(form.category || "").trim()) return "Choose a category.";
     if (templateProduct && !editing && !["create", "link", "none"].includes(form.stockChoice)) {
       return "Choose how the new product tracks stock: create its own stock, link existing stock, or no stock tracking. Nothing from the template product's stock is copied.";
@@ -516,13 +547,16 @@ export default function HposProductWizard({
     pack24Barcode: form.pack24Barcode || null,
   });
 
-  const save = async (addAnother) => {
+  const save = async (addAnother, retry = false) => {
+    if (localSaveInFlight.current) return;
+    if (unknownOutcome && !retry) return;
     if (localAuthority && (localSaveInFlight.current || unknownOutcome || !localListsVerified)) return;
     const problem = validate();
     if (problem) {
       setSaveError(problem);
       return;
     }
+    localSaveInFlight.current = true;
     lastSubmittedRef.current = businessKey(form);
     setSaving(true);
     setSaveError("");
@@ -532,7 +566,6 @@ export default function HposProductWizard({
     let localRefused = false;
     try {
       if (localAuthority) {
-        localSaveInFlight.current = true;
         const pending = await window.api.barLocal.getOpenIntents();
         if (!Array.isArray(pending) || pending.some((intent) => ["catalogue.bar_product.save", "catalogue.stock_item.save", "catalogue.upsert"].includes(intent?.command))) {
           throw new Error("Check saved catalogue changes in Products before starting a new save.");
@@ -584,7 +617,7 @@ export default function HposProductWizard({
           category: form.category.trim() || initialProduct.category || "Beer",
           price: Number(form.price),
           barcode: form.barcode.trim() || null,
-          is_available: initialProduct.is_available !== false,
+          is_available: form.available !== false,
         });
         if (!result?.success) throw new Error(result?.error || "Could not save this product.");
       } else if (form.stockChoice === "none" && !hasRecipe) {
@@ -617,10 +650,12 @@ export default function HposProductWizard({
         // which update is required. Legacy writes must never run silently.
         const saved = await window.api?.pos?.saveBarProductWithStock?.(payload);
         if (!saved?.success) throw new Error(saved?.error || "Could not save this product.");
-        if (saved.publication === "pending" && !publicationNotice) {
+        if (saved.publication === "pending") {
+          setPublicationKey(form.operationKey);
           setPublicationNotice("Saved. Catalog publication is pending — the Till picks it up after publish.");
         }
         if (saved.publication === "failed") {
+          setPublicationKey(form.operationKey);
           setPublicationNotice("Saved, but catalog publication needs manager review. Use Retry publication.");
         }
       }
@@ -691,7 +726,7 @@ export default function HposProductWizard({
       // could report success without touching the request's outlets.
       const result = localAuthority
         ? /** @type {HposWizardRetryExpectedView} */ (/** @type {unknown} */ (await window.api.barLocal.retryHposBarProduct(form.operationKey)))
-        : /** @type {HposWizardRetryExpectedView} */ (/** @type {unknown} */ (await window.api?.pos?.retryProductRequest?.(form.operationKey)));
+        : /** @type {HposWizardRetryExpectedView} */ (/** @type {unknown} */ (await window.api?.pos?.retryProductRequest?.(publicationKey)));
       if (!result?.success) throw new Error(result?.error || "Publication is still pending.");
       if (result?.publication === "published") {
         setPublicationNotice("Catalog published.");
@@ -762,9 +797,8 @@ export default function HposProductWizard({
 
         {templateProduct && !editing && (
           <div className="hpos-inline-notice" role="status">
-            <strong>New product based on {templateProduct.name}.</strong> Only the category, unit,
-            pack layout and the suggested price ({templateProduct.price != null ? `${currency}${Number(templateProduct.price).toFixed(2)}` : "none set"}) were carried
-            over for your review. The name, barcodes, stock, costs and opening counts start empty —
+            <strong>New product based on {templateProduct.name}.</strong> Suggested category {templateProduct.category || "unspecified"}, unit {templateUnit || "unspecified"}, stock method {templateProduct.stock_method || "unspecified"}, pack layout and price ({templateProduct.price != null ? `${currency}${Number(templateProduct.price).toFixed(2)}` : "none set"}) were carried
+            over for your review. The name, barcodes, stock links, costs and opening counts start empty —
             give this product its own identity and stock decision. Tax follows the category rate;
             confirm the price before saving.
           </div>
@@ -778,6 +812,10 @@ export default function HposProductWizard({
             and availability below remain editable.
           </div>
         )}
+        {initialProduct?.archived_at && <label className="hpos-inline-notice is-stack">
+          <span>Saving this product restores it to the active catalogue. Past receipts and stock links remain unchanged.</span>
+          <span><input type="checkbox" checked={restoreConfirmed} onChange={(event) => setRestoreConfirmed(event.target.checked)} /> Confirm restore on save</span>
+        </label>}
 
         {loading ? (
           <div className="hpos-service-loading"><span>Loading stock and outlets…</span></div>
@@ -828,6 +866,7 @@ export default function HposProductWizard({
                   {isPool ? <small>Pool price is fixed P1. You type the cash as quantity at night.</small> : null}
                 </label>
               )}
+              {form.mode === "product" && !isPool && <ProductMarginPreview price={form.price} currency={currency} />}
               {barcodeField("barcode", form.mode === "product" ? "Single barcode (optional)" : "Barcode (optional)", "Scan or enter barcode")}
               {form.mode === "product" && !hasRecipe && form.stockChoice !== "none" && (
                 <label>
@@ -873,14 +912,33 @@ export default function HposProductWizard({
             {(duplicateProduct || duplicateStock) && (
               <div className="hpos-inline-notice is-stack" role="status">
                 <span>
-                  <strong>Already exists:</strong>{" "}
+                  <strong>Catalogue match:</strong>{" "}
                   {duplicateProduct ? `“${duplicateProduct.name}” is already a sellable product` : barcodeNeedle && String(duplicateStock.barcode || "").trim() === barcodeNeedle ? `barcode is already on stock “${duplicateStock.name}”` : `“${duplicateStock.name}” is already a stock item — link it instead of creating a second one`}
                 </span>
                 {duplicateProduct && onEditExisting && (
                   <button type="button" className="hpos-secondary-action" onClick={() => onEditExisting(duplicateProduct)}>
-                    Use existing product
+                    {duplicateProduct.archived_at ? "Review archived product" : "Open existing product"}
                   </button>
                 )}
+              </div>
+            )}
+            {stockBarcodeMatch && <div className="hpos-inline-notice is-stack" role="status">
+              <span>Barcode belongs to {stockBarcodeMatch.name}{stockBarcodeMatch.is_active === false ? " (archived stock)" : " (stock)"}.</span>
+              {onReviewStock && <button type="button" className="hpos-secondary-action" onClick={onReviewStock}>Review stock</button>}
+            </div>}
+            {packBarcodeMatches.map(({ size, existing, repeated }) => <div key={size} className="hpos-inline-notice is-stack" role="status">
+              <span>{size}-pack barcode {repeated ? "is repeated in this form" : `belongs to ${existing?.name}${existing?.archived_at ? " (archived)" : ""}`}.</span>
+              {existing && onEditExisting && <button type="button" className="hpos-secondary-action" onClick={() => onEditExisting(existing)}>
+                {existing.archived_at ? "Review archived product" : "Open existing product"}
+              </button>}
+            </div>)}
+            {!editing && !templateProduct && onUseTemplate && assistance.similar.length > 0 && (
+              <div className="hpos-inline-notice is-stack">
+                <span>Similar products. Review a template to reuse editable defaults.</span>
+                {assistance.similar.map((row) => <button key={row.id} type="button"
+                  className="hpos-secondary-action" onClick={() => onUseTemplate(row)}>
+                  Use {row.name} · {row.category} as template
+                </button>)}
               </div>
             )}
 
@@ -1071,9 +1129,9 @@ export default function HposProductWizard({
                     ? "Check Stock for this item before retrying; retrying blindly may duplicate it."
                     : form.stockChoice === "none"
                     ? "Check Products for this item before retrying; retrying blindly may duplicate it."
-                    : "Retrying reuses the original save — it cannot duplicate stock or products."}{" "}
+                    : "The details are locked until this operation is resolved. Retrying uses the original save identity."}{" "}
                 </span>
-                <button type="button" className="hpos-secondary-action" onClick={localAuthority ? retryLocalSave : () => save(false)} disabled={saving}>
+                <button type="button" className="hpos-secondary-action" onClick={localAuthority ? retryLocalSave : () => save(false, true)} disabled={saving}>
                   {localAuthority ? "Retry saved change" : "I checked — retry"}
                 </button>
               </div>
@@ -1081,7 +1139,7 @@ export default function HposProductWizard({
             {publicationNotice && (
               <div className="hpos-inline-notice is-stack" role="status">
                 <span>{publicationNotice}</span>{" "}
-                {publicationNotice.includes("pending") && (
+                {publicationKey && (publicationNotice.includes("pending") || publicationNotice.includes("needs manager review")) && (
                   <button type="button" className="hpos-secondary-action" onClick={retryPublication} disabled={saving}>
                     Retry publication
                   </button>

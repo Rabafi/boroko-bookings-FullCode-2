@@ -1,0 +1,41 @@
+{
+  "scope": "Synthetic local selector and cache only. Browser paint, IPC and network excluded.",
+  "host": {
+    "platform": "win32",
+    "release": "10.0.19044",
+    "cpu": "Intel(R) Core(TM) i7-6500U CPU @ 2.50GHz",
+    "node": "v24.14.0"
+  },
+  "customers": 10000,
+  "events": 1000,
+  "results": [
+    {
+      "name": "work-list",
+      "firstMs": 88.0891,
+      "warmSamples": 30,
+      "p50Ms": 53.66730000000007,
+      "p95Ms": 100.88
+    },
+    {
+      "name": "cache-parse",
+      "firstMs": 12.78630000000021,
+      "warmSamples": 30,
+      "p50Ms": 11.737299999999777,
+      "p95Ms": 19.473999999999705
+    },
+    {
+      "name": "cached-work-list",
+      "firstMs": 66.44860000000017,
+      "warmSamples": 30,
+      "p50Ms": 59.02579999999989,
+      "p95Ms": 102.1911
+    },
+    {
+      "name": "denied-source",
+      "firstMs": 0.08610000000044238,
+      "warmSamples": 30,
+      "p50Ms": 0.002299999999195279,
+      "p95Ms": 0.00830000000041764
+    }
+  ]
+}

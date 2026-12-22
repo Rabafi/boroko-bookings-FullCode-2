@@ -225,6 +225,43 @@ export function getAuthRequestContext() {
   };
 }
 
+/** Capture the authenticated scope for signed legacy mesh work. */
+export function captureLegacyMeshAdmissionScope() {
+  const context = getAuthRequestContext()
+  const userLodge = normalizeLodgeId(state.currentUser?.lodge_id)
+  const status = state.authRuntimeStatus?.status
+  if (!context.actorId || !context.lodgeId || userLodge !== context.lodgeId
+    || !Number.isSafeInteger(context.generation)
+    || !(state.replayAuthReady || status === 'offline_trusted')
+    || !assertCachedSettingsMatchCurrentProduct(state.currentUser?.business_classification)) return null
+  return { productId: getRuntimeProductId(), actorId: context.actorId, lodgeId: context.lodgeId, authGeneration: context.generation }
+}
+
+/** @param {{productId?:string,actorId?:string,lodgeId?:string,authGeneration?:number}|null} scope */
+export function isLegacyMeshAdmissionScopeCurrent(scope) {
+  const current = captureLegacyMeshAdmissionScope()
+  return Boolean(scope && current && scope.productId === current.productId && scope.actorId === current.actorId
+    && scope.lodgeId === current.lodgeId && scope.authGeneration === current.authGeneration)
+}
+
+/** Recheck cloud POS classification before admitting a signed peer. An offline
+ * session needs its previously verified, tenant-bound classification. Local Bar
+ * authority never enters this cloud mesh path.
+ * @param {{productId?:string,actorId?:string,lodgeId?:string,authGeneration?:number}|null} scope */
+export async function isLegacyMeshBusinessAdmitted(scope) {
+  if (!scope || !isLegacyMeshAdmissionScopeCurrent(scope)) return false
+  if (scope.productId !== HOSPITALITY_POS_PRODUCT_ID) return true
+  const cached = state.currentUser?.business_classification
+  if (!cached?.verified || cached.product_id !== scope.productId
+    || normalizeLodgeId(cached.lodge_id) !== scope.lodgeId || isBarAdmissionRecord(cached)
+    || !isProductCompatiblePropertyType(scope.productId, getBusinessPropertyType(cached))) return false
+  if (!state.isOnline) return isLegacyMeshAdmissionScopeCurrent(scope)
+  try {
+    const admission = await verifyCloudPosBusinessAdmission(scope.lodgeId, { user: state.currentUser })
+    return Boolean(admission?.verified && isLegacyMeshAdmissionScopeCurrent(scope))
+  } catch { return false }
+}
+
 /** @param {{generation?: number, actorId?: string|null, lodgeId?: string|null}|null|undefined} context */
 function authRequestContextIsCurrent(context) {
   return Boolean(context

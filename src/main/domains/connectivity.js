@@ -2,6 +2,7 @@
 import { BrowserWindow } from 'electron';
 import { state } from '../state.js';
 import { buildSyncStatusSnapshot } from './syncStatus.js';
+import { fetchHostedWorkspace, localBarModeActive } from '../barNetworkPolicy.js';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_KEY;
@@ -50,7 +51,7 @@ export function broadcastSyncStatus() {
 /** True when the Supabase project is reachable over the network (not whether RLS allows reading rooms). */
 /** @param {{timeoutMs?: unknown}} [options] @returns {Promise<boolean>} */
 export async function checkOnline(options = {}) {
-  if (process.env.BOROKO_TEST_FORCE_OFFLINE === 'true') {
+  if (localBarModeActive() !== false || process.env.BOROKO_TEST_FORCE_OFFLINE === 'true') {
     const wasOnline = state.isOnline;
     state.isOnline = false;
     state.consecutiveConnectivityFailures = CONNECTIVITY_OFFLINE_FAILURE_THRESHOLD;
@@ -69,7 +70,7 @@ export async function checkOnline(options = {}) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      return reachable(await fetch(url, { method: 'GET', signal: ctrl.signal }));
+      return reachable(await fetchHostedWorkspace(url, { method: 'GET', signal: ctrl.signal }));
     } catch {
       return false;
     } finally {

@@ -113,3 +113,88 @@ export function deriveSurfaceWorkAction(snapshot, surface) {
   }
   return { ...decision, surface: normalizedSurface, primaryAction, blocked }
 }
+
+const READ_STATES = Object.freeze(['verified-open', 'verified-none', 'failed', 'unknown'])
+const DRAWER_STATES = Object.freeze([...READ_STATES, 'verified-rejected'])
+const isRecord = (/** @type {unknown} */ value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * Attendance read state from an already-validated list of open attendance
+ * rows (e.g. the Team board's verified snapshot): 'verified-open' only
+ * when the actor's own row is present, 'verified-none' only from a verified
+ * load with no such row, otherwise the honest 'unknown'.
+ * @param {unknown} rows @param {unknown} staffId @param {unknown} verified
+ * @returns {ReadState}
+ */
+export function attendanceStateFromOpenRows(rows, staffId, verified) {
+  if (verified !== true || !Array.isArray(rows) || typeof staffId !== 'string' || !staffId) return 'unknown'
+  const ownOpen = rows.some((row) => isRecord(row) && (row.staff_user_id ?? row.staff_id) === staffId)
+  return ownOpen ? 'verified-open' : 'verified-none'
+}
+
+/**
+ * Build a deriveWorkAction snapshot ONLY from verified evidence, or return
+ * null so the caller omits the mount instead of guessing a field. Gating
+ * evidence must be actual booleans — a caller whose capability snapshot is
+ * absent (rather than verified-false) passes undefined and gets null;
+ * 'unknown'/'failed' read states are honest assertions a caller makes from
+ * its own not-read/failed evidence, never conflated with verified-none.
+ * `unresolvedMine` is required on every surface except 'team': Team does
+ * not read Till unresolved work and must never assert check-previous from
+ * its separate pending-attendance state (Team renders that warning itself).
+ *
+ * Till/Sell adoption still needs, from Till itself: a verified attendance
+ * read state, a shift read state that distinguishes failed/not-loaded from
+ * verified-none, an unresolved boolean that distinguishes a failed recovery
+ * probe from verified-none, and a boolean trading capability for the
+ * serving operator. Until those reads exist Till must not build a snapshot.
+ *
+ * @param {{
+ *   authorityReachable?: boolean, sessionVerified?: boolean,
+ *   unresolvedMine?: boolean, canTrade?: boolean,
+ *   cashModel?: 'shared_drawer'|'personal_bank'|null,
+ *   attendanceRequired?: boolean, attendanceState?: string, shiftState?: string,
+ *   drawerState?: string, unresolvedPayment?: boolean, basketUnsettled?: boolean,
+ *   openTabCount?: number, returnedPending?: boolean,
+ * } | null | undefined} input
+ * @param {string} [surface]
+ * @returns {Parameters<typeof deriveWorkAction>[0] | null}
+ */
+export function buildWorkSnapshot(input, surface = 'my-shift') {
+  if (!isRecord(input)) return null
+  const normalizedSurface = WORK_SURFACES.includes(surface) ? surface : 'my-shift'
+  if (typeof input.authorityReachable !== 'boolean') return null
+  if (typeof input.sessionVerified !== 'boolean') return null
+  if (typeof input.canTrade !== 'boolean') return null
+  if (!READ_STATES.includes(input.attendanceState)) return null
+  if (!READ_STATES.includes(input.shiftState)) return null
+  if (normalizedSurface !== 'team' && typeof input.unresolvedMine !== 'boolean') return null
+  if (input.unresolvedMine !== undefined && typeof input.unresolvedMine !== 'boolean') return null
+  const cashModel = input.cashModel === undefined ? null : input.cashModel
+  if (cashModel !== null && cashModel !== 'shared_drawer' && cashModel !== 'personal_bank') return null
+  const attendanceRequired = input.attendanceRequired === undefined ? false : input.attendanceRequired
+  if (typeof attendanceRequired !== 'boolean') return null
+  const drawerState = input.drawerState === undefined ? 'unknown' : input.drawerState
+  if (!DRAWER_STATES.includes(drawerState)) return null
+  const unresolvedPayment = input.unresolvedPayment === undefined ? false : input.unresolvedPayment
+  const basketUnsettled = input.basketUnsettled === undefined ? false : input.basketUnsettled
+  const returnedPending = input.returnedPending === undefined ? false : input.returnedPending
+  if ([unresolvedPayment, basketUnsettled, returnedPending].some((value) => typeof value !== 'boolean')) return null
+  const openTabCount = input.openTabCount === undefined ? 0 : input.openTabCount
+  if (typeof openTabCount !== 'number' || !Number.isFinite(openTabCount) || openTabCount < 0) return null
+  return {
+    authorityReachable: input.authorityReachable,
+    sessionVerified: input.sessionVerified,
+    ...(typeof input.unresolvedMine === 'boolean' ? { unresolvedMine: input.unresolvedMine } : {}),
+    canTrade: input.canTrade,
+    cashModel,
+    attendanceRequired,
+    attendanceState: /** @type {ReadState} */ (input.attendanceState),
+    shiftState: /** @type {ReadState} */ (input.shiftState),
+    drawerState: /** @type {ReadState|'verified-rejected'} */ (drawerState),
+    unresolvedPayment,
+    basketUnsettled,
+    openTabCount,
+    returnedPending,
+  }
+}

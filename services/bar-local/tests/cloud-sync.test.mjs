@@ -118,6 +118,7 @@ function serviceConfig(target) {
   return loadConfig({
     BAR_LOCAL_ALLOW_TEST_DB: '1',
     BAR_LOCAL_NETWORK_ROLE: 'single_host',
+    BAR_LOCAL_NETWORK_POLICY: 'reporting_only',
     BAR_LOCAL_HTTP_HOST: '127.0.0.1',
     BAR_LOCAL_DB_HOST: target.host,
     BAR_LOCAL_DB_PORT: String(target.port),

@@ -45,6 +45,21 @@ export const CC_SECTION_ALIASES = Object.freeze({
 
 const MAX_STACK = 50
 
+/** @param {CcRoute} a @param {CcRoute} b */
+function sameRoute(a, b) {
+  return a.area === b.area && a.view === b.view && a.recordType === b.recordType
+    && a.recordId === b.recordId && a.companyId === b.companyId
+}
+
+/** Avoid duplicate selections and a Back loop when returning to the previous route.
+ * @param {CcRouteState} state @param {CcRoute} next */
+function visitRoute(state, next) {
+  if (sameRoute(state.route, next)) return state
+  const previous = state.stack[state.stack.length - 1]
+  if (previous && sameRoute(previous, next)) return { route: previous, stack: state.stack.slice(0, -1) }
+  return { route: next, stack: [...state.stack, state.route].slice(-MAX_STACK) }
+}
+
 /**
  * @typedef {{area: string, view: string, recordType: string|null, recordId: string|null, companyId: string|null}} CcRoute
  * @typedef {{route: CcRoute, stack: CcRoute[]}} CcRouteState
@@ -101,7 +116,7 @@ export function reduceCcRoute(state, action) {
     if (!CC_SECTION_ALIASES[key]) return state
     const next = resolveSection(key)
     if (action.view && typeof action.view === 'string' && action.view.trim()) next.view = action.view.trim()
-    return { route: next, stack: [...state.stack, state.route].slice(-MAX_STACK) }
+    return visitRoute(state, next)
   }
   if (action.type === 'CHANGE_VIEW') {
     const view = String(action.view || '').trim()
@@ -120,9 +135,11 @@ export function reduceCcRoute(state, action) {
     const next = {
       area, view,
       recordType, recordId,
-      companyId: recordType === 'company' ? recordId : (action.companyId ? String(action.companyId) : state.route.companyId)
+      // An unrelated search result with no structured company identity must
+      // never inherit the previously viewed customer.
+      companyId: recordType === 'company' ? recordId : (action.companyId ? String(action.companyId) : null)
     }
-    return { route: next, stack: [...state.stack, state.route].slice(-MAX_STACK) }
+    return visitRoute(state, next)
   }
   return state
 }

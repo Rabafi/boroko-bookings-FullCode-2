@@ -137,8 +137,15 @@ async function readPublicRecoveryJson(response, requestUrl) {
   return payload
 }
 
+function assertPublicRecoveryTransportAvailable() {
+  // This client is retained for local session compatibility. Public requests
+  // from commissioned Bar must be implemented in the Cloud Sync worker.
+  throw new BarLocalAdapterError('NETWORK_POLICY', 'Direct public recovery exchange is unavailable. Use signed licence import or local recovery until Cloud Sync supports this action.')
+}
+
 /** @param {string} pathname @param {{token?: string, body?: unknown, query?: Record<string,string>}} [options] @returns {Promise<unknown>} */
 async function publicRecoveryFetch(pathname, { token, body, query } = {}) {
+  assertPublicRecoveryTransportAvailable()
   const project = publicRecoveryProject()
   const target = new URL(pathname, `${project.origin}/`)
   if (query) for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value)
@@ -455,7 +462,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'cashup.handover', 'cashup.delegated_handover', 'cashup.review', 'cashup.reopen', 'reports.close.approve', 'staff.pin.change_own', 'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.liquor_count', 'stock.unit_conversion.update', 'stock.case.receive', 'stock.lot.release',
   'stock.transfer', 'supplier.upsert', 'supplier_item.set', 'purchase_order.create', 'purchase_order.cancel',
   'purchase_order.receive', 'customer.create', 'customer.profile.update', 'customer.credit.payment', 'voucher.issue',
-  'catalogue.upsert', 'catalogue.bar_product.save', 'catalogue.stock_item.save', 'stock.batch.record', 'catalogue.availability.set', 'expense.create', 'expense.void',
+  'catalogue.upsert', 'catalogue.bar_product.save', 'catalogue.price.batch', 'catalogue.stock_item.save', 'stock.batch.record', 'stock.count.apply', 'catalogue.availability.set', 'expense.create', 'expense.void', 'accounting.expense.recurring',
   'accounting.account.upsert', 'control.checklist.start', 'control.checklist.item.set',
   'control.incident.log', 'control.incident.resolve', 'workforce.shift.schedule',
   'workforce.shift.cancel', 'workforce.clock.in', 'workforce.clock.out',
@@ -476,7 +483,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'accounting.payroll.config.upsert', 'accounting.payroll.config.approve',
   'accounting.payroll.time.upsert', 'accounting.payroll.time.approve',
   'accounting.payroll.roster.upsert', 'accounting.payroll.roster.approve',
-  'accounting.payroll.run.calculate', 'accounting.payroll.export',
+  'accounting.payroll.run.calculate', 'accounting.payroll.run.supersede', 'accounting.payroll.export',
   'catalogue.combo.save', 'catalogue.combo.delete', 'catalogue.prep_item.save',
   'stock.prep_batch.create', 'stock.prep_batch.post',
   'drawer.period.open', 'drawer.period.movement', 'drawer.period.count',
@@ -488,7 +495,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'accounting.bank.transaction.except', 'accounting.bank.allocation.propose', 'accounting.bank.allocation.review',
   'outlet.upsert', 'table.save', 'reservation.create', 'reservation.update', 'reservation.action',
   'waitlist.create', 'waitlist.update', 'waitlist.seat', 'waitlist.remove', 'ticket.status',
-  'station.save', 'station.delete', 'customer_display.write', 'device.preferences.update', 'lot.register', 'lot.expiry.correct'
+  'station.save', 'station.delete', 'customer_display.write', 'device.preferences.update', 'owner.addon.set', 'lot.register', 'lot.expiry.correct', 'briefing.publish'
 ]))
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
@@ -503,14 +510,14 @@ export const ALLOWED_QUERIES = Object.freeze(new Set([
   'workforce.attendance.current', 'workforce.attendance.self', 'sale.get', 'shift.current', 'cashup.summary', 'cashup.proof_attachments', 'cashup.proof_content', 'cashup.pending', 'cashup.mine', 'cashup.returned_mine', 'stock.list', 'stock.history', 'stock.aging', 'stock.lot_expiry', 'stock.lot_balances', 'stock.replenishment',
   'suppliers.list', 'supplier_items.list', 'purchase_orders.list', 'purchase_order.get', 'customers.list', 'vouchers.list',
   'staff.list', 'audit.search', 'outbox.status', 'outbox.bundle.get', 'loyalty.programs.list', 'loyalty.account.get', 'accounting.trial_balance',
-  'reports.stock', 'reports.slow_movers', 'reports.cashup', 'reports.post_close_corrections', 'support.reports.list',
+  'reports.stock', 'reports.slow_movers', 'reports.cashup', 'reports.post_close_corrections', 'reports.ledger_reconciliation', 'support.reports.list',
   'menu.combos', 'menu.prep_items', 'menu.prep_batches',
   'reports.recipe_variance', 'reports.liquor_count_variance', 'reports.prep_yield_variance', 'reports.preparation_loss', 'reports.preparation_loss_by_ingredient', 'stock.unit_conversions', 'outlets.overview',
   'drawer.period',
   // Additional authoritative local Bar reads (Areas 4 and 6).
   'accounting.pos_mappings', 'accounting.ap_supplier_statement', 'outlets.admin_list',
   'pos.tables', 'pos.reservations', 'pos.waitlist', 'pos.tickets', 'pos.stations',
-  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'device.receipt_profile', 'device.till_profile', 'business.profile'
+  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'device.receipt_profile', 'device.till_profile', 'business.profile', 'accounting.expense.recurring', 'catalogue.price_preview', 'briefing.snapshot'
 ]))
 
 // Setup and authenticated maintenance must remain available for a newly
@@ -519,8 +526,8 @@ export const ALLOWED_QUERIES = Object.freeze(new Set([
 // the local service. Financial/trading commands retain the readiness fence.
 const TRADING_READINESS_EXEMPT_COMMANDS = new Set([
   'staff.create', 'staff.status', 'staff.update', 'staff.pin.change_own',
-  'settings.update', 'outlet.cash_model.update', 'business.profile.update', 'outlet.upsert',
-  'station.save', 'station.delete', 'table.save', 'customer_display.write', 'device.preferences.update',
+  'settings.update', 'outlet.cash_model.update', 'business.profile.update', 'outlet.upsert', 'briefing.publish',
+  'station.save', 'station.delete', 'table.save', 'customer_display.write', 'device.preferences.update', 'owner.addon.set',
   'cashup.proof.attach', 'reports.close.approve', 'stock.unit_conversion.update', 'stock.case.receive',
   'workforce.attendance.self.clock.in', 'workforce.attendance.self.clock.out'
 ])
@@ -538,6 +545,7 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'drawer.period.review': 'pos.cashup',
   'cashup.delegated_handover': 'pos.cashup',
   'sale.commit': 'pos.discount',
+  'catalogue.price.batch': 'pos.discount',
   'sale.comp': 'pos.discount',
   'terminal.reconcile_no_charge': 'pos.cashup',
   'sale.return': 'pos.void',
@@ -552,6 +560,7 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'reports.close.approve': 'pos.cashup',
   'stock.adjust': 'inventory.approve',
   'stock.waste': 'inventory.approve',
+  'stock.count.apply': 'inventory.approve',
   'stock.lot.waste': 'inventory.approve',
   'stock.liquor_count': 'inventory.approve',
   'stock.unit_conversion.update': 'inventory.approve',
@@ -571,6 +580,7 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'accounting.ap.payment.post': 'accounting.approve',
   'accounting.ap.payment.reverse': 'accounting.approve',
   'accounting.payroll_run.finalise': 'accounting.approve',
+  'accounting.payroll.run.supersede': 'accounting.approve',
   'accounting.payroll.terms.approve': 'accounting.approve',
   'accounting.payroll.config.approve': 'accounting.approve',
   'accounting.payroll.time.approve': 'accounting.approve',
@@ -1831,6 +1841,19 @@ export class BarLocalClient {
     const record = this.journal.get(id)
     if (!record) {
       throw new BarLocalAdapterError('OPERATION_NOT_FOUND', 'No durable intent exists for this operation id.', { operationId: id })
+    }
+    if (['stock.batch.record','stock.waste','stock.stocktake','stock.count.apply','stock.liquor_count','catalogue.price.batch','accounting.expense.recurring','briefing.publish'].includes(record.command)) {
+      const route = this.#localRoute(`command:${record.command}`, false)
+      const { session, credential } = await this.#requireTillAuth()
+      const actor = session.staff.staff_id ?? session.staff.id
+      if (!record.actor_staff_id || record.actor_staff_id !== actor || record.device_id !== credential.device_id
+        || record.business_id !== route.business_id || record.outlet_id !== route.outlet_id
+        || record.authority_id !== route.authority_id || record.authority_epoch !== route.authority_epoch) {
+        throw new BarLocalAdapterError('TENANT_SCOPE_MISMATCH', 'Sign in as the original operator on the original Bar till to recover this operation.', { operationId: id })
+      }
+      const terminal = this.#terminalOutcome(record)
+      if (terminal) return terminal
+      return this.#dispatch(id, route, session, credential)
     }
     const terminal = this.#terminalOutcome(record)
     if (terminal) return terminal
@@ -3143,7 +3166,7 @@ export class BarLocalClient {
   // exact registry command/query counts. An older service (no endpoint,
   // older schema, different registry) refuses readiness with one repair
   // instruction instead of failing mid-sale. Keep the constants in sync
-  // with packages/bar-contracts (153 commands / 96 queries) and the latest
+  // with packages/bar-contracts (153 commands / 98 queries) and the latest
   // migration shipped in the staged service package.
   async #assertServiceCapabilities() {
     if (this._capabilitiesPromise) return this._capabilitiesPromise
@@ -3158,8 +3181,8 @@ export class BarLocalClient {
         body = response.body
       } catch { throw updateRequired() }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || body.migration_version < '0235'
-        || body.command_count !== 153 || body.query_count !== 96) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0289'
+        || body.command_count !== 159 || body.query_count !== 104) {
         throw updateRequired()
       }
       // R17/R18: cache the authoritative service network policy for Main

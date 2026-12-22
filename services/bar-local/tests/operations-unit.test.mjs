@@ -310,6 +310,19 @@ test('backup command failure and timeout propagate without printing secrets', as
   await assert.rejects(timedOut.completion, (error) => error.code === 'BACKUP_COMMAND_TIMEOUT')
 })
 
+test('an immediately failing backup cleans partial output and allows a later retry', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const options = {
+    target: { host: '127.0.0.1', port: 55432, database: 'bar_local_main', user: 'bar_local_service' },
+    destinationDir: directory, encryptionKey: rawKey('a1')
+  }
+  await assert.rejects(createEncryptedBackup({ ...options, command: { command: process.execPath, args: ['-e', 'process.exit(3)'] } }),
+    (error) => error.code === 'BACKUP_COMMAND_FAILED')
+  assert.deepEqual(await readdir(directory), [])
+  const retry = await createEncryptedBackup({ ...options, command: { command: process.execPath, args: ['-e', "process.stdout.write('PGDMP-retry')"] } })
+  assert.equal((await verifyBackupPackage(retry.backup.manifest_path)).sha256, retry.backup.sha256)
+})
+
 test('restore targets reject live, non-loopback, default-port and source databases', () => {
   const valid = {
     host: '127.0.0.1',

@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Circle, ClipboardCheck, ExternalLink, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { HposButton, HposNotice, HposPageHero, HposStatusBadge } from './HposUi';
-import { useAuth, useSettings } from '../../app-context';
+import { useAccess, useAuth, useSettings } from '../../app-context';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
-import { parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
+import { canAccessCapability } from '../../../../shared/accessControl';
+import { buildReadyToTradeRows, parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
 import { consumeCloudSyncIntent } from '../../../../shared/cloudSyncIntent.js';
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx';
 
@@ -367,11 +368,15 @@ async function readLocalBarStageEvidence(expectedScope) {
         : 'No closed attendance record linked to a closed Till shift was found for the signed-in operator in the last 30 business days.')
       : localUnavailableStage('first_completed_shift')
   ];
-  return stageRows;
+  // Sellable count reuses the verified catalogue read above: an active
+  // product with a valid positive price. When that read did not prove its
+  // scope (menu is null) the count stays unknown (null), never zero/pass.
+  return { rows: stageRows, sellableProductCount: menu !== null ? pricedProducts.length : null };
 }
 
 export default function HposSetupReadiness() {
   const navigate = useNavigate();
+  const access = useAccess();
   const { settings } = useSettings();
   const { user } = useAuth();
   const barOnly = isBarOnlyMode(settings);
@@ -401,12 +406,13 @@ export default function HposSetupReadiness() {
   const [notice, setNotice] = useState('');
   const [cloudRecoveryProject, setCloudRecoveryProject] = useState({ status: 'checking', message: '' });
   const [localReadiness, setLocalReadiness] = useState(null);
+  const [sellableProductCount, setSellableProductCount] = useState(null);
 
   const load = useCallback(async () => {
     const requestScope = scopeKey;
     const requestId = ++readinessRequest.current;
     const isCurrent = () => activeScope.current === requestScope && readinessRequest.current === requestId;
-    setLoading(true); setError(''); setReadStatus(null); setLocalReadiness(null);
+    setLoading(true); setError(''); setReadStatus(null); setLocalReadiness(null); setSellableProductCount(null);
     try {
       if (localAuthority) {
         const result = await window.api?.barLocal?.refreshReadiness?.();
@@ -430,8 +436,9 @@ export default function HposSetupReadiness() {
           role: String(user?.role || '')
         });
         if (!isCurrent()) return;
-        setReadStatus({ source: 'local_bar_queries', complete: true, online: true, rows: stageEvidence, error: null });
-        setRows(stageEvidence);
+        setReadStatus({ source: 'local_bar_queries', complete: true, online: true, rows: stageEvidence.rows, error: null });
+        setRows(stageEvidence.rows);
+        setSellableProductCount(stageEvidence.sellableProductCount);
         return;
       }
       const [status, hardware] = await Promise.all([
@@ -531,6 +538,18 @@ export default function HposSetupReadiness() {
   const refreshAll = useCallback(async () => {
     await Promise.all([load(), loadCloudRecovery()]);
   }, [load, loadCloudRecovery]);
+
+  // NEXT-04 Ready-to-trade rows (owner-visible panel below). canTrade is the
+  // signed-in operator's pos.manage capability from the access context; the
+  // sellable count reuses the verified catalogue read in load() and stays
+  // null (unknown) whenever that read did not prove its scope. A load error
+  // is passed through so unverified gates render as unknown, never passing.
+  const readyToTradeRows = useMemo(() => buildReadyToTradeRows({
+    readiness: localReadiness?.readiness ?? null,
+    loadError: error || null,
+    canTrade: canAccessCapability(access, 'pos.manage'),
+    sellableProductCount,
+  }), [access, error, localReadiness, sellableProductCount]);
 
   const latest = useMemo(() => new Map(rows.map((row) => [row.stage_key, row])), [rows]);
   const readComplete = readStatus?.complete === true;
@@ -641,6 +660,32 @@ export default function HposSetupReadiness() {
     {notice && <HposNotice>{notice}</HposNotice>}
     {!loading && readComplete && completed === stages.length && <HposNotice>All setup evidence is present. This readiness board will now retire from Manage.</HposNotice>}
     <section className="hpos-setup-summary"><div><ClipboardCheck size={24} /><span><small>{loading ? 'Checking setup evidence' : localAuthority && localReadiness ? (localReadiness.readiness.ready ? 'Local service verified' : 'Trade setup incomplete') : readComplete ? 'Setup complete' : 'Setup evidence not verified'}</small><strong>{loading ? '—' : readComplete ? `${completed} / ${stages.length}` : '—'}</strong></span></div><div><span className="hpos-setup-progress"><i style={{ width: `${readComplete ? (completed / stages.length) * 100 : 0}%` }} /></span><p>{loading ? (localAuthority ? 'Checking the local Bar service…' : 'Checking authoritative server evidence…') : localAuthority ? 'Verified local configuration checks are counted below. Device tests, saved sales, cash-up approvals and shift records remain unverified without their own proof.' : !readComplete ? 'Completion is blocked until authoritative server evidence is available.' : completed === stages.length ? 'All setup stages are confirmed.' : `${stages.length - completed} stage${stages.length - completed === 1 ? '' : 's'} still need manager confirmation.`}</p></div></section>
+    {localOwner && <section aria-label="Ready to trade">
+      <h2 className="hpos-setup-group-title">Ready to trade</h2>
+      <p>Each trading gate shows its confirmed state. Unknown means this screen has not verified it yet — it is not a pass. Refresh after fixing a blocked gate.</p>
+      {loading ? <p>Checking local readiness…</p> : <div className="hpos-setup-stage-list">
+        {readyToTradeRows.map((row, index) => {
+          const evidenceDate = row.evidenceAt ? new Date(row.evidenceAt) : null;
+          const evidenceLabel = evidenceDate && Number.isFinite(evidenceDate.getTime())
+            ? `Evidence ${evidenceDate.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
+            : 'No evidence time available.';
+          const stateLabel = row.state === 'pass' ? 'Pass' : row.state === 'blocked' ? 'Blocked' : 'Unknown';
+          const stateTone = row.state === 'pass' ? 'success' : row.state === 'blocked' ? 'danger' : 'warning';
+          const nextAction = row.nextAction;
+          return <article key={row.key} className={row.state === 'pass' ? 'is-done' : ''}>
+            <span className="hpos-setup-stage-number">{row.state === 'pass' ? <CheckCircle2 size={18} /> : String(index + 1).padStart(2, '0')}</span>
+            <div>
+              <h2>{row.label}</h2>
+              <p>{row.reason}</p>
+              <small>{evidenceLabel}</small>
+              <small>{row.requiredForOperation ? 'Required for operation.' : 'Not required for operation.'} Capability: {row.capability || 'not specified'}.</small>
+            </div>
+            <HposStatusBadge tone={stateTone}>{stateLabel}</HposStatusBadge>
+            <div className="hpos-setup-stage-actions">{nextAction && <HposButton icon={ExternalLink} onClick={() => navigate(nextAction.route)}>{nextAction.label}</HposButton>}</div>
+          </article>;
+        })}
+      </div>}
+    </section>}
     <section className="hpos-setup-stage-list" aria-busy={loading}>
       {localBarMode
         ? BAR_STAGE_GROUPS.map((group) => (

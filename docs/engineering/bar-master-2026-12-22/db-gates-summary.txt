@@ -1,0 +1,3 @@
+db-a exit 1
+db-b exit 1
+db-physical exit 1

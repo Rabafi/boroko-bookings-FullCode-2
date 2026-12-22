@@ -12,10 +12,15 @@
  * - start-work / start-selling / resume-selling / sell family: each
  *   surface's own primary control owns its start path (Till/Sell never
  *   start work from a trading surface; they route to My Shift instead).
- * - Till/Sell/Team mounts: pending verified snapshot reads (attendance
- *   verified state, unresolved-previous-work and trading capability) that
- *   those surfaces do not yet expose as proven values. Mounting with
- *   guessed fields would show false blockers on the Till.
+ * - Till/Sell mounts: pending verified snapshot reads Till does not yet
+ *   expose as proven values — a retained verified attendance state, a
+ *   shift state distinguishing failed/not-loaded from verified-none, an
+ *   unresolved boolean distinguishing a failed recovery probe from
+ *   verified-none, and a boolean trading capability for the serving
+ *   operator. Mounting with guessed fields would show false blockers.
+ * - Team check-previous: Team mounts from its verified attendance load
+ *   but does not read Till unresolved work, so it never asserts that
+ *   state; its own pending-attendance warning stays inline on Team.
  */
 
 /**

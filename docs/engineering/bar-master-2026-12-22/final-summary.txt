@@ -1,0 +1,4 @@
+1 exit 1 node --test tests/bar-local/price-check-rendered.test.mjs
+2 exit 0 npm.cmd run test:bar-local-ui
+3 exit 0 npm.cmd run build:hospitality-pos
+4 exit 0 node --test tests/bar-local/product-catalogue-assist.test.mjs tests/bar-local/stock-planning.test.mjs tests/bar-local/sales-suggestions.test.mjs tests/bar-local/product-margin.test.mjs tests/bar-local/ledger-reconciliation.test.mjs tests/bar-local/basket-edits.test.mjs tests/bar-error-visibility-all.test.mjs

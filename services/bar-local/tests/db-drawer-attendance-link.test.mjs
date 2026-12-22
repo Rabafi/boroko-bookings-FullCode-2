@@ -30,7 +30,7 @@ async function handover(h, payload, { approverStaffId, approverTokenHash } = {})
 }
 
 test('shared handover without attendance link is refused atomically; linked handover closes both (R08)', async (t) => {
-  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   const shift = await h.openShift('100.00')
   const attendance = await clockIn(h, h.ownerStaffId, shift)
   await openPeriod(h)
@@ -85,7 +85,7 @@ test('shared handover without attendance link is refused atomically; linked hand
 })
 
 test('verified no-attendance handover remains valid; foreign attendance still refused (R08)', async (t) => {
-  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_accounting_workforce'] })
+  const h = await createHarness(t, { managerCapabilities: caps, entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
   await openPeriod(h)
 
   // Cashier with a trading shift but no attendance record.
