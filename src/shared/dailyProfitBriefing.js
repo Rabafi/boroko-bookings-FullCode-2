@@ -16,6 +16,51 @@ function average(values) {
   return safe(Number(sum < 0n ? -magnitude : magnitude))
 }
 
+// A journal may have complete total COGS while lacking product attribution.
+// Accept product rows only when they reconcile to that same posted journal.
+function addProductEvidence(target, evidence, revenue, cost) {
+  if (evidence?.basis !== 'posted_direct_sale_lot_cost_v1' || !Array.isArray(evidence.rows) || !evidence.rows.length) return false
+  const seen = new Set(), pending = []
+  let totalRevenue = 0, totalCost = 0
+  for (const row of evidence.rows) {
+    const r = cents(row?.revenue), c = cents(row?.cost)
+    if (!uuid.test(String(row?.product_id)) || seen.has(row.product_id) || typeof row.name !== 'string'
+      || !row.name.length || row.name.length > 300 || r === null || c === null
+      || safe(totalRevenue += r) === null || safe(totalCost += c) === null) return false
+    seen.add(row.product_id)
+    pending.push({ id: row.product_id, name: row.name, revenue: r, cost: c })
+  }
+  if (totalRevenue !== revenue || totalCost !== cost) return false
+  for (const row of pending) {
+    const prior = target.get(row.id) || { ...row, revenue: 0, cost: 0 }
+    if (safe(prior.revenue += row.revenue) === null || safe(prior.cost += row.cost) === null) return false
+    target.set(row.id, prior)
+  }
+  return true
+}
+
+function compareProducts(days, total) {
+  const identities = new Map()
+  for (const day of days) for (const [id, row] of day.products) if (!identities.has(id)) identities.set(id, row.name)
+  const rows = []
+  let currentRevenue = 0, currentCost = 0, baselineRevenue = 0, baselineCost = 0
+  for (const [id, name] of identities) {
+    const values = days.map(day => day.products.get(id) || { revenue: 0, cost: 0 })
+    const r = average(values.slice(1).map(v => v.revenue)), c = average(values.slice(1).map(v => v.cost))
+    if (r === null || c === null) return null
+    const current = values[0], profit = safe(current.revenue-current.cost), baselineProfit = safe(r-c)
+    if (profit === null || baselineProfit === null || safe(profit-baselineProfit) === null
+      || safe(currentRevenue += current.revenue) === null || safe(currentCost += current.cost) === null
+      || safe(baselineRevenue += r) === null || safe(baselineCost += c) === null) return null
+    rows.push({ id, name, revenue: current.revenue, cost: current.cost, profit, baselineProfit, change: profit-baselineProfit })
+  }
+  // Per-product averages can round differently from the aggregate. Withhold
+  // the breakdown whenever that difference prevents an exact reconciliation.
+  if (currentRevenue !== total.currentRevenue || currentCost !== total.currentCost
+    || baselineRevenue !== total.baselineRevenue || baselineCost !== total.baselineCost) return null
+  return rows.sort((a,b) => a.change-b.change || a.id.localeCompare(b.id))
+}
+
 // Only compare complete journals against the certified sales controls for the
 // same scope, dates and committed revision. This does not attribute price or mix.
 export async function loadBriefingGrossProfit(query, briefing, isCurrent = () => true) {
@@ -50,6 +95,7 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
     accounts.set(a.account_code, a.type)
   }
   const result = [], ids = new Set(), sources = new Set()
+  let productCoverage = true
   for (const date of dates) {
     const control = await read('reports.sales_controls', { from: date, to: date })
     const d = control.data
@@ -59,8 +105,8 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
     const net = signed(d.net_recorded_sales), tax = signed(d.tax), tips = signed(d.tips)
     if ([net,tax,tips].some(v => v === null) || safe(net-tax-tips) === null) throw Error('Invalid sales amounts.')
     let revenue = 0, cost = 0, saleCount = 0, correctionCount = 0
-    const journals = []
-    for (const j of await pages('accounting.journal_entries', { from: date, to: date })) {
+    const journals = [], products = new Map()
+    for (const j of await pages('accounting.journal_entries', { from: date, to: date, product_profit_evidence: true })) {
       if (!uuid.test(String(j?.id)) || j.entry_date !== date || ids.has(j.id) || !Array.isArray(j.lines)) throw Error('Invalid journal identity.')
       ids.add(j.id)
       // The explicit POS writer (0113/0228) posts revenue, tax and tips but
@@ -91,12 +137,13 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
       const sign = j.source_type === 'sale' ? 1 : -1
       if (balance || !revenueLines || costLines !== 1 || inventoryLines !== 1 || cogs !== inventory
         || rev * sign <= 0 || cogs * sign <= 0 || safe(revenue += rev) === null || safe(cost += cogs) === null) throw Error('Missing or unreconciled cost coverage.')
+      if (j.source_type !== 'sale' || !addProductEvidence(products, j.product_profit_evidence, rev, cogs)) productCoverage = false
       if (sign === 1) saleCount++; else correctionCount++
       journals.push({ id: j.id, date, account: revenueAccount })
     }
     if (saleCount !== Number(d.completed_sale_count) + Number(d.void_count)
       || correctionCount !== Number(d.return_count) + Number(d.void_count) || revenue !== net-tax-tips) throw Error('Sales and journal coverage disagree.')
-    result.push({ date, revenue, cost, journals })
+    result.push({ date, revenue, cost, journals, products })
   }
   const baselineRevenue = average(result.slice(1).map(d => d.revenue)), baselineCost = average(result.slice(1).map(d => d.cost))
   const current = result[0]
@@ -106,6 +153,8 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
   if ([currentProfit,baselineProfit,revenueDelta,costDelta].some(v => v === null)) return null
   const profitDelta = safe(currentProfit-baselineProfit)
   if (profitDelta === null || safe(revenueDelta-costDelta) !== profitDelta) return null
-  return { currentRevenue: current.revenue, currentCost: current.cost, currentProfit, baselineRevenue, baselineCost,
-    baselineProfit, revenueDelta, costDelta, profitDelta, days: result.map(({ date, journals }) => ({ date, journals })) }
+  const total = { currentRevenue: current.revenue, currentCost: current.cost, currentProfit, baselineRevenue, baselineCost,
+    baselineProfit, revenueDelta, costDelta, profitDelta }
+  return { ...total, productBreakdown: productCoverage ? compareProducts(result, total) : null,
+    days: result.map(({ date, journals }) => ({ date, journals })) }
 }

@@ -5575,3 +5575,11 @@ The later local work includes versioned owner add-on preferences, scoped sales s
 The isolated A, B and physical database gates passed 96/24/1 tests through 0290. Durable blind counts, observed supplier lead times and conservative posted gross-profit comparisons have local fixture evidence. Command Central scoped support and frozen lifecycle retries have local evidence. The hosted support migration is source-only. Approved guides, trusted signed updates, installed-host acceptance and the three master phase gates remain open. See [0290 qualification](docs/engineering/bar-master-2026-12-22/qualification-0290.md).
 
 The frozen unsigned Windows x64 1.5.8 diagnostic installer passed payload and offline startup checks. Its SHA-256 is `E204C64DC34A2ACDC6F1ECFD5A82888B1F88B15CBFE9388FD3FF647FB6EB926C`. The public update feed returned an older release without a signed manifest. See [first-client qualification](docs/engineering/bar-master-2026-12-22/first-client-qualification.md) for distribution and installed-upgrade blockers.
+
+## 2026-12-22 — Bar 0293 follow-up
+
+Source now includes scoped replenishment pagination, reconnect-aware update checks and a packaging compatibility preflight. Focused tests and affected typechecks passed. The stale stage, approved guide gate and real unsigned feed remain unqualified. Corrected 0292 and 0293 database tests and a new installer await disk headroom. See [0293 qualification](docs/engineering/bar-master-2026-12-22/qualification-0293.md). No deployment or release was performed.
+
+## 2026-12-22 — Bar 0294 follow-up
+
+Source includes scoped direct-product profit evidence, recovery-time validation, owner-report date checks and local Command Central freshness guidance. Focused tests and typechecks passed. The stage is stale, database and installed qualification remain open, and the guide drafts are unapproved. See [0294 qualification](docs/engineering/bar-master-2026-12-22/qualification-0294.md). No new installer or deployment was produced.

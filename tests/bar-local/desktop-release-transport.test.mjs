@@ -128,6 +128,47 @@ test('automatic checks are quiet and bounded after network failures, with manual
   assert.equal((await controller.check()).updateAvailable, true)
 })
 
+test('reconnect retries a signed release immediately after backoff and limits network flaps', async t => {
+  const f = fixture()
+  const { controller } = await controllerFor(t, f)
+  f.state.intercept = () => { throw new Error('offline') }
+  for (const delay of [15000, 60000, 300000]) {
+    assert.equal((await controller.check({ automatic: true })).success, false)
+    f.state.now += delay
+  }
+  assert.equal((await controller.check({ automatic: true })).success, false)
+  assert.equal((await controller.check({ automatic: true })).deferred, true)
+  assert.equal((await controller.check({ automatic: true, reconnected: true })).success, false)
+  const count = f.calls.length
+  f.state.intercept = null
+  assert.equal((await controller.check({ automatic: true, reconnected: true })).deferred, true)
+  assert.equal(f.calls.length, count)
+  f.state.now += 15000
+  const result = await controller.check({ automatic: true, reconnected: true })
+  assert.equal(result.updateAvailable, true)
+  assert.equal(result.latestVersion, '1.2.0')
+})
+
+test('reconnect while a check is running schedules one follow-up check', async () => {
+  const checks = []
+  let finish
+  const notify = createLocalDesktopOfferNotifier({
+    isLocalActive: () => true,
+    check: async reconnected => {
+      checks.push(reconnected)
+      if (checks.length === 1) await new Promise(resolve => { finish = resolve })
+      return { success: true, updateAvailable: false }
+    },
+    onOffer: () => assert.fail('Unexpected offer'), onClear: () => {}
+  })
+  const pending = notify()
+  await notify(true)
+  await notify(true)
+  finish()
+  await pending
+  assert.deepEqual(checks, [false, true])
+})
+
 test('local notifications deduplicate, clear on loss of authority and reappear after reconnect', async () => {
   let active = true
   let result = { success: true, updateAvailable: true, latestVersion: '1.2.0' }

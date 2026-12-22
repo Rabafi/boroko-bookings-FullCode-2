@@ -60,9 +60,11 @@ $selections = @{
     'db-return-allocation-hardening.test.mjs',
     'db-daily-count-plans.test.mjs',
     'db-daily-count-selection-evidence.test.mjs',
+    'db-stock-replenishment.test.mjs',
     'db-catalogue-price-reversal.test.mjs',
     'db-sales-suggestions.test.mjs',
     'db-published-daily-briefing.test.mjs'
+    'db-posted-product-profit.test.mjs'
   )
   B = @(
     'cloud-sync.test.mjs',

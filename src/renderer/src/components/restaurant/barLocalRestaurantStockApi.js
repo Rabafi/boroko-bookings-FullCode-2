@@ -1257,46 +1257,68 @@ export function createBarLocalRestaurantStockApi(bridge, expectedScope, options 
         const suggestions = classified.suggestions
         return { suggestions, suppliers: suppliers.filter(row => row.is_active), complete: true, snapshot_watermark: stockResult.watermark }
       },
-      // W11: one verified replenishment snapshot (quantities only). This is
-      // a single-page object envelope, so it bypasses the row-list reader
-      // with equivalent scope/completeness validation; an over-limit
-      // catalogue fails closed instead of planning from a partial page.
+      // W11: read the complete quantity-only snapshot. Never combine pages
+      // from different revisions, operators, or business dates.
       async getReplenishmentSnapshot(horizonDays = 14) {
         const horizon = Number.isSafeInteger(horizonDays) ? Math.min(90, Math.max(1, horizonDays)) : 14
-        const result = await bridge.query('stock.replenishment', { horizon_days: horizon, limit: 500 })
-        const data = result?.data
-        if (result?.complete !== true || !Array.isArray(result.unavailable) || result.unavailable.length !== 0
-          || !Number.isSafeInteger(result.snapshot_watermark) || typeof result.pagination?.has_more !== 'boolean'
-          || result.scope?.business_id !== expected.business_id || result.scope?.outlet_id !== expected.outlet_id
-          || result.scope?.actor_staff_id !== expected.actor_staff_id
-          || !isObjectRecord(data) || !Array.isArray(data.rows)
-          || !Number.isSafeInteger(data.trading_days) || data.trading_days < 0
-          || !Number.isSafeInteger(data.horizon_days)
-          || !['known', 'unknown'].includes(data.inbound_state)
-          || !isDateOnly(data.window_start) || !isDateOnly(data.window_end) || !isDateOnly(data.as_of_date)) {
-          throw new Error('The replenishment snapshot is incomplete or outside this outlet. Refresh before planning.')
-        }
-        if (result.pagination.has_more) {
-          throw new Error('The catalogue is too large for one verified planning snapshot. Use the reorder suggestions above.')
-        }
-        for (const row of data.rows) {
-          if (!isObjectRecord(row) || !UUID.test(String(row.product_id || ''))
-            || stockMicros(row.on_hand) === null || stockMicros(row.net_demand_units) === null
-            || stockMicros(row.inbound_confirmed_units) === null
-            || !Number.isSafeInteger(row.positive_demand_days) || row.positive_demand_days < 0) {
-            throw new Error('The replenishment snapshot contains an invalid product row. Refresh before planning.')
+        const rows = []
+        const productIds = new Set()
+        const cursors = new Set()
+        let cursor = null
+        let signature = null
+        for (let page = 0; page < 1000; page += 1) {
+          const result = await bridge.query('stock.replenishment', { horizon_days: horizon, limit: 500, ...(cursor ? { cursor } : {}) })
+          const data = result?.data
+          if (result?.complete !== true || !Array.isArray(result.unavailable) || result.unavailable.length !== 0
+            || !Number.isSafeInteger(result.snapshot_watermark) || typeof result.pagination?.has_more !== 'boolean'
+            || result.scope?.business_id !== expected.business_id || result.scope?.outlet_id !== expected.outlet_id
+            || result.scope?.actor_staff_id !== expected.actor_staff_id
+            || !isObjectRecord(data) || !Array.isArray(data.rows)
+            || !Number.isSafeInteger(data.trading_days) || data.trading_days < 0
+            || data.horizon_days !== horizon
+            || !['known', 'unknown'].includes(data.inbound_state)
+            || !isDateOnly(data.window_start) || !isDateOnly(data.window_end) || !isDateOnly(data.as_of_date)) {
+            throw new Error('The replenishment snapshot is incomplete or outside this outlet. Refresh before planning.')
+          }
+          const currentSignature = JSON.stringify([result.snapshot_watermark, result.scope, data.trading_days,
+            data.horizon_days, data.inbound_state, data.window_start, data.window_end, data.as_of_date])
+          if (signature !== null && signature !== currentSignature) {
+            throw new Error('Stock changed while loading the replenishment snapshot. Refresh before planning.')
+          }
+          signature = currentSignature
+          for (const row of data.rows) {
+            if (!isObjectRecord(row) || !UUID.test(String(row.product_id || ''))
+              || productIds.has(row.product_id)
+              || stockMicros(row.on_hand) === null || stockMicros(row.net_demand_units) === null
+              || stockMicros(row.inbound_confirmed_units) === null
+              || !Number.isSafeInteger(row.positive_demand_days) || row.positive_demand_days < 0) {
+              throw new Error('The replenishment snapshot contains an invalid product row. Refresh before planning.')
+            }
+            productIds.add(row.product_id)
+            rows.push(row)
+          }
+          if (result.pagination.has_more) {
+            const next = result.pagination.next_cursor
+            if (typeof next !== 'string' || !UUID.test(next) || cursors.has(next) || data.rows.length === 0
+              || next !== data.rows[data.rows.length - 1].product_id) {
+              throw new Error('The replenishment snapshot could not finish loading. Refresh before planning.')
+            }
+            cursors.add(next)
+            cursor = next
+            continue
+          }
+          return {
+            rows,
+            tradingDays: data.trading_days,
+            windowStart: data.window_start,
+            windowEnd: data.window_end,
+            horizonDays: data.horizon_days,
+            inboundState: data.inbound_state,
+            businessDate: data.as_of_date,
+            snapshot_watermark: result.snapshot_watermark
           }
         }
-        return {
-          rows: data.rows,
-          tradingDays: data.trading_days,
-          windowStart: data.window_start,
-          windowEnd: data.window_end,
-          horizonDays: data.horizon_days,
-          inboundState: data.inbound_state,
-          businessDate: data.as_of_date,
-          snapshot_watermark: result.snapshot_watermark
-        }
+        throw new Error('The replenishment snapshot exceeds the safe loading limit. Use a scoped export.')
       },
       // Reconcile the aggregate against the scoped base-unit balance and every
       // lot. The aggregate alone cannot identify expired sale-eligible stock.

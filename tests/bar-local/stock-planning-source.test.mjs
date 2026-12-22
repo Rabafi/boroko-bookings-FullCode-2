@@ -47,3 +47,56 @@ test('planning refuses changed sources and cross-outlet order details', async ()
     await assert.rejects(api.getPlanningBalances(snapshot), /changed|incomplete/i)
   }
 })
+
+function pagedFixture(change = () => {}) {
+  const calls = []
+  const id = n => `55555555-5555-4555-8555-${String(n).padStart(12, '0')}`
+  const rows = Array.from({ length: 501 }, (_, i) => ({
+    product_id: id(i + 1), unit: 'bottle', on_hand: '10', net_demand_units: '0',
+    inbound_confirmed_units: '0', positive_demand_days: 0
+  }))
+  const bridge = {
+    async readHposMenu() {}, async command() {},
+    async getControlRecovery() { return null }, async setControlRecovery() {},
+    async clearControlRecovery() {}, async getOpenIntents() { return [] }, async retryOperation() {},
+    async query(name, filters) {
+      assert.equal(name, 'stock.replenishment')
+      calls.push(filters)
+      const start = filters.cursor ? rows.findIndex(row => row.product_id === filters.cursor) + 1 : 0
+      const page = rows.slice(start, start + filters.limit)
+      const more = start + page.length < rows.length
+      const result = {
+        data: { rows: page, trading_days: 0, horizon_days: 14, inbound_state: 'known',
+          window_start: '2026-11-24', window_end: '2026-12-21', as_of_date: '2026-12-22' },
+        complete: true, unavailable: [], scope: { ...scope }, snapshot_watermark: 9,
+        pagination: { has_more: more, next_cursor: more ? page.at(-1).product_id : null }
+      }
+      change(result, calls.length)
+      return result
+    }
+  }
+  return { calls, rows, api: createBarLocalRestaurantStockApi(bridge, {
+    businessId: scope.business_id, outletId: scope.outlet_id, staffId: scope.actor_staff_id
+  }).inventory }
+}
+
+test('replenishment reads every scoped page with the last product as cursor', async () => {
+  const { api, calls, rows } = pagedFixture()
+  const result = await api.getReplenishmentSnapshot(14)
+  assert.deepEqual(result.rows, rows)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].cursor, undefined)
+  assert.equal(calls[1].cursor, rows[499].product_id)
+})
+
+test('replenishment refuses mixed revisions, changed windows, duplicate rows and invalid cursors', async () => {
+  for (const change of [
+    (r, n) => { if (n === 2) r.snapshot_watermark++ },
+    (r, n) => { if (n === 2) r.scope.actor_staff_id = 'another' },
+    (r, n) => { if (n === 2) r.data.as_of_date = '2026-12-23' },
+    (r, n) => { if (n === 2) r.data.rows = [{ ...r.data.rows[0], product_id: '55555555-5555-4555-8555-000000000001' }] },
+    (r, n) => { if (n === 1) r.pagination.next_cursor = 'invalid' }
+  ]) {
+    await assert.rejects(pagedFixture(change).api.getReplenishmentSnapshot(14), /refresh|invalid/i)
+  }
+})

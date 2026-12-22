@@ -118,6 +118,52 @@ export function projectSupportSnapshot(envelope, businessId, now = Date.now()) {
     lastSyncAttempt: null, incidentCoverage: 'unknown', protectionCoverage: 'unknown' }
 }
 
+// A retained view can remain open past its freshness window. Re-evaluate
+// against the clock before offering guidance or preparing a new draft.
+/** @param {NonNullable<ReturnType<typeof projectSupportSnapshot>>|null} snapshot @param {number} [now] */
+export function refreshSupportSnapshotFreshness(snapshot, now = Date.now()) {
+  if (!snapshot || !Number.isFinite(now)) return null
+  const observed = time(snapshot.observedAt)
+  if (observed === null || observed > now) return null
+  const freshness = /** @type {'known'|'stale'} */ (now - observed > 86400000 ? 'stale' : 'known')
+  return { ...snapshot, freshness, versionReview: supportVersionReview(snapshot.serviceVersion, freshness) }
+}
+
+/** Read-only local checks. No step runs a command or establishes root cause.
+ * @param {ReturnType<typeof refreshSupportSnapshotFreshness>} snapshot */
+export function supportReviewGuidance(snapshot) {
+  if (!snapshot) return { nextAction: 'Request authorized support evidence.', checks: [] }
+  if (snapshot.freshness === 'stale') return {
+    nextAction: 'Request a fresh authorized support snapshot.',
+    checks: [{ id: 'freshness', label: 'Review the snapshot observation time and request a fresh authorized snapshot.' }]
+  }
+  const checks = []
+  if (snapshot.licenceAssignment === 'assigned' && snapshot.licenceAcknowledged === false) {
+    checks.push({ id: 'licence', label: 'Review licence installation acknowledgement in Licensing on the local Bar.' })
+  }
+  if (typeof snapshot.pendingOperations === 'number' && snapshot.pendingOperations > 0) {
+    checks.push({ id: 'operations', label: 'Inspect pending operations in local System Health before any retry.' })
+  }
+  checks.push({ id: 'cases', label: 'Review the selected company’s cases and confirm the reported symptom.' })
+  return { nextAction: checks[0].label, checks }
+}
+
+/** Add an operator-attested review to the editable local draft. Saving is a
+ * separate explicit action. The check must still be applicable to the snapshot.
+ * @param {string} draft @param {string} checkId
+ * @param {ReturnType<typeof refreshSupportSnapshotFreshness>} snapshot @param {number} [now] */
+export function appendSupportReviewNote(draft, checkId, snapshot, now = Date.now()) {
+  const current = refreshSupportSnapshotFreshness(snapshot, now)
+  const check = supportReviewGuidance(current).checks.find(item => item.id === checkId)
+  if (!current || !check || typeof draft !== 'string') throw new Error('This review step is no longer available. Refresh the evidence.')
+  const marker = `Operator-reported review (snapshot ${current.revision}, ${check.id}):`
+  if (draft.includes(marker)) return draft
+  const note = `${marker} ${check.label} Recorded ${new Date(now).toISOString()}.`
+  const result = `${draft.trimEnd()}\n${note}`
+  if (result.length > 12000) throw new Error('The local draft is too long to add this review.')
+  return result
+}
+
 /** Local draft text only. It never sends a message or suggests a remote fix.
  * @param {ReturnType<typeof projectSupportSnapshot>} snapshot @param {number|null} openCases
  */
@@ -125,14 +171,12 @@ export function supportDraftForSnapshot(snapshot, openCases) {
   if (!snapshot) return ''
   /** @param {unknown} value */
   const show = (value) => value === null ? 'Unknown' : String(value)
-  const next = snapshot.freshness === 'stale' ? 'Request a fresh authorized support snapshot.'
-    : snapshot.licenceAssignment === 'assigned' && snapshot.licenceAcknowledged === false ? 'Review licence installation acknowledgement in Licensing.'
-      : snapshot.pendingOperations > 0 ? 'Review local operations in System Health before retrying.'
-        : 'Review the selected company’s open cases and verify the reported symptom.'
+  const next = supportReviewGuidance(snapshot).nextAction
+  const cases = Number.isSafeInteger(openCases) && Number(openCases) >= 0 ? openCases : null
   return ['Support review', 'Symptom: Awaiting confirmation', 'Confirmed impact: Unknown',
     `Known state: snapshot ${snapshot.revision}, observed ${snapshot.observedAt} (${snapshot.freshness}); Bar service version ${show(snapshot.serviceVersion)}.`,
     `Version support status: Unknown. ${snapshot.versionReview.nextAction}`,
-    `Licence assignment: ${show(snapshot.licenceAssignment)}; acknowledgement: ${show(snapshot.licenceAcknowledged)}; pending local operations: ${show(snapshot.pendingOperations)}; open cases: ${show(openCases)}.`,
+    `Licence assignment: ${show(snapshot.licenceAssignment)}; acknowledgement: ${show(snapshot.licenceAcknowledged)}; pending local operations: ${show(snapshot.pendingOperations)}; open cases: ${show(cases)}.`,
     `Last reporting receipt: ${show(snapshot.lastReportingReceipt)}; last Sync attempt: Unknown.`,
     `Last recovery evidence: ${show(snapshot.lastRecoveryEvidence)}. Incident history and protection coverage: Unknown.`,
     'Attempted safe steps: None recorded in this snapshot.', `Recommended next action: ${next}`].join('\n')

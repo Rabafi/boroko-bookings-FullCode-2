@@ -551,6 +551,7 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
           Local service {localAdminText(update.service_version) || 'version unknown'} · database schema {localAdminText(update.schema_version) || 'unknown'} · contract {localAdminText(update.contract_version) || 'unknown'}.
           {' '}Automatic update discovery: {update.availability_checked === true ? 'checked' : 'not configured'}. This controls the local Bar service. The desktop application update is verified separately below.
         </p>
+        <HposNotice>Updates that change database migrations require an authorized Windows administrator on the Main Server. Reconcile saved work on every till and close shifts and tabs first. Use the approved server installer’s guarded upgrade procedure with the existing paths. It verifies an encrypted backup and isolated restore before changing the service. Keep the service stopped and retain the checkpoint if the upgrade fails.</HposNotice>
         {/*
           adminUpdateStatus() reaches remote GET /v1/admin/update through IPC.
           The HTTP/IPC payload is unvalidated; this assertion is only the
@@ -2690,7 +2691,10 @@ function safeErrorMessage(error, fallback) {
   // finding, not an empty or healthy backup state. The current source already
   // registers these routes, so tell the operator to update the app and service
   // together instead of echoing a raw "no such route" string.
-  if (code === 'ROUTE_NOT_FOUND' || code === 'QUERY_NOT_REGISTERED' || code === 'COMMAND_NOT_REGISTERED' || code === 'LOCAL_SERVICE_UPDATE_REQUIRED'
+  if (code === 'LOCAL_SERVICE_UPDATE_REQUIRED') {
+    return 'The Main Server does not support this app. Ask an authorized Windows administrator to upgrade the existing Bar service after reconciling every till and closing shifts and tabs. Backup and recovery status remains unverified.';
+  }
+  if (code === 'ROUTE_NOT_FOUND' || code === 'QUERY_NOT_REGISTERED' || code === 'COMMAND_NOT_REGISTERED'
     || /no such local bar service route|route[_ ]?not[_ ]?found|route.{0,80}not registered|unknown query|does not support/i.test(message)) {
     return 'This saved Local Bar service does not support this backup or recovery check yet. Update the local Bar app and service together, then refresh. Backup and recovery status stays unverified and is not treated as empty or successful.';
   }

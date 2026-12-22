@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { groupSupportIncidents, projectSupportSnapshot, supportDraftForSnapshot } from '../src/shared/commandCentralIncidents.js'
+import { appendSupportReviewNote, groupSupportIncidents, projectSupportSnapshot, refreshSupportSnapshotFreshness,
+  supportDraftForSnapshot, supportReviewGuidance } from '../src/shared/commandCentralIncidents.js'
 import { buildWorkList } from '../src/renderer/src/components/command-central/workList.js'
 
 const now = Date.parse('2026-12-22T10:00:00Z')
@@ -64,4 +65,25 @@ test('local work follows verified revision and never infers failure from silence
   assert.equal(work({ ...evidence, revision: 5 })[0].id, 'local-support:company-a:licence:2:5')
   assert.equal(work({ ...evidence, licenceAcknowledged: null }).length, 0)
   assert.match(work({ ...evidence, freshness: 'stale' })[0].reason, /current state is unknown/)
+})
+
+test('local review guidance expires and operator notes remain explicit and scoped', () => {
+  const snapshot = {
+    businessId: 'company-a', revision: 4, observedAt: at(1), freshness: 'known', serviceVersion: '1.5.8',
+    versionReview: { status: 'unknown', nextAction: '' }, licenceAssignment: 'assigned',
+    licenceAcknowledged: false, pendingOperations: 2, lastReportingReceipt: null, lastRecoveryEvidence: null
+  }
+  const fresh = refreshSupportSnapshotFreshness(snapshot, now)
+  assert.deepEqual(supportReviewGuidance(fresh).checks.map(c => c.id), ['licence', 'operations', 'cases'])
+  const note = appendSupportReviewNote('Existing draft', 'operations', fresh, now)
+  assert.match(note, /Operator-reported review \(snapshot 4, operations\)/)
+  assert.equal(appendSupportReviewNote(note, 'operations', fresh, now), note)
+  const stale = refreshSupportSnapshotFreshness(snapshot, now + 86400000)
+  assert.equal(stale.freshness, 'stale')
+  assert.deepEqual(supportReviewGuidance(stale).checks.map(c => c.id), ['freshness'])
+  assert.match(supportDraftForSnapshot(stale, null), /Request a fresh authorized/)
+  assert.throws(() => appendSupportReviewNote(note, 'operations', stale, now + 86400000), /no longer available/)
+  assert.throws(() => appendSupportReviewNote(note, 'arbitrary', fresh, now), /no longer available/)
+  assert.equal(refreshSupportSnapshotFreshness(snapshot, Date.parse(at(2))), null)
+  assert.throws(() => appendSupportReviewNote('x'.repeat(12000), 'licence', fresh, now), /too long/)
 })

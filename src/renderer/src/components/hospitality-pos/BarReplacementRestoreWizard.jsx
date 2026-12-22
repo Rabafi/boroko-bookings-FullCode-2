@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import BarRecoveryHelp from './BarRecoveryHelp'
+import { recoveryDeviceTimezone, resolveRecoveryLocalTime } from './bar-local/recoveryLocalTime.js'
 
 const barApi = () => window.api?.barLocal
 const messageOf = (error) => error instanceof Error ? error.message : 'The recovery step could not be confirmed. Refresh its status before retrying.'
@@ -7,13 +8,10 @@ const isRecord = (value) => value && typeof value === 'object' && !Array.isArray
 const stateLabel = (value) => String(value?.state || value?.phase || 'not started').replaceAll('_', ' ')
 const asRecord = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 const operationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-// Pre-fill the restore time picker with the selected verified point, in the
-// operator's own time zone, so a non-technical user does not have to type it.
-const localDateTimeInput = (value) => {
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime())) return ''
-  const pad = (number) => String(number).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+const recoveryTarget = (value) => {
+  const result = resolveRecoveryLocalTime(value, recoveryDeviceTimezone())
+  if (!result.ok) throw new Error(result.error)
+  return result.iso
 }
 
 function CandidateEvidence({ status, candidate, onChooseOperation, onCreateTillChallenge, canCreateTillChallenge }) {
@@ -104,6 +102,7 @@ function CandidateEvidence({ status, candidate, onChooseOperation, onCreateTillC
  * remains responsible for scope, signature, fencing and promotion checks.
  */
 export default function BarReplacementRestoreWizard({ onClose }) {
+  const deviceTimezone = recoveryDeviceTimezone()
   const [step, setStep] = useState('choose')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -239,8 +238,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
     await run('prepare-cloud', async () => {
       if (!selectedBar || !selectedPoint) throw new Error('Select one authenticated Bar and one signed restore point first.')
       if (!targetLocal) throw new Error('Choose the restore time. No default recovery time is selected.')
-      const targetDate = new Date(targetLocal)
-      if (!Number.isFinite(targetDate.getTime())) throw new Error('Choose a valid local date and time.')
+      const targetDate = new Date(recoveryTarget(targetLocal))
       const pointDate = new Date(selectedPoint.recoverable_at)
       if (!Number.isFinite(pointDate.getTime()) || targetDate.getTime() > pointDate.getTime()) {
         throw new Error('Choose a restore time at or before the signed point’s last recoverable time.')
@@ -281,6 +279,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
     if (result?.cancelled || result?.canceled) return
     if (result?.selected !== true) throw new Error('The local service did not confirm a recovery kit selection.')
     setPrepared(result.source === 'verified_cloud' ? result : null)
+    setTargetLocal('')
     setKeySource(result.key_source === 'vendor_escrow' ? 'vendor_escrow' : 'owner_bundle')
     setNotice(`Recovery source selected${result.source === 'verified_cloud' ? ` · signed point ${result.recoverable_at}` : ''}. No import has started.`)
     setSetup(await barApi().serverSetupStatus())
@@ -291,7 +290,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
     await run('import', async () => {
       if (!setup?.replacement_recovery_kit_selected) throw new Error('Select the off-computer recovery kit or prepared cloud point first.')
       if (!targetLocal && !prepared?.target_time) throw new Error('Choose an explicit restore time with the local time zone.')
-      const target = prepared?.target_time || new Date(targetLocal).toISOString()
+      const target = prepared?.target_time || recoveryTarget(targetLocal)
       const result = await barApi().serverSetupStartReplacementImport({ passphrase: recoveryPassphrase, target_time: target })
       setRecoveryPassphrase('')
       if (result?.started !== true || typeof result.request_id !== 'string') throw new Error('The service did not confirm the saved recovery request. Check status before retrying.')
@@ -394,10 +393,10 @@ export default function BarReplacementRestoreWizard({ onClose }) {
 
     {step === 'points' && <div className="mt-4 grid gap-3">
       <p className="font-semibold">Signed recovery points for {selectedBar?.business_name || 'this Bar'}</p>
-      {points.map(point => <button key={point.package_id} type="button" onClick={() => { setSelectedPoint(point); setTargetLocal(localDateTimeInput(point.recoverable_at)) }} className={`rounded border p-3 text-left ${selectedPoint?.package_id === point.package_id ? 'border-[#b94d32] bg-orange-50' : 'border-slate-300 bg-white'}`}><span className="font-semibold">Last recoverable: {point.recoverable_at || 'unavailable'}</span><span className="block text-xs text-slate-600">Assets: {point.external_assets} · Till journals: {point.device_journals} · Pending operations: {point.pending_operations}</span></button>)}
+      {points.map(point => <button key={point.package_id} type="button" onClick={() => { setSelectedPoint(point); setTargetLocal('') }} className={`rounded border p-3 text-left ${selectedPoint?.package_id === point.package_id ? 'border-[#b94d32] bg-orange-50' : 'border-slate-300 bg-white'}`}><span className="font-semibold">Last recoverable: {point.recoverable_at || 'unavailable'}</span><span className="block text-xs text-slate-600">Assets: {point.external_assets} · Till journals: {point.device_journals} · Pending operations: {point.pending_operations}</span></button>)}
       {!points.length && <p className="rounded border border-amber-300 bg-amber-50 p-3">No verified restore points are available.</p>}
       {selectedPoint && <form onSubmit={prepareCloudPoint} className="grid gap-3 rounded border border-slate-200 bg-white p-3">
-        <label className="grid gap-1 font-medium">Restore to local date and time<input type="datetime-local" required value={targetLocal} onChange={event => setTargetLocal(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /><span className="text-xs font-normal text-slate-600">Choose your local time zone. The time is checked against the signed recoverable point and converted to an explicit timestamp.</span></label>
+        <label className="grid gap-1 font-medium">Restore to local date and time<input type="datetime-local" required value={targetLocal} onChange={event => setTargetLocal(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /><span className="text-xs font-normal text-slate-600">Device time zone: {deviceTimezone || 'Not confirmed'}. Choose the restore time explicitly. It must be at or before the signed recoverable point.</span></label>
         {keySource === 'vendor_escrow'
           ? <p className="rounded border border-emerald-300 bg-emerald-50 p-3 text-sm">Your recovery key is provided automatically by your signed-in recovery account. No key file or passphrase is needed.</p>
           : <label className="grid gap-1 font-medium">Separate recovery-key passphrase<input type="password" required value={keyPassphrase} onChange={event => setKeyPassphrase(event.target.value)} autoComplete="new-password" className="rounded border border-slate-300 px-3 py-2" /><span className="text-xs font-normal text-slate-600">The key file is selected in a protected Windows file picker. The passphrase is used for this step only.</span></label>}
@@ -413,7 +412,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
       {setup?.workflow === 'replacement_restore' && setup.phase === 'installed' && <>
         <button type="button" disabled={Boolean(busy)} onClick={() => void selectRecoveryKit()} className="justify-self-start rounded border border-[#bd755c] bg-white px-4 py-2 font-semibold text-[#87351f] disabled:opacity-60">Choose cloud package or off-computer kit</button>
         <form onSubmit={startImport} className="grid gap-3 rounded border border-slate-200 bg-white p-3">
-          <label className="grid gap-1 font-medium">Restore time{!prepared?.target_time && <input type="datetime-local" required value={targetLocal} onChange={event => setTargetLocal(event.target.value)} className="rounded border border-slate-300 px-3 py-2" />}<span className="text-xs font-normal text-slate-600">{prepared?.target_time ? `Using the selected verified point: ${prepared.target_time}` : 'Choose a time in your local time zone. There is no default.'}</span></label>
+          <label className="grid gap-1 font-medium">Restore time{!prepared?.target_time && <input type="datetime-local" required value={targetLocal} onChange={event => setTargetLocal(event.target.value)} className="rounded border border-slate-300 px-3 py-2" />}<span className="text-xs font-normal text-slate-600">{prepared?.target_time ? `Using the selected verified point: ${prepared.target_time}` : `Device time zone: ${deviceTimezone || 'Not confirmed'}. Choose a time explicitly. There is no default.`}</span></label>
           {keySource === 'vendor_escrow'
             ? <p className="text-sm">Your signed-in recovery account supplies the key for this import.</p>
             : <label className="grid gap-1 font-medium">Recovery-key passphrase<input type="password" required minLength={12} maxLength={1024} value={recoveryPassphrase} onChange={event => setRecoveryPassphrase(event.target.value)} autoComplete="new-password" className="rounded border border-slate-300 px-3 py-2" /></label>}

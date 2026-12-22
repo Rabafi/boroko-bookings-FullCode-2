@@ -1,5 +1,12 @@
 # Evidence register
 
+## 22 December replacement recovery time
+
+The wizard now requires explicit time entry and displays the device time zone.
+`tests/bar-recovery-local-time.test.mjs` covers valid conversions and rejects
+missing, invalid, repeated and nonexistent local times. Installed wizard
+screenshots and PDF review remain pending.
+
 ## 22 December preferred supplier candidate
 
 S40 captures the real preferred-supplier review dialog with fictional stock and
@@ -172,3 +179,5 @@ See `remediation-impact-2026-12-22-count-selection-capture.md`.
 # Stock movement review candidate
 
 S46 shows the isolated HposStock movement dialog with fictional scoped history. The candidate capture awaits guide approval. The focused projection and rendered tests cover bounded evidence and read-only display. See `remediation-impact-2026-12-22-stock-movement-review.md`.
+
+The 0293 and 0294 source changes add replenishment paging and optional reconciled direct-product comparisons. The manual describes the coverage limits and the separate guarded server upgrade. Updated screenshots and installed review remain pending.

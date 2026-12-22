@@ -117,3 +117,28 @@ test('stock.replenishment aggregates demand, inbound and lots in one snapshot (W
   assert.equal(Number(narrowRow.inbound_confirmed_units), 0)
   assert.equal(Number(narrowRow.inbound_undated_units), 29)
 })
+
+test('stock.replenishment keyset pages cover equal names without repeats', async (t) => {
+  const h = await createHarness(t)
+  for (const sku of ['PAGE-A', 'PAGE-B', 'PAGE-C', 'PAGE-D']) {
+    const result = await h.call('cmd_catalogue_upsert', h.envelope('catalogue.upsert', {
+      sku, name: 'Same display name', category: 'Stock', price: '10.00', tax_rate: '0', track_stock: true
+    }))
+    assert.equal(result.ok, true, JSON.stringify(result.error))
+  }
+  const full = await h.query('stock.replenishment', { limit: 500 })
+  const rows = []
+  let cursor
+  for (let page = 0; page < 20; page++) {
+    const result = await h.query('stock.replenishment', { limit: 2, ...(cursor ? { cursor } : {}) })
+    assert.equal(result.snapshot_watermark, full.snapshot_watermark)
+    rows.push(...result.data.rows)
+    if (!result.pagination.has_more) break
+    cursor = result.pagination.next_cursor
+    assert.equal(cursor, rows.at(-1).product_id)
+  }
+  assert.deepEqual(rows.map(row => row.product_id), full.data.rows.map(row => row.product_id))
+  assert.equal(new Set(rows.map(row => row.product_id)).size, rows.length)
+  await assert.rejects(h.query('stock.replenishment', { cursor: 'invalid' }), /cursor/i)
+  await assert.rejects(h.query('stock.replenishment', { cursor: randomUUID() }), /cursor/i)
+})

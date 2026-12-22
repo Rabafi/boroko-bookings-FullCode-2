@@ -134,3 +134,15 @@ The corrected 0292 migration removes a global sequence row lock found during rev
 - NEXT-36 / W14: posted expense comparisons show active accounts with a positive comparable weekday median and link verified source journals. `tests/bar-local/daily-expense-briefing.test.mjs`, `tests/bar-local/daily-profit-briefing.test.mjs` and `tests/bar-briefing-expense-rendered.test.mjs` cover scoped financial evidence and the rendered review. Focused financial tests passed 9/9 and the rendered Chrome test passed 1/1. Product-level posted COGS attribution, expense publication and independent phone acceptance remain open. Growth stays deferred.
 - NEXT-37 / CC08 and CC18: retained evidence labels the Bar service version explicitly and leaves support status unknown without an approved policy. `tests/bar-command-central-incidents.test.mjs` and `incident-focused.log` cover the local classification. Authorized cross-installation signals, eligible denominators and independent diagnostics remain open.
 - The tracker retains 154 partial and 3 blocked source cards. All 38 steps remain partial and all three phase gates remain open. Earlier 0291 package and gate evidence does not qualify the 0292 candidate. No approved artifact, hosted deployment or release is implied.
+
+## Follow-up through local migration 0293
+
+See [0293 qualification](qualification-0293.md) for the current results and dependencies. Stock Pro replenishment now has scoped keyset pagination, and the updater checks on reconnect. Packaging checks both client capability pins against the staged registry. The original-master tracker validator passed for 157 cards and 38 steps. Focused checks and affected typechecks passed. The corrected 0292 and new 0293 SQL still require isolated PostgreSQL qualification.
+
+The stale 0291 stage was rejected. The real GitHub feed lacks a signed manifest, and the approved guide gate failed. Verified duplicate screenshot cleanup reclaimed 32,854,196 file bytes, with retained copies and hashes in the cleanup report. Disk headroom remains below the database runner floor. No new installer, installed upgrade, production change or release is proved.
+
+## Follow-up through local migration 0294
+
+See [0294 source qualification](qualification-0294.md). Direct-product profit evidence is available only when reconciled to posted journals. Recovery time entry rejects ambiguous local times, and Command Central rechecks snapshot freshness. The source now guides operators through the separate guarded Main Server upgrade. The installed upgrade and privileged bridge remain unqualified.
+
+The focused run passed 75 tests, with 19 additional support and recovery checks. Affected typechecks passed. The source-draft guides are unapproved. Database qualification through 0294, a matching stage and installer, approved guides and signed online upgrade remain open because of disk and external qualification dependencies. All 38 steps, 157 cards and three phase gates retain their existing unqualified status.

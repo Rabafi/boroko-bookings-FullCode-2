@@ -7,6 +7,7 @@ import esbuild from 'esbuild'
 import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
+import { renderedFixtureLifecycle } from '../../../tests/bar-local/fixtures/rendered-fixture-lifecycle.mjs'
 
 test('Today displays scoped sales controls only for authorized report users', { timeout: 60000 }, async (t) => {
   const entry = `
@@ -45,15 +46,20 @@ test('Today displays scoped sales controls only for authorized report users', { 
   const posCss = readFileSync('src/renderer/src/styles/hospitality-pos.css', 'utf8')
   const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' })
     .end(`<!doctype html><html data-product="hospitality-pos"><style>${baseCss.css}\n${posCss}</style><div id="root"></div><script>${bundle.outputFiles[0].text}</script></html>`))
+  const lifecycle = renderedFixtureLifecycle(t, server)
+  t.signal.throwIfAborted()
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)) })
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH })
-  t.after(() => browser.close())
+  t.signal.throwIfAborted()
+  const browser = await chromium.launch({ headless: true, timeout: 15000, args: ['--disable-background-networking'],
+    executablePath: process.env.BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH })
+  await lifecycle.setBrowser(browser)
   const page = await browser.newPage()
+  page.setDefaultTimeout(8000)
+  page.setDefaultNavigationTimeout(10000)
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))
   const origin = `http://127.0.0.1:${server.address().port}`
-  await page.route('**/*', (route) => route.request().url().startsWith(origin) ? route.continue() : route.abort())
+  await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
   await page.goto(origin)
   try { await page.getByText('Sales briefing · 2025-12-31').waitFor({ timeout: 8000 }) }
   catch (error) {
@@ -91,4 +97,5 @@ test('Today displays scoped sales controls only for authorized report users', { 
   }
   await page.getByRole('button', { name: '2025-12-17 · BWP 400.00' }).click()
   await page.waitForFunction(() => document.querySelector('[data-testid="route"]')?.textContent === '/hpos/reports?briefingDate=2025-12-17')
+  assert.deepEqual(pageErrors, [], 'Briefing must render without browser exceptions')
 })

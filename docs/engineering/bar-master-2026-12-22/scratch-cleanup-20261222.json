@@ -1,0 +1,738 @@
+{
+  "reason": "Inactive generated candidate screenshots duplicated byte-for-byte by tracked files. Original paths can be restored from retained copies.",
+  "beforeFreeBytes": 195227648,
+  "files": [
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\01-bar-workspace-sell.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/01-bar-workspace-sell.png",
+      "bytes": 274234,
+      "sha256": "6bce829b4c480c52f121564b474bf0193d4ad640699ab1774fc00124e5567d4b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\02-products-catalogue.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/02-products-catalogue.png",
+      "bytes": 566233,
+      "sha256": "6124d2e2b820f13517d0d574cf76c80eab789c2d7f5e17d49b72d1ea6bd000c3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\03-service-stock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/03-service-stock.png",
+      "bytes": 541145,
+      "sha256": "bfdf1e9f32df8a8ba30bb43c9fae0e33a870ced02118bd178fdfb3504729b1ff"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\04-cash-and-close.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/04-cash-and-close.png",
+      "bytes": 489192,
+      "sha256": "a351f63e10bf1b3d3f2e1f0db05c2e19f4f01fe8d039d69d4b76447c9d2f6f65"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\05-open-tabs.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/05-open-tabs.png",
+      "bytes": 503352,
+      "sha256": "65cc13b34b437480a0d7e085b68dc271a68b0757e8163cca7e4f1ea9d788a557"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\06-manage-workspace.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/06-manage-workspace.png",
+      "bytes": 671924,
+      "sha256": "3974159b8b808599c2f1c1f5ec838c19d8093cec78a9973354d29721549f74be"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\07-opening-shift.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/07-opening-shift.png",
+      "bytes": 549207,
+      "sha256": "744c7b43b99ac91d587b86e64244c94c83c8fc989aca5d1a95fe6bf82862aba1"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\08-till-unlock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/08-till-unlock.png",
+      "bytes": 214061,
+      "sha256": "3a09209c5385a60c373f6bbc02c09b027698cd0026acd59def1197600372a240"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\09-payment-panel.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/09-payment-panel.png",
+      "bytes": 293527,
+      "sha256": "01ad488c8eec25e12b0dde4887ee4d638271fcf351f14359cc07616004b1fff3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\10-sales-report.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/10-sales-report.png",
+      "bytes": 517755,
+      "sha256": "8159c88c527c161cabc9993d7e4c5a63673a9036d86aeb5ec745d220efe904fb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\11-customers-loyalty.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/11-customers-loyalty.png",
+      "bytes": 506727,
+      "sha256": "96bc4ef93184fbdbffbb49287679fbd2373cc078247bb0dae62b2ae6687502a4"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\12-expense-register.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/12-expense-register.png",
+      "bytes": 548948,
+      "sha256": "83df170830d8ab7c3aa331f873654825a3945be9999f1476cabbd8958a4cb223"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\13-split-dialog.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/13-split-dialog.png",
+      "bytes": 21716,
+      "sha256": "0ac0a07241891068f51f2e003c353e0643b4bc72372d7a0334f2d6ef45e1c317"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\14-transfer-waiter.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/14-transfer-waiter.png",
+      "bytes": 81672,
+      "sha256": "4068d25f8639e132bed06a5249c9a3d8c46196409ae70a83d79ab2213e7ad25b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\15-tab-recovery-inbox.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/15-tab-recovery-inbox.png",
+      "bytes": 167583,
+      "sha256": "7d59447e1eeffdb61929a8f666ace38b98d979f1d8cbb14f631d0dc507c706d5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\17-completed-receipt.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/17-completed-receipt.png",
+      "bytes": 25809,
+      "sha256": "b68dfc43a242f8554a3d7ebd66a117508f4522d6324a05f8dda2d78deb2c162f"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\19-sale-correction-request.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/19-sale-correction-request.png",
+      "bytes": 399587,
+      "sha256": "0056535debee72e9c717d6ad25d912ec2597bca8d15f74063e22e2a1f74c013c"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\20-product-edit.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/20-product-edit.png",
+      "bytes": 493433,
+      "sha256": "8532d6556e8496ca4d70ee40467d6bd2939f189067b7db50f5904c830ecb1300"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\21-stock-delivery.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/21-stock-delivery.png",
+      "bytes": 113894,
+      "sha256": "3b93e7d24531095b7763449994377dbaec17ab02da554efe4c0e8d50163a1018"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\22-stock-count.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/22-stock-count.png",
+      "bytes": 49070,
+      "sha256": "4623507373c37cc221f7ba7fe77a5f2dc0a48a3ef3dad4038251a59ca31e22e5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\23-operator-cashup.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/23-operator-cashup.png",
+      "bytes": 164132,
+      "sha256": "fef4288a26c357492cd9024fa1d019f83ad5a4d430b3c97692c3573766cca3eb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\24-manager-cashup-review.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/24-manager-cashup-review.png",
+      "bytes": 489291,
+      "sha256": "e2597f882e52a360b08c395f9ff0f77e9e636432bccdedc95e23b44fa578a822"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\25-manager-cashup-approval.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/25-manager-cashup-approval.png",
+      "bytes": 432087,
+      "sha256": "8a5349d74ec19024d253ec724795c8d40dc173242fc3c262e6d7c485d3a8f63a"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\26-count-all.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/26-count-all.png",
+      "bytes": 35977,
+      "sha256": "bc1e0f586d4a77b2b5687f8cbd66c2d4e7417245d3f4163f4e5f718b51eafe55"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\28-mesh-network-warning.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/28-mesh-network-warning.png",
+      "bytes": 6863,
+      "sha256": "fac9904e0580011d1f1a63b24c22817fe9c56335ab0c76c76d845927d7a308a0"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\13-split-dialog-annotated.png",
+      "retained": "docs/bar-manual/assets/screenshots/annotated/13-split-dialog-annotated.png",
+      "bytes": 24813,
+      "sha256": "4472b0ddb5b1340c2ccf276e565a6289bb59867e3481e863918b8e93900e00f5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\22-stock-count-annotated.png",
+      "retained": "docs/bar-manual/assets/screenshots/annotated/22-stock-count-annotated.png",
+      "bytes": 51926,
+      "sha256": "6c2fb6f36d068a951a68f0add8d387084851898b979cf3e28366d7f32011171e"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\26-count-all-annotated.png",
+      "retained": "docs/bar-manual/assets/screenshots/annotated/26-count-all-annotated.png",
+      "bytes": 42384,
+      "sha256": "a42659aaddb0ae31160068c30522341289e38bde0790ce159da7e6c8976c192e"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\01-bar-workspace-sell.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/01-bar-workspace-sell.png",
+      "bytes": 274234,
+      "sha256": "6bce829b4c480c52f121564b474bf0193d4ad640699ab1774fc00124e5567d4b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\02-products-catalogue.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/02-products-catalogue.png",
+      "bytes": 566233,
+      "sha256": "6124d2e2b820f13517d0d574cf76c80eab789c2d7f5e17d49b72d1ea6bd000c3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\03-service-stock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/03-service-stock.png",
+      "bytes": 541145,
+      "sha256": "bfdf1e9f32df8a8ba30bb43c9fae0e33a870ced02118bd178fdfb3504729b1ff"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\04-cash-and-close.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/04-cash-and-close.png",
+      "bytes": 489192,
+      "sha256": "a351f63e10bf1b3d3f2e1f0db05c2e19f4f01fe8d039d69d4b76447c9d2f6f65"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\05-open-tabs.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/05-open-tabs.png",
+      "bytes": 503352,
+      "sha256": "65cc13b34b437480a0d7e085b68dc271a68b0757e8163cca7e4f1ea9d788a557"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\06-manage-workspace.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/06-manage-workspace.png",
+      "bytes": 671924,
+      "sha256": "3974159b8b808599c2f1c1f5ec838c19d8093cec78a9973354d29721549f74be"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\07-opening-shift.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/07-opening-shift.png",
+      "bytes": 549207,
+      "sha256": "744c7b43b99ac91d587b86e64244c94c83c8fc989aca5d1a95fe6bf82862aba1"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\08-till-unlock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/08-till-unlock.png",
+      "bytes": 214061,
+      "sha256": "3a09209c5385a60c373f6bbc02c09b027698cd0026acd59def1197600372a240"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\09-payment-panel.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/09-payment-panel.png",
+      "bytes": 293527,
+      "sha256": "01ad488c8eec25e12b0dde4887ee4d638271fcf351f14359cc07616004b1fff3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\10-sales-report.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/10-sales-report.png",
+      "bytes": 517755,
+      "sha256": "8159c88c527c161cabc9993d7e4c5a63673a9036d86aeb5ec745d220efe904fb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\11-customers-loyalty.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/11-customers-loyalty.png",
+      "bytes": 506727,
+      "sha256": "96bc4ef93184fbdbffbb49287679fbd2373cc078247bb0dae62b2ae6687502a4"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\12-expense-register.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/12-expense-register.png",
+      "bytes": 548948,
+      "sha256": "83df170830d8ab7c3aa331f873654825a3945be9999f1476cabbd8958a4cb223"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\13-split-dialog.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/13-split-dialog.png",
+      "bytes": 21716,
+      "sha256": "0ac0a07241891068f51f2e003c353e0643b4bc72372d7a0334f2d6ef45e1c317"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\14-transfer-waiter.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/14-transfer-waiter.png",
+      "bytes": 81672,
+      "sha256": "4068d25f8639e132bed06a5249c9a3d8c46196409ae70a83d79ab2213e7ad25b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\15-tab-recovery-inbox.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/15-tab-recovery-inbox.png",
+      "bytes": 167583,
+      "sha256": "7d59447e1eeffdb61929a8f666ace38b98d979f1d8cbb14f631d0dc507c706d5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\17-completed-receipt.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/17-completed-receipt.png",
+      "bytes": 25809,
+      "sha256": "b68dfc43a242f8554a3d7ebd66a117508f4522d6324a05f8dda2d78deb2c162f"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\19-sale-correction-request.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/19-sale-correction-request.png",
+      "bytes": 399587,
+      "sha256": "0056535debee72e9c717d6ad25d912ec2597bca8d15f74063e22e2a1f74c013c"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\20-product-edit.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/20-product-edit.png",
+      "bytes": 493433,
+      "sha256": "8532d6556e8496ca4d70ee40467d6bd2939f189067b7db50f5904c830ecb1300"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\21-stock-delivery.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/21-stock-delivery.png",
+      "bytes": 113894,
+      "sha256": "3b93e7d24531095b7763449994377dbaec17ab02da554efe4c0e8d50163a1018"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\22-stock-count.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/22-stock-count.png",
+      "bytes": 49070,
+      "sha256": "4623507373c37cc221f7ba7fe77a5f2dc0a48a3ef3dad4038251a59ca31e22e5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\23-operator-cashup.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/23-operator-cashup.png",
+      "bytes": 164132,
+      "sha256": "fef4288a26c357492cd9024fa1d019f83ad5a4d430b3c97692c3573766cca3eb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\24-manager-cashup-review.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/24-manager-cashup-review.png",
+      "bytes": 489291,
+      "sha256": "e2597f882e52a360b08c395f9ff0f77e9e636432bccdedc95e23b44fa578a822"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\25-manager-cashup-approval.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/25-manager-cashup-approval.png",
+      "bytes": 432087,
+      "sha256": "8a5349d74ec19024d253ec724795c8d40dc173242fc3c262e6d7c485d3a8f63a"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\26-count-all.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/26-count-all.png",
+      "bytes": 35977,
+      "sha256": "bc1e0f586d4a77b2b5687f8cbd66c2d4e7417245d3f4163f4e5f718b51eafe55"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\01-bar-workspace-sell.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/01-bar-workspace-sell.png",
+      "bytes": 274234,
+      "sha256": "6bce829b4c480c52f121564b474bf0193d4ad640699ab1774fc00124e5567d4b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\02-products-catalogue.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/02-products-catalogue.png",
+      "bytes": 566233,
+      "sha256": "6124d2e2b820f13517d0d574cf76c80eab789c2d7f5e17d49b72d1ea6bd000c3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\03-service-stock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/03-service-stock.png",
+      "bytes": 541145,
+      "sha256": "bfdf1e9f32df8a8ba30bb43c9fae0e33a870ced02118bd178fdfb3504729b1ff"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\04-cash-and-close.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/04-cash-and-close.png",
+      "bytes": 489192,
+      "sha256": "a351f63e10bf1b3d3f2e1f0db05c2e19f4f01fe8d039d69d4b76447c9d2f6f65"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\05-open-tabs.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/05-open-tabs.png",
+      "bytes": 503352,
+      "sha256": "65cc13b34b437480a0d7e085b68dc271a68b0757e8163cca7e4f1ea9d788a557"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\06-manage-workspace.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/06-manage-workspace.png",
+      "bytes": 671924,
+      "sha256": "3974159b8b808599c2f1c1f5ec838c19d8093cec78a9973354d29721549f74be"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\07-opening-shift.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/07-opening-shift.png",
+      "bytes": 549207,
+      "sha256": "744c7b43b99ac91d587b86e64244c94c83c8fc989aca5d1a95fe6bf82862aba1"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\08-till-unlock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/08-till-unlock.png",
+      "bytes": 214061,
+      "sha256": "3a09209c5385a60c373f6bbc02c09b027698cd0026acd59def1197600372a240"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\09-payment-panel.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/09-payment-panel.png",
+      "bytes": 293527,
+      "sha256": "01ad488c8eec25e12b0dde4887ee4d638271fcf351f14359cc07616004b1fff3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\10-sales-report.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/10-sales-report.png",
+      "bytes": 517755,
+      "sha256": "8159c88c527c161cabc9993d7e4c5a63673a9036d86aeb5ec745d220efe904fb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\11-customers-loyalty.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/11-customers-loyalty.png",
+      "bytes": 506727,
+      "sha256": "96bc4ef93184fbdbffbb49287679fbd2373cc078247bb0dae62b2ae6687502a4"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\12-expense-register.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/12-expense-register.png",
+      "bytes": 548948,
+      "sha256": "83df170830d8ab7c3aa331f873654825a3945be9999f1476cabbd8958a4cb223"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\13-split-dialog.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/13-split-dialog.png",
+      "bytes": 21716,
+      "sha256": "0ac0a07241891068f51f2e003c353e0643b4bc72372d7a0334f2d6ef45e1c317"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\14-transfer-waiter.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/14-transfer-waiter.png",
+      "bytes": 81672,
+      "sha256": "4068d25f8639e132bed06a5249c9a3d8c46196409ae70a83d79ab2213e7ad25b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\15-tab-recovery-inbox.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/15-tab-recovery-inbox.png",
+      "bytes": 167583,
+      "sha256": "7d59447e1eeffdb61929a8f666ace38b98d979f1d8cbb14f631d0dc507c706d5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\17-completed-receipt.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/17-completed-receipt.png",
+      "bytes": 25809,
+      "sha256": "b68dfc43a242f8554a3d7ebd66a117508f4522d6324a05f8dda2d78deb2c162f"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\19-sale-correction-request.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/19-sale-correction-request.png",
+      "bytes": 399587,
+      "sha256": "0056535debee72e9c717d6ad25d912ec2597bca8d15f74063e22e2a1f74c013c"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\20-product-edit.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/20-product-edit.png",
+      "bytes": 493433,
+      "sha256": "8532d6556e8496ca4d70ee40467d6bd2939f189067b7db50f5904c830ecb1300"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\21-stock-delivery.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/21-stock-delivery.png",
+      "bytes": 113894,
+      "sha256": "3b93e7d24531095b7763449994377dbaec17ab02da554efe4c0e8d50163a1018"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\22-stock-count.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/22-stock-count.png",
+      "bytes": 49070,
+      "sha256": "4623507373c37cc221f7ba7fe77a5f2dc0a48a3ef3dad4038251a59ca31e22e5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\23-operator-cashup.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/23-operator-cashup.png",
+      "bytes": 164132,
+      "sha256": "fef4288a26c357492cd9024fa1d019f83ad5a4d430b3c97692c3573766cca3eb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\24-manager-cashup-review.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/24-manager-cashup-review.png",
+      "bytes": 489291,
+      "sha256": "e2597f882e52a360b08c395f9ff0f77e9e636432bccdedc95e23b44fa578a822"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\25-manager-cashup-approval.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/25-manager-cashup-approval.png",
+      "bytes": 432087,
+      "sha256": "8a5349d74ec19024d253ec724795c8d40dc173242fc3c262e6d7c485d3a8f63a"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\26-count-all.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/26-count-all.png",
+      "bytes": 35977,
+      "sha256": "bc1e0f586d4a77b2b5687f8cbd66c2d4e7417245d3f4163f4e5f718b51eafe55"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\28-mesh-network-warning.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/28-mesh-network-warning.png",
+      "bytes": 6863,
+      "sha256": "fac9904e0580011d1f1a63b24c22817fe9c56335ab0c76c76d845927d7a308a0"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\annotated\\13-split-dialog-annotated.png",
+      "retained": "docs/bar-manual/assets/screenshots/annotated/13-split-dialog-annotated.png",
+      "bytes": 24813,
+      "sha256": "4472b0ddb5b1340c2ccf276e565a6289bb59867e3481e863918b8e93900e00f5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\annotated\\22-stock-count-annotated.png",
+      "retained": "docs/bar-manual/assets/screenshots/annotated/22-stock-count-annotated.png",
+      "bytes": 51926,
+      "sha256": "6c2fb6f36d068a951a68f0add8d387084851898b979cf3e28366d7f32011171e"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\annotated\\26-count-all-annotated.png",
+      "retained": "docs/bar-manual/assets/screenshots/annotated/26-count-all-annotated.png",
+      "bytes": 42384,
+      "sha256": "a42659aaddb0ae31160068c30522341289e38bde0790ce159da7e6c8976c192e"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\01-bar-workspace-sell.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/01-bar-workspace-sell.png",
+      "bytes": 274234,
+      "sha256": "6bce829b4c480c52f121564b474bf0193d4ad640699ab1774fc00124e5567d4b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\02-products-catalogue.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/02-products-catalogue.png",
+      "bytes": 566233,
+      "sha256": "6124d2e2b820f13517d0d574cf76c80eab789c2d7f5e17d49b72d1ea6bd000c3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\03-service-stock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/03-service-stock.png",
+      "bytes": 541145,
+      "sha256": "bfdf1e9f32df8a8ba30bb43c9fae0e33a870ced02118bd178fdfb3504729b1ff"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\04-cash-and-close.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/04-cash-and-close.png",
+      "bytes": 489192,
+      "sha256": "a351f63e10bf1b3d3f2e1f0db05c2e19f4f01fe8d039d69d4b76447c9d2f6f65"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\05-open-tabs.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/05-open-tabs.png",
+      "bytes": 503352,
+      "sha256": "65cc13b34b437480a0d7e085b68dc271a68b0757e8163cca7e4f1ea9d788a557"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\06-manage-workspace.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/06-manage-workspace.png",
+      "bytes": 671924,
+      "sha256": "3974159b8b808599c2f1c1f5ec838c19d8093cec78a9973354d29721549f74be"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\07-opening-shift.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/07-opening-shift.png",
+      "bytes": 549207,
+      "sha256": "744c7b43b99ac91d587b86e64244c94c83c8fc989aca5d1a95fe6bf82862aba1"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\08-till-unlock.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/08-till-unlock.png",
+      "bytes": 214061,
+      "sha256": "3a09209c5385a60c373f6bbc02c09b027698cd0026acd59def1197600372a240"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\09-payment-panel.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/09-payment-panel.png",
+      "bytes": 293527,
+      "sha256": "01ad488c8eec25e12b0dde4887ee4d638271fcf351f14359cc07616004b1fff3"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\10-sales-report.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/10-sales-report.png",
+      "bytes": 517755,
+      "sha256": "8159c88c527c161cabc9993d7e4c5a63673a9036d86aeb5ec745d220efe904fb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\11-customers-loyalty.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/11-customers-loyalty.png",
+      "bytes": 506727,
+      "sha256": "96bc4ef93184fbdbffbb49287679fbd2373cc078247bb0dae62b2ae6687502a4"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\12-expense-register.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/12-expense-register.png",
+      "bytes": 548948,
+      "sha256": "83df170830d8ab7c3aa331f873654825a3945be9999f1476cabbd8958a4cb223"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\13-split-dialog.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/13-split-dialog.png",
+      "bytes": 21716,
+      "sha256": "0ac0a07241891068f51f2e003c353e0643b4bc72372d7a0334f2d6ef45e1c317"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\14-transfer-waiter.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/14-transfer-waiter.png",
+      "bytes": 81672,
+      "sha256": "4068d25f8639e132bed06a5249c9a3d8c46196409ae70a83d79ab2213e7ad25b"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\15-tab-recovery-inbox.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/15-tab-recovery-inbox.png",
+      "bytes": 167583,
+      "sha256": "7d59447e1eeffdb61929a8f666ace38b98d979f1d8cbb14f631d0dc507c706d5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\17-completed-receipt.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/17-completed-receipt.png",
+      "bytes": 25809,
+      "sha256": "b68dfc43a242f8554a3d7ebd66a117508f4522d6324a05f8dda2d78deb2c162f"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\19-sale-correction-request.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/19-sale-correction-request.png",
+      "bytes": 399587,
+      "sha256": "0056535debee72e9c717d6ad25d912ec2597bca8d15f74063e22e2a1f74c013c"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\20-product-edit.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/20-product-edit.png",
+      "bytes": 493433,
+      "sha256": "8532d6556e8496ca4d70ee40467d6bd2939f189067b7db50f5904c830ecb1300"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\21-stock-delivery.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/21-stock-delivery.png",
+      "bytes": 113894,
+      "sha256": "3b93e7d24531095b7763449994377dbaec17ab02da554efe4c0e8d50163a1018"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\22-stock-count.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/22-stock-count.png",
+      "bytes": 49070,
+      "sha256": "4623507373c37cc221f7ba7fe77a5f2dc0a48a3ef3dad4038251a59ca31e22e5"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\23-operator-cashup.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/23-operator-cashup.png",
+      "bytes": 164132,
+      "sha256": "fef4288a26c357492cd9024fa1d019f83ad5a4d430b3c97692c3573766cca3eb"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\24-manager-cashup-review.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/24-manager-cashup-review.png",
+      "bytes": 489291,
+      "sha256": "e2597f882e52a360b08c395f9ff0f77e9e636432bccdedc95e23b44fa578a822"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\25-manager-cashup-approval.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/25-manager-cashup-approval.png",
+      "bytes": 432087,
+      "sha256": "8a5349d74ec19024d253ec724795c8d40dc173242fc3c262e6d7c485d3a8f63a"
+    },
+    {
+      "scratch": ".tmp\\census-0291-final\\screenshots\\raw\\26-count-all.png",
+      "retained": "docs/bar-manual/assets/screenshots/raw/26-count-all.png",
+      "bytes": 35977,
+      "sha256": "bc1e0f586d4a77b2b5687f8cbd66c2d4e7417245d3f4163f4e5f718b51eafe55"
+    }
+  ],
+  "removed": [
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\01-bar-workspace-sell.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\02-products-catalogue.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\03-service-stock.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\04-cash-and-close.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\05-open-tabs.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\06-manage-workspace.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\07-opening-shift.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\08-till-unlock.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\09-payment-panel.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\10-sales-report.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\11-customers-loyalty.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\12-expense-register.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\13-split-dialog.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\14-transfer-waiter.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\15-tab-recovery-inbox.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\17-completed-receipt.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\19-sale-correction-request.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\20-product-edit.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\21-stock-delivery.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\22-stock-count.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\23-operator-cashup.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\24-manager-cashup-review.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\25-manager-cashup-approval.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\26-count-all.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\28-mesh-network-warning.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\13-split-dialog-annotated.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\22-stock-count-annotated.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\26-count-all-annotated.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\01-bar-workspace-sell.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\02-products-catalogue.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\03-service-stock.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\04-cash-and-close.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\05-open-tabs.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\06-manage-workspace.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\07-opening-shift.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\08-till-unlock.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\09-payment-panel.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\10-sales-report.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\11-customers-loyalty.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\12-expense-register.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\13-split-dialog.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\14-transfer-waiter.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\15-tab-recovery-inbox.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\17-completed-receipt.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\19-sale-correction-request.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\20-product-edit.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\21-stock-delivery.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\22-stock-count.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\23-operator-cashup.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\24-manager-cashup-review.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\25-manager-cashup-approval.png",
+    ".tmp\\census-0291-final\\evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\26-count-all.png",
+    ".tmp\\census-0291-final\\screenshots\\01-bar-workspace-sell.png",
+    ".tmp\\census-0291-final\\screenshots\\02-products-catalogue.png",
+    ".tmp\\census-0291-final\\screenshots\\03-service-stock.png",
+    ".tmp\\census-0291-final\\screenshots\\04-cash-and-close.png",
+    ".tmp\\census-0291-final\\screenshots\\05-open-tabs.png",
+    ".tmp\\census-0291-final\\screenshots\\06-manage-workspace.png",
+    ".tmp\\census-0291-final\\screenshots\\07-opening-shift.png",
+    ".tmp\\census-0291-final\\screenshots\\08-till-unlock.png",
+    ".tmp\\census-0291-final\\screenshots\\09-payment-panel.png",
+    ".tmp\\census-0291-final\\screenshots\\10-sales-report.png",
+    ".tmp\\census-0291-final\\screenshots\\11-customers-loyalty.png",
+    ".tmp\\census-0291-final\\screenshots\\12-expense-register.png",
+    ".tmp\\census-0291-final\\screenshots\\13-split-dialog.png",
+    ".tmp\\census-0291-final\\screenshots\\14-transfer-waiter.png",
+    ".tmp\\census-0291-final\\screenshots\\15-tab-recovery-inbox.png",
+    ".tmp\\census-0291-final\\screenshots\\17-completed-receipt.png",
+    ".tmp\\census-0291-final\\screenshots\\19-sale-correction-request.png",
+    ".tmp\\census-0291-final\\screenshots\\20-product-edit.png",
+    ".tmp\\census-0291-final\\screenshots\\21-stock-delivery.png",
+    ".tmp\\census-0291-final\\screenshots\\22-stock-count.png",
+    ".tmp\\census-0291-final\\screenshots\\23-operator-cashup.png",
+    ".tmp\\census-0291-final\\screenshots\\24-manager-cashup-review.png",
+    ".tmp\\census-0291-final\\screenshots\\25-manager-cashup-approval.png",
+    ".tmp\\census-0291-final\\screenshots\\26-count-all.png",
+    ".tmp\\census-0291-final\\screenshots\\28-mesh-network-warning.png",
+    ".tmp\\census-0291-final\\screenshots\\annotated\\13-split-dialog-annotated.png",
+    ".tmp\\census-0291-final\\screenshots\\annotated\\22-stock-count-annotated.png",
+    ".tmp\\census-0291-final\\screenshots\\annotated\\26-count-all-annotated.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\01-bar-workspace-sell.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\02-products-catalogue.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\03-service-stock.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\04-cash-and-close.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\05-open-tabs.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\06-manage-workspace.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\07-opening-shift.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\08-till-unlock.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\09-payment-panel.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\10-sales-report.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\11-customers-loyalty.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\12-expense-register.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\13-split-dialog.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\14-transfer-waiter.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\15-tab-recovery-inbox.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\17-completed-receipt.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\19-sale-correction-request.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\20-product-edit.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\21-stock-delivery.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\22-stock-count.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\23-operator-cashup.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\24-manager-cashup-review.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\25-manager-cashup-approval.png",
+    ".tmp\\census-0291-final\\screenshots\\raw\\26-count-all.png"
+  ],
+  "afterFreeBytes": 228265984,
+  "reclaimedFileBytes": 32854196.0
+}

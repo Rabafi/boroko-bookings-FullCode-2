@@ -697,6 +697,13 @@ export default function HposManageHub() {
                 <small>Revenue after returns, excluding tax and tips {amount(p.currentRevenue)} · Posted COGS {amount(p.currentCost)}</small>
                 <small>Four matching weekdays, average gross profit {amount(p.baselineProfit)}. Revenue change {amount(p.revenueDelta)} less cost change {amount(p.costDelta)} gives profit change {amount(p.profitDelta)}.</small>
                 <small>Each average is rounded to the nearest cent. Price and product mix contributions are unavailable.</small>
+                {p.productBreakdown ? <details>
+                  <summary>Reconciled product changes</summary>
+                  {p.productBreakdown.slice(0,10).map(row=><small key={row.id} className="block">
+                    {row.name} · Revenue {amount(row.revenue)} · Posted cost {amount(row.cost)} · Profit change {amount(row.change)}
+                  </small>)}
+                  {p.productBreakdown.length>10&&<small>Showing the ten lowest changes of {p.productBreakdown.length} products.</small>}
+                </details>:<small>Product changes unavailable without complete direct-sale cost attribution.</small>}
                 {p.days.map(day=><div key={day.date}><strong>{day.date}</strong>
                   {day.journals.slice(0,6).map(j=><button key={j.id} type="button" className="block underline"
                     onClick={()=>navigate(`/restaurant/general-ledger?briefingDate=${encodeURIComponent(day.date)}&account=${encodeURIComponent(j.account)}&journal=${encodeURIComponent(j.id)}`)}>Review journal {j.id.slice(0,8)}</button>)}

@@ -71,6 +71,7 @@ export const BAR_LOCAL_SUITE_FILES = [
   'bar-local/manual-journal-drafts-contract.test.mjs',
   'bar-local/electron-runtime.test.mjs',
   'bar-local/desktop-release-transport.test.mjs',
+  'bar-local/build-compatibility.test.mjs',
   'bar-local/desktop-update-trust-bundle.test.mjs',
   'bar-local/sqlite-runtime.test.mjs',
   'bar-local/chooser-storage-context.test.mjs',

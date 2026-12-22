@@ -260,7 +260,7 @@ When you switch business or sign in again while data is loading, an earlier load
 
 In Manage > System Health > Local Recovery, review Your protection at a glance. The main button opens the next safe step. Expand Protection controls and advanced details for backup, copy and account controls. If a copy cannot be checked, reconnect the registered drive and choose Check copy status. The last test applies to the base named in its evidence. Test the latest base in isolation when prompted. An isolated test leaves live trading data unchanged.
 
-For a lost main PC, use I need to recover my Bar. Preserve each till and its saved operations. Restore on the replacement PC through Welcome > Restore an existing Bar. Activation needs verified fencing and reconciliation. After an interruption, check the saved operation’s status before starting another. Offline recovery help is also available at sign-in and contains no business details.
+For a lost main PC, use I need to recover my Bar. Preserve each till and its saved operations. Restore on the replacement PC through Welcome > Restore an existing Bar. Choose the restore time explicitly and check the device time zone shown beside the field. For a signed cloud point, choose a time at or before its last recoverable time. If the clock changes and the time is missing or occurs twice, choose an unambiguous time before continuing. Activation needs verified fencing and reconciliation. After an interruption, check the saved operation’s status before starting another. Offline recovery help is also available at sign-in and contains no business details.
 
 ## Commissioned local Bar · saved tab additions
 
@@ -380,3 +380,13 @@ Cloud Sync must already be enabled and the owner connection approved. Publicatio
 ### Local Bar · review unusually large sale movements
 
 In Stock, select an item under Read-only movement history and choose Review movement evidence. The review compares gross sale depletion with earlier operations of the same reason and base unit, using local posting dates. Returns are excluded. A comparison needs at least 20 earlier operations across five dates within 45 days. A signal is at least three times the median and one base unit above it. Check the listed operation and movement IDs in the ledger. A signal does not establish cause and cannot change stock. If the history exceeds 1,000 movements or changes during review, use an authorized dated ledger review.
+
+### Replenishment and posted product changes
+
+Open Purchase suggestions under Menu & stock. Use Plan replenishment to review the current outlet's usable stock and dated inbound. Choose Apply horizon to refresh the plan. If stock changes while the plan loads, refresh before preparing a reorder. A plan does not place an order.
+
+In Manage > Today, expand Posted POS gross profit and Reconciled product changes when available. Review the source journals for the dates shown. Product changes are withheld when direct-sale costs cannot be reconciled, including some returns, recipes and rounding differences. The comparison does not establish a price or product-mix cause.
+
+### When the Main Server needs an upgrade
+
+If the app reports that the Main Server is incompatible, preserve the existing Bar and contact an authorised Windows administrator. Reconcile saved work on every till and close shifts and tabs. The administrator should follow the guarded server upgrade procedure and verify the backup and service before trading resumes. If the upgrade fails, keep the checkpoint and logs and contact support.

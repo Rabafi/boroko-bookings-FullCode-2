@@ -2787,12 +2787,15 @@ const queryDefinitions = {
     }
   } },
   'accounting.journal_entries': { version: 1, capability: CAPABILITIES.ACCOUNTING_READ, validate: (payload: Payload) => {
-    const filters = validateQueryFilters(payload, ['from', 'to', 'account_code', 'limit', 'cursor'])
+    const filters = validateQueryFilters(payload, ['from', 'to', 'account_code', 'limit', 'cursor', 'product_profit_evidence'])
     return {
       ...filters,
       from: optionalDate(filters.from, 'from'),
       to: optionalDate(filters.to, 'to'),
-      account_code: optionalString(filters.account_code, 'account_code', { max: 64, trim: true })
+      account_code: optionalString(filters.account_code, 'account_code', { max: 64, trim: true }),
+      ...(filters.product_profit_evidence === undefined ? {} : {
+        product_profit_evidence: optionalBoolean(filters.product_profit_evidence, 'product_profit_evidence')
+      })
     }
   } },
   'accounting.period_close.checklist': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, validate: (payload: Payload) => {

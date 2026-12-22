@@ -20,6 +20,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { barLocalInputFingerprint } from './bar-local-build-inputs.mjs'
+import { verifyBarLocalCompatibility, verifyBarStageFileList } from './bar-local-compatibility.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(SCRIPT_DIR, '..')
@@ -212,6 +213,8 @@ async function verify(output, { checkSource = false } = {}) {
   const manifestPath = join(output, 'manifest.json')
   if (!existsSync(manifestPath)) fail(`Manifest is missing: ${manifestPath}`)
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  try { verifyBarStageFileList(walk(output), manifest.files) }
+  catch (error) { fail(error.message) }
   for (const required of REQUIRED) {
     if (!manifest.files?.[required]) fail(`Manifest is missing required file: ${required}`)
   }
@@ -249,6 +252,8 @@ async function verify(output, { checkSource = false } = {}) {
         fail(`Staged migration differs from source: ${name}. Re-stage with: node scripts/stage-bar-local-server.mjs`)
       }
     }
+    const compatibility = await verifyBarLocalCompatibility(REPO_ROOT, output)
+    console.log(`[stage-bar-local-server] Client capabilities match migration ${compatibility.migration}, ${compatibility.commands} commands and ${compatibility.queries} queries`)
     console.log(`[stage-bar-local-server] Source fingerprint and ${expected.length} migration(s) match the staged payload`)
   }
   console.log(`[stage-bar-local-server] Verified ${checked} files in ${output}`)
@@ -278,7 +283,7 @@ try {
   for (const required of REQUIRED) requireFile(join(staging, required), `Required payload file ${required}`)
   const manifest = await buildManifest(staging, sourceFingerprint)
   writeFileSync(join(staging, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-  await verify(staging)
+  await verify(staging, { checkSource: true })
   if (barLocalInputFingerprint(REPO_ROOT) !== sourceFingerprint) throw new Error('Local Bar sources changed while staging. Existing stage was preserved; retry after edits finish.')
   mkdirSync(dirname(output), { recursive: true })
   const previous = `${output}.previous-${process.pid}`

@@ -1668,7 +1668,7 @@ export class BarLocalClient {
       token: session.token, deviceId: credential.device_id, correlationId: this.#newCorrelationId()
     })
     if (response.status === 404 || response.status === 405) {
-      throw new BarLocalAdapterError('LOCAL_SERVICE_UPDATE_REQUIRED', 'The saved local Bar service does not support Manage PIN verification yet. Update or repair the existing service while preserving this Bar, then retry. Your PIN has not been verified.')
+      throw new BarLocalAdapterError('LOCAL_SERVICE_UPDATE_REQUIRED', 'The saved Main Server does not support Manage PIN verification. Ask an authorized Windows administrator to upgrade the existing Bar service after reconciling every till and closing shifts and tabs. Your PIN has not been verified.')
     }
     const body = this.#expectObject(response.body, 'manager PIN verification response')
     const error = normalizeErrorEnvelope(body, { status: response.status })
@@ -3174,7 +3174,7 @@ export class BarLocalClient {
     this._capabilitiesPromise = (async () => {
       const updateRequired = () => new BarLocalAdapterError(
         'LOCAL_SERVICE_UPDATE_REQUIRED',
-        'The local Bar service is older than this app expects (or a different build). Update or repair the Main Server service, then retry. No sale was taken.'
+        'The Main Server is incompatible with this app. Ask an authorized Windows administrator to upgrade the existing Bar service after reconciling every till and closing shifts and tabs. Preserve the database and verified backup. No sale was taken.'
       )
       let body
       try {
@@ -3182,7 +3182,7 @@ export class BarLocalClient {
         body = response.body
       } catch { throw updateRequired() }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0292'
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0294'
         || body.command_count !== 160 || body.query_count !== 107) {
         throw updateRequired()
       }

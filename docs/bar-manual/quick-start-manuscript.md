@@ -46,7 +46,7 @@ When you switch business or sign in again while data is loading, an earlier load
 Open **Open tabs** and look for **Saved tab addition**. Choose **Check status / retry original**. The addition may already have committed. If it was refused, choose **Dismiss refused attempt** and review the tab before adding again.
 ### Local Bar · urgent recovery
 
-Open Manage > System Health > Local Recovery. Read Your protection at a glance and follow its next step. If a copy cannot be checked, reconnect the registered drive and choose Check copy status under Protection controls and advanced details. Use I need to recover my Bar if the main PC is lost. Preserve every till and its saved operations. Offline recovery help is available at sign-in.
+Open Manage > System Health > Local Recovery. Read Your protection at a glance and follow its next step. If a copy cannot be checked, reconnect the registered drive and choose Check copy status under Protection controls and advanced details. Use I need to recover my Bar if the main PC is lost. Preserve every till and its saved operations. On the replacement PC, check the device time zone and choose the restore time explicitly. See the manual for clock-change guidance. Offline recovery help is available at sign-in.
 
 For an approved software update, an authorised manager can open Manage > System Health > Desktop application update. Check online when connected or select a signed local package. Review the version, resolve pending work and follow the backup and installation prompts. Trading remains available offline.
 

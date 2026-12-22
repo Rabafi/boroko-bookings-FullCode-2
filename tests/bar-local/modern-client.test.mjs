@@ -1853,7 +1853,7 @@ test('identity mapping fails closed for unmapped outlets and staff', () => {
 test('F28: capability permutations refuse stale/mismatched services and cache failure clears for retry', async () => {
   const validCapabilities = {
     ok: true, service: 'bar-local', version: '0.1.0',
-    migration_version: '0292_daily_count_selection_evidence.sql',
+    migration_version: '0294_posted_direct_product_profit_evidence.sql',
     command_count: 160, query_count: 107, network_policy: 'full'
   }
   const runCase = async (capabilitiesRoute) => {
@@ -1894,7 +1894,13 @@ test('F28: capability permutations refuse stale/mismatched services and cache fa
   for (const [label, route] of refusals) {
     const { harness, server } = await runCase(route)
     try {
-      await assert.rejects(harness.client.healthReady(), { code: 'LOCAL_SERVICE_UPDATE_REQUIRED' }, label)
+      await assert.rejects(harness.client.healthReady(), error => {
+        assert.equal(error.code, 'LOCAL_SERVICE_UPDATE_REQUIRED', label)
+        assert.match(error.message, /authorized Windows administrator/i, label)
+        assert.match(error.message, /every till.*closing shifts and tabs/i, label)
+        assert.match(error.message, /No sale was taken/i, label)
+        return true
+      }, label)
     } finally { harness.cleanup(); await server.close() }
   }
 

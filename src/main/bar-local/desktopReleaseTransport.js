@@ -25,21 +25,22 @@ export function localDesktopReleaseRepo(productId) {
 
 /** Deliver each authorized local offer once per availability period. A deferred
  * check retains the previous offer. Scope changes and failed checks clear it.
- * @param {{isLocalActive:()=>boolean,check:()=>Promise<any>,onOffer:(offer:{version:string,releaseNotes:string})=>void,onClear:()=>void}} options */
+ * @param {{isLocalActive:()=>boolean,check:(reconnected:boolean)=>Promise<any>,onOffer:(offer:{version:string,releaseNotes:string})=>void,onClear:()=>void}} options */
 export function createLocalDesktopOfferNotifier({ isLocalActive, check, onOffer, onClear }) {
   let version = ''
   let running = false
+  let reconnectPending = false
   function clear() {
     if (!version) return
     version = ''
     onClear()
   }
-  return async function notify() {
+  return async function notify(reconnected = false) {
     if (!isLocalActive()) { clear(); return }
-    if (running) return
+    if (running) { reconnectPending ||= reconnected === true; return }
     running = true
     try {
-      const result = await check()
+      const result = await check(reconnected === true)
       if (!isLocalActive()) { clear(); return }
       if (result?.deferred) return
       if (!result?.success || !result.updateAvailable || !result.latestVersion) { clear(); return }
@@ -47,7 +48,10 @@ export function createLocalDesktopOfferNotifier({ isLocalActive, check, onOffer,
       version = result.latestVersion
       onOffer({ version, releaseNotes: result.releaseNotes || '' })
     } catch { clear() }
-    finally { running = false }
+    finally {
+      running = false
+      if (reconnectPending) { reconnectPending = false; void notify(true) }
+    }
   }
 }
 
@@ -95,6 +99,7 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
   let downloadFlight = /** @type {Promise<any>|null} */ (null)
   let nextAttempt = 0
   let failures = 0
+  let lastReconnectAttempt = -Infinity
   let offer = /** @type {{version:string,notes:string}|null} */ (null)
   /** @template T @param {()=>Promise<T>} work */
   function serial(work) { const p = tail.then(work, work); tail = p.then(() => {}, () => {}); return p }
@@ -157,10 +162,12 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
     return { manifest, raw, base }
   }
 
-  /** @param {{automatic?:boolean}} [options] */
-  function check({ automatic = false } = {}) {
+  /** @param {{automatic?:boolean,reconnected?:boolean}} [options] */
+  function check({ automatic = false, reconnected = false } = {}) {
     if (checkFlight) return checkFlight
-    if (automatic && now() < nextAttempt) return Promise.resolve({ success: true, deferred: true, updateAvailable: false })
+    const reconnectAllowed = reconnected && now() - lastReconnectAttempt >= RETRY_DELAYS[0]
+    if (automatic && !reconnectAllowed && now() < nextAttempt) return Promise.resolve({ success: true, deferred: true, updateAvailable: false })
+    if (reconnectAllowed) lastReconnectAttempt = now()
     const task = serial(async () => {
       try {
         const result = await withPolicy(getOffer)

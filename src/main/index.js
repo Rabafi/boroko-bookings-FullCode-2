@@ -19,7 +19,7 @@ import { handleStartupRetry } from './startupRetry.js'
 /** @typedef {{profiles?: unknown, active_lodge_id?: unknown}} StartupProfileRegistryExpectedData */
 /** @typedef {{lodge_mesh_secret?: unknown}} StartupMeshSettingsExpectedData */
 
-import { app, shell, BrowserWindow, ipcMain, Notification, dialog, Menu, nativeImage, screen, safeStorage, session as electronSession, autoUpdater as electronAutoUpdater } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, Notification, dialog, Menu, nativeImage, screen, safeStorage, net, session as electronSession, autoUpdater as electronAutoUpdater } from 'electron'
 import { installBarRendererNetworkGuard } from './barRendererNetworkGuard.js'
 import { join, dirname, basename, resolve, relative as relativePath, isAbsolute } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -3301,7 +3301,7 @@ function initDesktopDeviceIdForUpdater() {
 let gatedUpdater = null
 
 /** @param {BrowserWindow} mainWindow Created by createWindow at startup.
- * @param {()=>{desktopUpdateCheck?:(automatic?:boolean)=>Promise<any>}|null} getLocalRuntime */
+ * @param {()=>{desktopUpdateCheck?:(automatic?:boolean,reconnected?:boolean)=>Promise<any>}|null} getLocalRuntime */
 function setupAutoUpdater(mainWindow, getLocalRuntime) {
   // Only run in production (not dev mode)
   if (is.dev) return
@@ -3407,7 +3407,7 @@ function setupAutoUpdater(mainWindow, getLocalRuntime) {
   // Local Bar checks stay quiet offline and require a verified local manager.
   const checkLocalDesktopRelease = createLocalDesktopOfferNotifier({
     isLocalActive: () => workspaceHost.isLocalBarActive(),
-    check: async () => getLocalRuntime()?.desktopUpdateCheck?.(true),
+    check: async reconnected => getLocalRuntime()?.desktopUpdateCheck?.(true, reconnected),
     onClear: () => {
       localDesktopOffer = null
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send('update:not-available', { phase: 'uptodate', localBar: true })
@@ -3420,8 +3420,15 @@ function setupAutoUpdater(mainWindow, getLocalRuntime) {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send('update:available', localDesktopOffer)
     }
   })
-  setTimeout(checkLocalDesktopRelease, 10000)
-  setInterval(checkLocalDesktopRelease, 60000)
+  const checkLocalWhenOnline = () => { if (net.isOnline()) void checkLocalDesktopRelease() }
+  let localNetworkOnline = net.isOnline()
+  setTimeout(checkLocalWhenOnline, 10000)
+  setInterval(checkLocalWhenOnline, 60000)
+  setInterval(() => {
+    const online = net.isOnline()
+    if (online && !localNetworkOnline) void checkLocalDesktopRelease(true)
+    localNetworkOnline = online
+  }, 5000)
 
   // Then re-check every 4 hours (gated through Command Central rollout)
   setInterval(() => { runGatedCheck(mainWindow, 'periodic').catch(() => {}) }, 4 * 60 * 60 * 1000)
@@ -5094,7 +5101,7 @@ app.whenReady().then(async () => {
    * on the returned runtime instance; its public class declaration omits them.
    * @typedef {import('./bar-local/electronRuntime.js').BarLocalElectronRuntime & {
    *   desktopUpdateStatus?: () => Promise<DesktopUpdateStatusProducerExpectedView>,
-   *   desktopUpdateCheck?: (automatic?: boolean) => Promise<any>,
+   *   desktopUpdateCheck?: (automatic?: boolean, reconnected?: boolean) => Promise<any>,
    *   desktopUpdateCanShowOffer?: () => Promise<boolean>,
    *   desktopUpdateDownload?: () => Promise<any>,
    *   desktopUpdateInstall?: (request: unknown) => unknown

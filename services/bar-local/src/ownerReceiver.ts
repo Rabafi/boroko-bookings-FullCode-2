@@ -7,6 +7,7 @@ import { hashOwnerPassword, verifyOwnerPassword, dummyOwnerPasswordVerify, norma
 import { digest, equalSignature, seal, sign, unseal } from './ownerCrypto.js';
 import { createRateLimiter } from './rate-limit.js';
 import { projectPublishedBriefing } from './ownerBriefingProjection.js';
+import { isOwnerReportDate, ownerReportPeriodError } from './ownerReportPeriod.js';
 import type { Pool, PoolClient } from './pg.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 interface OwnerReceiverOptions {
@@ -250,8 +251,7 @@ export async function startOwnerReceiver(options: OwnerReceiverOptions) {
             if (req.method === 'GET' && briefing) {
                 const keyId = keyIdentifier(briefing[1]);
                 const day = url.searchParams.get('date');
-                if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day + 'T00:00:00Z'))
-                    || new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) !== day) throw new Refusal(400, 'Choose a valid briefing date.');
+                if (!isOwnerReportDate(day)) throw new Refusal(400, 'Choose a valid briefing date.');
                 const link = (await pool.query('SELECT authority_id,business_id,outlet_id,active,revoked FROM bar_owner.links WHERE key_id=$1 AND owner_id=$2', [keyId, owner.id])).rows[0];
                 if (!link) throw new Refusal(404, 'This Bar was not found.');
                 if (!link.active || link.revoked) throw new Refusal(403, 'This Bar connection is not active.');
@@ -275,11 +275,10 @@ export async function startOwnerReceiver(options: OwnerReceiverOptions) {
                 if (!link.active || link.revoked)
                     throw new Refusal(403, 'This Bar connection is not active. Ask its owner to approve or reconnect it.');
                 const from = url.searchParams.get('from'), to = url.searchParams.get('to');
-                const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-                if (!from || !to || !datePattern.test(from) || !datePattern.test(to) || Number.isNaN(Date.parse(`${from}T00:00:00Z`)) || Number.isNaN(Date.parse(`${to}T00:00:00Z`)) || from > to)
+                const periodError = ownerReportPeriodError(from, to);
+                if (periodError === 'invalid')
                     throw new Refusal(400, 'Choose a valid date range.');
-                const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
-                if (days > 93)
+                if (periodError === 'too_long')
                     throw new Refusal(400, 'Choose a period of 93 days or less.');
                 const data = await pool.query(`
           WITH scoped AS (
@@ -355,11 +354,10 @@ export async function startOwnerReceiver(options: OwnerReceiverOptions) {
                 if (!link.active || link.revoked)
                     throw new Refusal(403, 'This Bar connection is not active. Ask its owner to approve or reconnect it.');
                 const from = url.searchParams.get('from'), to = url.searchParams.get('to');
-                const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-                if (!from || !to || !datePattern.test(from) || !datePattern.test(to) || Number.isNaN(Date.parse(`${from}T00:00:00Z`)) || Number.isNaN(Date.parse(`${to}T00:00:00Z`)) || from > to)
+                const periodError = ownerReportPeriodError(from, to);
+                if (periodError === 'invalid')
                     throw new Refusal(400, 'Choose a valid date range.');
-                const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
-                if (days > 93)
+                if (periodError === 'too_long')
                     throw new Refusal(400, 'Choose a period of 93 days or less.');
                 const result = await pool.query(`
           WITH scoped AS (

@@ -5860,7 +5860,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   // local path instead of reporting a suspended workspace.
   runtime.desktopUpdateStatus = desktopUpdateStatus
   runtime.desktopUpdateCanShowOffer = desktopUpdateCanShowOffer
-  runtime.desktopUpdateCheck = async (automatic = false) => {
+  runtime.desktopUpdateCheck = async (automatic = false, reconnected = false) => {
     if (runtime.training || runtime.switchingWorkspace || runtime.desktopUpdateInProgress || runtime.mode !== AUTHORITY_MODES.BAR_LOCAL
       || (workspaceHost && !workspaceHost.isLocalBarActive())) return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'Sign in to the local Bar to check updates.' }
     try { await runtime.adminStatus() } catch { return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'An authorized local manager must check updates.' } }
@@ -5868,7 +5868,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     const state = await desktopUpdateStatus()
     if (state.availability === 'ready') return { success: true, local: true, updateAvailable: true, latestVersion: state.version, state }
     if (!desktopRelease) return { success: false, code: 'UPDATE_PRODUCT_MISMATCH', error: 'No local release channel is configured.' }
-    return desktopRelease.check({ automatic })
+    return desktopRelease.check({ automatic, reconnected })
   }
   runtime.desktopUpdateDownload = async () => {
     if (!desktopRelease) return { success: false, code: 'UPDATE_PRODUCT_MISMATCH', error: 'No local release channel is configured.' }

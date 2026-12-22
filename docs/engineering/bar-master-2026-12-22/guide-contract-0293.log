@@ -1,0 +1,42 @@
+
+> tsa-bonno-hospitalityos@1.5.8 test:bar-guides
+> node ./tests/bar-guides-contract.test.mjs
+
+✖ approved Bar guide manifest matches both release PDFs (3.2155ms)
+✔ hospitality-pos packages only the approved Bar guide pair and manifest (1.5476ms)
+✔ Bar guide resolver accepts fixed IDs and rejects arbitrary identifiers or paths (10.6314ms)
+﹣ existing directory package contains the approved guide pair (0.9422ms) # directory package is not present; run the Bar packaging gate to verify packaged resources
+✔ Help & guides is exposed from the actual Bar Hpos top-right menu (2.129ms)
+✔ main process delegates Bar guide IPC to the tested registration module (3.2025ms)
+✔ Bar guide handlers execute open and save successfully for both document IDs (14.2478ms)
+✔ Bar guide save reports cancellation without copying for both document IDs (7.3932ms)
+✔ Bar guide save reports copy failures safely (6.8089ms)
+✔ Bar guide open reports viewer failures safely for both document IDs (6.3409ms)
+✔ Bar guide handlers report missing packaged files without opening a dialog (6.0308ms)
+✔ Bar Till initializes outlet state before favourite effects read it (0.5363ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 10
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 76.3267
+
+✖ failing tests:
+
+test at tests\bar-guides-contract.test.mjs:63:1
+✖ approved Bar guide manifest matches both release PDFs (3.2155ms)
+  AssertionError [ERR_ASSERTION]: Tsa-Bonno-Bar-Customer-Manual.pdf must exist
+      at TestContext.<anonymous> (file:///C:/Users/Botswapelo%20Studios/Documents/Work/Tsa%20Bonno%20HospitalityOS/tests/bar-guides-contract.test.mjs:73:12)
+      at Test.runInAsyncScope (node:async_hooks:228:14)
+      at Test.run (node:internal/test_runner/test:1118:25)
+      at Test.start (node:internal/test_runner/test:1015:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

@@ -59,3 +59,40 @@ test('explicit POS postings and overlapping sale identities cannot imply cost co
     }, briefing), /Explicit POS posting has no verified cost coverage/)
   }
 })
+
+test('product changes require per-journal posted evidence and reconcile to the totals', async () => {
+  const withProducts = async (name, filters) => {
+    const r = await query(name, filters)
+    if (name === 'accounting.journal_entries') {
+      assert.equal(filters.product_profit_evidence, true)
+      const current = filters.from === dates[0]
+      r.data[0].product_profit_evidence = {
+        basis: 'posted_direct_sale_lot_cost_v1',
+        rows: [
+          { product_id: id(50), name: 'Product A', revenue: current ? '80.00' : '50.00', cost: '40.00' },
+          { product_id: id(51), name: 'Product B', revenue: current ? '40.00' : '50.00', cost: current ? '30.00' : '20.00' }
+        ]
+      }
+    }
+    return r
+  }
+  const p = await loadBriefingGrossProfit(withProducts, briefing)
+  assert.equal(p.productBreakdown.length, 2)
+  assert.equal(p.productBreakdown.reduce((sum, row) => sum + row.change, 0), p.profitDelta)
+  assert.equal(p.productBreakdown[0].name, 'Product B')
+  for (const mutate of [
+    e => { delete e.basis },
+    e => { e.rows[0].cost = '41.00' },
+    e => { e.rows[1].product_id = e.rows[0].product_id },
+    e => { e.rows[0].revenue = null }
+  ]) {
+    const result = await loadBriefingGrossProfit(async (name, filters) => {
+      const r = await withProducts(name, filters)
+      if (name === 'accounting.journal_entries') mutate(r.data[0].product_profit_evidence)
+      return r
+    }, briefing)
+    assert.equal(result.productBreakdown, null)
+    assert.equal(result.currentProfit, p.currentProfit)
+  }
+  assert.equal((await loadBriefingGrossProfit(query, briefing)).productBreakdown, null)
+})

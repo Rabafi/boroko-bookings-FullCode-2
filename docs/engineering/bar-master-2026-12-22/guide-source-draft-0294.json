@@ -1,0 +1,34 @@
+{
+  "classification": "unapproved local source review only",
+  "release_approval": false,
+  "files": [
+    {
+      "name": "Tsa-Bonno-Bar-Customer-Manual-DRAFT.pdf",
+      "sha256": "24e76db62249c375698254abe8eb820e4ae23d67368b3c8102a0332e3e164138",
+      "source_sha256": "27d059a31d2071e0ce6de0a4406dd2b4a18d4ea50be8653e6b24a071543ec530",
+      "pages": 16,
+      "outline_entries": 43,
+      "watermark_on_every_page": true,
+      "nonempty_pages": true,
+      "bookmark_destinations_valid": true,
+      "page_dimensions_points": [
+        595.3,
+        841.9
+      ]
+    },
+    {
+      "name": "Tsa-Bonno-Bar-Quick-Start-DRAFT.pdf",
+      "sha256": "b34b9951ac4877b1d16046d3251e3e0f2d46ae30954ae87aebefbdefa585692a",
+      "source_sha256": "98babee9d34ec9b91e252d91e84e20f85f400fbed4d03b6f5a9dbc269033ded4",
+      "pages": 3,
+      "outline_entries": 14,
+      "watermark_on_every_page": true,
+      "nonempty_pages": true,
+      "bookmark_destinations_valid": true,
+      "page_dimensions_points": [
+        595.3,
+        841.9
+      ]
+    }
+  ]
+}

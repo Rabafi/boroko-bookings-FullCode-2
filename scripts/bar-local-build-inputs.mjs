@@ -8,7 +8,9 @@ const INPUTS = [
   'services/bar-local/packaging', 'services/bar-local/package.json',
   'services/bar-local/package-lock.json', 'services/bar-local/tsconfig.json',
   'packages/bar-contracts/src', 'packages/bar-contracts/package.json', 'packages/bar-contracts/tsconfig.json',
-  'scripts/stage-bar-local-server.mjs', 'scripts/bar-local-build-inputs.mjs', 'package-lock.json'
+  'src/main/bar-local/client.js', 'legacy-pos/src/main/bar-local/client.js',
+  'scripts/stage-bar-local-server.mjs', 'scripts/bar-local-build-inputs.mjs',
+  'scripts/bar-local-compatibility.mjs', 'package-lock.json'
 ]
 
 export function barLocalInputFingerprint(root) {

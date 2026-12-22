@@ -726,7 +726,7 @@ export async function assertRuntimeUpdateMigrationSafe(manifest: UpdateManifest,
     const info = await lstat(installed).catch(() => null)
     if (!info?.isFile() || info.isSymbolicLink() || await hashFile(installed) !== file.sha256) {
       throw new UpdateValidationError('UPDATE_REPROVISION_REQUIRED',
-        'This package changes the database migrations. Reconcile till queues, close shifts and tabs, then run the approved elevated Bar server installer with -Upgrade. The service cannot safely provision the schema.')
+        'This package changes the database migrations. Reconcile every till queue, close shifts and tabs, then have an authorized Windows administrator run the approved elevated Bar server installer with -Upgrade -ConfirmDeviceQueuesReconciled. The installer verifies a backup and isolated restore before provisioning.')
     }
   }
 }

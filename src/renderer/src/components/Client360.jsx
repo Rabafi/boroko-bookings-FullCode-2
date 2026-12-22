@@ -345,7 +345,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
 
       {/* Tab content */}
       {activeTab === 'overview' && <SupportEvidencePanel businessId={lodgeId}
-        openCases={supportPage?.open_count ?? null} />}
+        openCases={supportLoading || supportError ? null : supportPage?.open_count ?? null} />}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Section title="License & Subscription" icon={CreditCard}>

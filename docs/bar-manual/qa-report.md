@@ -1,5 +1,11 @@
 # Candidate v2 QA report — Tsa Bonno Bar customer manual and quick-start
 
+## 22 December replacement recovery time
+
+The manual and quick-start source explain explicit restore time entry. Focused
+time-conversion tests passed. Capture and inspect the changed wizard fields,
+review PDF pagination and obtain content approval before packaging.
+
 ## 22 December preferred supplier candidate
 
 S40 shows the confirmed unit-cost review in the isolated rendered test. The
@@ -134,3 +140,5 @@ Approval remains open. V8R2-03, V10-SCOPE-01, V9-02 owner/cashier/bartender usab
 Superseding the earlier candidate v11 failure status: npm run test:bar-guide-behavior passes 39 tests, 0 failures, 0 skipped, exit 0. The prior 34/38 report and red journal mock reproduction remain preserved. Repairs are limited to the test fixture/mock and candidate-only scratch PDF builder guard; no Bar runtime behavior changed in this follow-up. Exact v11 hashes and BAR-DOC-082 screenshot/coverage rows remain unchanged.
 
 Classification: mocked renderer/component plus generated scratch-PDF regression. Not real Electron, RPC, released binary, cashier usability or offline package evidence. V8R2-03, V10-SCOPE-01, V9-02, independent approval, official manifest/package parity and ordinary cashier offline Help & guides remain open.
+
+0293/0294 guide review remains open. Check the replenishment, product-profit and incompatible-server guidance against the installed build. Capture affected screens and inspect downstream pagination before approval. No manifest was promoted.

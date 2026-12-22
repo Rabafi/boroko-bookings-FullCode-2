@@ -39,6 +39,7 @@
 "H4","Recovery","Resolve a multi-till identity conflict and preserve the original operation","56","source+component","S27;S28","candidate v2; visual review complete; content approval pending"
 
 "H5","Recovery","Export complete AP bank and tax reports and act on a reason code","56-57","source+component+disposable Electron IPC","S30","candidate v6; content and visual approval plus official manifest/package update pending"
+"H6","Recovery","Choose an explicit replacement restore time and check the device time zone","53; quick-start page 4","source+unit tests","none","screenshot capture, PDF review and approval pending"
 "W14-20261222","Manager","Review prior-day sales briefing","Pending pagination","source+component fixture","S31","candidate capture; PDF review pending"
 "W05-20261222","Till","Review available alternatives","Pending pagination","source+component fixture","S32","candidate capture; PDF review pending"
 "W14c-20261222","Manager","Compare four complete comparable weekdays","Pending pagination","source+component+isolated PostgreSQL","S33","candidate capture; PDF review pending"
@@ -56,3 +57,6 @@
 "NEXT36-expense-briefing-20261222","Manager with accounting access","Review posted expense changes for active accounts and open source journals","Pending pagination","source+focused tests+browser fixture","S45","candidate capture; PDF review pending"
 "NEXT35-movement-review-20261222","Stock viewer","Review unusually large sale movements against earlier operations","Pending pagination","source+focused tests+browser fixture","S46","candidate capture; PDF review pending"
 "NEXT35-count-evidence-20261222","Stock reviewer","Inspect original daily count selection evidence after counting","Pending pagination","source+isolated PostgreSQL+browser fixture","S47","candidate capture; PDF review pending"
+"NEXT35-pagination-20261222","Stock reviewer","Refresh a changed replenishment plan","Pending pagination","source+focused tests","","Updated text; screenshot review pending"
+"NEXT36-product-profit-20261222","Owner with reporting and accounting access","Review reconciled direct-sale product changes","Pending pagination","source+focused tests","","Updated text; screenshot review pending"
+"Server-upgrade-20261222","Authorised Windows administrator","Recover safely after Main Server incompatibility","Pending pagination","source+focused tests","","Updated text; installed qualification pending"

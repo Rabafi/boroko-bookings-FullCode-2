@@ -1,0 +1,1 @@
+[stage-bar-local-server] Staged payload is stale: manifest source_fingerprint 5538640a9205281ab73cb55957b20c67bd1d63f92822994270a9e849eb8bb5c6 does not match current local Bar source 696fe66ff106c10feadc8beb046697ce383c87078859638e8f057c3ccb389a4f. Re-stage with: node scripts/stage-bar-local-server.mjs
