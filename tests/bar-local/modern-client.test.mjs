@@ -1853,7 +1853,7 @@ test('identity mapping fails closed for unmapped outlets and staff', () => {
 test('F28: capability permutations refuse stale/mismatched services and cache failure clears for retry', async () => {
   const validCapabilities = {
     ok: true, service: 'bar-local', version: '0.1.0',
-    migration_version: '0291_catalogue_price_reversal.sql',
+    migration_version: '0292_daily_count_selection_evidence.sql',
     command_count: 160, query_count: 107, network_policy: 'full'
   }
   const runCase = async (capabilitiesRoute) => {

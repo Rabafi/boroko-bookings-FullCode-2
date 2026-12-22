@@ -304,6 +304,8 @@ Manage > Today may also show a same-weekday sales comparison when four earlier c
 
 With accounting access, expand Posted POS gross profit to review revenue excluding tax and tips, posted cost of goods sold and the change against the four matching weekdays. Open a journal to review its source. Profit is unavailable when revenue and cost postings cannot be fully reconciled. The comparison does not identify price or product mix contributions.
 
+With accounting access, expand Posted expense documents to review the largest changes for active expense accounts. The amount is compared with the median of the four matching weekdays. The percentage uses that positive median as its baseline. Open a source journal to check the posting. Payroll, cost of goods sold and manual journals are excluded. Accounts without a positive comparable baseline are omitted.
+
 ### Local Bar · Today accounting checks
 
 Managers with accounting access can see links to bank reconciliation, draft supplier documents, unfinished payroll and journal checks for the current month. Open the relevant workspace to review the source records. The journal link opens the indicated close month. A missing or incomplete check is shown as unavailable. Refresh Today to check again. These links do not approve, post or close anything.
@@ -337,6 +339,11 @@ evidence is available. Reasons appear after a count is recorded. Review any
 variance separately. Managers with settings access can change the limit for
 future daily selections. Refresh to check the current status.
 
+After a count is recorded, expand Original selection evidence to see the
+saved balance, recorded cost and recent source references used for selection.
+Older saved jobs may have no original evidence. The blind count sheet keeps
+this information hidden.
+
 In Stock Pro, a blind count shows the lot and saved unit or bottle conversion without the expected quantity. Record the count evidence first. Review any variance in Stock and select its disposition before separate manager approval. A changed lot or conversion requires a fresh count.
 
 The owner can open Bulk price review in the sellable catalogue. Select products and enter a fixed change or percentage, the tax basis and effective business date. Review the old and new prices, available margin and pack variants. Only selected products change. A different authorised manager approves the reviewed batch. Keep the source operation ID shown after confirmation. If a reply is lost, check the saved price batch before attempting another change. Future dates require a supported scheduling workflow. To review a prospective reversal dated today, enter the confirmed batch’s operation ID under Reverse a confirmed price batch. Review the current and restored prices, enter a reason and obtain a different authorised manager’s approval. If the reply is lost, check the saved reversal before making another change. A changed price or previously reversed batch cannot be reversed again.
@@ -369,3 +376,7 @@ In Payroll, review the prepared snapshot. If its approved sources changed, enter
 In Manage > Today, an owner with settings and report access can choose Publish owner summary. Review the date and confirmation. The fixed summary includes recorded sales, returns, tax, tips and the average completed sale. Four comparable weekdays appear when the recorded closed-shift windows match. Expenses and profit are excluded.
 
 Cloud Sync must already be enabled and the owner connection approved. Publication queues a local revision. The Manager owner view shows it after successful delivery. Select the matching To date. An offline saved copy shows its last receipt time. If the local result is uncertain, return to Today in the same owner session and retry the saved publication before starting another.
+
+### Local Bar · review unusually large sale movements
+
+In Stock, select an item under Read-only movement history and choose Review movement evidence. The review compares gross sale depletion with earlier operations of the same reason and base unit, using local posting dates. Returns are excluded. A comparison needs at least 20 earlier operations across five dates within 45 days. A signal is at least three times the median and one base unit above it. Check the listed operation and movement IDs in the ledger. A signal does not establish cause and cannot change stock. If the history exceeds 1,000 movements or changes during review, use an authorized dated ledger review.

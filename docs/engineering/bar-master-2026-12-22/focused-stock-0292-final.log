@@ -1,0 +1,12 @@
+✔ read-only stock movement review shows the baseline and source evidence (7173.5634ms)
+✔ compares distinct prior operations on multiple dates and excludes legitimate receipts and conversions (101.2378ms)
+✔ groups movement lines for one operation and requires sample and materiality (17.9252ms)
+✔ requires complete same-scope and same-watermark pages and caps history (10.3406ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8812.1547

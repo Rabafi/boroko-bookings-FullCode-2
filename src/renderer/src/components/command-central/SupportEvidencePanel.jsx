@@ -72,7 +72,8 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
   return <section className="bg-gray-800 rounded-xl p-4 space-y-2" aria-label="Retained support evidence">
     <h3 className="text-sm font-semibold text-white">Support evidence</h3>
     <p className="text-xs text-gray-300">{snapshot.freshness} · observed {snapshot.observedAt} · revision {snapshot.revision}</p>
-    <p className="text-xs text-gray-300">App version · {snapshot.appVersion || 'Unknown'}</p>
+    <p className="text-xs text-gray-300">Local Bar service version · {snapshot.serviceVersion || 'Unknown'}</p>
+    <p className="text-xs text-gray-400">Version support status · Unknown. {snapshot.versionReview.nextAction}</p>
     <p className="text-xs text-gray-300">Licence · {snapshot.licenceAssignment || 'Assignment unknown'} · {snapshot.licenceAcknowledged === null ? 'Acknowledgement unknown' : snapshot.licenceAcknowledged ? 'Acknowledged' : 'Acknowledgement missing'}</p>
     <p className="text-xs text-gray-300">Pending local operations · {snapshot.pendingOperations ?? 'Unknown'}</p>
     <p className="text-xs text-gray-300">Last reporting receipt · {snapshot.lastReportingReceipt || 'Unknown'} · Last Sync attempt · Unknown</p>

@@ -11,6 +11,27 @@ const labels = {
 const statusLabels = { open: 'Awaiting count', pending: 'Awaiting variance review', conflict: 'Recount required',
   no_variance: 'Count recorded', applied: 'Variance reviewed', unavailable: 'Item unavailable' }
 
+function SelectionEvidence({ evidence }) {
+  if (!evidence) return <p>Original selection evidence is unavailable for this saved job.</p>
+  return <details>
+    <summary>Original selection evidence</summary>
+    <p>Saved {new Date(evidence.captured_at).toLocaleString()} · Source revision {evidence.source_revision} · {evidence.time_zone}</p>
+    <p>Recorded balance {evidence.balance_quantity} · Stock version {evidence.balance_version}</p>
+    {evidence.unit_cost === null ? <p>Recorded unit cost was unavailable.</p> : <p>
+      Unit cost {evidence.currency} {evidence.unit_cost} · Recorded value {evidence.currency} {evidence.recorded_value}
+      {' '}· Movement {evidence.cost_movement_id} · Operation {evidence.cost_operation_id}
+    </p>}
+    <p>Variance dates in 45 days {evidence.variance_days} · Sale usage operations in 45 days {evidence.usage_operations}
+      {' '}· Last recorded count {evidence.last_count_date || 'Unavailable'}</p>
+    {evidence.variance_sources.length > 0 && <ul>{evidence.variance_sources.map(source =>
+      <li key={source.count_id}>Count {source.count_id} · {new Date(source.created_at).toLocaleString()}</li>)}</ul>}
+    {evidence.usage_sources.length > 0 && <ul>{evidence.usage_sources.map(source =>
+      <li key={source.movement_id}>Movement {source.movement_id} · Operation {source.operation_id}
+        {' '}· {new Date(source.created_at).toLocaleString()}</li>)}</ul>}
+    <small>Source lists show up to ten recent records each.</small>
+  </details>
+}
+
 // Reviewer-only projection. Blind sheets and count approval retain their own contracts.
 export default function DailyCountShortlist({ outletId, actorStaffId, canManageSettings = false, onPendingChange }) {
   const [result, setResult] = useState(null)
@@ -54,7 +75,10 @@ export default function DailyCountShortlist({ outletId, actorStaffId, canManageS
     {error && <ErrorNotice>{error}</ErrorNotice>}
     {!result && !error ? <p role="status">Checking the local daily plan…</p> : result && <>
       <p>{result.date} · Saved daily selection</p>
-      {result.items.length ? <ul>{result.items.map(item => <li key={item.id}>{item.name} · {item.unit} · {item.reason ? labels[item.reason] + ' · ' : ''}{statusLabels[item.status]}</li>)}</ul>
+      {result.items.length ? <ul>{result.items.map(item => <li key={item.id}>
+        {item.name} · {item.unit} · {item.reason ? labels[item.reason] + ' · ' : ''}{statusLabels[item.status]}
+        {item.countId && <SelectionEvidence evidence={item.evidence} />}
+      </li>)}</ul>
         : <p>No eligible items were selected.</p>}
       <small>Reasons reflect the original selection. Count and approval remain separate actions.</small>
       {canManageSettings && <form onSubmit={event => { event.preventDefault(); void save() }}>

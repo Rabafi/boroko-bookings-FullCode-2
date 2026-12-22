@@ -52,7 +52,7 @@ export async function loadBriefingExpenseComparison(query, briefing, isCurrent =
   for (const row of await pages('accounting.accounts.list', { type: 'expense', include_inactive: true })) {
     if (!row || !CODE.test(String(row.account_code)) || typeof row.name !== 'string' || !row.name || row.name.length > 160
       || row.type !== 'expense' || typeof row.active !== 'boolean' || accounts.has(row.account_code)) throw new Error('Invalid expense account evidence.')
-    accounts.set(row.account_code, { code: row.account_code, name: row.name, amounts: new Map(), sources: [] })
+    accounts.set(row.account_code, { code: row.account_code, name: row.name, active: row.active, amounts: new Map(), sources: [] })
   }
   const journalIds = new Set(), sourceKeys = new Set()
   for (const date of dates) {
@@ -107,15 +107,22 @@ export async function loadBriefingExpenseComparison(query, briefing, isCurrent =
   }
   const changes = []
   for (const account of accounts.values()) {
+    // Inactive accounts still participate in source verification above, but
+    // cannot be presented as an active account explanation.
+    if (!account.active) continue
     const current = account.amounts.get(dates[0]) || 0
     const prior = dates.slice(1).map(date => account.amounts.get(date) || 0).sort((a, b) => a - b)
     const sum = BigInt(prior[1]) + BigInt(prior[2])
     // Round half a cent away from zero.
     const median = Number(sum < 0n ? -((-sum + 1n) / 2n) : (sum + 1n) / 2n)
     const delta = safe(current - median)
-    if (safe(median) === null || delta === null || delta === 0) continue
+    if (safe(median) === null || median <= 0 || delta === null || delta === 0) continue
+    const numerator = BigInt(delta) * 10000n, denominator = BigInt(median)
+    const magnitude = numerator < 0n ? -numerator : numerator
+    const rounded = (magnitude + denominator / 2n) / denominator
+    const percentBps = safe(Number(numerator < 0n ? -rounded : rounded))
     changes.push({ code: account.code, name: account.name, currentCents: current, medianCents: median,
-      deltaCents: delta, dates, sources: account.sources })
+      deltaCents: delta, percentBps, dates, sources: account.sources })
   }
   return changes.sort((a, b) => Math.abs(b.deltaCents) - Math.abs(a.deltaCents) || a.code.localeCompare(b.code)).slice(0, 3)
 }

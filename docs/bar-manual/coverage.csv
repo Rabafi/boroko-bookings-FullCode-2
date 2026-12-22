@@ -53,3 +53,6 @@
 "NEXT33-slow-movers-20261222","Catalogue manager with report access","Review stocked products with a verified old recorded sale","Pending pagination","source+focused tests+browser fixture","S42","candidate capture; PDF review pending"
 "NEXT32-basket-history-20261222","Cashier","Undo recent uncommitted basket edits","Pending pagination","source+focused tests+browser fixture","S43","candidate capture; PDF review pending"
 "NEXT33-price-reversal-20261222","Owner with catalogue access","Review and approve a prospective price reversal and check the original operation","Pending pagination","source+focused tests+browser fixture","S44","candidate capture; PDF review pending"
+"NEXT36-expense-briefing-20261222","Manager with accounting access","Review posted expense changes for active accounts and open source journals","Pending pagination","source+focused tests+browser fixture","S45","candidate capture; PDF review pending"
+"NEXT35-movement-review-20261222","Stock viewer","Review unusually large sale movements against earlier operations","Pending pagination","source+focused tests+browser fixture","S46","candidate capture; PDF review pending"
+"NEXT35-count-evidence-20261222","Stock reviewer","Inspect original daily count selection evidence after counting","Pending pagination","source+isolated PostgreSQL+browser fixture","S47","candidate capture; PDF review pending"

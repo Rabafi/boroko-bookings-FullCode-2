@@ -35,7 +35,7 @@ test('groups verified structured signals without names, text or duplicate retrie
 })
 
 test('snapshot projection is scoped and missing evidence remains unknown', () => {
-  const snapshot = { kind: 'bar-support-snapshot', version: 1, complete: true, business_id: 'business', authority_id: 'a',
+  const snapshot = { kind: 'bar-support-snapshot', version: 1, complete: true, business_id: 'business', authority_id: 'a', product_id: 'hospitality-pos',
     revision: 4, generation: 2, observed_at: at(1), product_version: '1.5.8', licence: { assignment_state: 'assigned', installation_ack: false },
     local_state: { pending_operations: 2 }, categories: { reporting: { last_verified_at: at(2) } } }
   const wrapper = { revision: 4, snapshot }
@@ -43,6 +43,12 @@ test('snapshot projection is scoped and missing evidence remains unknown', () =>
   assert.equal(projection.licenceAcknowledged, false)
   assert.equal(projection.lastSyncAttempt, null)
   assert.equal(projection.incidentCoverage, 'unknown')
+  assert.equal(projection.serviceVersion, '1.5.8')
+  assert.equal(projection.versionReview.status, 'unknown')
+  assert.match(projection.versionReview.nextAction, /approved support guidance/)
+  assert.equal(projectSupportSnapshot({ ...wrapper, snapshot: { ...snapshot, product_id: 'other' } }, 'business', now).serviceVersion, null)
+  assert.equal(projectSupportSnapshot({ ...wrapper, snapshot: { ...snapshot, product_version: 'customer text' } }, 'business', now).serviceVersion, null)
+  assert.match(projectSupportSnapshot(wrapper, 'business', now + 8 * 86400000).versionReview.nextAction, /fresh authorized/)
   assert.equal(projectSupportSnapshot(wrapper, 'other', now), null)
   assert.equal(projectSupportSnapshot({ ...wrapper, revision: 5 }, 'business', now), null)
   assert.equal(projectSupportSnapshot(wrapper, 'business', now + 8 * 86400000).freshness, 'stale')

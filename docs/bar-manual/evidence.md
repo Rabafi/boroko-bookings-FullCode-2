@@ -162,3 +162,13 @@ The earlier candidate v11 maintained behavior result of 34/38 is preserved in it
 22 December 2026: Candidate S33 shows the expanded four-weekday comparison with fictional records. Its raw and annotated images are in the 22 December engineering guide captures. The comparison requires matching recorded closed-shift windows and may be unavailable. The narrow-screen keyboard recovery check passed with forced colours and enlarged display. Independent usability, screen-reader, approved PDF and packaged guide checks remain open.
 
 22 December 2026: S44 captures the rendered price reversal review with a fictional source operation, current and restored price, reason and separate manager approval control. Reproduce the raw and numbered annotated files with `BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH` set to an installed Chromium executable and `node scripts/capture-bar-price-reversal.mjs`. The isolated rendered approval, lost-reply and scope-switch tests pass. The capture is a component view awaiting guide layout, visual PDF review and approval. No approved guide or manifest was changed.
+
+22 December 2026: S45 shows the fictional posted expense comparison, positive weekday median and source journal link. Reproduce the raw image by setting `BAR_EXPENSE_BRIEFING_CAPTURE` to `docs/bar-manual/assets/screenshots/raw/45-posted-expense-briefing.png` and running `node --test tests/bar-briefing-expense-rendered.test.mjs` with an installed Chromium path in `BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH`. Run `node scripts/annotate-bar-expense-briefing.mjs` for the annotated image. The isolated rendered source-link check passed. Approved guides and manifest remain unchanged.
+
+22 December 2026: S47 shows the fictional post-count reviewer evidence.
+The isolated rendered check passed and confirmed that the evidence is absent
+before counting and from the blind sheet. The capture awaits guide approval.
+See `remediation-impact-2026-12-22-count-selection-capture.md`.
+# Stock movement review candidate
+
+S46 shows the isolated HposStock movement dialog with fictional scoped history. The candidate capture awaits guide approval. The focused projection and rendered tests cover bounded evidence and read-only display. See `remediation-impact-2026-12-22-stock-movement-review.md`.

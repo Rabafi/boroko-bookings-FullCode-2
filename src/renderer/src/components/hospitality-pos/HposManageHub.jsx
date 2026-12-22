@@ -675,12 +675,15 @@ export default function HposManageHub() {
               {briefing.comparison.days.map(day=><button key={day.date} type="button" className="block underline"
                 onClick={()=>navigate(`/hpos/reports?briefingDate=${encodeURIComponent(day.date)}`)}>{day.date} · {amount(day.netCents)}</button>)}
             </details>:<small>Weekday comparison unavailable without four verified comparable days and an unchanged reporting setup.</small>}
+            {canReadExpenseBriefing&&Array.isArray(briefing.value.expenses)&&briefing.value.expenses.length===0&&
+              <small>No active expense account has a change with a positive comparable weekday baseline.</small>}
             {canReadExpenseBriefing&&briefing.value.expenses?.length>0&&<details className="text-sm">
               <summary>Posted expense documents · Largest account changes</summary>
-              <small>Compares posting dates with the four matching weekdays. Payroll, COGS and manual journals are excluded.</small>
+              <small className="block">Compares posting dates with the four matching weekdays. Payroll, COGS and manual journals are excluded.</small>
               {briefing.value.expenses.map(account=><div key={account.code} className="mt-2">
-                <strong>{account.code} · {account.name}</strong>
-                <small>Posted {amount(account.currentCents)} · Weekday median {amount(account.medianCents)} · Change {amount(account.deltaCents)}</small>
+                <strong className="block">{account.code} · {account.name}</strong>
+                <small className="block">Posted {amount(account.currentCents)} · Weekday median {amount(account.medianCents)} · Change {amount(account.deltaCents)}
+                  {account.percentBps!==null&&` (${account.percentBps<0?'−':'+'}${(Math.abs(account.percentBps)/100).toFixed(2)}%)`}</small>
                 {account.sources.slice(0,6).map(source=><button key={source.journalId} type="button" className="block underline"
                   onClick={()=>navigate(`/restaurant/general-ledger?briefingDate=${encodeURIComponent(source.date)}&account=${encodeURIComponent(account.code)}&journal=${encodeURIComponent(source.journalId)}`)}>
                   {source.date} · {amount(source.amountCents)} · Review journal {source.journalId.slice(0,8)}

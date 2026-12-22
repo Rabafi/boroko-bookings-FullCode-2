@@ -44,9 +44,9 @@ $nextProof = @(
   'Observe scanner, bounded basket undo, repeat and mixed-tender recovery with physical peripherals.',
   'Verify catalogue cleanup, independent bulk approval and prospective reversal; future scheduling requires a durable activation contract.',
   'Verify cold, returned, stale and disconnected sales suggestions in an independent session with complete historical coverage.',
-  'Verify complete trading-day and stockout evidence, supplier lead times and durable count jobs.',
-  'Reconcile profit and expense explanations and verify identical phone snapshots.',
-  'Verify cross-installation incident coverage and recurrence with authorized evidence.',
+  'Verify complete trading-day and stockout evidence, supplier lead times and independent count-job and movement review.',
+  'Verify product-level posted cost attribution, expense publication and identical authorized phone snapshots.',
+  'Verify cross-installation incident coverage, recurrence and supported-version policy with authorized evidence.',
   'Complete independent usability, locale, hardware, performance and approved guide qualification.'
 )
 if ($nextProof.Count -ne 38) { throw 'Expected 38 acceptance tasks.' }
@@ -72,6 +72,9 @@ $result = foreach ($section in $sections) {
       'NEXT-32' { 'source-crosswalk.csv; tests/bar-local/basket-edits.test.mjs; docs/engineering/bar-master-2026-12-22/gate-basket.log' }
       'NEXT-33' { 'source-crosswalk.csv; services/bar-local/tests/db-catalogue-price-reversal.test.mjs; docs/engineering/bar-master-2026-12-22/db-catalogue-price-reversal.log' }
       'NEXT-34' { 'source-crosswalk.csv; services/bar-local/db/migrations/0289_persistent_sales_suggestions.sql; docs/engineering/bar-master-2026-12-22/db-persistent-sales-suggestions.log' }
+      'NEXT-35' { 'source-crosswalk.csv; services/bar-local/db/migrations/0292_daily_count_selection_evidence.sql; services/bar-local/tests/db-daily-count-selection-evidence.test.mjs; tests/bar-local/stock-movement-review.test.mjs; services/bar-local/tests/stock-movement-review-rendered.test.mjs; docs/engineering/bar-master-2026-12-22/db-daily-count-selection-evidence.log' }
+      'NEXT-36' { 'source-crosswalk.csv; tests/bar-local/daily-expense-briefing.test.mjs; tests/bar-local/daily-profit-briefing.test.mjs; tests/bar-briefing-expense-rendered.test.mjs' }
+      'NEXT-37' { 'source-crosswalk.csv; tests/bar-command-central-incidents.test.mjs; src/shared/commandCentralIncidents.js; src/renderer/src/components/command-central/SupportEvidencePanel.jsx' }
       default { 'source-crosswalk.csv' }
     })
     NextProof = $nextProof[$number - 1]

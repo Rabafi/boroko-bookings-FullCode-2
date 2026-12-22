@@ -1,0 +1,29 @@
+✔ groups verified structured signals without names, text or duplicate retries (7.3896ms)
+✔ snapshot projection is scoped and missing evidence remains unknown (1.4425ms)
+✔ local work follows verified revision and never infers failure from silence (2.3091ms)
+✔ sidebar regroups into six everyday destinations plus Advanced footer (25.852ms)
+✔ legacy aliases resolve to the right destination at the boundary (0.6631ms)
+✔ adapter resolves typed identity from actual SQL shapes, never from titles (1.0394ms)
+✔ adapter drops rows without a stable id/type and keeps explicit company/product fields (0.7443ms)
+✔ adapter consumes enriched rows: structured lodge/product ids navigate exactly (0.5117ms)
+✔ CC05 hosted search enrichment: structured ids, escaped wildcards, exact-ID match, deterministic order (source only) (1.3648ms)
+✔ exact ID matches rank first; ambiguous matches require explicit selection (0.6759ms)
+✔ Enter opens via OPEN_RECORD with area/view, and Back restores the prior record (CC05-A shape) (0.8501ms)
+✔ OPEN_RECORD without area/view keeps prior behaviour; invalid area is ignored (0.5376ms)
+✔ shared predicate: live statuses count, closed/resolved never do (0.766ms)
+✔ work list ranks immediate → waiting/overdue → upcoming with reason and one next step (2.954ms)
+✔ closed/resolved tickets and won leads add no live urgency (CC06-A shape) (0.6959ms)
+✔ repeat device failures group under one issue per company+device (0.5978ms)
+✔ failed or missing sources are unavailable, never zero (CC06-B shape) (0.8285ms)
+✔ CC06 persisted states annotate assignment and snooze hides until expiry (0.7555ms)
+✔ CC06 worsened severity resurfaces a snoozed issue; explicit resolution suppresses it (0.6074ms)
+✔ CC06 normalizeWorkItemStates accepts Map/object shapes and ignores malformed records (0.425ms)
+✔ CC06 persisted store: optimistic versioning, audit identity, fail-closed domain/IPC (source only) (10.8434ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 568.3817

@@ -152,7 +152,7 @@ def screenshot_appendix(styles):
     result = [PageBreak(), paragraph("Candidate screenshot review", styles["h1"]),
               paragraph("Fictional component captures. Verify captions and current-build applicability before approval.", styles["small"])]
     with (ROOT / "screenshots.csv").open(encoding="utf-8-sig", newline="") as stream:
-        shots = sorted((row for row in csv.DictReader(stream) if re.fullmatch(r"S(?:3[1-9]|4[0-4])", row["ID"])), key=lambda row: row["ID"])
+        shots = sorted((row for row in csv.DictReader(stream) if re.fullmatch(r"S(?:3[1-9]|4[0-5])", row["ID"])), key=lambda row: row["ID"])
     for shot in shots:
         path = ROOT / "assets" / "screenshots" / "annotated" / shot["Annotated file"]
         if not path.is_file() and shot["ID"] == "S33":

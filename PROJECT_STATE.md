@@ -1,3 +1,7 @@
+## 2026-12-22 — Bar and Command Central 0292 follow-up
+
+The follow-up source adds saved count-selection evidence, read-only movement review, active-account expense comparisons and local service-version guidance. The corrected 0292 migration and installer remain unqualified because the isolated test volume fell below its 3 GiB free-space floor. See [0292 qualification](docs/engineering/bar-master-2026-12-22/qualification-0292.md). The latest verified diagnostic installer remains the unsigned 0291 candidate.
+
 ## 2026-12-22 — Bar and Command Central 0291 candidate
 
 The final unsigned Windows 1.5.8 x64 diagnostic installer passed payload verification and packaged offline startup. SHA-256 is `C1DFCA55BB79EA54B3FABFEB2494DB7CFE7A9400347E96907B616D85DEE6FF5B`. It is unsuitable for customer distribution. The installed upgrade and approved guides remain unproved. See [first-client qualification](docs/engineering/bar-master-2026-12-22/first-client-qualification.md).

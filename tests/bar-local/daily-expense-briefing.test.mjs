@@ -30,6 +30,7 @@ test('posted expense source journals reconcile to active accounts and comparable
   assert.equal(changes[0].currentCents, 28000)
   assert.equal(changes[0].medianCents, 40000)
   assert.equal(changes[0].deltaCents, -12000)
+  assert.equal(changes[0].percentBps, -3000)
   assert.equal(changes[0].sources.length, 5)
 })
 
@@ -64,7 +65,7 @@ test('voids reduce posted expense activity and non-expense journals are excluded
   assert.equal(changes[0].sources.length, 6)
 })
 
-test('historical postings on deactivated accounts remain visible and missing accounts fail closed', async () => {
+test('inactive accounts are verified but not presented, and missing accounts fail closed', async () => {
   const changes = await loadBriefingExpenseComparison(async (name, filters) => {
     const result = await query(name, filters)
     if (name === 'accounting.accounts.list') {
@@ -73,12 +74,32 @@ test('historical postings on deactivated accounts remain visible and missing acc
     }
     return result
   }, briefing)
-  assert.equal(changes[0].deltaCents, -12000)
+  assert.deepEqual(changes, [])
   await assert.rejects(loadBriefingExpenseComparison(async (name, filters) => {
     const result = await query(name, filters)
     if (name === 'accounting.accounts.list') result.data = []
     return result
   }, briefing))
+})
+
+test('zero or negative comparable baselines never become percentage comparisons', async () => {
+  for (const negative of [false, true]) {
+    const changes = await loadBriefingExpenseComparison(async (name, filters) => {
+      const result = await query(name, filters)
+      if (name === 'accounting.journal_entries' && filters.from !== dates[0]) {
+        if (!negative) result.data = []
+        else {
+          result.data[0].source_type = 'expense.void'
+          for (const line of result.data[0].lines) [line.debit, line.credit] = [line.credit, line.debit]
+        }
+      }
+      if (negative && name === 'expense.get' && result.data.expense_date !== dates[0]) {
+        result.data.status = 'voided'; result.data.reversal_journal_entry_id = result.data.journal_entry_id
+      }
+      return result
+    }, briefing)
+    assert.deepEqual(changes, [])
+  }
 })
 
 test('expense source identity, amount and journal link must reconcile', async () => {

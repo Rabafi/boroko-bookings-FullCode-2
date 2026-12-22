@@ -15,6 +15,16 @@ const version = (value) => typeof value === 'string' && VERSION.test(value) ? va
 /** @param {unknown} value */
 const time = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null
 
+// The retained snapshot identifies the Bar service version. It does not
+// establish a supported-version policy or a fleet-wide incident population.
+/** @param {string|null} serviceVersion @param {'known'|'stale'} freshness */
+export function supportVersionReview(serviceVersion, freshness) {
+  const nextAction = freshness === 'stale' ? 'Request a fresh authorized support snapshot.'
+    : serviceVersion ? 'Review the recorded version against approved support guidance.'
+      : 'Check the local Bar service version in System Health.'
+  return { status: 'unknown', nextAction }
+}
+
 /** Project explicitly permitted structured incident evidence. Installation and
  * attempt IDs are used only for deduplication and are never returned in keys.
  * Unknown or unverified installations do not enter the denominator.
@@ -97,9 +107,11 @@ export function projectSupportSnapshot(envelope, businessId, now = Date.now()) {
     const at = time(value)
     return at === null || at > observed ? null : new Date(at).toISOString()
   }
+  const freshness = /** @type {'known'|'stale'} */ (now - observed > 86400000 ? 'stale' : 'known')
+  const serviceVersion = s.product_id === 'hospitality-pos' ? version(s.product_version) : null
   return { businessId, revision: s.revision, observedAt: new Date(observed).toISOString(),
     generation: Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : null,
-    freshness: now - observed > 86400000 ? 'stale' : 'known', appVersion: version(s.product_version),
+    freshness, serviceVersion, versionReview: supportVersionReview(serviceVersion, freshness),
     licenceAssignment: assigned, licenceAcknowledged: ack, pendingOperations: pending,
     lastReportingReceipt: date(s.categories?.reporting?.last_verified_at),
     lastRecoveryEvidence: date(s.categories?.recovery?.last_verified_at),
@@ -118,7 +130,8 @@ export function supportDraftForSnapshot(snapshot, openCases) {
       : snapshot.pendingOperations > 0 ? 'Review local operations in System Health before retrying.'
         : 'Review the selected company’s open cases and verify the reported symptom.'
   return ['Support review', 'Symptom: Awaiting confirmation', 'Confirmed impact: Unknown',
-    `Known state: snapshot ${snapshot.revision}, observed ${snapshot.observedAt} (${snapshot.freshness}); app ${show(snapshot.appVersion)}.`,
+    `Known state: snapshot ${snapshot.revision}, observed ${snapshot.observedAt} (${snapshot.freshness}); Bar service version ${show(snapshot.serviceVersion)}.`,
+    `Version support status: Unknown. ${snapshot.versionReview.nextAction}`,
     `Licence assignment: ${show(snapshot.licenceAssignment)}; acknowledgement: ${show(snapshot.licenceAcknowledged)}; pending local operations: ${show(snapshot.pendingOperations)}; open cases: ${show(openCases)}.`,
     `Last reporting receipt: ${show(snapshot.lastReportingReceipt)}; last Sync attempt: Unknown.`,
     `Last recovery evidence: ${show(snapshot.lastRecoveryEvidence)}. Incident history and protection coverage: Unknown.`,
