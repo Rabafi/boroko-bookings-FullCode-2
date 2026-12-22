@@ -4,6 +4,8 @@ const integer = Number.isSafeInteger
 const date = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
   && Number.isFinite(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v)
+/** PostgreSQL numeric round(), including half values away from zero. */
+const roundRatio = (/** @type {bigint} */ n, /** @type {bigint} */ d) => n < 0n ? -((-n + d / 2n) / d) : (n + d / 2n) / d
 
 /** @param {number} cents */
 export function formatBriefingCents(cents) {
@@ -28,7 +30,7 @@ export function parsePublishedBriefing(value) {
   try { new Intl.DateTimeFormat('en', { timeZone: s.timezone }).format() } catch { return null }
   const fields = ['gross_sales','returns','net_recorded_sales','tax','tips']
   if (!fields.every(k => integer(a[k])) || a.gross_sales < 0 || a.returns < 0 || a.net_recorded_sales !== a.gross_sales - a.returns
-    || s.average_cents !== (s.count ? Math.round(a.gross_sales / s.count) : null)
+    || (s.count ? !integer(s.average_cents) || BigInt(s.average_cents) !== roundRatio(BigInt(a.gross_sales), BigInt(s.count)) : s.average_cents !== null)
     || typeof c.closed_shift_windows !== 'boolean' || ![0,4].includes(c.comparable_weekdays) || c.expense !== false || c.profit !== false) return null
   let comparison = null
   if (s.comparison !== null) {
@@ -43,10 +45,11 @@ export function parsePublishedBriefing(value) {
       days.push({ date: d.date, netCents: d.netCents })
     }
     const sorted = days.map(d => d.netCents).sort((x,y) => x-y)
-    const median = Math.round((sorted[1] + sorted[2]) / 2), delta = a.net_recorded_sales - median
-    const bps = median < 100 ? null : Math.sign(delta) * Math.round(Math.abs(delta) * 10000 / median)
-    if (new Set(days.map(d => d.date)).size !== 4 || median !== p.medianCents || delta !== p.deltaCents || bps !== p.percentBps) return null
-    comparison = { days, medianCents: median, deltaCents: delta, percentBps: bps }
+    const median = roundRatio(BigInt(sorted[1]) + BigInt(sorted[2]), 2n), delta = BigInt(a.net_recorded_sales) - median
+    const bps = median < 100n ? null : roundRatio(delta * 10000n, median)
+    if (new Set(days.map(d => d.date)).size !== 4 || median !== BigInt(p.medianCents)
+      || delta !== BigInt(p.deltaCents) || (bps === null ? p.percentBps !== null : !integer(p.percentBps) || bps !== BigInt(p.percentBps))) return null
+    comparison = { days, medianCents: p.medianCents, deltaCents: p.deltaCents, percentBps: p.percentBps }
   } else if (c.comparable_weekdays !== 0) return null
   return { ok: true, bar: { key_id: value.bar.key_id, business_id: s.business_id, outlet_id: s.outlet_id },
     period: { from: s.business_date, to: s.business_date }, received_at: value.received_at,

@@ -1,39 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createReleaseRenderer } from './helpers/release-renderer-harness.mjs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
-const require = createRequire(import.meta.url)
-const esbuild = require('esbuild')
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = readFileSync(resolve(repoRoot, 'src/renderer/src/components/Releases.jsx'), 'utf8')
 
 function importAppVersions(api) {
-  const states = []; const effects = []; let hook = 0
-  const react = {
-    useState(initial) { const i = hook++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v }] },
-    useEffect(effect) { effects.push(effect) }, useCallback(cb) { return cb }
-  }
-  const jsxRuntime = { jsx: (t, p, k) => ({ type: t, props: p || {}, key: k }), jsxs: (t, p, k) => ({ type: t, props: p || {}, key: k }), Fragment: Symbol.for('react.fragment') }
-  const stub = () => null
-  const mockRequire = (spec) => {
-    if (spec === 'react') return react
-    if (spec === 'react/jsx-runtime') return jsxRuntime
-    if (spec === './shared/Pagination') return { default: stub, usePagination: (items) => ({ page: 1, setPage() {}, totalPages: 1, paginated: items || [] }) }
-    if (spec === './shared/Toast') return { useToast: () => ({ success() {}, error() {}, info() {} }) }
-    return new Proxy({ default: stub }, { get: (t, k) => (k in t ? t[k] : stub) })
-  }
-  const exposed = source.replace('function AppVersionsTab()', 'export function AppVersionsTab()')
-  const code = esbuild.transformSync(exposed, { loader: 'jsx', format: 'cjs', jsx: 'automatic', target: 'es2022' }).code
-  const module = { exports: {} }
-  new Function('require', 'module', 'exports', 'window', code)(mockRequire, module, module.exports, { api })
-  return {
-    module,
-    render(component) { hook = 0; return component() },
-    async load() { for (const e of effects.splice(0)) e(); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)) }
-  }
+  return createReleaseRenderer(source, api, 'hospitality-pos')
 }
 
 function walk(node) { return !node || typeof node !== 'object' ? [] : [node, ...[].concat(node.props?.children || []).flatMap(walk)] }
@@ -58,7 +34,7 @@ test('renderer: verified legacy FULL + staged + paused recoverable; confirmation
     let result = { ok: true }
     const api = { admin: {
       getReleases: async () => [legacyRelease(status)],
-      applyReleaseAction: async (params) => { calls.push(params); return result },
+      applyReleaseAction: async (params) => { calls.push(params); return { ...result, operation_id: params.operation_id, action: params.action, product_id: params.product_id, version: params.version } },
       getReleaseDiscoveryState: async () => [], getReleaseAudit: async () => []
     } }
     const runtime = importAppVersions(api)
@@ -119,12 +95,40 @@ test('renderer: approval failure feedback; retry/reauth; no silent success', asy
 })
 
 test('renderer: reauthRequired produces reauth feedback; Resume on paused surfaces APPROVAL_MISSING', async () => {
-  const api = { admin: { getReleases: async () => [legacyRelease('paused')], applyReleaseAction: async () => ({ ok: false, error: 'artifact approval missing', code: 'APPROVAL_MISSING' }), getReleaseDiscoveryState: async () => [] } }
+  const api = { admin: { getReleases: async () => [legacyRelease('paused', { approved_artifact_fingerprint: FP, approved_at: '2026-12-01T00:00:00Z' })], applyReleaseAction: async () => ({ ok: false, error: 'artifact approval missing', code: 'APPROVAL_MISSING' }), getReleaseDiscoveryState: async () => [] } }
   const runtime = importAppVersions(api)
   let tree = runtime.render(runtime.module.exports.AppVersionsTab); await runtime.load(); tree = runtime.render(runtime.module.exports.AppVersionsTab)
   const resume = findButton(tree, 'Resume'); assert.ok(resume)
   await resume.props.onClick(); tree = runtime.render(runtime.module.exports.AppVersionsTab)
   assert.ok(allStrings(tree).some((s) => s.includes('artifact approval missing')), 'actionable resume feedback')
+})
+
+test('renderer keeps the same operation through reauthentication and confirms only a bound receipt', async () => {
+  const calls = []
+  const api = { admin: {
+    getReleases: async () => [legacyRelease('full')],
+    applyReleaseAction: async input => {
+      calls.push(input)
+      if (calls.length === 1) return { ok: false, reauthRequired: true, error: 'Sign in again' }
+      return { ok: true, operation_id: input.operation_id, action: input.action, product_id: input.product_id, version: input.version }
+    },
+    getReleaseDiscoveryState: async () => []
+  } }
+  const runtime = importAppVersions(api)
+  const component = runtime.module.exports.AppVersionsTab
+  let tree = runtime.render(component)
+  await runtime.load()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    tree = runtime.render(component)
+    findButton(tree, 'Approve verified artifact').props.onClick()
+    tree = runtime.render(component)
+    await findConfirmDialog(tree).props.onConfirm()
+    tree = runtime.render(component)
+    if (!attempt) assert.ok(allStrings(tree).some(s => s.includes('Re-authenticate Command Central')))
+  }
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].operation_id, calls[1].operation_id)
+  assert.ok(allStrings(tree).some(s => s.includes('approve_artifact confirmed')))
 })
 
 test('renderer: Upgrade to full requires confirmation (widening); retired hidden; disabled duplicates', async () => {
@@ -141,8 +145,8 @@ test('renderer: Upgrade to full requires confirmation (widening); retired hidden
   let dialog = findConfirmDialog(tree); assert.ok(dialog.props.open)
   assert.ok(/widens staged distribution to 100%/.test(dialog.props.title))
   const confirmP = dialog.props.onConfirm(); tree = runtime.render(runtime.module.exports.AppVersionsTab)
-  // buttons disabled while in flight (busyAction) - re-render shows disabled on remaining buttons
-  void called; void resolveApply
-  if (resolveApply) resolveApply()
+  assert.equal(called, 1)
+  assert.ok(walk(tree).some(node => node.type === 'button' && node.props.disabled === true))
+  resolveApply()
   await confirmP
 })

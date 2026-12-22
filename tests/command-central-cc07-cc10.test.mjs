@@ -162,7 +162,8 @@ test('CC10 domain/IPC/renderer: internal routing fail-closed, audited archive/re
   const component = read('src/renderer/src/components/AdminCentral.jsx')
   assert.match(component, /Internal note only — never shown to the customer/)
   assert.match(component, /visibility: plan\.internal \? 'internal' : 'customer'/)
-  assert.match(component, /window\.api\.admin\.archiveSupportTicket\(current\.id, reason\)/)
+  assert.match(component, /window\.api\.admin\.applyCommandCentralSupportCase\(intent\)/)
+  assert.match(component, /saveSupportLifecycleIntent\(window\.localStorage/)
   assert.match(component, /cc10-support-draft:/)
   assert.match(component, /'closed', 'archived'/)
 })
@@ -182,7 +183,8 @@ test('CC07 Companies detail uses one scoped loader keyed by selected company ID'
   assert.match(client360, /client360Scope\(company\?\.lodge_id, user, authRuntimeStatus\)/)
   assert.match(client360, /evidenceFence\.current\.isCurrent\(request\)/)
   assert.match(client360, /useScopedRead\(/)
-  assert.match(client360, /isOpenTicketStatus\(t\.status\)/)
+  assert.match(client360, /getCommandCentralSupportPage\(lodgeId/)
+  assert.match(client360, /supportPage\?\.open_count/)
 })
 
 test('CC09 staff view keeps only the target-bound PIN opener; obsolete editors and first-admin lookup are gone', () => {

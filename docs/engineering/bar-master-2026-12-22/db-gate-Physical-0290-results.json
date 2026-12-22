@@ -1,0 +1,51 @@
+[
+  {
+    "name": "initdb",
+    "code": 0,
+    "signal": null,
+    "seconds": 14.075,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\initdb.log"
+  },
+  {
+    "name": "start",
+    "code": 1,
+    "signal": null,
+    "seconds": 0.108,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\start.log"
+  },
+  {
+    "name": "start-direct",
+    "code": 0,
+    "seconds": 0.686,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\start-direct.log",
+    "reason": "pg_ctl restricted-token error 87; direct child identity verified"
+  },
+  {
+    "name": "bootstrap",
+    "code": 0,
+    "signal": null,
+    "seconds": 7.245,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\bootstrap.log"
+  },
+  {
+    "name": "service-build",
+    "code": 0,
+    "signal": null,
+    "seconds": 26.643,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\service-build.log"
+  },
+  {
+    "name": "service-tests",
+    "code": 0,
+    "signal": null,
+    "seconds": 139.641,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\service-tests.log"
+  },
+  {
+    "name": "stop",
+    "code": 0,
+    "signal": null,
+    "seconds": 4.684,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-22T10-29-58-225Z-d761d7ad\\stop.log"
+  }
+]

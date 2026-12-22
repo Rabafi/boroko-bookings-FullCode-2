@@ -57,7 +57,7 @@ import { createLocalHposTillApi } from "./bar-local/nativeTillApi.js";
 import { buildProductSearchIndex, countUnfilteredMatches, filterIndexedProducts, lookupBarcode } from "./bar-local/productSearchIndex.js";
 import PriceCheckDialog from "./bar-local/PriceCheckDialog";
 import { parseQuickQuantity, undoBasketAddition } from "./bar-local/basketEdits.js";
-import { compatibleSalesAlternatives, decodeSalesSuggestions, visibleSalesSuggestions } from "./bar-local/salesSuggestions.js";
+import { compatibleSalesAlternatives, decodeSalesSuggestions, isEligibleSalesSuggestion, visibleSalesSuggestions } from "./bar-local/salesSuggestions.js";
 import SalesAlternativesDialog from "./bar-local/SalesAlternativesDialog";
 import { buildTerminalFingerprintInput, cashOptions, centsToMoney, moneyToCents } from "./bar-local/tenderMath.js";
 import {
@@ -3602,7 +3602,7 @@ export default function HposTerminal() {
       aggregate: suggestionAggregate, scope: suggestionAggregate.scope, revision: suggestionAggregate.revision,
       anchor, selected, catalogue
     }).map((row) => row.id) : suggestionAggregate.favourites.filter((id) =>
-      catalogue.some((item) => item.id === id && item.available && item.stockVerified && Number.isSafeInteger(item.priceCents) && item.priceCents > 0));
+      catalogue.some((item) => item.id === id && isEligibleSalesSuggestion(item)));
     return candidates.map((id) => tillMenuItems.find((item) => item.id === id)).filter(Boolean).slice(0, 3);
   }, [suggestionAggregate, cart, tillMenuItems, suggestionCatalogue]);
   const alternatives = useMemo(() => {

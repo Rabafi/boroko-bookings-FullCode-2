@@ -134,7 +134,7 @@ export const EVIDENCE_PACK_REDACTED_FIELDS = [
  * Pure redacted projection for the CC08 interim evidence pack. Only scoped,
  * support-relevant fields survive; free-text bodies and contact details are
  * deliberately dropped (data minimisation).
- * @param {{company: Record<string, unknown>, stats?: Record<string, unknown>|null, supportTickets?: Array<Record<string, unknown>>, activityLogs?: Array<Record<string, unknown>>, errors?: Array<{section: string, message: string}>, generatedAt?: string, generatedBy?: string|null}} input
+ * @param {{company: Record<string, unknown>, stats?: Record<string, unknown>|null, supportTickets?: Array<Record<string, unknown>>, supportSummary?:{total:number,open_count:number,status_counts:Record<string,number>}|null, activityLogs?: Array<Record<string, unknown>>, errors?: Array<{section: string, message: string}>, generatedAt?: string, generatedBy?: string|null}} input
  */
 export function buildCompanyEvidencePack(input) {
   const company = input.company;
@@ -164,9 +164,9 @@ export function buildCompanyEvidencePack(input) {
     company: pick(company, ['lodge_id', 'lodge_name', 'company_name', 'business_type', 'property_type', 'city', 'country', 'updated_at', 'trial_started_at', 'setup_complete', 'deleted']),
     stats: stats ? pick(stats, ['plan', 'rooms', 'users', 'bookings_30d', 'monthly_confirmed_bookings', 'open_maintenance', 'open_support', 'last_booking_date']) : null,
     support: {
-      total: tickets.length,
-      open: tickets.filter((ticket) => openStatuses.has(String(ticket.status || ''))).length,
-      by_status: byStatus,
+      total: input.supportSummary === undefined ? tickets.length : input.supportSummary?.total ?? null,
+      open: input.supportSummary === undefined ? tickets.filter((ticket) => openStatuses.has(String(ticket.status || ''))).length : input.supportSummary?.open_count ?? null,
+      by_status: input.supportSummary === undefined ? byStatus : input.supportSummary?.status_counts ?? null,
       recent: tickets.slice(0, 20).map((ticket) => pick(ticket, ['id', 'title', 'status', 'priority', 'category', 'created_at', 'updated_at']))
     },
     recent_activity: (Array.isArray(input.activityLogs) ? input.activityLogs : []).slice(0, 50).map((row) => pick(row, ['action', 'created_at'])),
@@ -182,6 +182,7 @@ export function buildCompanyEvidencePack(input) {
  * @param {Record<string, unknown>} db @param {string} targetLodgeId
  * @param {CompanyDirectoryDeps & {
  *   loadStats: (lodgeId: string) => Promise<Record<string, unknown>|null>,
+ *   loadSupportPage: (lodgeId: string) => Promise<any>,
  *   loadActivity: (filters: Record<string, unknown>) => Promise<Array<Record<string, unknown>>>,
  *   recordAudit: (lodgeId: string, lodgeName: string|null, action: string, details: Record<string, unknown>) => Promise<unknown>,
  *   generatedBy?: string|null
@@ -202,14 +203,11 @@ export async function loadCompanyEvidencePack(db, targetLodgeId, deps) {
   }
   /** @type {Array<Record<string, unknown>>} */
   let supportTickets = [];
+  let supportSummary = null;
   try {
-    const { data, error } = await db.from('support_tickets')
-      .select('id, title, status, priority, category, created_at, updated_at')
-      .eq('lodge_id', targetLodgeId)
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (error) throw error;
-    supportTickets = data || [];
+    const page = await deps.loadSupportPage(targetLodgeId);
+    supportTickets = page.rows;
+    supportSummary = page;
   } catch (error) {
     errors.push({ section: 'support_tickets', message: (/** @type {Error} */ (error))?.message || 'Support tickets unavailable' });
   }
@@ -224,6 +222,7 @@ export async function loadCompanyEvidencePack(db, targetLodgeId, deps) {
     company,
     stats,
     supportTickets,
+    supportSummary,
     activityLogs,
     errors,
     generatedBy: deps.generatedBy || null

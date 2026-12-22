@@ -4,6 +4,9 @@ import { createInitialRouteState, legacySectionForRoute, reduceCcRoute } from '.
 import { createCcReadFence } from './command-central/readFence.js'
 import { commandCentralOperatorScope } from './command-central/operatorScope.js'
 import { readPendingSupportIntent, savePendingSupportIntent } from './command-central/supportPendingIntent.js'
+import { readSupportLifecycleIntent, saveSupportLifecycleIntent, clearSupportLifecycleIntent } from './command-central/supportLifecycleIntent.js'
+import { readCompanyLifecycleIntent, saveCompanyLifecycleIntent, completeCompanyLifecycleIntent, listCompanyLifecycleIntents } from './command-central/companyLifecycleIntent.js'
+import { createLeadDraftWriter, decodeLeadDraft, encodeLeadDraft, rebaseLeadDraft } from './command-central/leadDraftPersistence.js'
 import { CC_ADVANCED_DESTINATIONS, CC_EVERYDAY_DESTINATIONS, CC_SECONDARY_DESTINATIONS, destinationForSection } from './command-central/destinations.js'
 import { routeActionForResult } from './command-central/searchAdapter.js'
 import SearchOverlay from './command-central/SearchOverlay.jsx'
@@ -593,6 +596,10 @@ function Dashboard({ companies, licenses, tickets, activityLogs, onOpenCompany, 
 /** @param {{companies: AdminCompanyRecord[], licenses: CompanyLicenseUsageView[], loading: boolean, onReload: () => Promise<void>, onOpenFullProfile: (company: AdminCompanyRecord) => void}} props */
 function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }) {
   const toast = useToast()
+  const { user } = useAuth()
+  const lifecycleOperator = String(user?.id || '')
+  const lifecycleOperatorRef = useRef(lifecycleOperator)
+  lifecycleOperatorRef.current = lifecycleOperator
   // CC07: one selected target, held by immutable company ID and re-derived
   // from the directory on every render, so a reload can never leave a stale
   // snapshot (or another company's detail) on screen.
@@ -622,11 +629,31 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
 
   // ─── Lifecycle (Archive/Restore/Delete) ─────────────────────────────────────
   const [lifecycleMode, setLifecycleMode] = useState('archive') // 'archive' | 'restore' | 'delete'
-  const [companyTarget, setCompanyTarget] = useState(/** @type {AdminCompanyRecord|null} */ (null))
+  const [companyTarget, setCompanyTarget] = useState(/** @type {{lodge_id:string,lodge_name:string,property_type?:string|null,business_type?:string|null,deleted?:boolean}|null} */ (null))
   const [confirmName, setConfirmName] = useState('')
   const [lifecycleReason, setLifecycleReason] = useState('')
-  const [lifecycleOperationId, setLifecycleOperationId] = useState('')
+  const [frozenLifecycle, setFrozenLifecycle] = useState(/** @type {import('./command-central/companyLifecycleIntent').CompanyLifecycleIntent|null} */ (null))
+  const [pendingLifecycles, setPendingLifecycles] = useState(/** @type {import('./command-central/companyLifecycleIntent').CompanyLifecycleIntent[]} */ ([]))
   const [lifecycleLoading, setLifecycleLoading] = useState(false)
+  const refreshPendingLifecycles = useCallback(() => {
+    try { setPendingLifecycles(listCompanyLifecycleIntents(window.localStorage, lifecycleOperator)) }
+    catch { setPendingLifecycles([]) }
+  }, [lifecycleOperator])
+  useEffect(() => {
+    refreshPendingLifecycles()
+    setCompanyTarget(null); setFrozenLifecycle(null); setLifecycleLoading(false)
+    window.addEventListener('storage', refreshPendingLifecycles)
+    return () => window.removeEventListener('storage', refreshPendingLifecycles)
+  }, [refreshPendingLifecycles])
+  const openLifecycle = (/** @type {{lodge_id:string,lodge_name:string,property_type?:string|null,business_type?:string|null,deleted?:boolean}} */ target,
+    /** @type {'archive'|'restore'} */ action) => {
+    try {
+      const prior = readCompanyLifecycleIntent(window.localStorage, lifecycleOperator, target.lodge_id)
+      setFrozenLifecycle(prior); setLifecycleMode(prior?.action || action)
+      setCompanyTarget(prior ? { lodge_id: prior.lodgeId, lodge_name: prior.companyName, deleted: prior.action === 'restore', business_type: prior.product } : target)
+      setConfirmName(''); setLifecycleReason(prior?.reason || '')
+    } catch (error) { toast.error((/** @type {Error} */ (error)).message || 'Company operation storage is unavailable.') }
+  }
   const [repairLoading, setRepairLoading] = useState(false)
 
   // CC09: the hosted password and manager-app (PWA) credential editors that
@@ -824,36 +851,41 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
     : `${selectedPeakBookingPercent}%`
 
   const handleLifecycleAction = async () => {
-    if (lifecycleLoading || !companyTarget) return
+    if (lifecycleLoading || !companyTarget || !['archive', 'restore'].includes(lifecycleMode)) return
     setLifecycleLoading(true)
     try {
-      if (lifecycleMode === 'archive') {
-        const res = /** @type {CompanyLifecycleResultExpected} */ (await window.api.admin.applyCompanyLifecycle({
-          operation_id: lifecycleOperationId, lodge_id: companyTarget.lodge_id, action: 'archive', reason: lifecycleReason
-        }))
-        if (res?.success === false) throw new Error(res.error)
-        toast.success('Company archived successfully')
-      } else if (lifecycleMode === 'restore') {
-        const res = /** @type {CompanyLifecycleResultExpected} */ (await window.api.admin.applyCompanyLifecycle({
-          operation_id: lifecycleOperationId, lodge_id: companyTarget.lodge_id, action: 'restore', reason: lifecycleReason
-        }))
-        if (res?.success === false) throw new Error(res.error)
-        toast.success('Company restored successfully')
+      const prior = readCompanyLifecycleIntent(window.localStorage, lifecycleOperator, companyTarget.lodge_id)
+      if ((prior?.operationId || null) !== (frozenLifecycle?.operationId || null)) {
+        throw new Error('The saved company operation changed. Close and reopen it before continuing.')
       }
-
+      const intent = saveCompanyLifecycleIntent(window.localStorage, prior || {
+        operationId: crypto.randomUUID(), operatorId: lifecycleOperator, lodgeId: companyTarget.lodge_id,
+        companyName: companyTarget.lodge_name, action: lifecycleMode === 'archive' ? 'archive' : 'restore',
+        reason: lifecycleReason.trim(), product: companyTarget.property_type || companyTarget.business_type || null,
+        loadedActiveSubscriptions: licenses.filter(l => String(l.lodge_id) === companyTarget.lodge_id && l.is_active !== false).length
+      })
+      setFrozenLifecycle(intent); refreshPendingLifecycles()
+      const res = /** @type {{success?:boolean,lodge_id?:string,action?:string,deleted?:boolean,error?:string}} */ (await window.api.admin.applyCompanyLifecycle({
+        operation_id: intent.operationId, lodge_id: intent.lodgeId, action: intent.action, reason: intent.reason
+      }))
+      if (lifecycleOperatorRef.current !== intent.operatorId) return
+      if (res?.success === false) throw new Error(`${res.error || 'Company operation was not confirmed.'} Retry the original operation or review its audit.`)
+      completeCompanyLifecycleIntent(window.localStorage, intent, res)
+      refreshPendingLifecycles()
+      toast.success(intent.action === 'archive' ? 'Company archived successfully' : 'Company restored successfully')
       setCompanyTarget(null)
       setConfirmName('')
       setLifecycleReason('')
-      setLifecycleOperationId('')
+      setFrozenLifecycle(null)
       setSelectedId(null)
       onReload?.()
     } catch (err) {
-      console.error(err)
+      if (lifecycleOperatorRef.current !== lifecycleOperator) return
       // Local rejections are Errors; the IPC handler either returns its result
       // union or rejects this promise with the same Electron error message.
       toast.error((/** @type {{message?: string}} */ (err)).message || 'Action failed')
     } finally {
-      setLifecycleLoading(false)
+      if (lifecycleOperatorRef.current === lifecycleOperator) setLifecycleLoading(false)
     }
   }
 
@@ -1034,6 +1066,13 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
     <div className="flex gap-5 h-full">
       {/* Table */}
       <div className={`flex-1 min-w-0 bg-gray-800 rounded-xl overflow-hidden ${selected ? 'hidden md:block' : ''}`}>
+        {pendingLifecycles.length > 0 && <div className="m-3 rounded-lg border border-amber-700 bg-amber-950/30 p-3 text-xs text-amber-200 space-y-2">
+          <p>Company operations awaiting confirmation. Open the original operation to retry safely.</p>
+          {pendingLifecycles.map(intent => <button key={intent.operationId} type="button" className="block underline" onClick={() =>
+            openLifecycle({ lodge_id: intent.lodgeId, lodge_name: intent.companyName, business_type: intent.product }, intent.action)}>
+            Review {intent.action} · {intent.companyName} · {intent.lodgeId}
+          </button>)}
+        </div>}
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700">
           <div className="flex gap-1 bg-gray-900 rounded-lg p-1">
             <button
@@ -1421,14 +1460,14 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
             <div className="flex gap-2">
             {!selected.deleted ? (
               <button
-                onClick={() => { setLifecycleMode('archive'); setCompanyTarget(selected); setConfirmName(''); setLifecycleReason(''); setLifecycleOperationId(crypto.randomUUID()) }}
+                onClick={() => openLifecycle(selected, 'archive')}
                 className="flex-1 text-xs py-2 px-3 rounded-lg bg-gray-700 hover:bg-red-600/30 text-gray-300 hover:text-red-300 transition-all"
               >
                 Archive
               </button>
             ) : (
               <button
-                onClick={() => { setLifecycleMode('restore'); setCompanyTarget(selected); setConfirmName(''); setLifecycleReason(''); setLifecycleOperationId(crypto.randomUUID()) }}
+                onClick={() => openLifecycle(selected, 'restore')}
                 className="flex-1 text-xs py-2 px-3 rounded-lg bg-green-600/20 hover:bg-green-600 text-green-300 hover:text-white transition-all"
               >
                 Restore
@@ -1489,7 +1528,7 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
               lifecycleMode === 'restore' ? 'Restore Company' :
                 'Permanently Delete Company'
           }
-          onClose={() => { setCompanyTarget(null); setConfirmName(''); setLifecycleReason(''); setLifecycleOperationId('') }}
+          onClose={() => { if (!lifecycleLoading) { setCompanyTarget(null); setConfirmName(''); setLifecycleReason(''); setFrozenLifecycle(null) } }}
         >
           <div className="space-y-4">
             {lifecycleMode === 'archive' && (
@@ -1508,13 +1547,14 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
                 <p>This deletes this company from Supabase and removes the matching local profile/cache from this computer.</p>
               </div>
             )}
-            {/* Reasoned preview bound to the frozen operation ID: the same
-                lifecycleOperationId is reused on every retry of this intent. */}
+            {/* A submitted operation retains its reviewed target and reason until confirmed. */}
             <div className="rounded-lg border border-gray-700 bg-gray-900/60 p-3 text-xs text-gray-300 space-y-1">
               <p><span className="text-gray-500">Company:</span> <span className="text-white font-semibold">{companyTarget.lodge_name}</span> <span className="font-mono text-gray-500">({String(companyTarget.lodge_id || '').slice(0, 8)}…)</span></p>
-              <p><span className="text-gray-500">Product:</span> {getProductFamilyLabel(resolveProductFamily(companyTarget.property_type || companyTarget.business_type))}</p>
-              <p><span className="text-gray-500">Current state:</span> {companyTarget.deleted ? 'Archived' : 'Active'} · <span className="text-gray-500">Active subscription(s):</span> {licenses.filter((l) => String(l.lodge_id) === String(companyTarget.lodge_id) && l.is_active !== false).length}</p>
-              <p><span className="text-gray-500">Operation:</span> <span className="font-mono">{lifecycleOperationId.slice(0, 8)}…</span> (kept for safe retries)</p>
+              <p><span className="text-gray-500">Product:</span> {companyTarget.property_type || companyTarget.business_type || 'Unknown'}</p>
+              <p><span className="text-gray-500">{frozenLifecycle ? 'State at review' : 'Current state'}:</span> {frozenLifecycle ? (frozenLifecycle.action === 'archive' ? 'Active' : 'Archived') : companyTarget.deleted ? 'Archived' : 'Active'} · <span className="text-gray-500">Loaded active subscriptions:</span> {frozenLifecycle?.loadedActiveSubscriptions ?? licenses.filter((l) => String(l.lodge_id) === String(companyTarget.lodge_id) && l.is_active !== false).length}</p>
+              <p>Unresolved balances and offline till state are unknown. Review them before confirming.</p>
+              <p><span className="text-gray-500">Operation:</span> {frozenLifecycle ? <span className="font-mono">{frozenLifecycle.operationId}</span> : 'Assigned on confirmation'}</p>
+              {frozenLifecycle && <p className="text-amber-300">The original operation is retained until its outcome is confirmed. Retry it with the same details.</p>}
               {lifecycleMode === 'archive' && <p className="text-amber-200/90">Archiving a hosted company does not disable an offline till that is already on site.</p>}
             </div>
             <p className="text-sm text-gray-300">
@@ -1529,15 +1569,18 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
             />
             <textarea
               value={lifecycleReason}
+              disabled={!!frozenLifecycle || lifecycleLoading}
               onChange={(e) => setLifecycleReason(e.target.value)}
               className="w-full min-h-20 bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
               placeholder="Reason for this lifecycle action (minimum 8 characters)"
               minLength={8}
+              maxLength={500}
               required
             />
             <div className="flex gap-3">
               <button
-                onClick={() => { setCompanyTarget(null); setConfirmName(''); setLifecycleReason(''); setLifecycleOperationId('') }}
+                onClick={() => { setCompanyTarget(null); setConfirmName(''); setLifecycleReason(''); setFrozenLifecycle(null) }}
+                disabled={lifecycleLoading}
                 className="flex-1 py-2 px-4 rounded-lg text-sm text-gray-300 bg-gray-700 hover:bg-gray-600"
               >
                 Cancel
@@ -1550,7 +1593,7 @@ function Companies({ companies, licenses, loading, onReload, onOpenFullProfile }
                       'bg-red-700 hover:bg-red-800'
                   }`}
               >
-                {lifecycleLoading ? 'Processing...' :
+                {lifecycleLoading ? 'Processing...' : frozenLifecycle ? 'Retry original operation' :
                   lifecycleMode === 'archive' ? 'Archive Company' :
                     lifecycleMode === 'restore' ? 'Restore Company' :
                       'Delete Permanently'}
@@ -1975,7 +2018,9 @@ function Broadcasts({ companies = [] } = {}) {
       const r = await window.api.admin.createBroadcast({
         title: String(reviewSnapshot.title || ''),
         message: String(reviewSnapshot.message || ''),
-        expires_at: reviewSnapshot.expiresIso || null
+        expires_at: reviewSnapshot.expiresIso || null,
+        productScope: reviewSnapshot.productScope,
+        audience: reviewSnapshot.audience
       })
       if (r?.error || r?.success === false || r?.ok === false) {
         toast.error('Failed to create broadcast: ' + (r.error || 'refused'))
@@ -2096,14 +2141,15 @@ function Broadcasts({ companies = [] } = {}) {
               )}
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-gray-400">
                 <div>Mode: <span className="text-gray-200">{reviewSnapshot.scheduleMode === 'post_now' ? 'Post now to every lodge user' : 'Local draft only (nothing will be posted)'}</span></div>
-                <div>Recipients (frozen): <span className="text-gray-200">{typeof reviewSnapshot.recipientCount === 'number' ? reviewSnapshot.recipientCount : 'unavailable — company directory not loaded'}</span></div>
-                <div>Exclusions (disabled companies): <span className="text-gray-200">{typeof reviewSnapshot.excludedCount === 'number' ? reviewSnapshot.excludedCount : 'unavailable'}</span></div>
+                <div>Loaded enabled companies: <span className="text-gray-200">{typeof reviewSnapshot.recipientCount === 'number' ? reviewSnapshot.recipientCount : 'unavailable'}</span></div>
+                <div>Loaded disabled companies: <span className="text-gray-200">{typeof reviewSnapshot.excludedCount === 'number' ? reviewSnapshot.excludedCount : 'unavailable'}</span></div>
                 <div>Product: <span className="text-gray-200">{String(reviewSnapshot.productScope || '')}</span></div>
                 <div>Audience: <span className="text-gray-200">{String(reviewSnapshot.audience || '')}</span></div>
                 <div>Zone: <span className="text-gray-200">{String(reviewSnapshot.zone || '')}</span></div>
                 <div>Start: <span className="text-gray-200">{reviewSnapshot.startIso ? new Date(String(reviewSnapshot.startIso)).toLocaleString() : 'Immediate'}</span></div>
                 <div>Expiry: <span className="text-gray-200">{reviewSnapshot.expiresIso ? new Date(String(reviewSnapshot.expiresIso)).toLocaleString() : 'No expiry'}</span></div>
               </dl>
+              {reviewSnapshot.scheduleMode === 'post_now' && <p className="text-xs text-amber-300">This banner is global across products. Company counts describe the loaded directory and do not establish delivery or exclusions.</p>}
               {Array.isArray(reviewSnapshot.modeReasons) && reviewSnapshot.modeReasons.map(reason => (
                 <p key={String(reason)} className="text-[11px] text-amber-300">{String(reason)}</p>
               ))}
@@ -2194,7 +2240,7 @@ function Broadcasts({ companies = [] } = {}) {
  * Expected support ticket projection from admin.js:getSupportTickets and
  * normalizeSupportTickets. The Array.isArray IPC guard below checks only the
  * container; ticket rows remain unvalidated expected data.
- * @typedef {{id: string, lodge_id: string, lodge_name: string|null, title: string, description: string, status: string|null, priority: string|null, category: string|null, created_at: string|null, messages: SupportTicketMessageExpectedView[]}} SupportTicketExpectedView
+ * @typedef {{id: string, lodge_id: string, lodge_name: string|null, title: string, description: string, status: string|null, priority: string|null, category: string|null, created_at: string|null, updated_at?:string|null, messages: SupportTicketMessageExpectedView[]}} SupportTicketExpectedView
  * @typedef {{id: unknown, body: string, sender_type: string, sender_name: string, sender_role: string, sender_user_id: string, sender_surface: string, metadata: unknown, created_at: unknown}} SupportTicketMessageExpectedView
  * @typedef {{status: string, priority: string, q: string}} SupportTicketFilter
  * @typedef {{type: 'ticket', item: SupportTicketExpectedView}|null} SupportTicketConfirmState
@@ -2241,7 +2287,10 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
   const draftsRef = useRef(/** @type {Map<string, {notes: string, status: string|null, internalNote: boolean}>} */ (new Map()))
   const draftStorageKey = (/** @type {SupportTicketExpectedView} */ t) => `cc10-support-draft:${String(user?.id || 'master')}:${t.lodge_id}:${t.id}`
   const [pendingIntent, setPendingIntent] = useState(/** @type {import('./command-central/supportPendingIntent').PendingSupportIntent|null} */ (null))
+  const [pendingLifecycle, setPendingLifecycle] = useState(/** @type {import('./command-central/supportLifecycleIntent').SupportLifecycleIntent|null} */ (null))
+  const [lifecycleBlocked, setLifecycleBlocked] = useState(false)
   const pendingKey = (/** @type {SupportTicketExpectedView} */ t) => `${draftStorageKey(t)}:pending`
+  const lifecycleKey = (/** @type {SupportTicketExpectedView} */ t) => `cc-support-lifecycle:${String(user?.id || '')}:${t.lodge_id}:${t.id}`
   /** @param {SupportTicketExpectedView} t @returns {string} */
   const draftKey = (t) => `${t.lodge_id}:${t.id}`
 
@@ -2271,6 +2320,14 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
     let pendingError = ''
     try { pending = readPendingSupportIntent(window.localStorage, pendingKey(t)) }
     catch { pendingError = 'The saved reply needs recovery. Check this case before sending another reply.' }
+    try {
+      const lifecycle = readSupportLifecycleIntent(window.localStorage, lifecycleKey(t), t.lodge_id, t.id)
+      setPendingLifecycle(lifecycle); setLifecycleBlocked(false)
+      if (lifecycle) pendingError = 'A case transition has an unknown outcome. Retry the original transition first.'
+    } catch {
+      setPendingLifecycle(null); setLifecycleBlocked(true)
+      pendingError = 'The saved case transition needs recovery. Check the original operation before making changes.'
+    }
     if (!draft) {
       try {
         const saved = JSON.parse(window.localStorage.getItem(draftStorageKey(t)) || 'null')
@@ -2284,7 +2341,9 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
     setDetail(t)
     setNotes(draft?.notes ?? '')
     setInternalNote(draft?.internalNote === true)
-    setArchiveReason('')
+    setArchiveReason(() => {
+      try { return readSupportLifecycleIntent(window.localStorage, lifecycleKey(t), t.lodge_id, t.id)?.reason || '' } catch { return '' }
+    })
     setNewStatus(draft?.status ?? t.status)
     setSaveError(pendingError)
   }
@@ -2316,7 +2375,7 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
 
   const updateTicket = async () => {
     const current = /** @type {SupportTicketExpectedView|null} */ (detail)
-    if (!current || saving) return
+    if (!current || saving || pendingLifecycle || lifecycleBlocked) return
     const plan = pendingIntent?.plan || resolveSupportSavePlan({ body: notes, status: newStatus, currentStatus: current.status, internal: internalNote })
     if (plan.mode === 'noop') {
       setSaveError('Write a reply or change the status before saving.')
@@ -2384,13 +2443,13 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
   // reason — never deletes, and never via the status dropdown.
   const transitionArchive = async (/** @type {'archive'|'restore'} */ mode) => {
     const current = /** @type {SupportTicketExpectedView|null} */ (detail)
-    if (!current || saving || pendingIntent) return
-    const reason = archiveReason.trim()
-    if (reason.length < 8) {
-      setSaveError(`Give an ${mode} reason of at least 8 characters before ${mode === 'archive' ? 'archiving' : 'restoring'} this case.`)
+    if (!current || saving || pendingIntent || lifecycleBlocked) return
+    const reason = pendingLifecycle?.reason || archiveReason.trim()
+    if (reason.length < 8 || reason.length > 500 || (!pendingLifecycle && !current.updated_at)) {
+      setSaveError('A current case revision and a reason of 8 to 500 characters are required. Refresh the case before reviewing.')
       return
     }
-    if (typeof window.api.admin.archiveSupportTicket !== 'function' || typeof window.api.admin.restoreSupportTicket !== 'function') {
+    if (typeof window.api.admin.applyCommandCentralSupportCase !== 'function') {
       setSaveError('Archive/restore is unavailable in this window. Restart the desktop app and retry — nothing was changed.')
       return
     }
@@ -2401,12 +2460,29 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
       if (readPendingSupportIntent(window.localStorage, pendingKey(current))) {
         throw new Error('Resolve the unconfirmed reply before changing this case.')
       }
-      const result = await (mode === 'archive'
-        ? window.api.admin.archiveSupportTicket(current.id, reason)
-        : window.api.admin.restoreSupportTicket(current.id, reason))
+      const stored = readSupportLifecycleIntent(window.localStorage, lifecycleKey(current), current.lodge_id, current.id)
+      if (stored?.operationId !== pendingLifecycle?.operationId) throw new Error('The saved case transition changed. Close and reopen this case before continuing.')
+      if (stored && stored.action !== mode) throw new Error('Retry the original case transition first.')
+      const intent = saveSupportLifecycleIntent(window.localStorage, lifecycleKey(current), stored || {
+        operationId: crypto.randomUUID(), lodgeId: current.lodge_id, ticketId: current.id,
+        expectedUpdatedAt: String(current.updated_at), action: mode, reason
+      })
+      setPendingLifecycle(intent)
+      const result = /** @type {{success?:boolean,code?:string,error?:string,operation_id?:string,id?:string,lodge_id?:string,status?:string}} */ (await window.api.admin.applyCommandCentralSupportCase(intent))
       if (!mutationFence.current.isCurrent(request)) return
-      if (result?.success === false) throw new Error(result.error || `Could not ${mode} this case`)
-      clearDraft(current)
+      if (result?.success === false && result.code === 'CASE_CHANGED') {
+        clearSupportLifecycleIntent(window.localStorage, lifecycleKey(current), intent)
+        setPendingLifecycle(null); setDetail(null); load()
+        toast.error('This case changed. Review the refreshed case before trying again.')
+        return
+      }
+      if (result?.success !== true || result.operation_id !== intent.operationId || result.id !== current.id
+        || result.lodge_id !== current.lodge_id || result.status !== (mode === 'archive' ? 'archived' : 'open')) {
+        throw new Error(result?.error || 'The case transition outcome is unknown. Retry the original operation.')
+      }
+      clearSupportLifecycleIntent(window.localStorage, lifecycleKey(current), intent)
+      setPendingLifecycle(null)
+      // Unsubmitted replies remain available when the case is reopened.
       setDetail(null); load()
     } catch (error) {
       if (!mutationFence.current.isCurrent(request)) return
@@ -2645,26 +2721,26 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
                   </div>
                 )}
                 <Field label="Update Status">
-                  <select className={inp} disabled={!!pendingIntent} value={newStatus} onChange={e => { setNewStatus(e.target.value); rememberDraft(notes, e.target.value, internalNote) }}>
+                  <select className={inp} disabled={!!pendingIntent || !!pendingLifecycle || lifecycleBlocked} value={newStatus} onChange={e => { setNewStatus(e.target.value); rememberDraft(notes, e.target.value, internalNote) }}>
                     {['open', 'acknowledged', 'in_progress', 'resolved', 'closed'].map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </Field>
                 <label className="flex items-center gap-2 text-xs text-gray-300">
-                  <input type="checkbox" disabled={!!pendingIntent} checked={internalNote} onChange={e => { setInternalNote(e.target.checked); rememberDraft(notes, newStatus, e.target.checked) }} />
+                  <input type="checkbox" disabled={!!pendingIntent || !!pendingLifecycle || lifecycleBlocked} checked={internalNote} onChange={e => { setInternalNote(e.target.checked); rememberDraft(notes, newStatus, e.target.checked) }} />
                   Internal note only — never shown to the customer
                 </label>
                 <Field label="Reply">
-                  <textarea className={`${inp} h-24 resize-none`} disabled={!!pendingIntent} value={notes} onChange={e => { setNotes(e.target.value); rememberDraft(e.target.value, newStatus, internalNote) }} placeholder="Write the next reply in this inbox conversation…" />
+                  <textarea className={`${inp} h-24 resize-none`} disabled={!!pendingIntent || !!pendingLifecycle || lifecycleBlocked} value={notes} onChange={e => { setNotes(e.target.value); rememberDraft(e.target.value, newStatus, internalNote) }} placeholder="Write the next reply in this inbox conversation…" />
                 </Field>
                 {pendingIntent && <p className="text-xs text-amber-300">This reply has an unconfirmed outcome. Retry the original reply to resolve it safely.</p>}
                 <p className="text-[11px] text-gray-500">
                   {savePlan?.kind === 'internal_note' ? 'This saves an internal note only — the customer thread and status are unchanged.' : savePlan?.kind === 'reopen' ? 'This reply reopens the case and returns it to live work.' : savePlan?.kind === 'reply' ? 'This sends one reply together with the status above.' : savePlan?.kind === 'status' ? 'Status change only — no reply will be sent.' : 'Write a reply or change the status to save. Your draft is kept if saving fails.'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input className={`${inp} flex-1 min-w-[220px]`} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} placeholder={detail.status === 'archived' ? 'Restore reason (8+ characters)' : 'Archive reason (8+ characters)'} />
-                  {detail.status === 'archived'
-                    ? <button type="button" onClick={() => void transitionArchive('restore')} disabled={saving || !!pendingIntent} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Restore case</button>
-                    : <button type="button" onClick={() => void transitionArchive('archive')} disabled={saving || !!pendingIntent} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>Archive case</button>}
+                  <input className={`${inp} flex-1 min-w-[220px]`} maxLength={500} disabled={!!pendingLifecycle || lifecycleBlocked} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} placeholder={detail.status === 'archived' ? 'Restore reason (8+ characters)' : 'Archive reason (8+ characters)'} />
+                  {(pendingLifecycle?.action || (detail.status === 'archived' ? 'restore' : 'archive')) === 'restore'
+                    ? <button type="button" onClick={() => void transitionArchive('restore')} disabled={saving || !!pendingIntent || lifecycleBlocked} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>{pendingLifecycle ? 'Retry original restore' : 'Restore case'}</button>
+                    : <button type="button" onClick={() => void transitionArchive('archive')} disabled={saving || !!pendingIntent || lifecycleBlocked} className={`${btn('ghost')} px-3 py-2 rounded-lg text-sm disabled:opacity-60`}>{pendingLifecycle ? 'Retry original archive' : 'Archive case'}</button>}
                 </div>
                 {saveError && (
                   <ErrorNotice className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
@@ -2673,7 +2749,7 @@ function ScopedSupportTickets({ scope, companies, onOpenCompany, initialOpenTick
                 )}
                 <div className="flex gap-3">
                   <button onClick={() => setDetail(null)} disabled={saving} className={`flex-1 ${btn('ghost')} py-2 rounded-lg text-sm`}>Cancel</button>
-                  <button onClick={updateTicket} disabled={saving} className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>{saving ? 'Saving...' : savePlan?.kind === 'reopen' ? 'Reopen & Send Reply' : savePlan?.kind === 'internal_note' ? 'Save Internal Note' : savePlan?.kind === 'status' ? 'Save Status' : 'Send Reply'}</button>
+                  <button onClick={updateTicket} disabled={saving || !!pendingLifecycle || lifecycleBlocked} className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>{saving ? 'Saving...' : savePlan?.kind === 'reopen' ? 'Reopen & Send Reply' : savePlan?.kind === 'internal_note' ? 'Save Internal Note' : savePlan?.kind === 'status' ? 'Save Status' : 'Send Reply'}</button>
                 </div>
               </div>
             )
@@ -5083,7 +5159,31 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
   const [editingLead, setEditingLead] = useState(/** @type {MarketingLeadExpectedData|null} */ (null))
   // CC11: one reducer owns the whole edit draft (stage, follow-up + zone,
   // owner, probability, value/currency, notes, lost reason, customer link).
-  const [editDraft, dispatchEdit] = useReducer(reduceLeadEdit, undefined, () => createLeadEditState(null))
+  const [editDraft, dispatchEditRaw] = useReducer(reduceLeadEdit, undefined, () => createLeadEditState(null))
+  const leadDraftRef = useRef(editDraft)
+  const leadWriterRef = useRef(/** @type {ReturnType<typeof createLeadDraftWriter>|null} */ (null))
+  const leadDraftGeneration = useRef(0)
+  const [leadDraftReady, setLeadDraftReady] = useState(false)
+  const [leadDraftBusy, setLeadDraftBusy] = useState(false)
+  const [leadDraftError, setLeadDraftError] = useState('')
+  const leadOperator = String(user?.id || '')
+  useEffect(() => {
+    leadDraftGeneration.current++
+    leadWriterRef.current = null
+    setEditingLead(null); setLeadDraftReady(false); setLeadDraftBusy(false); setLeadDraftError('')
+    return () => { leadDraftGeneration.current++ }
+  }, [leadOperator])
+  /** @param {Parameters<typeof reduceLeadEdit>[1]} action */
+  const dispatchEdit = (action) => {
+    const next = reduceLeadEdit(leadDraftRef.current, action)
+    leadDraftRef.current = next; dispatchEditRaw(action)
+    const writer = leadWriterRef.current, generation = leadDraftGeneration.current
+    if (writer && next.leadId) void writer.write(encodeLeadDraft(next)).then(() => {
+      if (generation === leadDraftGeneration.current) setLeadDraftError('')
+    }).catch(error => {
+      if (generation === leadDraftGeneration.current) setLeadDraftError(error?.message || 'The protected draft could not be saved.')
+    })
+  }
   const [saveError, setSaveError] = useState('')
   const [saveNotice, setSaveNotice] = useState('')
   const [selectedLead, setSelectedLead] = useState(/** @type {MarketingLeadExpectedData|null} */ (null))
@@ -5146,6 +5246,11 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
    * @returns {Promise<boolean>}
    */
   const saveLeadPayload = async (id, payload, opts = {}) => {
+    if (!Number.isSafeInteger(payload.expected_version) || Number(payload.expected_version) < 1) {
+      setSaveError('A verified lead revision is unavailable. Refresh the lead before saving.')
+      if (opts.closeDrawer) setSelectedLead(null)
+      return false
+    }
     setUpdating(id)
     setSaveError('')
     try {
@@ -5167,6 +5272,7 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
     } catch (e) {
       setSaveError(`${(/** @type {Error|null|undefined} */ (e))?.message || 'Lead save failed.'} Your draft is kept — retry when ready.`)
       if (opts.closeDrawer) setSelectedLead(null)
+      await load()
       return false
     } finally { setUpdating(null) }
   }
@@ -5191,24 +5297,61 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
   }
 
   const saveCrm = async () => {
-    if (!editingLead) return
+    if (!editingLead || !leadDraftReady || leadDraftBusy || !leadWriterRef.current || editConflict.conflict) return
     const validation = validateLeadEdit(editDraft, { knownCustomerIds })
     if (!validation.ok) {
       setSaveError(Object.values(validation.errors).join(' '))
       return
     }
-    if (await saveLeadPayload(editingLead.id, buildLeadUpdatePayload(editDraft))) {
-      setEditingLead(null)
-      dispatchEdit({ type: 'reset' })
-    }
+    const writer = leadWriterRef.current, generation = leadDraftGeneration.current
+    setLeadDraftBusy(true)
+    try {
+      await writer.write(encodeLeadDraft(leadDraftRef.current))
+      if (generation !== leadDraftGeneration.current) return
+      if (await saveLeadPayload(editingLead.id, buildLeadUpdatePayload(leadDraftRef.current))) {
+        try { await writer.write('') } catch {
+          setSaveNotice('Lead saved. The protected draft could not be cleared. Reopen and review its revision before further changes.')
+        }
+        if (generation !== leadDraftGeneration.current) return
+        setEditingLead(null); leadWriterRef.current = null; setLeadDraftReady(false)
+      }
+    } catch (error) {
+      if (generation === leadDraftGeneration.current) setLeadDraftError(error?.message || 'The protected draft could not be saved.')
+    } finally { if (generation === leadDraftGeneration.current) setLeadDraftBusy(false) }
     // On failure: editor + draft stay open and editable for retry (CC11-A).
   }
 
   /** @param {MarketingLeadExpectedData} lead */
-  const startEdit = (lead) => {
+  const startEdit = async (lead) => {
+    const generation = ++leadDraftGeneration.current
     setEditingLead(lead)
-    setSaveError('')
-    dispatchEdit({ type: 'init', lead: /** @type {Record<string, unknown>} */ (lead) })
+    setSaveError(''); setLeadDraftError(''); setLeadDraftReady(false); setLeadDraftBusy(true); leadWriterRef.current = null
+    try {
+      const stored = await window.api.admin.getLeadDraft(lead.id)
+      if (generation !== leadDraftGeneration.current) return
+      const draft = decodeLeadDraft(stored?.text || '', lead.id) || createLeadEditState(/** @type {Record<string, unknown>} */ (lead))
+      leadDraftRef.current = draft
+      dispatchEditRaw({ type: 'init', lead: /** @type {Record<string, unknown>} */ (lead) })
+      // Restore the exact saved base revision along with the edited fields.
+      dispatchEditRaw({ type: 'restore', draft })
+      leadWriterRef.current = createLeadDraftWriter(lead.id, stored?.revision || 0, stored?.text || '', window.api.admin.saveLeadDraft)
+      setLeadDraftReady(true)
+    } catch (error) {
+      if (generation === leadDraftGeneration.current) setLeadDraftError(error?.message || 'The protected lead draft could not be opened.')
+    } finally { if (generation === leadDraftGeneration.current) setLeadDraftBusy(false) }
+  }
+  const closeLeadEdit = async () => {
+    if (leadDraftBusy) return
+    if (!leadDraftReady || !leadWriterRef.current) { ++leadDraftGeneration.current; setEditingLead(null); return }
+    const generation = leadDraftGeneration.current
+    setLeadDraftBusy(true)
+    try {
+      await leadWriterRef.current.write(encodeLeadDraft(leadDraftRef.current))
+      if (generation !== leadDraftGeneration.current) return
+      ++leadDraftGeneration.current; leadWriterRef.current = null; setEditingLead(null); setLeadDraftReady(false)
+    } catch (error) {
+      if (generation === leadDraftGeneration.current) setLeadDraftError(error?.message || 'The protected draft could not be saved.')
+    } finally { if (generation === leadDraftGeneration.current || !leadWriterRef.current) setLeadDraftBusy(false) }
   }
 
   /** @param {string} s */
@@ -5217,8 +5360,20 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
   // Past-due follow-ups surface once per lead+instant until dismissed here.
   const allOverdueFollowUps = dedupeOverdueFollowUps(activeLeads)
   const overdueFollowUps = allOverdueFollowUps.filter(l => !dismissedOverdueKeys.includes(`${l.id}|${l.follow_up_at}`))
-  const freshEditRow = editingLead ? activeLeads.find(l => String(l.id) === String(editingLead.id)) : null
+  const freshEditRow = editingLead ? leads.find(l => String(l.id) === String(editingLead.id)) : null
   const editConflict = editingLead && freshEditRow ? leadEditConflict(editDraft, freshEditRow) : { conflict: false, message: '' }
+  const reviewCurrentLead = () => {
+    if (!freshEditRow || !editConflict.conflict || !leadDraftReady) return
+    try {
+      const current = createLeadEditState(/** @type {Record<string, unknown>} */ (freshEditRow))
+      const next = rebaseLeadDraft(leadDraftRef.current, current)
+      leadDraftRef.current = next; dispatchEditRaw({ type: 'restore', draft: next })
+      const writer = leadWriterRef.current, generation = leadDraftGeneration.current
+      if (writer) void writer.write(encodeLeadDraft(next)).then(() => {
+        if (generation === leadDraftGeneration.current) setLeadDraftError('')
+      }).catch(error => { if (generation === leadDraftGeneration.current) setLeadDraftError(error?.message || 'The protected draft could not be saved.') })
+    } catch (error) { setLeadDraftError(error?.message || 'The current lead could not be verified.') }
+  }
 
   return (
     <div className="space-y-4">
@@ -5435,16 +5590,22 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
 
       {/* Edit modal */}
       {editingLead && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => setEditingLead(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => void closeLeadEdit()}>
           <div className="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl p-6 w-[480px] max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-base font-semibold text-white">Edit Lead: {editingLead.contact_name}</h3>
-              <button onClick={() => setEditingLead(null)} className="text-gray-500 hover:text-gray-300"><X size={16} /></button>
+              <button onClick={() => void closeLeadEdit()} disabled={leadDraftBusy} aria-label="Close and keep draft" className="text-gray-500 hover:text-gray-300"><X size={16} /></button>
             </div>
             <div className="space-y-4">
+              {!leadDraftReady && <p role="status" className="text-xs text-gray-300">{leadDraftBusy ? 'Opening protected local draft…' : 'Protected draft unavailable. Close and reopen to retry.'}</p>}
+              {leadDraftError && <p role="alert" className="text-xs text-red-300">{leadDraftError}</p>}
               {editConflict.conflict && (
                 <div className="bg-amber-950/30 border border-amber-900/40 rounded-lg p-3" role="alert">
                   <p className="text-amber-300 text-xs">{editConflict.message}</p>
+                  {freshEditRow && <>
+                    <p className="text-xs text-gray-300 whitespace-pre-wrap">Current revision {freshEditRow.crm_version ?? 'unknown'} · Stage {freshEditRow.stage || freshEditRow.status} · Owner {freshEditRow.owner_id || 'unassigned'} · Follow-up {freshEditRow.follow_up_at || 'none'} · Value {freshEditRow.estimated_value ?? 'unknown'} {freshEditRow.currency || ''} · Probability {freshEditRow.probability ?? 'unknown'} · Customer {freshEditRow.converted_lodge_id || 'none'} · Lost reason {freshEditRow.lost_reason || 'none'} · Notes {freshEditRow.sales_notes || 'none'}</p>
+                    <button type="button" className="text-xs text-purple-300 underline" disabled={!leadDraftReady || leadDraftBusy || !freshEditRow.crm_version} onClick={reviewCurrentLead}>Use reviewed current revision with these edits</button>
+                  </>}
                 </div>
               )}
               {saveError && (
@@ -5452,6 +5613,8 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
                   <p className="text-red-300 text-xs">{saveError} Your draft is kept — correct it and retry, or cancel.</p>
                 </div>
               )}
+              <fieldset disabled={!leadDraftReady || leadDraftBusy} className="space-y-4">
+              <p className="text-xs text-gray-400">Edits are saved in protected local storage until the lead save is confirmed.</p>
               <div>
                 <label htmlFor="lead-edit-stage" className="text-xs text-gray-400 block mb-1">Stage</label>
                 <select id="lead-edit-stage" className="w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2"
@@ -5527,15 +5690,16 @@ function Leads({ companies = [], initialOpenLeadId = null } = {}) {
                 </div>
               )}
               <div className="flex gap-2 pt-2">
-                <button onClick={saveCrm} disabled={!!updating}
+                <button onClick={saveCrm} disabled={!!updating || !leadDraftReady || leadDraftBusy || editConflict.conflict}
                   className="flex-1 bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium py-2 rounded-lg transition-colors disabled:opacity-50">
                   {updating ? 'Saving...' : 'Save'}
                 </button>
-                <button onClick={() => setEditingLead(null)}
+                <button onClick={() => void closeLeadEdit()}
                   className="px-4 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm py-2 rounded-lg transition-colors">
-                  Cancel
+                  Close, keep draft
                 </button>
               </div>
+              </fieldset>
             </div>
           </div>
         </div>

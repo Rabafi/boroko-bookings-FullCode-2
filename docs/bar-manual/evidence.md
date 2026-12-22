@@ -1,5 +1,36 @@
 # Evidence register
 
+## 22 December stock expiry candidate
+
+S39 captures the real read-only stock expiry review with fictional scoped lots.
+The focused tests cover reconciliation, missing dates, scope and changed
+watermarks. Reproduce the captures with `node scripts/capture-bar-stock-expiry.mjs`
+and `node scripts/annotate-bar-stock-expiry.mjs`. PDF placement and approval remain open.
+
+## 22 December posted gross-profit candidate
+
+S38 captures the real Today panel with fictional scoped briefing data and
+expanded posted gross profit. The numbered annotations identify the profit,
+revenue and cost comparison, and journal review controls. Reproduce with
+`node scripts/capture-bar-posted-gross-profit.mjs` and
+`node scripts/annotate-bar-posted-gross-profit.mjs`. PDF placement and approval remain open.
+
+## 22 December supplier lead-time candidate
+
+S37 captures the real read-only review component with fictional scoped purchase
+orders and receipts. The raw and annotated images show the reviewed window,
+supplier median and expanded source orders. Reproduce them with
+`node scripts/capture-bar-supplier-lead-time.mjs` and
+`node scripts/annotate-bar-supplier-lead-time.mjs`. PDF layout and approval remain open.
+
+## 22 December daily count candidate
+
+S36 shows the blind sheet and reviewer shortlist in an isolated component
+fixture. The PostgreSQL test verifies stable selections, permission boundaries,
+observation linkage and recount conflicts. The rendered test verifies retry of
+the original operation. Reproduce the annotation with
+`node scripts/annotate-bar-daily-count.mjs`. PDF review and approval remain open.
+
 ## 22 December reviewed cash briefing candidate
 
 S35 captures the Today component with fictional, scoped cash-up evidence. The rendered test verifies the visible difference and permission boundary. The raw and numbered annotated captures are review assets. PDF layout, approval, packaging and offline guide access remain pending. Reproduce the annotation with `node scripts/annotate-bar-cash-briefing.mjs`.

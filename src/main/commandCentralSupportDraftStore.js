@@ -20,9 +20,10 @@ export async function resolveAuthorizedSupportDraftScope(authority, target) {
   }
   return { businessId: evidence.businessId, operatorId: actorId, authorityId: evidence.authorityId, authorityGeneration: evidence.generation }
 }
-/** @param {{userDataPath:string,safeStorage:Storage}} options */
-export function createCommandCentralSupportDraftStore({ userDataPath, safeStorage }) {
-  const directory = join(userDataPath, 'command-central', 'support-drafts')
+/** @param {{userDataPath:string,safeStorage:Storage,kind?:'support'|'lead'}} options */
+export function createCommandCentralSupportDraftStore({ userDataPath, safeStorage, kind = 'support' }) {
+  if (kind !== 'support' && kind !== 'lead') throw new Error('Invalid draft kind.')
+  const directory = join(userDataPath, 'command-central', `${kind}-drafts`)
   /** @param {DraftScope} scope */
   function keyFor(scope) {
     if (!scope || ![scope.businessId, scope.operatorId, scope.authorityId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id))

@@ -5,6 +5,7 @@ import { AlertTriangle, Boxes, ClipboardCheck, History, PackageCheck, Plus, Prin
 import { useAccess, useAuth, useSettings } from '../../app-context'
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { canAccessCapability } from '../../../../shared/accessControl'
+import { isCommercialFeatureIncluded } from '../../../../shared/commercialAccess'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { BAR_PRODUCT_CATEGORIES, BAR_COUNTED_UNITS } from '../../../../shared/barModeProfile'
 import HposProductWizard from './HposProductWizard'
@@ -18,6 +19,8 @@ import { transportErrorMessage } from '../../../../shared/transportErrors'
 import { isArchivedOnlyStockItem } from '../../../../shared/archivedStock'
 import { createLocalHposStockApi } from './bar-local/nativeStockApi.js'
 import DailyCountShortlist from './bar-local/DailyCountShortlist.jsx'
+import DailyCountSheet from './bar-local/DailyCountSheet.jsx'
+import StockExpiryExposure from './bar-local/StockExpiryExposure.jsx'
 
 /** @typedef {{rows: unknown[], source: unknown, complete: boolean, loading: boolean, error: string}} StockHistoryReadState */
 
@@ -112,6 +115,9 @@ export default function HposStock() {
   const [pendingStockAction, setPendingStockAction] = useState(/** @type {{operationId:string, mode:string, itemName:string, at:number, canRetry?:boolean}|null} */ (null))
   const [countReviewOpen, setCountReviewOpen] = useState(false)
   const [shortlistOpen, setShortlistOpen] = useState(false)
+  const [dailySheetOpen, setDailySheetOpen] = useState(false)
+  const [shortlistPending, setShortlistPending] = useState(false)
+  const [dailySheetPending, setDailySheetPending] = useState(false)
   const [countReviews, setCountReviews] = useState(/** @type {any[]} */ ([]))
   const [countPatterns, setCountPatterns] = useState(/** @type {any[]|null} */ (null))
   const [countReviewRead, setCountReviewRead] = useState(/** @type {'idle'|'loading'|'ready'|'error'} */ ('idle'))
@@ -299,6 +305,7 @@ export default function HposStock() {
   useEffect(() => {
     countReviewSequence.current += 1
     setCountReviewOpen(false); setCountReviewForm(null); setCountReviews([]); setCountReviewRead('idle')
+    setShortlistOpen(false); setDailySheetOpen(false); setShortlistPending(false); setDailySheetPending(false)
     if (!localAuthority) return undefined
     let active = true
     setStockJournal(null)
@@ -841,11 +848,21 @@ export default function HposStock() {
         <button type="button" onClick={loadAllHistory} disabled={loading} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: '1px solid #d7c4ba', color: '#54434f', background: '#fff', fontSize: 12, fontWeight: 800 }}><History size={14} /> View full history</button>
         {canManage && <><button type="button" onClick={openCountAll} disabled={loading || !stockCountsQueueable || !scopedItems.length} title={stockCountsReady ? 'Count All' : 'Count All (queues offline)'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: 0, color: '#fff', background: stockCountsReady ? '#3d2b34' : '#b6a8ac', fontSize: 12, fontWeight: 800 }}><ClipboardCheck size={14} /> Count All</button><button type="button" onClick={openDelivery} disabled={loading || !scopedItems.length} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 11px', borderRadius: 10, border: '1px solid #d7c4ba', color: '#54434f', background: '#fff', fontSize: 12, fontWeight: 800 }}><PackageCheck size={14} /> Receive delivery</button></>}
         {canReviewCounts && <button type="button" onClick={() => void openCountReviews()} disabled={loading} className="hpos-secondary-action"><ClipboardCheck size={14} /> Review count variances</button>}
-        {canReviewCounts && localOutletId && <button type="button" aria-expanded={shortlistOpen} onClick={() => setShortlistOpen(value => !value)} className="hpos-secondary-action"><ClipboardCheck size={14} /> Daily count shortlist</button>}
+        {canReviewCounts && localOutletId && <button type="button" disabled={shortlistPending} aria-expanded={shortlistOpen} onClick={() => setShortlistOpen(value => !value)} className="hpos-secondary-action"><ClipboardCheck size={14} /> Daily count shortlist</button>}
+        {localAuthority && hasStockCapability && localOutletId && <button type="button" disabled={dailySheetPending || (!canManage && !dailySheetOpen)} aria-expanded={dailySheetOpen} onClick={() => setDailySheetOpen(value => !value)} className="hpos-secondary-action"><ClipboardCheck size={14} /> Daily blind count sheet</button>}
         <small style={{ flex: '1 1 100%', color: '#806f76', fontSize: 11 }}>History is read-only and source-labelled. Stock linked only to archived products is hidden by default; tick Show archived to count or receive it. Count All requires a complete server read. Local counts record evidence and require separate approval for any variance; deliveries never ask for supplier, PO, lot, expiry or valuation data.</small>
       </section>
+      {localAuthority && canAccessCapability(access, 'inventory.view') && isCommercialFeatureIncluded(
+        'hospitality-pos', access?.entitlement?.commercial_package_key, 'lots_expiry', access?.entitlement?.enterprise_addons || [],
+        access?.entitlement || null, access?.entitlement?.lodge_id || null
+      ) && localOutletId && user?.id && (settings?.business_id || settings?.lodge_id || settings?.id) && <StockExpiryExposure
+        key={`${String(settings?.business_id || settings?.lodge_id || settings?.id)}|${stockScopeKey}`} businessId={String(settings?.business_id || settings?.lodge_id || settings?.id)}
+        outletId={localOutletId} actorStaffId={String(user.id)} />}
       {canReviewCounts && shortlistOpen && localOutletId && user?.id && <DailyCountShortlist
-        key={stockScopeKey} outletId={localOutletId} actorStaffId={String(user.id)} />}
+        key={stockScopeKey} outletId={localOutletId} actorStaffId={String(user.id)}
+        canManageSettings={canAccessCapability(access, 'settings.manage')} onPendingChange={setShortlistPending} />}
+      {localAuthority && hasStockCapability && dailySheetOpen && localOutletId && user?.id && <DailyCountSheet
+        key={stockScopeKey} outletId={localOutletId} actorStaffId={String(user.id)} onPendingChange={setDailySheetPending} />}
       {showCreate && barOnly && <div className="no-print" aria-label="Bar category suggestions" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 10, color: '#806f76', fontSize: 11 }}><span style={{ fontWeight: 800 }}>Suggested categories:</span>{BAR_CATEGORY_SUGGESTIONS.map((category) => <button key={category} type="button" onClick={() => setNewItem((current) => ({ ...current, category }))} style={{ border: '1px solid #d7c4ba', borderRadius: 999, padding: '5px 9px', background: '#fff', color: '#54434f', fontSize: 11, fontWeight: 750 }}>{category}</button>)}</div>}
       <section style={{
         position: 'relative', overflow: 'hidden', borderRadius: 20, padding: '24px', color: '#fff',

@@ -1,0 +1,26 @@
+✔ every conditional error render uses the shared visible-error path (300.8026ms)
+✔ no bare hpos-inline-error divs remain; shared banners own that class (145.2146ms)
+✔ every ErrorNotice import resolves to the shared component (179.3737ms)
+✔ error primitives route failures through the shared banner (2.0572ms)
+✔ daily count sheets hide reasons from counters and retry the original operation (4188.8355ms)
+✔ daily reviewer reads only the scoped authority plan and does not construct a local selection (10.0567ms)
+✔ daily reviewer rejects foreign, incomplete and malformed plans (1.8427ms)
+✔ renderer: verified legacy FULL + staged + paused recoverable; confirmation + result + failure; Pause full; widening confirmed (479.5832ms)
+✔ renderer: approval failure feedback; retry/reauth; no silent success (28.4513ms)
+✔ renderer: reauthRequired produces reauth feedback; Resume on paused surfaces APPROVAL_MISSING (21.6109ms)
+✔ renderer keeps the same operation through reauthentication and confirms only a bound receipt (93.2894ms)
+✔ renderer: Upgrade to full requires confirmation (widening); retired hidden; disabled duplicates (73.7582ms)
+✔ release tabs reject malformed responses and keep only the selected product (521.7517ms)
+✔ release creation failures remain visible and keep the form open (26.1992ms)
+✔ app versions render newest version first regardless of import order (67.0572ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5763.8315
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:renderer
+> tsc --project tsconfig.typecheck-renderer.json --pretty false

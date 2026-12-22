@@ -93,7 +93,9 @@ function FeaturesTab() {
     try {
       const data = await window.api.admin.getScheduledReleases()
       if (!featureFence.current.isCurrent(request)) return
-      if (!Array.isArray(data)) throw new Error('Feature release list is unavailable.')
+      if (!Array.isArray(data) || data.some(row => !row || typeof row !== 'object' || typeof row.status !== 'string')) {
+        throw new Error('Feature release list is unavailable.')
+      }
       setReleases(data)
     } catch (err) { if (featureFence.current.isCurrent(request)) setError(err?.message || 'Failed to load') }
     if (featureFence.current.isCurrent(request)) setLoading(false)

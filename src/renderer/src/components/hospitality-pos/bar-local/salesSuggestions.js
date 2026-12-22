@@ -5,6 +5,11 @@ const validQuantity = (n) => Number.isSafeInteger(n) && n >= 0
 const sameScope = (a, b) => a && b && ['business', 'outlet', 'catalogueVersion', 'bucket'].every(
   (key) => validId(a[key]) && a[key] === b[key])
 
+export function isEligibleSalesSuggestion(item) {
+  return Boolean(item && item.available === true && item.stockVerified === true && item.restricted === false
+    && !item.archived && Number.isSafeInteger(item.priceCents) && item.priceCents > 0)
+}
+
 export function buildSalesSuggestions({ scope, coverage, sales, minAnchor = 20, minTogether = 5 }) {
   if (!sameScope(scope, coverage?.scope) || coverage.complete !== true
     || !validId(coverage.revision) || !validId(coverage.finalBusinessDate)
@@ -57,9 +62,7 @@ export function visibleSalesSuggestions({ aggregate, scope, revision, anchor, se
   const excluded = new Set(Array.isArray(selected) ? selected : [])
   const byId = new Map(catalogue.map((item) => [item.id, item]))
   return (aggregate.candidates.get(anchor) || []).map((id) => byId.get(id))
-    .filter((item) => item && !excluded.has(item.id) && item.available === true
-      && item.stockVerified === true && item.restricted === false && !item.archived
-      && Number.isSafeInteger(item.priceCents) && item.priceCents > 0)
+    .filter((item) => isEligibleSalesSuggestion(item) && !excluded.has(item.id))
     .map((item) => ({ id: item.id, priceCents: item.priceCents, reason: 'Often sold together' }))
 }
 

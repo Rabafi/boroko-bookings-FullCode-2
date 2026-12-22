@@ -1,5 +1,8 @@
 # Exact 20 December master-plan PostgreSQL selections. Each starts a new disposable cluster.
-param([Parameter(Mandatory=$true)][ValidateSet('A','B','Physical')][string]$Selection)
+param(
+  [Parameter(Mandatory=$true)][ValidateSet('A','B','Physical')][string]$Selection,
+  [ValidateSet('3','4')][string]$MinimumFreeGiB = '4'
+)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $selections = @{
@@ -54,7 +57,8 @@ $selections = @{
     'db-inventory-credit.test.mjs',
     'db-manual-journal-workflow.test.mjs',
     'db-purchasing.test.mjs',
-    'db-return-allocation-hardening.test.mjs'
+    'db-return-allocation-hardening.test.mjs',
+    'db-daily-count-plans.test.mjs',
     'db-sales-suggestions.test.mjs',
     'db-published-daily-briefing.test.mjs'
   )
@@ -79,7 +83,7 @@ $selections = @{
     'db-physical-recovery.test.mjs'
   )
 }
-$arguments = @('services/bar-local/scripts/run-isolated-db.mjs')
+$arguments = @('services/bar-local/scripts/run-isolated-db.mjs', '--minimum-free-gib', $MinimumFreeGiB)
 foreach ($file in $selections[$Selection]) { $arguments += @('--test-file', $file) }
 Push-Location $root
 try { & node @arguments; $result = $LASTEXITCODE } finally { Pop-Location }

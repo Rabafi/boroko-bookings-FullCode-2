@@ -1,11 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSalesSuggestions, compatibleSalesAlternatives, decodeSalesSuggestions, visibleSalesSuggestions } from '../../src/renderer/src/components/hospitality-pos/bar-local/salesSuggestions.js'
+import { buildSalesSuggestions, compatibleSalesAlternatives, decodeSalesSuggestions, isEligibleSalesSuggestion, visibleSalesSuggestions } from '../../src/renderer/src/components/hospitality-pos/bar-local/salesSuggestions.js'
 
 const scope = { business: 'b', outlet: 'o', catalogueVersion: 'v1', bucket: 'friday-evening' }
 const line = (id, returnedQuantity = 0) => ({ id, quantity: 1, returnedQuantity })
 const sale = (id, lines) => ({ id, scope, status: 'completed', isTest: false, valid: true, lines })
 const coverage = { scope, complete: true, revision: '42', finalBusinessDate: '2026-12-18' }
+
+test('period favourites use the same eligibility guard as basket suggestions', () => {
+  const item = { id: 'b', available: true, stockVerified: true, restricted: false, archived: false, priceCents: 1250 }
+  assert.equal(isEligibleSalesSuggestion(item), true)
+  for (const change of [{ restricted: true }, { restricted: undefined }, { archived: true }, { available: false },
+    { stockVerified: false }, { priceCents: null }, { priceCents: 0 }]) {
+    assert.equal(isEligibleSalesSuggestion({ ...item, ...change }), false)
+  }
+  assert.equal(isEligibleSalesSuggestion(null), false)
+})
 
 test('counts distinct products per basket, excludes returns and tests, and retains only derived IDs', () => {
   const sales = Array.from({ length: 20 }, (_, i) => sale(String(i),

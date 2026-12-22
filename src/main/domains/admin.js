@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { assertGlobalBroadcastScope } from '../../shared/commandCentralBroadcastScope.js'
 import bcrypt from 'bcryptjs'
 import { state } from '../state.js'
 import { createInvoice } from './finance.js'
@@ -36,6 +37,19 @@ import { createTestResetRunner } from './testResetExecution.js'
 import { createLoginFailureLimiter, createSerialisedTaskRunner, masterAdminBootstrapStatusFromCount } from '../commandCentralAuthorization.js'
 import { inferLicenseProductId } from './licenseAssignmentCompatibility.js'
 import { buildCompanyEvidencePack, loadCompaniesPage, loadCompanyEvidencePack } from './companyDirectory.js'
+import { loadCommandCentralSupportPage, transitionCommandCentralSupportCase } from './commandCentralSupport.js'
+
+/** @param {string} lodgeId @param {any} options */
+export async function getCommandCentralSupportPage(lodgeId, options = {}) {
+  if (!state.isOnline) throw new Error('Command Central support pages require an online connection')
+  return loadCommandCentralSupportPage(requireAdmin(), lodgeId, options)
+}
+
+/** @param {any} input @param {any} actor */
+export async function applyCommandCentralSupportCase(input, actor) {
+  if (!state.isOnline) throw new Error('Case transitions require an online connection')
+  return transitionCommandCentralSupportCase(requireAdmin(), input, actor)
+}
 
 // ─── ADMIN: MASTER ADMIN ──────────────────────────────────────────────────────
 
@@ -312,6 +326,7 @@ export async function getCompanyEvidencePack(targetLodgeId) {
   return loadCompanyEvidencePack(requireAdmin(), targetLodgeId, {
     ...companyDirectoryDeps(),
     loadStats: (lodgeId) => getCompanyStats(lodgeId),
+    loadSupportPage: (lodgeId) => getCommandCentralSupportPage(lodgeId, { limit: 20 }),
     loadActivity: (filters) => getActivityLogs(filters),
     recordAudit: (lodgeId, lodgeName, action, details) => logAdminActivity(lodgeId, lodgeName, action, details),
     generatedBy: state.currentUser?.email || null
@@ -1618,7 +1633,8 @@ export async function getActiveBroadcasts() {
 }
 
 /** @param {AdminExpectedRecordView} input */
-export async function createBroadcast({ title, message, expires_at }) {
+export async function createBroadcast(input) {
+  const { title, message, expires_at } = assertGlobalBroadcastScope(input)
   if (!state.isOnline) throw new Error('Requires internet connection');
   const { data: result, error } = await requireAdmin().rpc('create_broadcast', {
     payload: {
@@ -2100,7 +2116,7 @@ export async function getTestDataResetAudit(targetLodgeId, limit = 20) {
 
 /** @param {{status?: unknown, stage?: unknown, interest?: unknown, follow_up_before?: unknown, limit?: unknown}} [filters] */
 export async function getMarketingLeads(filters = {}) {
-  if (!state.isOnline) return [];
+  if (!state.isOnline) throw new Error('Lead history requires an authorized cloud connection.');
   const db = requireAdmin();
   let query = db.from('marketing_leads').select('*').order('created_at', { ascending: false });
   if (filters.status) {
@@ -2125,31 +2141,23 @@ export async function getMarketingLeads(filters = {}) {
 
 /** @param {string} id @param {string} status */
 export async function updateMarketingLeadStatus(id, status) {
-  if (!state.isOnline) throw new Error('Requires internet connection');
-  const { data, error } = await requireAdmin()
-    .from('marketing_leads')
-    .update({ status, stage: status })
-    .eq('id', id)
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-  return data;
+  throw new Error('Direct lead updates are disabled. Reopen the lead and use the versioned editor.');
 }
 
 const LEAD_OWNER_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /**
- * CC11: lead CRM update. Owner/currency/expected_version edits route
- * through the versioned update_lead_crm overload (optimistic lock at the
- * authority) and fail closed while that RPC is undeployed; plain
- * stage/notes/value edits keep the legacy direct-update path so existing
- * deployments keep working until the CC11 migration is applied.
+ * CC11: every lead CRM update uses the versioned authority RPC. An absent
+ * revision or unavailable RPC leaves the protected local draft untouched.
  * @param {string} id @param {AdminExpectedRecordView} fields
  */
 export async function updateLeadCrm(id, fields) {
   if (!state.isOnline) throw new Error('Requires internet connection');
+  if (!fields || !Number.isSafeInteger(fields.expected_version) || fields.expected_version < 1) {
+    throw new Error('A verified lead revision is required. Reopen the lead before saving your draft.');
+  }
   const has = (/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(fields || {}, key)
-  if (has('owner_id') || has('currency') || has('expected_version')) {
+  {
     let currency = null
     if (has('currency') && fields.currency !== undefined) {
       const rawCurrency = fields.currency === null ? '' : String(fields.currency).trim().toUpperCase()
@@ -2166,24 +2174,8 @@ export async function updateLeadCrm(id, fields) {
         ownerId = candidate
       }
     }
-    let expectedVersion = null
-    if (has('expected_version') && fields.expected_version !== undefined && fields.expected_version !== null) {
-      const parsed = Number(fields.expected_version)
-      if (!Number.isSafeInteger(parsed) || parsed < 1) throw new Error('Refresh the lead before saving your edits.')
-      expectedVersion = parsed
-    }
+    const expectedVersion = Number(fields.expected_version)
     const db = requireAdmin()
-    if (expectedVersion === null) {
-      const { data: current, error: currentError } = await db.from('marketing_leads').select('crm_version').eq('id', id).single()
-      if (currentError) {
-        if (/crm_version|column/i.test(String(currentError.message || ''))) {
-          throw new Error('Lead owner/currency storage is unavailable until the database lead update is applied. Your draft is kept; stage and notes can still be saved by reopening without owner/currency changes.')
-        }
-        throw new Error('That lead no longer exists. Refresh Leads before saving.')
-      }
-      if (!current) throw new Error('That lead no longer exists. Refresh Leads before saving.')
-      expectedVersion = Number.isSafeInteger(current.crm_version) ? current.crm_version : null
-    }
     const { data: newVersion, error } = await db.rpc('update_lead_crm', {
       p_lead_id: id,
       p_stage: fields.stage ?? null,
@@ -2204,31 +2196,20 @@ export async function updateLeadCrm(id, fields) {
         throw new Error('This lead changed since you opened it. Refresh the lead and re-apply your edits — nothing was overwritten.')
       }
       if (error.code === 'PGRST202' || /Could not find the function|p_expected_version|p_owner_id|p_currency|PGRST204/i.test(message)) {
-        throw new Error('Lead owner/currency storage is unavailable until the database lead update is applied. Your draft is kept; stage and notes can still be saved by reopening without owner/currency changes.')
+        throw new Error('The versioned lead update is unavailable. Your protected draft is kept until the database update is applied.')
       }
       throw new Error(message || 'Could not save the lead')
     }
-    void newVersion
+    if (!Number.isSafeInteger(newVersion) || newVersion !== expectedVersion + 1) {
+      throw new Error('The lead save receipt is unverified. Keep your draft and refresh the lead before retrying.')
+    }
     const { data: row, error: rowError } = await db.from('marketing_leads').select('*').eq('id', id).single()
     if (rowError) throw new Error(rowError.message)
+    if (!row || row.id !== id || row.crm_version !== newVersion) {
+      throw new Error('The lead changed after saving. Keep your draft and review the current lead.')
+    }
     return row
   }
-  const update = {}
-  if (fields.stage !== undefined) { update.stage = fields.stage; update.status = fields.stage }
-  if (fields.follow_up_at !== undefined) update.follow_up_at = fields.follow_up_at
-  if (fields.sales_notes !== undefined) update.sales_notes = fields.sales_notes
-  if (fields.estimated_value !== undefined) update.estimated_value = fields.estimated_value
-  if (fields.probability !== undefined) update.probability = fields.probability
-  if (fields.lost_reason !== undefined) update.lost_reason = fields.lost_reason
-  if (fields.converted_lodge_id !== undefined) update.converted_lodge_id = fields.converted_lodge_id
-  const { data, error } = await requireAdmin()
-    .from('marketing_leads')
-    .update(update)
-    .eq('id', id)
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-  return data
 }
 
 export async function getSalesPipelineSummary() {

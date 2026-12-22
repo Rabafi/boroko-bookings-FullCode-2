@@ -38,3 +38,19 @@ test('owner briefing is scoped, redacted and accepted by the phone without recal
   assert.equal(loadBarOwnerProjection(storage, input), null)
   assert.equal(saveBarOwnerProjection(storage, { ...input, scope: { ...selected, authority_id: ids[1] }, projection: response }), null)
 })
+
+test('receiver and phone agree with PostgreSQL numeric rounding at safe integer limits', () => {
+  const s = snapshot(), max = Number.MAX_SAFE_INTEGER
+  s.count = 3
+  s.average_cents = 3002399751580330
+  s.amounts = { gross_sales: max, returns: 0, net_recorded_sales: max, tax: 0, tips: 0 }
+  s.comparison = { days: s.comparison.days.map((d, i) => ({ ...d, netCents: max - 3 + i })),
+    medianCents: max - 1, deltaCents: 1, percentBps: 0 }
+  const projected = projectPublishedBriefing(s, scope)
+  assert.ok(projected)
+  const response = { ok: true, bar: { key_id: 'bar-1', business_id: ids[1], outlet_id: ids[2] },
+    period: { from: scope.date, to: scope.date }, snapshot: projected, received_at: '2026-12-22T08:01:00.000Z' }
+  assert.deepEqual(parsePublishedBriefing(response).snapshot, projected)
+  assert.equal(projectPublishedBriefing({ ...s, average_cents: s.average_cents + 1 }, scope), null)
+  assert.equal(parsePublishedBriefing({ ...response, snapshot: { ...s, comparison: { ...s.comparison, deltaCents: 2 } } }), null)
+})

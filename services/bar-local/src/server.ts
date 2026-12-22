@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { drainRecoveryJobs, startRecoverySchedule } from './operations/recoveryJobs.js'
 import { startSaleSuggestionRebuild } from './operations/saleSuggestions.js'
+import { startDailyCountPlan } from './operations/dailyCountPlan.js'
 import { loadConfig } from './config.js'
 import type { ServiceConfig } from './config.js'
 import { createPool, closePool } from './db.js'
@@ -500,6 +501,8 @@ export async function startServer(options: StartServerOptions = {}) {
   const stopRecoverySchedule = config.recovery?.replacementCandidateMode ? () => {} : startRecoverySchedule(config, logger)
   const stopSaleSuggestionRebuild = config.training || config.recovery?.replacementCandidateMode
     ? async () => {} : startSaleSuggestionRebuild(pool, () => failover.gate.allowWrites(), logger)
+  const stopDailyCountPlan = config.training || config.recovery?.replacementCandidateMode
+    ? async () => {} : startDailyCountPlan(pool, () => failover.gate.allowWrites(), logger)
   const address = server.address()
   logger.info?.({
     event: 'service.started',
@@ -523,6 +526,7 @@ export async function startServer(options: StartServerOptions = {}) {
       databaseWatchdog.stop()
       stopRecoverySchedule()
       await stopSaleSuggestionRebuild()
+      await stopDailyCountPlan()
       const closed = new Promise<void>((resolve) => server.close(() => resolve()))
       server.closeIdleConnections?.()
       await closed

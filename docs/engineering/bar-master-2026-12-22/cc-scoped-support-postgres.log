@@ -1,0 +1,36 @@
+Applying setup.sql
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE FUNCTION
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+Applying 20261222120000_command_central_scoped_support.sql
+BEGIN
+CREATE INDEX
+CREATE FUNCTION
+CREATE FUNCTION
+REVOKE
+REVOKE
+GRANT
+GRANT
+NOTIFY
+COMMIT
+Applying assertions.sql
+INSERT 0 22
+INSERT 0 1
+DO
+SET
+DO
+RESET
+DO
+PASS: scoped Command Central support paging and lifecycle checks completed.
+waiting for server to shut down..... done
+server stopped
+Removed the disposable PostgreSQL cluster.

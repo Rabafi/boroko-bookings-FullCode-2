@@ -6,9 +6,13 @@ const CAUSES = new Set(['cloud-sync-scope', 'local-outcome-unknown', 'authentica
 const WORKFLOWS = new Set(['cloud-sync', 'sale', 'recovery', 'licence', 'setup', 'update', 'stock'])
 const CLASSES = new Set(['timeout', 'permission', 'configuration', 'storage', 'unavailable', 'integrity', 'unknown'])
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|rc)(?:\.\d{1,4})?)?$/
+/** @param {string} a @param {string} b */
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0
+/** @param {unknown} value */
 const token = (value) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? value : null
+/** @param {unknown} value */
 const version = (value) => typeof value === 'string' && VERSION.test(value) ? value : null
+/** @param {unknown} value */
 const time = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null
 
 /** Project explicitly permitted structured incident evidence. Installation and
@@ -88,6 +92,7 @@ export function projectSupportSnapshot(envelope, businessId, now = Date.now()) {
   const ack = typeof s.licence?.installation_ack === 'boolean' ? s.licence.installation_ack : null
   const assigned = ['assigned', 'unassigned'].includes(s.licence?.assignment_state) ? s.licence.assignment_state : null
   const pending = Number.isSafeInteger(s.local_state?.pending_operations) && s.local_state.pending_operations >= 0 ? s.local_state.pending_operations : null
+  /** @param {unknown} value */
   const date = (value) => {
     const at = time(value)
     return at === null || at > observed ? null : new Date(at).toISOString()
@@ -106,6 +111,7 @@ export function projectSupportSnapshot(envelope, businessId, now = Date.now()) {
  */
 export function supportDraftForSnapshot(snapshot, openCases) {
   if (!snapshot) return ''
+  /** @param {unknown} value */
   const show = (value) => value === null ? 'Unknown' : String(value)
   const next = snapshot.freshness === 'stale' ? 'Request a fresh authorized support snapshot.'
     : snapshot.licenceAssignment === 'assigned' && snapshot.licenceAcknowledged === false ? 'Review licence installation acknowledgement in Licensing.'

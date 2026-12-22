@@ -1,0 +1,8 @@
+{
+  "installer": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos\\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe",
+  "installer_sha256": "26cd41a0968a291579ef67852da9486d3418711004f359dc7d7159694dea8ef0",
+  "archive_integrity": "7-Zip t passed",
+  "service_files_sha256_and_archive_crc_checked": 2316,
+  "source_fingerprint": "956180e2f092fb4636d30e2209e580599ad6155caa91d74e304ae77dd86693eb",
+  "migrations": 281
+}

@@ -7,6 +7,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { PRODUCT_IDS } from '../packages/product-config/index.js'
 import { barLocalInputFingerprint } from './bar-local-build-inputs.mjs'
+import { verifyBarGuidePackage } from './verify-bar-guide-package.mjs'
 
 const [productId, action] = process.argv.slice(2)
 const validActions = new Set(['dev', 'build', 'dist', 'publish'])
@@ -109,6 +110,43 @@ async function stageDesktopUpdateTrust({ publication = false } = {}) {
   await runNode(path.join(rootDir, 'scripts', 'stage-bar-desktop-update-trust.mjs'), publication ? ['--require-trust'] : [])
 }
 
+async function verifyServerPayloadForPackaging(expectedFingerprint) {
+  if (productId !== 'hospitality-pos') return
+  if (process.env.BAR_LOCAL_SKIP_SERVER_STAGE === '1') {
+    throw new Error('A hospitality POS installer requires the verified local Bar server payload.')
+  }
+  const manifest = JSON.parse(readFileSync(path.join(serverPayload, 'manifest.json'), 'utf8'))
+  if (barLocalInputFingerprint(rootDir) !== expectedFingerprint || manifest.source_fingerprint !== expectedFingerprint) {
+    throw new Error('Local Bar inputs changed during the desktop build. Rebuild before packaging.')
+  }
+  await runNode(path.join(rootDir, 'scripts', 'stage-bar-local-server.mjs'), ['--verify-only'])
+}
+
+function checkBarGuidesForPackaging(publication) {
+  if (productId !== 'hospitality-pos') return
+  try {
+    const version = JSON.parse(readFileSync(path.join(rootDir, 'package.json'), 'utf8')).version
+    verifyBarGuidePackage(rootDir, version)
+  } catch (error) {
+    if (publication) throw new Error(`Approved Bar guides are required for publication. ${error.message}`)
+    console.warn(`[product-app] Diagnostic installer only. Approved Bar guides are unavailable. ${error.message}`)
+  }
+}
+
+function localDiagnosticBuilderArguments() {
+  if (productId !== 'hospitality-pos' || process.env.BAR_LOCAL_UNSIGNED_DIAGNOSTIC !== '1') return []
+  if (process.platform !== 'win32') throw new Error('The unsigned Windows diagnostic requires Windows.')
+  const electronDirectory = path.join(rootDir, 'node_modules', 'electron')
+  const distribution = path.join(electronDirectory, 'dist')
+  const expected = JSON.parse(readFileSync(path.join(electronDirectory, 'package.json'), 'utf8')).version
+  const actual = readFileSync(path.join(distribution, 'version'), 'utf8').trim().replace(/^v/, '')
+  if (actual !== expected || !existsSync(path.join(distribution, 'electron.exe'))) {
+    throw new Error('The installed Electron distribution does not match its package version.')
+  }
+  console.warn('[product-app] Building an unsigned local diagnostic with the installed Electron distribution.')
+  return [`--config.electronDist=${distribution}`, '--config.win.signAndEditExecutable=false', '--config.win.signExecutable=false']
+}
+
 if (action === 'dev') {
   await stageDesktopUpdateTrust()
   await ensureServerPayload({ required: false })
@@ -125,15 +163,21 @@ if (action === 'dist') {
   await withProductBuildLock(async () => {
     await stageDesktopUpdateTrust()
     await ensureServerPayload({ required: true })
+    const fingerprint = productId === 'hospitality-pos' ? barLocalInputFingerprint(rootDir) : null
     await runNode(electronViteCli, ['build'])
-    await runNode(electronBuilderCli, ['--config', `apps/${productId}/electron-builder.json`, '--win', 'nsis', '--publish', 'never'])
+    await verifyServerPayloadForPackaging(fingerprint)
+    checkBarGuidesForPackaging(false)
+    await runNode(electronBuilderCli, ['--config', `apps/${productId}/electron-builder.json`, '--win', 'nsis', '--publish', 'never', ...localDiagnosticBuilderArguments()])
   })
 }
 if (action === 'publish') {
   await withProductBuildLock(async () => {
     await stageDesktopUpdateTrust({ publication: true })
     await ensureServerPayload({ required: true })
+    const fingerprint = productId === 'hospitality-pos' ? barLocalInputFingerprint(rootDir) : null
     await runNode(electronViteCli, ['build'])
+    await verifyServerPayloadForPackaging(fingerprint)
+    checkBarGuidesForPackaging(true)
     await runNode(electronBuilderCli, ['--config', `apps/${productId}/electron-builder.json`, '--win', 'nsis', '--publish', 'always'])
   })
 }

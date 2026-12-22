@@ -688,6 +688,19 @@ export default function HposManageHub() {
                 {account.sources.length>6&&<small>{account.sources.length} source postings. Open the ledger to review additional records.</small>}
               </div>)}
             </details>}
+            {canReadExpenseBriefing&&(briefing.value.grossProfit?<details className="text-sm">
+              <summary>Posted POS gross profit · {amount(briefing.value.grossProfit.currentProfit)}</summary>
+              {(()=>{const p=briefing.value.grossProfit;return <>
+                <small>Revenue after returns, excluding tax and tips {amount(p.currentRevenue)} · Posted COGS {amount(p.currentCost)}</small>
+                <small>Four matching weekdays, average gross profit {amount(p.baselineProfit)}. Revenue change {amount(p.revenueDelta)} less cost change {amount(p.costDelta)} gives profit change {amount(p.profitDelta)}.</small>
+                <small>Each average is rounded to the nearest cent. Price and product mix contributions are unavailable.</small>
+                {p.days.map(day=><div key={day.date}><strong>{day.date}</strong>
+                  {day.journals.slice(0,6).map(j=><button key={j.id} type="button" className="block underline"
+                    onClick={()=>navigate(`/restaurant/general-ledger?briefingDate=${encodeURIComponent(day.date)}&account=${encodeURIComponent(j.account)}&journal=${encodeURIComponent(j.id)}`)}>Review journal {j.id.slice(0,8)}</button>)}
+                  {day.journals.length>6&&<small>{day.journals.length} postings. Open the ledger for the remaining records.</small>}
+                </div>)}
+              </>})()}
+            </details>:<small>Posted POS gross profit unavailable without complete reconciled revenue and cost postings.</small>)}
             <small>Local report checked {formatTodayCheckedAt(b.asOf,Date.now())||'at the last refresh'} · {b.timezone}</small>
             {publishedBriefing?.scope===briefingScope&&<details className="text-sm">
               <summary>Published owner summary · Revision {publishedBriefing.snapshot.revision}</summary>

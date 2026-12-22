@@ -280,6 +280,7 @@ export interface DesktopApi {
   };
   barLocal: {
     rendererReady(): Promise<unknown>;
+    dailyBriefing(): Promise<unknown>;
     getStatus(): Promise<unknown>;
     cloudRecoverySignIn(request: { email: string; password: string }): Promise<{ signed_in: boolean; email: string; user_id: string }>;
     cloudRecoveryListOwnedBars(): Promise<Array<{ business_id: string; authority_id: string; authority_epoch: number; last_recoverable_at: string | null; restore_point_count: number }>>;
@@ -1066,6 +1067,8 @@ export interface DesktopApi {
     getCompanies(params?: { page?: number; pageSize?: number; search?: string; deleted?: boolean; sort?: string; direction?: 'asc' | 'desc' } | null): Promise<unknown>;
     getCompanyEvidencePack(lodgeId: string): Promise<unknown>;
     getLocalCompanySupportEvidence(lodgeId: string): Promise<ReturnType<typeof import('../../../shared/commandCentralIncidents.js').projectSupportSnapshot>>;
+    getLocalCompanySupportDraft(lodgeId: string): Promise<{ text: string; revision: number; updatedAt: string } | null>;
+    saveLocalCompanySupportDraft(lodgeId: string, text: string, revision: number): Promise<{ text: string; revision: number; updatedAt: string }>;
     getCurrentLocalSupportEvidence(): Promise<ReturnType<typeof import('../../../shared/commandCentralIncidents.js').projectSupportSnapshot>>;
     getLicenses(): Promise<unknown>;
     createLicense(data: unknown): Promise<unknown>;
@@ -1091,6 +1094,8 @@ export interface DesktopApi {
     runTestDataReset(lodgeId: string, payload: unknown): Promise<unknown>;
     getTestDataResetAudit(lodgeId: string, limit: number): Promise<unknown>;
     getSupportTickets(filters: unknown): Promise<unknown>;
+    getCommandCentralSupportPage(lodgeId: string, options: unknown): Promise<unknown>;
+    applyCommandCentralSupportCase(input: unknown): Promise<unknown>;
     createSupportTicket(data: unknown): Promise<unknown>;
     updateSupportTicket(id: string, updates: unknown): Promise<unknown>;
     addSupportTicketMessage(id: string, payload: unknown): Promise<unknown>;
@@ -1126,6 +1131,8 @@ export interface DesktopApi {
     updateExpense(id: string, data: unknown): Promise<unknown>;
     deleteExpense(id: string): Promise<unknown>;
     getMarketingLeads(filters: unknown): Promise<unknown>;
+    getLeadDraft(id: string): Promise<{ text: string; revision: number; updatedAt: string } | null>;
+    saveLeadDraft(id: string, text: string, revision: number): Promise<{ text: string; revision: number; updatedAt: string }>;
     updateMarketingLeadStatus(id: string, status: string): Promise<unknown>;
     updateLeadCrm(id: string, fields: unknown): Promise<unknown>;
     getSalesPipelineSummary(): Promise<unknown>;

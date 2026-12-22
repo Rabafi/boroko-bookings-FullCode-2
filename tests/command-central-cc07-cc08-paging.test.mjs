@@ -269,6 +269,11 @@ test('CC08 loadCompanyEvidencePack assembles one scoped redacted audited bundle'
   const pack = await loadCompanyEvidencePack(fake, L(1), {
     ...DEPS,
     loadStats: async () => ({ plan: 'Starter', rooms: 2, users: 1, bookings_30d: 2, open_support: 1, expenses_30d: 999 }),
+    loadSupportPage: async (lodgeId) => {
+      const rows = defaultTables().support_tickets.filter(t => t.lodge_id === lodgeId)
+      return { rows, total: rows.length, open_count: rows.filter(t => t.status === 'open').length,
+        status_counts: Object.fromEntries(rows.map(t => [t.status, 1])) }
+    },
     loadActivity: async () => [{ action: 'company_archived', actor_email: 'admin@example.test', details: { secret: 'activity-secret' }, created_at: '2026-01-05T00:00:00.000Z' }],
     recordAudit: async (...args) => { auditCalls.push(args); return { recorded: true } },
     generatedBy: 'admin@example.test'

@@ -1,0 +1,34 @@
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 29 modules transformed.
+rendering chunks...
+out/main/index.js  540.11 kB
+✓ built in 4.44s
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 1 modules transformed.
+rendering chunks...
+out/preload/index.mjs  9.58 kB
+✓ built in 54ms
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 1523 modules transformed.
+rendering chunks...
+../../out/renderer/index.html                                          0.81 kB
+../../out/renderer/assets/tsa-bonno-hospitalityos-logo-DgqxyE_R.png  108.00 kB
+../../out/renderer/assets/index-B2XO6qBd.css                          47.50 kB
+../../out/renderer/assets/Tickets-Bg1SklUk.js                          7.54 kB
+../../out/renderer/assets/Tables-3X8_CKX2.js                           8.69 kB
+../../out/renderer/assets/icons-C2eUYOBi.js                            9.78 kB
+../../out/renderer/assets/Shifts-oW-vtkg-.js                          11.80 kB
+../../out/renderer/assets/KitchenDisplay-BCBFhVWm.js                  11.86 kB
+../../out/renderer/assets/CustomerDisplay-l_p5iJf_.js                 12.32 kB
+../../out/renderer/assets/legacyLocalDisplayApis-RSbmYbpv.js          18.75 kB
+../../out/renderer/assets/Hardware-DBaKnt46.js                        21.11 kB
+../../out/renderer/assets/CashUp-DpbOEhKL.js                          21.55 kB
+../../out/renderer/assets/Orders-Bw_WwFV0.js                          23.91 kB
+../../out/renderer/assets/MenuManagement-VAejYE33.js                  24.48 kB
+../../out/renderer/assets/Sync-CDGGD9tu.js                            32.38 kB
+../../out/renderer/assets/react-vendor-VOEPd7mq.js                   313.82 kB
+../../out/renderer/assets/index-Cf4Kulze.js                          809.59 kB
+✓ built in 12.32s

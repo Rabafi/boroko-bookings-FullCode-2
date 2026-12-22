@@ -1389,12 +1389,14 @@ function validateStaffChangeOwnPin(payload: Payload) {
 }
 
 const SETTING_KEYS = [
+  'daily_count_limit',
   'cash_model', 'receipt_footer', 'tax_inclusive',
   'allow_negative_stock', 'default_tax_rate', 'receipt_series',
   'discount_approval_threshold_percent'
 ]
 
 function validateSettingValue(key: string, value: unknown) {
+  if (key === 'daily_count_limit') return integer(value, key, { min: 1, max: 10 })
   if (key === 'receipt_footer') return string(value, key, { min: 0, max: 500, trim: true })
   if (key === 'receipt_series') {
     return string(value, key, { min: 1, max: 8, pattern: /^[A-Za-z0-9_-]+$/ })
@@ -2845,6 +2847,8 @@ const queryDefinitions = {
   'stock.lot_balances': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'stock.blind_count_sheet': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'stock.counts': { version: 1, capability: CAPABILITIES.INVENTORY_APPROVE, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
+  'stock.daily_count_shortlist': { version: 1, capability: CAPABILITIES.INVENTORY_APPROVE, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
+  'stock.daily_count_sheet': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
   'stock.replenishment': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'horizon_days', 'limit', 'cursor']) },
   'suppliers.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['search', 'include_inactive', 'limit', 'cursor']) },
   'supplier_items.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },

@@ -1,0 +1,25 @@
+✔ lead draft scope binds operator and cloud project and fences revoked sessions (7.7048ms)
+✔ protected lead drafts survive restart and isolate operators, leads and projects (170.8576ms)
+✔ rapid edits serialize and a reviewed rebase retains the new authoritative revision (2.3846ms)
+✔ every conditional error render uses the shared visible-error path (276.7509ms)
+✔ no bare hpos-inline-error divs remain; shared banners own that class (277.1589ms)
+✔ every ErrorNotice import resolves to the shared component (188.9286ms)
+✔ error primitives route failures through the shared banner (6.3555ms)
+✔ posted POS gross profit bridge reconciles to cents across matching weekdays (19.779ms)
+✔ missing cost, changed scope, stale pages and mismatched sales fail closed (6.6341ms)
+✔ explicit POS postings and overlapping sale identities cannot imply cost coverage (7.8789ms)
+✔ exposure reconciles all lots and distinguishes expired, quarantined and undated stock (63.0799ms)
+✔ invalid lot dates and missing balances are withheld; duplicate identities fail closed (21.1479ms)
+✔ loader binds every page to the authorized scope, watermark and business date (2.2053ms)
+✔ accepts the older SQL stock projection without role or unit and with untracked products (1.4745ms)
+✔ observed lead time reconciles all receipts and rejects incomplete, duplicate and impossible evidence (12.5215ms)
+✔ partial receipts use the final receipt date; median requires three orders (45.9985ms)
+✔ loader binds every read to the same operator, outlet and watermark (27.7575ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1664.2205

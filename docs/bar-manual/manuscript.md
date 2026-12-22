@@ -276,11 +276,24 @@ Managers who also have cash-up access can see the previous day’s reviewed cash
 
 Open Purchase Suggestions from the stock workspace when the purchasing package and your access allow it. Review usable stock, excluded lots and dated inbound before entering a target and confirmed pack size in Plan replenishment. A planned quantity is available only for an eligible reorder line. Changing the target or pack clears that planned selection. Refresh and review again if stock changes. Undated or overdue orders and incomplete lot records need review before planning. A forecast is unavailable until trading-day and stockout history can be verified. Creating an approved purchase order requires a different manager’s PIN. If the result is uncertain, retry the saved operation before creating another order.
 
+Open Observed supplier lead times to review recorded days from order to final
+receipt for fully received orders. Expand a supplier to see the source orders
+and dates. A median needs at least three verified orders. The observation does
+not change the promised delivery date or the quantity ordered.
+
+In Stock, choose Review stock expiry exposure to see recorded remaining lots
+that are expired or expire within 30 days. Quarantined lots are labelled.
+Items with unverified balances are excluded, and lots without an expiry date
+are counted separately. Check the physical stock before taking action. Refresh
+the evidence after stock changes. This review does not write off stock.
+
 ### Local Bar · Till suggestions and briefing comparisons
 
 An authorized manager can switch Sales suggestions on this till on or off. When verified sales history is available, the Till may show Popular in this period or Often sold together. Tap an item to add it through the usual basket checks. For a sold-out item, Find alternatives opens available items with similar type, unit and price. Review the item before choosing Add. Suggestions do not change prices or reserve stock. They do not establish dietary or allergen suitability.
 
 Manage > Today may also show a same-weekday sales comparison when four earlier complete, comparable trading days are verified. Expand the comparison to review the baseline and source dates. The comparison may be absent after a correction, a setup change or when trading history is incomplete. Review sales opens the briefing date in Sales report. Refresh to check updated figures.
+
+With accounting access, expand Posted POS gross profit to review revenue excluding tax and tips, posted cost of goods sold and the change against the four matching weekdays. Open a journal to review its source. Profit is unavailable when revenue and cost postings cannot be fully reconciled. The comparison does not identify price or product mix contributions.
 
 ### Local Bar · Today accounting checks
 
@@ -304,12 +317,16 @@ In Stock, record a physical count or Count All. Counts record the observation. A
 
 In Review count variances, expand Repeated count differences for review when it appears. It lists the latest count evidence for five business dates and highlights repeated material differences for investigation. The dates use the configured business timezone. Check the original counts and recorded reasons before deciding what happened. This guidance does not change stock or approve an adjustment. If the source cannot be verified, refresh the reviews.
 
-In Stock, an authorised reviewer can open Daily count shortlist. It shows a
-read-only selection based on recorded unit value, repeated differences, sale
-usage and daily rotation where evidence is available. Open or conflicting
-visible counts are excluded. Reasons reflect the first saved selection for the
-day. Refresh to recheck eligibility. Use the ordinary Count action to record
-an observation, then review any variance separately.
+In Stock, open Daily blind count sheet to see the item names and units for the
+saved daily selection. Count each physical item and record its quantity. The
+sheet hides expected quantities and selection reasons. If the reply is
+uncertain, retry the saved count. If stock moved, record a fresh count.
+
+An authorised reviewer can open Daily count shortlist. The saved selection
+uses recorded value, repeated differences, sale usage and daily rotation where
+evidence is available. Reasons appear after a count is recorded. Review any
+variance separately. Managers with settings access can change the limit for
+future daily selections. Refresh to check the current status.
 
 In Stock Pro, a blind count shows the lot and saved unit or bottle conversion without the expected quantity. Record the count evidence first. Review any variance in Stock and select its disposition before separate manager approval. A changed lot or conversion requires a fresh count.
 

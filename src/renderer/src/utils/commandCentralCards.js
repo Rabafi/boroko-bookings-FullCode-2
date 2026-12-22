@@ -521,7 +521,7 @@ export function createLeadEditState(lead, options = {}) {
 
 /**
  * @param {LeadEditState} state
- * @param {{type?: unknown, field?: unknown, value?: unknown, stage?: unknown, lead?: unknown, options?: {defaultTimeZone?: unknown}}} action
+ * @param {{type?: unknown, field?: unknown, value?: unknown, stage?: unknown, lead?: unknown, draft?: LeadEditState, options?: {defaultTimeZone?: unknown}}} action
  * @returns {LeadEditState}
  */
 export function reduceLeadEdit(state, action = {}) {
@@ -538,6 +538,8 @@ export function reduceLeadEdit(state, action = {}) {
     }
     case 'stage':
       return { ...state, stage: leadText(action.stage).toLowerCase() }
+    case 'restore':
+      return action.draft || state
     case 'reset':
       return createLeadEditState({}, action.options || {})
     default:

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from 'node:path'
 import { loadDailySalesBriefing, loadBriefingWeekdayComparison, summarizeBriefingWeekdays } from '../../shared/dailySalesBriefing.js'
 import { loadBriefingExpenseComparison } from '../../shared/dailyExpenseBriefing.js'
+import { loadBriefingGrossProfit } from '../../shared/dailyProfitBriefing.js'
 
 const VERSION = 3
 const scopeParts = (scope) => ['business_id', 'outlet_id', 'actor_staff_id', 'device_id', 'role'].map(k => scope?.[k])
@@ -92,11 +93,13 @@ export function createDailyBriefingStore({ query, userDataPath, safeStorage }) {
         } catch { /* Optional comparison cannot hide the verified primary briefing. */ }
       }
     }
-    let expenses = null
+    let expenses = null, grossProfit = null
     if (comparison && bootstrap?.data?.operator?.capabilities?.includes('accounting.read')) {
       try { expenses = await loadBriefingExpenseComparison(query, { ...model, comparison }) }
       catch { /* Accounting access or complete journal evidence is unavailable. */ }
+      try { grossProfit = await loadBriefingGrossProfit(query, { ...model, comparison }) }
+      catch { /* Missing or unreconciled cost coverage leaves profit unavailable. */ }
     }
-    return { ...model, comparison, expenses }
+    return { ...model, comparison, expenses, grossProfit }
   }
 }

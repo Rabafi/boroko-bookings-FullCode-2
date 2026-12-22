@@ -1,0 +1,12 @@
+physical base encrypted and verified: e93fbfbe-e81d-4f4e-900a-166ab77bb9dd
+physical-drill phase: target captured at 2026-12-22T12:22:31.826090+00:00
+physical-drill phase: cleanup verified, no orphan drill clone
+✔ real encrypted physical base and archived WAL recover before later commit without changing live data (126730.6071ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 127030.5993

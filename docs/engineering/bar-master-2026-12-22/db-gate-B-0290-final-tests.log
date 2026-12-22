@@ -1,0 +1,34 @@
+✔ actual Modern and Legacy PIN-only approvals bind the other authenticated operator and reject revoked or ambiguous identities (19874.1786ms)
+✔ expired licence: committed sale replay resolves, new work refuses, wind-down list is exact (F25) (23150.3906ms)
+✔ an owner may approve their own staff-access change (46824.9661ms)
+✔ shift opening through the API refuses an empty catalogue and preserves replay outcomes (32117.8077ms)
+✔ cloud sync uploads committed events through the receiver contract, is bounded and only acknowledges ingestion (31263.3876ms)
+✔ ACK without a receiver reception time is not credited; retry ingests exactly once (F16) (19446.8084ms)
+✔ cloud sync fails closed for disabled, non-primary and unapproved transports without touching a receiver (17184.3876ms)
+✔ receiver records late sequences and rejects duplicate events or changed batch identity (16839.9556ms)
+✔ worker start follows the configured schedule instead of uploading on every restart (0.7427ms)
+✔ daily scheduling computes the next local occurrence and never schedules the past (0.4504ms)
+✔ shared handover without attendance link is refused atomically; linked handover closes both (R08) (51221.8272ms)
+✔ verified no-attendance handover remains valid; foreign attendance still refused (R08) (22686.039ms)
+✔ drawer movements and float adjustments are shift-scoped, audited, and idempotent (17379.4833ms)
+✔ licence lock serializes a grant install behind an in-flight sale (F25) (21175.3115ms)
+✔ a post-close correction preserves the closed day and posts a current-date compensating return (23660.6147ms)
+✔ a post-close void refunds only the unallocated tip after all items were returned before cash-up (23254.0916ms)
+✔ post-close corrections refuse open drawers, missing drawers, shortages and corrections of corrections without partial writes (18341.0973ms)
+✔ shift opening requires an active catalogue without changing recorded operation outcomes (11715.469ms)
+✔ tab provenance reports committed additions and price binding refuses atomically (W10) (11921.9455ms)
+✔ tab split and merge conserve lines, versions and settlement totals (14037.2869ms)
+✔ tab split and merge reject stale versions and foreign lines without side effects (11911.979ms)
+✔ tabs enforce ownership checks and cash-up stays maker-checker safe (10666.9042ms)
+(node:23132) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ upgrade a synthetic trading database from the 0274 prefix without changing committed evidence (14422.9093ms)
+✔ committed local Bar sale reaches the isolated owner receiver and existing-PWA read contract (34233.0293ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 504878.3576

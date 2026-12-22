@@ -1,0 +1,3 @@
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:manager
+> tsc --project manager-pwa/tsconfig.typecheck.json --pretty false

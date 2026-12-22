@@ -1,5 +1,29 @@
 # Candidate v2 QA report — Tsa Bonno Bar customer manual and quick-start
 
+## 22 December stock expiry candidate
+
+S39 was captured and visually checked using fictional stock and lot responses.
+The focused reconciliation tests passed. PDF placement and approval remain pending.
+
+## 22 December posted gross-profit candidate
+
+S38 shows the expanded Today gross-profit review with fictional scoped data.
+The raw and annotated captures were visually checked. PDF placement and
+approval remain pending.
+
+## 22 December supplier lead-time candidate
+
+S37 was captured from the real review component with fictional scoped responses.
+The expanded source orders and median were visually checked. Focused evidence
+tests passed. PDF placement and approval remain pending.
+
+## 22 December daily count candidate
+
+The source and isolated PostgreSQL checks cover the saved daily selection and
+blind counter permissions. The rendered fixture checks the original-operation
+retry. S36 is a component capture for review. Approved PDF layout, packaging and
+offline access remain unverified.
+
 ## 22 December reviewed cash briefing
 
 The focused rendered test passed with fictional data. S35 provides a raw and annotated candidate capture. The approved PDFs and manifest remain unchanged. Layout review and packaged offline guide verification remain open.

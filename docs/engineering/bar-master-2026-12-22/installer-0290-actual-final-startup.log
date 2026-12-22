@@ -1,0 +1,22 @@
+Isolated packaged welcome: Choose your workspace
+
+The Bar uses its local database. Restaurant opens only when you select it.
+
+Open Restaurant
+
+No saved local Bar was found in this Windows profile. Set up a new Bar or connect this till to an existing Bar server; this chooser will not create a cloud business or substitute one for it.
+
+Set up a new Bar on this computer
+Connect this till to an existing Bar server
+Restore an existing Bar
+
+Bar sign-in, trading, and saved operations remain on the local Bar authority.
+✔ packaged Bar starts isolated and exposes practice setup and guarded reset (8639.1141ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12497.7465

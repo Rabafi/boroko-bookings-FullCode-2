@@ -196,6 +196,7 @@ import { buildReportExportRows, escapeSpreadsheetCell, loadCertifiedLocalSalesRe
 import { summarizeWasteMovements } from '../shared/wasteSummary.js'
 import { projectSupportSnapshot } from '../shared/commandCentralIncidents.js'
 import { createCommandCentralSupportDraftStore, resolveAuthorizedSupportDraftScope } from './commandCentralSupportDraftStore.js'
+import { resolveAuthorizedLeadDraftScope } from './commandCentralLeadDraftScope.js'
 import {
   getBarTradingBackupAutomationStatus,
   configureBarTradingBackupAutomation,
@@ -6600,6 +6601,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('admin:createBroadcast', async (_, data) => {
     try {
       requireFreshCommandCentralReauth()
+      if (workspaceHost.isLocalBarActive()) throw new Error('Hosted announcements are unavailable in the local Bar workspace.')
       return await db.createBroadcast(data)
     } catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
   })
@@ -6743,6 +6745,19 @@ app.whenReady().then(async () => {
   })
 
   // -- Admin: Support Tickets ------------------------------------------------
+  ipcMain.handle('admin:getCommandCentralSupportPage', async (_, lodgeId, options) => {
+    requireMasterAdmin(); await requireCapability('command_central.support.manage')
+    requireMasterAdmin()
+    if (workspaceHost.isLocalBarActive()) throw new Error('Hosted support history is unavailable in the local Bar workspace.')
+    return db.getCommandCentralSupportPage(lodgeId, options || {})
+  })
+  ipcMain.handle('admin:applyCommandCentralSupportCase', async (_, input) => {
+    requireFreshCommandCentralReauth()
+    await requireCapability('command_central.support.manage')
+    const actor = requireFreshCommandCentralReauth()
+    if (workspaceHost.isLocalBarActive()) throw new Error('Hosted support changes are unavailable in the local Bar workspace.')
+    return db.applyCommandCentralSupportCase(input, actor)
+  })
   ipcMain.handle('admin:getSupportTickets', async (_, filters) => {
     try { requireMasterAdmin(); await requireCapability('command_central.support.manage'); return await db.getSupportTickets(filters || {}) }
     catch (error) { throw new Error(/** @type {string} */ ((/** @type {ErrorMessageReadView} */ (error))?.message) || 'Unable to load support tickets') }
@@ -6784,12 +6799,12 @@ app.whenReady().then(async () => {
   })
   // CC10: archive/restore are audited status transitions (never deletes).
   ipcMain.handle('admin:archiveSupportTicket', async (_, id, reason) => {
-    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage'); return await db.archiveSupportTicket(id, reason) }
-    catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+    requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage')
+    throw new Error('Refresh the case and use the reviewed transition with its original operation ID.')
   })
   ipcMain.handle('admin:restoreSupportTicket', async (_, id, reason) => {
-    try { requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage'); return await db.restoreSupportTicket(id, reason) }
-    catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+    requireFreshCommandCentralReauth(); await requireCapability('command_central.support.manage')
+    throw new Error('Refresh the case and use the reviewed transition with its original operation ID.')
   })
   ipcMain.handle('admin:deleteSupportTicket', async (_, id) => {
     try { requireFreshCommandCentralReauth(); return await db.deleteSupportTicket(id) }
@@ -7169,6 +7184,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('admin:applyCompanyLifecycle', async (_, payload) => {
     try {
       const admin = requireFreshCommandCentralReauth()
+      if (workspaceHost.isLocalBarActive()) throw new Error('Hosted company lifecycle changes are unavailable in the local Bar workspace.')
       assertCommandCentralTarget(payload?.lodge_id)
       return await db.applyCompanyLifecycle({ ...payload, actor_id: admin.id, actor_email: admin.email })
     } catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
@@ -7209,15 +7225,34 @@ app.whenReady().then(async () => {
     catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
   })
   ipcMain.handle('admin:getMarketingLeads', async (_, filters) => {
-    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getMarketingLeads(filters || {}) }
+    try {
+      requireMasterAdmin(); await requireCapability('command_central.view')
+      if (workspaceHost.isLocalBarActive()) throw new Error('Hosted lead history is unavailable in the local Bar workspace.')
+      return await db.getMarketingLeads(filters || {})
+    }
     catch (e) { throw new (/** @type {ErrorConstructorWithRuntimeMessage} */ (Error))((/** @type {CaughtErrorMessageReadView | null | undefined} */ (e))?.message || 'Unable to load marketing leads') }
   })
+  const leadDraftStore = createCommandCentralSupportDraftStore({ userDataPath: app.getPath('userData'), safeStorage, kind: 'lead' })
+  const authorizedLeadDraftScope = (id) => resolveAuthorizedLeadDraftScope({
+    getActor: requireMasterAdmin, getGeneration: () => state.authSessionGeneration,
+    requireCapability: () => requireCapability('command_central.view'),
+    getAuthorityUrl: () => import.meta.env?.VITE_SUPABASE_URL
+  }, id)
+  ipcMain.handle('admin:getLeadDraft', async (_, id) => leadDraftStore.read(await authorizedLeadDraftScope(id)))
+  ipcMain.handle('admin:saveLeadDraft', async (_, id, text, revision) =>
+    leadDraftStore.save(await authorizedLeadDraftScope(id), text, revision))
   ipcMain.handle('admin:updateMarketingLeadStatus', async (_, id, status) => {
     try { requireFreshCommandCentralReauth(); return await db.updateMarketingLeadStatus(id, status) }
     catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
   })
   ipcMain.handle('admin:updateLeadCrm', async (_, id, fields) => {
-    try { requireFreshCommandCentralReauth(); return await db.updateLeadCrm(id, fields || {}) }
+    try {
+      requireFreshCommandCentralReauth()
+      await requireCapability('command_central.view')
+      requireFreshCommandCentralReauth()
+      if (workspaceHost.isLocalBarActive()) throw new Error('Hosted lead changes are unavailable in the local Bar workspace.')
+      return await db.updateLeadCrm(id, fields || {})
+    }
     catch (e) { return { success: false, error: /** @type {AdminThrownErrorExpectedData} */ (e).message } }
   })
   ipcMain.handle('admin:getSalesPipelineSummary', async () => {

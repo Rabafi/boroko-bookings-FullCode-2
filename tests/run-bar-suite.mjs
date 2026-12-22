@@ -13,10 +13,13 @@ export function collectBarTests(entries) {
 // Kept explicit so DB-backed suites under tests/bar-local/ stay with the
 // isolated runner instead of being pulled into this fast unit suite.
 export const BAR_LOCAL_SUITE_FILES = [
+  'command-central-scoped-support.test.mjs',
+  'command-central-company-lifecycle-intent.test.mjs',
   'bar-local/basket-edits.test.mjs',
   'bar-local/business-date.test.mjs',
   'bar-local/market-profiles.test.mjs',
   'bar-local/daily-briefing.test.mjs',
+  'bar-local/daily-profit-briefing.test.mjs',
   'bar-local/daily-briefing-store.test.mjs',
   'bar-local/today-accounting-checks.test.mjs',
   'bar-local/bar-recovery-owner-guidance.test.mjs',
@@ -30,6 +33,9 @@ export const BAR_LOCAL_SUITE_FILES = [
   'bar-local/sales-suggestions.test.mjs',
   'bar-local/stock-planning.test.mjs',
   'bar-local/daily-count-shortlist.test.mjs',
+  'bar-local/supplier-lead-time-evidence.test.mjs',
+  'bar-local/stock-expiry-exposure.test.mjs',
+  'bar-local/daily-count-rendered.test.mjs',
   'bar-local/stock-planning-review.test.mjs',
   'bar-local/stock-planning-source.test.mjs',
   'bar-local/product-margin.test.mjs',

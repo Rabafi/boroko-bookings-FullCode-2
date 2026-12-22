@@ -5,6 +5,7 @@ import { COMMAND_FUNCTIONS } from '../dist/commands.js'
 import { buildRuntimeSecurityStatements } from '../dist/operations/backup.js'
 
 const SERVICE_FUNCTIONS = [
+  'service_prepare_daily_count_plan',
   'service_refresh_sale_suggestions',
   'assert_operation_addon',
   'service_approval_candidates',

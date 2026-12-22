@@ -517,7 +517,7 @@ export const ALLOWED_QUERIES = Object.freeze(new Set([
   // Additional authoritative local Bar reads (Areas 4 and 6).
   'accounting.pos_mappings', 'accounting.ap_supplier_statement', 'outlets.admin_list',
   'pos.tables', 'pos.reservations', 'pos.waitlist', 'pos.tickets', 'pos.stations',
-  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'device.receipt_profile', 'device.till_profile', 'business.profile', 'accounting.expense.recurring', 'catalogue.price_preview', 'briefing.snapshot'
+  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'stock.daily_count_shortlist', 'stock.daily_count_sheet', 'device.receipt_profile', 'device.till_profile', 'business.profile', 'accounting.expense.recurring', 'catalogue.price_preview', 'briefing.snapshot'
 ]))
 
 // Setup and authenticated maintenance must remain available for a newly
@@ -3181,8 +3181,8 @@ export class BarLocalClient {
         body = response.body
       } catch { throw updateRequired() }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0289'
-        || body.command_count !== 159 || body.query_count !== 104) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0290'
+        || body.command_count !== 159 || body.query_count !== 106) {
         throw updateRequired()
       }
       // R17/R18: cache the authoritative service network policy for Main

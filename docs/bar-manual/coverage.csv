@@ -44,3 +44,7 @@
 "W14c-20261222","Manager","Compare four complete comparable weekdays","Pending pagination","source+component+isolated PostgreSQL","S33","candidate capture; PDF review pending"
 "NEXT36-owner-20261222","Owner","Review a published sales briefing in the Manager owner view","Pending pagination","source+component+isolated browser fixture","S34","candidate capture; PDF review pending"
 "NEXT36-cash-20261222","Manager","Review the previous day’s independently reviewed cash difference","Pending pagination","source+component+isolated browser fixture","S35","candidate capture; PDF review pending"
+"NEXT35-count-20261222","Counter and manager","Record a blind daily count and review the saved shortlist","Pending pagination","source+isolated PostgreSQL+browser fixture","S36","candidate capture; PDF review pending"
+"NEXT35-lead-20261222","Stock manager","Review observed supplier order-to-receipt days","Pending pagination","source+focused tests+browser fixture","S37","candidate capture; PDF review pending"
+"NEXT36-profit-20261222","Manager with accounting access","Review posted POS gross profit and journal sources","Pending pagination","source+focused tests+browser fixture","S38","candidate capture; PDF review pending"
+"NEXT35-expiry-20261222","Stock manager","Review verified dated stock lots and quarantine","Pending pagination","source+focused tests+browser fixture","S39","candidate capture; PDF review pending"

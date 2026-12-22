@@ -1853,8 +1853,8 @@ test('identity mapping fails closed for unmapped outlets and staff', () => {
 test('F28: capability permutations refuse stale/mismatched services and cache failure clears for retry', async () => {
   const validCapabilities = {
     ok: true, service: 'bar-local', version: '0.1.0',
-    migration_version: '0289_persistent_sales_suggestions.sql',
-    command_count: 159, query_count: 104, network_policy: 'full'
+    migration_version: '0290_daily_count_jobs.sql',
+    command_count: 159, query_count: 106, network_policy: 'full'
   }
   const runCase = async (capabilitiesRoute) => {
     const server = await createFakeService()
@@ -1889,7 +1889,7 @@ test('F28: capability permutations refuse stale/mismatched services and cache fa
     ['migration behind minimum', (_req, res) => json(res, 200, { ...validCapabilities, migration_version: '0275_old.sql' })],
     ['command count behind', (_req, res) => json(res, 200, { ...validCapabilities, command_count: 151 })],
     ['query count behind (stale 97 pin)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 97 })],
-    ['query count ahead (unknown build)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 102 })]
+    ['query count ahead (unknown build)', (_req, res) => json(res, 200, { ...validCapabilities, query_count: 107 })]
   ]
   for (const [label, route] of refusals) {
     const { harness, server } = await runCase(route)

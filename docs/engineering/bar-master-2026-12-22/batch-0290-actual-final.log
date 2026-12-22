@@ -1,0 +1,226 @@
+START typecheck:main
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:main
+> tsc --project tsconfig.typecheck-main.json --pretty false
+
+END typecheck:main EXIT=0
+START typecheck:preload
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:preload
+> tsc --project tsconfig.typecheck-preload.json --pretty false
+
+END typecheck:preload EXIT=0
+START typecheck:renderer
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:renderer
+> tsc --project tsconfig.typecheck-renderer.json --pretty false
+
+END typecheck:renderer EXIT=0
+START typecheck:shared
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:shared
+> tsc --project tsconfig.typecheck-shared.json --pretty false
+
+END typecheck:shared EXIT=0
+START typecheck:legacy-shared
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:legacy-shared
+> tsc --project legacy-pos/tsconfig.typecheck-shared.json --pretty false
+
+END typecheck:legacy-shared EXIT=0
+START typecheck:bar-contracts
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:bar-contracts
+> npm --prefix packages/bar-contracts run typecheck
+
+
+> @tsa-bonno/bar-contracts@0.1.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+END typecheck:bar-contracts EXIT=0
+START typecheck:bar-local-service
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:bar-local-service
+> npm --prefix services/bar-local run typecheck
+
+
+> @tsa-bonno/bar-local-service@0.1.0 typecheck
+> npm --prefix ../../packages/bar-contracts run build && tsc -p tsconfig.json --noEmit
+
+
+> @tsa-bonno/bar-contracts@0.1.0 build
+> tsc -p tsconfig.json
+
+END typecheck:bar-local-service EXIT=0
+START typecheck:manager
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:manager
+> tsc --project manager-pwa/tsconfig.typecheck.json --pretty false
+
+END typecheck:manager EXIT=0
+START test:release-automation
+
+> tsa-bonno-hospitalityos@1.5.8 test:release-automation
+> node --test tests/release-automation.test.mjs tests/release-gated-updater.test.mjs tests/release-discovery-service.test.mjs tests/release-automation-ipc.test.mjs tests/typecheck/renderer-desktop-api/releases-raw-boundary-behavior.test.mjs tests/release-safe-install.test.mjs tests/release-approve-artifact-renderer.test.mjs
+
+✔ renderer: verified legacy FULL + staged + paused recoverable; confirmation + result + failure; Pause full; widening confirmed (796.2793ms)
+✔ renderer: approval failure feedback; retry/reauth; no silent success (276.4946ms)
+✔ renderer: reauthRequired produces reauth feedback; Resume on paused surfaces APPROVAL_MISSING (148.4115ms)
+✔ renderer keeps the same operation through reauthentication and confirms only a bound receipt (194.2292ms)
+✔ renderer: Upgrade to full requires confirmation (widening); retired hidden; disabled duplicates (155.5854ms)
+✔ silent failure fixed: structured { ok:false, error } preserved to renderer (3.2608ms)
+✔ broken Start fixed: explicit staged/full approval with confirmation + authoritative result (1.3557ms)
+✔ authoritative contract: master admin + capability + fresh reauth; actor never renderer-supplied (13.9561ms)
+✔ server-authoritative activation contract in migration (2.1934ms)
+✔ read-only updater gate returns specific product+version+artifact authorization (1.0385ms)
+✔ discovery last attempt/success/failure persisted per product (2.2547ms)
+✔ manual recovery action for releases published before this system was enabled (2.4245ms)
+✔ unattended scheduled job works when Command Central is closed (3.839ms)
+✔ scope isolation: three cloud Windows products only; others verified excluded (31.8297ms)
+✔ updater: replace boolean gate; no GitHub fallback; version+artifact binding (4.9783ms)
+✔ original silent failure + retained form regression still in place (1.5777ms)
+✔ preload exposes new release automation contract additively (1.6521ms)
+✔ product mapping preserves identities + fixed per-product feeds (22.8246ms)
+✔ canonical tag download base derived from fixed repo + tag (2.1747ms)
+✔ version normalization consistent with updater (2.0862ms)
+✔ parses real electron-builder latest.yml schema (10.4831ms)
+✔ rejects malformed manifest: version, missing files, bad sha512, missing size (4.6335ms)
+✔ rejects external paths, traversal, cross-product assets (2.6666ms)
+✔ manifest stagingPercentage surfaced (Command Central is sole authority) (1.083ms)
+✔ resolveArtifactUrl cannot escape canonical base (1.1186ms)
+✔ artifact fingerprint: notes excluded; artifact identity changes detected (2.034ms)
+✔ normalizeGitHubRelease (6.1365ms)
+✔ listRecentPublishedReleases: fixed repo, bounded pagination, exclude drafts, prereleases flagged, independent (66.7245ms)
+✔ discovery handles timeouts, rate limits, malformed data (4.8449ms)
+✔ exact tag / version lookup for older releases (5.266ms)
+✔ verifyReleaseArtifacts: full trusted verification + what each check proves (31.74ms)
+✔ verifyReleaseArtifacts: missing/mismatched assets rejected (1.857ms)
+✔ verifyReleaseArtifacts: sha512 mismatch + wrong-product + prerelease rejected (2.6612ms)
+✔ discoveryError shape (0.2858ms)
+✔ unattended + manual discovery produce one reconcile; scheduler passes job identity; manual passes user (162.9693ms)
+✔ release published several days ago discovered (6.5938ms)
+✔ older published release via exact tag/version lookup (7.1453ms)
+✔ draft + prerelease excluded; prerelease not reconciled for stable (2.9112ms)
+✔ missing / mismatched assets -> verification failed (not eligible) (5.1751ms)
+✔ wrong-product data rejected; independent per-product feed failures (4.418ms)
+✔ malformed upstream data explicit (45.141ms)
+✔ finding: structured { ok:false } backend rejection is a failure, not silent success (8.9687ms)
+✔ finding: prior verified evidence reused; unchanged artifact not re-downloaded (11.6825ms)
+✔ failure details actionable + last attempt/success recorded (2.3216ms)
+✔ A approved + B GitHub latest: B never offered, downloaded, or installed under A (10.4904ms)
+✔ approved artifact exact match is offered; manifest sha512/size binding enforced (357.3958ms)
+✔ gate outage: eligibility could not be checked, defer; NO unrestricted GitHub fallback (1.3445ms)
+✔ gate returns ok:false (not authorized vs unavailable distinguished) (0.6512ms)
+✔ pause after check before download revokes; pause after download before install revokes (128.4309ms)
+✔ install from previously downloaded file revalidates eligibility + re-verifies cached artifact (98.2663ms)
+✔ automatic install-on-quit uses same gated revalidation (14.1603ms)
+✔ exactly one Windows installer == approved; no second exe; no packages; respects updater isUpdateAvailable (1.9169ms)
+✔ approved matching must equal what electron-updater selects (real findFile) (0.4705ms)
+✔ original archive-path case: approved name + matching hash/size but nested path rejected (23.8821ms)
+✔ exact installer URL binding: real resolveFiles + findFile; wrong tag/repo; missing size; different checksum (9.4533ms)
+✔ real electron-updater provider contract: GenericProvider + parseUpdateInfo + resolveFiles (19.2546ms)
+✔ persisted installation identity: stable across restarts, seeded back-compat (13.0182ms)
+✔ installed electron-updater 6.8.9 BaseUpdater.quitAndInstall returns void + schedules quit only on sync install=true (4.6565ms)
+✔ launch-false reproduced with real BaseUpdater.install -> not success, app not quit (2.3612ms)
+✔ sync throw reproduced -> installed converts to dispatchError + launch_false, not success (1.0869ms)
+✔ successful handoff -> launched + handoff signal, NOT reported installed (8.1186ms)
+✔ async failure (install true then error event) -> async_error, not success (1.1274ms)
+✔ at-most-once: quitAndInstallCalled / alreadyAttempted prevents duplicate launch (0.5977ms)
+✔ no downloaded installer -> launch_false, install not called (0.5744ms)
+✔ failed launch during normal quit: no recursive loop, finishes exit, no double install (78.0295ms)
+✔ release tabs reject malformed responses and keep only the selected product (706.945ms)
+✔ release creation failures remain visible and keep the form open (17.4416ms)
+✔ app versions render newest version first regardless of import order (88.5386ms)
+ℹ tests 68
+ℹ suites 0
+ℹ pass 68
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3434.2713
+END test:release-automation EXIT=0
+START test:bar-local-contracts
+
+> tsa-bonno-hospitalityos@1.5.8 test:bar-local-contracts
+> npm --prefix packages/bar-contracts run build && node --test tests/bar-local/export-workflow-ui.test.mjs tests/bar-local/export-commit-group.test.mjs tests/bar-local/loyalty-program-query.test.mjs tests/bar-local/drawer-count-workflow.test.mjs tests/bar-local/stock-lot-expiry-workflow.test.mjs tests/bar-local/stock-pro-combo-contract.test.mjs tests/bar-local/multi-outlet-local-api.test.mjs
+
+
+> @tsa-bonno/bar-contracts@0.1.0 build
+> tsc -p tsconfig.json
+
+✔ Legacy local workspace exposes physical drawer counts with explicit balance semantics (2.9459ms)
+✔ drawer count contract permits zero while the service snapshots expected cash and preserves replay (0.8823ms)
+✔ shared drawer contract accepts a zero cash count but rejects zero cash movements (3.868ms)
+✔ tip payouts use the approved workforce contract, not generic drawer movements (1.1466ms)
+✔ export paging selects complete commit sequences and locks the full group (13.617ms)
+✔ migration 0045 preserves the existing export transaction outside its selection CTE (6.1942ms)
+✔ database API regression creates a multi-event group and expects it intact at limit one (5.422ms)
+✔ Legacy export UI requires a confirmed complete unsigned batch and retains same-batch recovery (13.7577ms)
+✔ Legacy loyalty programme editor reads scoped programmes and uses version-checked local writes (0.6025ms)
+✔ Legacy customer loyalty panel displays a timestamped service balance and rechecks redemption (0.9714ms)
+✔ loyalty programme read is scoped and capability checked in the local database contract (17.7792ms)
+✔ Modern and Legacy clients and the versioned registry allow only the loyalty programme query (5.2039ms)
+✔ loyalty balance query is business scoped and never replaces commit-time redemption checks (29.5627ms)
+✔ outlet overview rejects incomplete, duplicated, or wrong-session data (12.2254ms)
+✔ stock transfer sends one scoped atomic command using the original operation ID (5.7078ms)
+✔ stock transfer refuses wrong destinations, insufficient source stock, and pre-existing pending work (4.7018ms)
+✔ Legacy local workspace exposes FEFO balances separately from immutable receipt history (3.0349ms)
+✔ live lot-balance query has a separate inventory-view contract and server authority (1.3049ms)
+✔ both local stock panels expose manager-approved exact-lot waste and inspected quarantine release (4.0153ms)
+✔ lot expiry query is inventory-view scoped and its database report returns receipt records only (0.687ms)
+✔ sale contract accepts Stock Pro combos beside regular menu items (6.3795ms)
+✔ sale contract refuses client prices and extra combo fields (7.5039ms)
+✔ sale contract refuses fractional or over-limit combo quantities (1.6297ms)
+✔ sale contract refuses duplicate choices in a combo slot (0.6905ms)
+✔ original Till combo estimate matches server bundle price and receipt-line tax rounding (3.5055ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1131.5003
+END test:bar-local-contracts EXIT=0
+START test:bar-local-ui
+
+> tsa-bonno-hospitalityos@1.5.8 test:bar-local-ui
+> npm run typecheck:bar-local-finance && node scripts/test-bar-local-ui.mjs
+
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:bar-local-finance
+> tsc --project tsconfig.typecheck-bar-local-finance.json --pretty false
+
+
+> @tsa-bonno/bar-contracts@0.1.0 build
+> tsc -p tsconfig.json
+
+✔ bulk price preview is read-only and unknown application recovers the same operation (13027.0058ms)
+✔ large Command Central work lists page and clear on operator change (9594.3099ms)
+✔ Today displays scoped sales controls only for authorized report users (28969.3137ms)
+✔ original Login offers the saved local Bar separately from ready Restaurant and stale cloud draft (9497.8065ms)
+✔ rendered original Hpos Menu reopens a direct-linked pack product through stock controls after a local save refresh (15522.5026ms)
+✔ rendered original Hpos Stock recovers one saved count and requires a distinct manager PIN for waste (13323.6396ms)
+✔ owner recovery and signed-out help remain keyboard usable on a narrow high-contrast screen (7806.0421ms)
+✔ rendered original My Shift reads and opens a shift through the local database only (13091.0283ms)
+✔ price check closes to the unchanged basket and handles a refused quote (7821.8133ms)
+✔ available alternatives require explicit selection and preserve the basket on cancel (15125.3737ms)
+✔ Open tabs recovers the saved addition with the original operation (5684.2798ms)
+✔ invoice estimates round quantity multiplication and tax per line with exact decimal arithmetic (3.2367ms)
+✔ invoice estimates reject invalid precision, overflow, zero quantity and out-of-range tax (0.824ms)
+✔ Hospitality POS fallback uses the original Welcome colours and logo (6315.3558ms)
+✔ cold offline renderer paints local progress before the application module and replaces it on first UI commit (7804.7273ms)
+✔ a failed renderer module exposes an actionable local retry instead of a blank screen (33400.2204ms)
+✔ stalled module offers recovery before React without naming another product (3163.9617ms)
+✔ practice setup and reset require explicit confirmation and call only practice IPC (5233.448ms)
+✔ owner shell installs, survives a cold offline browser restart and removes revoked snapshots (34232.6951ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 254121.7428
+END test:bar-local-ui EXIT=0

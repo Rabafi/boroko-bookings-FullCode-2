@@ -105,3 +105,9 @@ The later first-client instruction also authorizes the hospitality POS GitHub Re
 - NEXT-36: Today shows reviewed cash differences only with cash-up permission and complete, independently reviewed evidence. Focused client and rendered checks passed. The review screenshot is `guide-captures/raw/today-reviewed-cash-difference.png`. Cost coverage, profit explanations and additional publication acceptance remain open.
 - NEXT-37: [evidence limits](next-37-evidence-limits.md) identify the structured authorized incident and eligible-population contract still required for cross-installation grouping.
 - NEXT-34: migration 0289 adds persistent, bounded background sales aggregates with transactional source invalidation. The isolated correction and privilege tests passed 5/5. Historical contexts without a verified timezone remain excluded.
+
+## Frozen 0290 candidate
+
+The final isolated A, B and Physical gates passed 96, 24 and 1 tests. The clusters were stopped and synthetic data retired. The full Bar suite recorded 1,324 passes, 35 guide-related failures and 8 skips. Typechecks, release automation, local contracts and rendered UI passed. Final desktop-only guards cover lead drafts, favourites and global broadcast scope. See [0290 qualification](qualification-0290.md) and the named final logs.
+
+The unsigned Windows 1.5.8 x64 installer built from the frozen source. Its SHA-256 is `E204C64DC34A2ACDC6F1ECFD5A82888B1F88B15CBFE9388FD3FF647FB6EB926C`. Payload verification and packaged offline startup passed. See [first-client qualification](first-client-qualification.md). The reviewed source is ready for the authorized commit and push. Approved guides, public update trust and a newer signed release, installed Windows upgrade and independent acceptance remain open. All three master gates remain open. No hosted changes or public release are authorized.

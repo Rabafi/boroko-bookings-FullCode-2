@@ -7,13 +7,14 @@ import SupportEvidencePanel from './command-central/SupportEvidencePanel'
 import { Building2, CreditCard, LifeBuoy, Activity, Server, FileText, Clock, CheckCircle, AlertTriangle, AlertCircle, XCircle, RefreshCw, Mail, Phone, MapPin, Calendar, TrendingUp, Users, ArrowLeft, Banknote, Download } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
 import { useScopedRead } from '../utils/useScopedRead'
-import { isOpenTicketStatus } from '../utils/commandCentralCards'
 import { presentMoneyAmount } from '../utils/adminMetrics'
 import { ErrorNotice } from './shared/ErrorNotice'
 
 /** Expected read views of existing producers. IPC/RPC values are not validated here. */
 /** @typedef {{id: string, invoice_number: string|null, issued_date: string|null, created_at: string|null, amount: number|string|null, currency: string|null, status: string|null}} Client360InvoiceExpectedView */
 /** @typedef {{id: string, title: string, status: string|null, priority: string|null, created_at: string|null, lodge_id: string|null}} Client360TicketExpectedView */
+/** @typedef {{id:string,createdAt:string|null,asOf:string}} SupportPageCursor */
+/** @typedef {{rows:Client360TicketExpectedView[],total:number,open_count:number,high_count:number,filtered_total:number,nextCursor:SupportPageCursor|null}} SupportPage */
 /** @typedef {{id: string, action: string, actor_email: string|null, details: unknown, created_at: string|null}} Client360ActivityExpectedView */
 /** @typedef {{device_id: string, lodge_id: string, client_type: string|null, stale: boolean, failed_queue: number, pending_queue: number, reported_at: string|null}} Client360DeviceExpectedView */
 /** @typedef {{lodge_id: string, total_revenue: number|string, total_collected: number|string, total_outstanding: number|string, unpaid_count: number|string, paid_count: number|string, partial_count: number|string}} Client360FinancialLodgeExpectedView */
@@ -82,6 +83,8 @@ export default function Client360({ company, licenses, onBack }) {
 /** @param {{scope:string,company:Client360CompanyExpectedView,licenses:Client360LicenseExpectedView[],onBack:()=>void}} props */
 function Client360Scoped({ scope, company, licenses, onBack }) {
   const [activeTab, setActiveTab] = useState('overview')
+  const [supportFilter, setSupportFilter] = useState('')
+  const [supportCursors, setSupportCursors] = useState(/** @type {(SupportPageCursor|null)[]} */ ([null]))
   const [evidenceBusy, setEvidenceBusy] = useState(false)
   const [evidenceError, setEvidenceError] = useState('')
   const [evidenceNotice, setEvidenceNotice] = useState('')
@@ -111,7 +114,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
       }
       const { data, errors } = await safeLoadAll(
         window.api.admin.getInvoicesByLodge?.(id) || Promise.reject(new Error('Booking invoice API is unavailable. Restart or update the desktop app.')),
-        window.api.admin.getSupportTickets?.({ lodge_id: id }) || Promise.resolve([]),
+        Promise.resolve([]), // Support uses its independently scoped, paged authority below.
         window.api.admin.getActivityLogs?.({ lodge_id: id, limit: 50 }) || Promise.resolve([]),
         window.api.admin.getFleetHealthRollup?.() || Promise.resolve([]),
         window.api.admin.getLodgeFinancialSummary?.() || Promise.reject(new Error('Financial summary API is unavailable. Restart or update the desktop app.'))
@@ -134,6 +137,18 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
     },
     { enabled: detailKey !== null }
   )
+
+  const supportCursor = supportCursors[supportCursors.length - 1]
+  const supportKey = detail && !detail.localOnly && lodgeId
+    ? JSON.stringify(['client-support', scope, lodgeId, supportFilter, supportCursor]) : null
+  const { data: supportPage, error: supportError, loading: supportLoading, reload: reloadSupport } = useScopedRead(
+    supportKey, async () => {
+      if (typeof window.api?.admin?.getCommandCentralSupportPage !== 'function') throw new Error('Scoped support paging is unavailable. Update the desktop app.')
+      const value = await window.api.admin.getCommandCentralSupportPage(lodgeId, { status: supportFilter || null, limit: 25, cursor: supportCursor })
+      return { ok: true, value: /** @type {SupportPage} */ (value) }
+    }, { enabled: !!supportKey }
+  )
+  const changeSupportFilter = (/** @type {string} */ value) => { setSupportFilter(value); setSupportCursors([null]); setActiveTab('tickets') }
 
   // CC08 interim: scoped, redacted, audited evidence bundle assembled in
   // Main from existing Command Central reads. The pack carries its own
@@ -170,7 +185,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
   }
 
   const invoices = detail?.invoices || []
-  const tickets = detail?.tickets || []
+  const tickets = supportPage?.rows || []
   const activityLogs = detail?.activityLogs || []
   const devices = detail?.devices || []
   const financialSummary = detail?.financialSummary || null
@@ -189,8 +204,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
   // row-declared currency (when the source provides one) may label money.
   const currency = financialSummary?.currency || null
 
-  const openTickets = tickets.filter(t => isOpenTicketStatus(t.status))
-  const urgentTickets = openTickets.filter(t => t.priority === 'urgent' || t.priority === 'high')
+  const urgentCount = supportPage?.high_count ?? null
 
   const staleDevices = devices.filter(d => d.stale)
   const failedDevices = devices.filter(d => d.failed_queue > 0)
@@ -202,7 +216,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
   if (!activeLicense || activeLicense.is_active === false) risks.push({ label: 'No active license', color: 'text-amber-400', icon: XCircle })
   if (failedDevices.length > 0) risks.push({ label: 'Sync failures', color: 'text-red-400', icon: Server })
   if (staleDevices.length > 0) risks.push({ label: 'Stale devices', color: 'text-amber-400', icon: Activity })
-  if (urgentTickets.length > 0) risks.push({ label: `${urgentTickets.length} urgent ticket(s)`, color: 'text-orange-400', icon: LifeBuoy })
+  if (urgentCount > 0) risks.push({ label: `${urgentCount} high-priority open ticket(s)`, color: 'text-orange-400', icon: LifeBuoy })
   if (company?.status === 'disabled') risks.push({ label: 'Account disabled', color: 'text-red-400', icon: XCircle })
 
   if (detail?.localOnly) return <div className="space-y-4">
@@ -310,7 +324,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
           <p className="text-[10px] text-gray-500">Unpaid Bookings</p>
         </div>
         <div className="bg-gray-800 rounded-xl p-3 text-center">
-          <p className={`text-lg font-bold ${openTickets.length > 0 ? 'text-amber-400' : 'text-green-400'}`}>{openTickets.length}</p>
+          <p className={`text-lg font-bold ${(supportPage?.open_count || 0) > 0 ? 'text-amber-400' : 'text-white'}`}>{supportPage?.open_count ?? 'Unknown'}</p>
           <p className="text-[10px] text-gray-500">Open Tickets</p>
         </div>
         <div className="bg-gray-800 rounded-xl p-3 text-center">
@@ -331,7 +345,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
 
       {/* Tab content */}
       {activeTab === 'overview' && <SupportEvidencePanel businessId={lodgeId}
-        openCases={detail && !detail.warnings ? openTickets.length : null} />}
+        openCases={supportPage?.open_count ?? null} />}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Section title="License & Subscription" icon={CreditCard}>
@@ -361,9 +375,11 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
 
           <Section title="Support" icon={LifeBuoy}>
             <div className="space-y-2 text-xs">
-              <div className="flex justify-between"><span className="text-gray-400">Open Tickets</span><span className="text-white">{openTickets.length}</span></div>
-              <div className="flex justify-between"><span className="text-gray-400">Urgent</span><span className={urgentTickets.length > 0 ? 'text-orange-400' : 'text-white'}>{urgentTickets.length}</span></div>
-              <div className="flex justify-between"><span className="text-gray-400">Total Tickets</span><span className="text-white">{tickets.length}</span></div>
+              <div className="flex justify-between"><span className="text-gray-400">Open Tickets</span><span className="text-white">{supportPage?.open_count ?? 'Unknown'}</span></div>
+              <div className="flex justify-between"><span className="text-gray-400">High priority open</span><span className="text-white">{urgentCount ?? 'Unknown'}</span></div>
+              <div className="flex justify-between"><span className="text-gray-400">Total Tickets</span><span className="text-white">{supportPage?.total ?? 'Unknown'}</span></div>
+              <button type="button" className="text-purple-300 underline" onClick={() => changeSupportFilter('active')}>View open cases</button>{' '}
+              <button type="button" className="text-purple-300 underline" onClick={() => changeSupportFilter('')}>View all cases</button>
             </div>
           </Section>
 
@@ -406,11 +422,22 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
 
       {activeTab === 'tickets' && (
         <Section title="Support Tickets" icon={LifeBuoy} error={error} onRetry={load}>
-          {tickets.length === 0 ? (
+          <div className="flex items-center gap-3 text-xs mb-3">
+            <label className="text-gray-300">Status{' '}
+              <select className="bg-gray-900 text-white" value={supportFilter} onChange={e => changeSupportFilter(e.target.value)}>
+                {['', 'active', 'open', 'acknowledged', 'in_progress', 'resolved', 'closed', 'archived'].map(s => <option key={s} value={s}>{s || 'All'}</option>)}
+              </select>
+            </label>
+            <span className="text-gray-400">{supportPage ? `${supportPage.filtered_total} matching · page ${supportCursors.length}` : ''}</span>
+          </div>
+          {supportLoading ? <p className="text-xs text-gray-400">Loading scoped cases…</p> : supportError ? <div>
+            <ErrorNotice className="text-xs text-red-300">{supportError}</ErrorNotice>
+            <button type="button" onClick={reloadSupport} className="text-xs underline text-purple-300">Retry support</button>
+          </div> : tickets.length === 0 ? (
             <p className="text-xs text-gray-500 text-center py-4">No support tickets found.</p>
           ) : (
             <div className="space-y-2">
-              {tickets.slice(0, 20).map(t => (
+              {tickets.map(t => (
                 <div key={t.id} className="flex items-center justify-between text-xs py-2 border-b border-gray-700 last:border-0">
                   <div>
                     <span className="text-white">{t.title}</span>
@@ -432,6 +459,13 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
               ))}
             </div>
           )}
+          <div className="flex gap-3 mt-3 text-xs">
+            <button type="button" disabled={supportCursors.length <= 1 || supportLoading} onClick={() => setSupportCursors(c => c.slice(0, -1))} className="text-purple-300 disabled:opacity-40">Previous</button>
+            <button type="button" disabled={!supportPage?.nextCursor || supportLoading} onClick={() => {
+              if (supportPage?.nextCursor) setSupportCursors(c => [...c, supportPage.nextCursor])
+            }} className="text-purple-300 disabled:opacity-40">Next</button>
+            <button type="button" onClick={reloadSupport} className="text-purple-300">Refresh</button>
+          </div>
         </Section>
       )}
 

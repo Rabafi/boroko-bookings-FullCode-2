@@ -1,0 +1,55 @@
+✔ only an explicitly global immediate banner is accepted (3.0144ms)
+✔ broadcast creation validates scope before accessing the hosted authority (4.0025ms)
+✔ lead draft scope binds operator and cloud project and fences revoked sessions (4.4108ms)
+✔ protected lead drafts survive restart and isolate operators, leads and projects (246.0435ms)
+✔ rapid edits serialize and a reviewed rebase retains the new authoritative revision (1.9278ms)
+✔ period favourites use the same eligibility guard as basket suggestions (2.0069ms)
+✔ counts distinct products per basket, excludes returns and tests, and retains only derived IDs (6.0805ms)
+✔ cold, incomplete, foreign and duplicate sources fail closed (0.6769ms)
+✔ authority projection requires matching complete scope, watermark and live period (1.3381ms)
+✔ alternatives require matching type, unit, pack and verified availability (3.1962ms)
+✔ CC11 normaliser maps historic converted/dropped and quarantines unknown stages (61.9911ms)
+✔ CC11 transitions refuse terminal rewrites, backwards-to-new and unknown sources (0.4419ms)
+✔ CC11 reducer owns one draft and converts zoned follow-up times to instants (81.2483ms)
+✔ CC11 validation covers probability, amount/currency, zoned demos, verified conversion and lost reasons (19.9282ms)
+✔ CC11 save confirmation rejects failure envelopes and keeps drafts retryable (0.5999ms)
+✔ CC11 conflict detection, overdue dedupe, shared summary and dropped history agree (4.2314ms)
+✔ CC16 explicit count decoder never surfaces failure as zero (0.7863ms)
+✔ CC16 mark-all preview freezes candidates and watermark so later alerts stay unread (0.9243ms)
+✔ CC16 rule revision validation, source grouping, ack receipts and cleanup preview (1.8697ms)
+✔ CC17 broadcast validation, freeze fingerprints and local-draft modes (31.9526ms)
+✔ CC17 email secret states are explicit and credentials never round-trip (1.8513ms)
+✔ CC11 Leads save paths check envelopes and keep the editor on failure (20.3787ms)
+✔ CC11 Cockpit, Bulk and Today agree through the shared normaliser (2.4926ms)
+✔ CC16 inbox decodes explicit results, mark-all is preview-frozen, rules never auto-evaluate (1.1916ms)
+✔ CC16 backend adapters stop failure-as-zero at domain and IPC layers (13.3092ms)
+✔ CC17 broadcasts freeze reviews, cancel makes zero calls, trash is a governed archive (45.4667ms)
+✔ CC17 email settings carry explicit secret states and main never returns credentials (29.8878ms)
+✔ CC17 central/lodge email split: separate stores, master-only central scope, central senders use central config (45.1695ms)
+✔ CC11 typed owner/currency/version fields flow through draft, validation, payload and conflict (5.6616ms)
+✔ CC11 hosted owner/currency columns + versioned RPC and fail-closed domain (source only) (1.9383ms)
+✔ CC16 notification preview is read-only, mirrors dispatch queries, and needs only view capability (source only) (27.2514ms)
+✔ CC18 diagnostic counts are narrow, per-section available, and fail closed (source only) (72.3301ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2137.3096
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:main
+> tsc --project tsconfig.typecheck-main.json --pretty false
+
+PASS typecheck:main
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:renderer
+> tsc --project tsconfig.typecheck-renderer.json --pretty false
+
+PASS typecheck:renderer
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:preload
+> tsc --project tsconfig.typecheck-preload.json --pretty false
+
+PASS typecheck:preload

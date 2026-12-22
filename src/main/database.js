@@ -695,6 +695,8 @@ export {
   runTestDataReset,
   getTestDataResetAudit,
   getSupportTickets,
+  getCommandCentralSupportPage,
+  applyCommandCentralSupportCase,
   createSupportTicket,
   getLodgeSupportTickets,
   getLodgeSupportTicketById,
