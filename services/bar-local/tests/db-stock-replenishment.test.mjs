@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { createHarness, sha256Json } from './harness.mjs'
 
 test('stock.replenishment aggregates demand, inbound and lots in one snapshot (W11)', async (t) => {
-  const h = await createHarness(t)
+  // Replenishment is a Stock Pro workflow and requires the signed local grant.
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro'] })
   await h.openShift()
   const todayRow = await h.migrator.query('SELECT bar_local.current_business_date() AS today')
   const todayRaw = todayRow.rows[0].today
@@ -119,7 +120,7 @@ test('stock.replenishment aggregates demand, inbound and lots in one snapshot (W
 })
 
 test('stock.replenishment keyset pages cover equal names without repeats', async (t) => {
-  const h = await createHarness(t)
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro'] })
   for (const sku of ['PAGE-A', 'PAGE-B', 'PAGE-C', 'PAGE-D']) {
     const result = await h.call('cmd_catalogue_upsert', h.envelope('catalogue.upsert', {
       sku, name: 'Same display name', category: 'Stock', price: '10.00', tax_rate: '0', track_stock: true

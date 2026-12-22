@@ -384,6 +384,9 @@ test('Legacy startup fence status reads committed markers from the bar-local dir
       app: { getPath: () => userDataPath },
       fs: { existsSync },
       path: { join },
+      // The extracted profile section registers the real hardware policy.
+      // Capture the registration without touching any device in this test.
+      setLegacyLocalHardwarePolicy: policy => { assert.equal(typeof policy, 'function') },
       // Present so a regression to the old userData-root marker check still
       // executes under this harness and fails on the assertions below.
       PROFILE_FILE: 'authority.bin',

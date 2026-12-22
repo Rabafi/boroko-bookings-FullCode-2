@@ -1,5 +1,17 @@
 # Evidence register
 
+## 22 December repeated round provenance
+
+`tests/bar-repeat-provenance-guard.test.mjs` covers conflicting sequences,
+duplicate line identities and incomplete provenance. Physical two-till
+acceptance remains pending.
+
+## 22 December scanner keyboard controls
+
+`tests/bar-scanner-keyboard-policy.test.mjs` checks focused control keys,
+shortcut resets and Enter/Tab scan completion. Physical scanner and keyboard
+acceptance remain pending.
+
 ## 22 December replacement recovery time
 
 The wizard now requires explicit time entry and displays the device time zone.

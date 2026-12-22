@@ -4,8 +4,8 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { APP_FEATURES, buildCapabilitySnapshot } from '../../../../shared/accessControl.js'
 import { classifyLocalBarStart } from '../../../../shared/barLocalAuthorityView.js'
 import { isTrialAddonEnabled, TrialAddonContext } from '../../utils/barTrialAddons'
-import { OWNER_ADDON_KEYS, ownerAddonEnabled, readOwnerAddonPreferences } from '../../utils/barOwnerAddonPreferences'
-import { BAR_POS_ADDON_CATALOG, deriveLocalAddonLists, resolveBarAddonState } from '../../../../shared/commercialEntitlements.js'
+import { deriveLocalBarAddonLists, LOCAL_BAR_ADDON_CATALOG, OWNER_ADDON_KEYS, ownerAddonDisplayEnabled, readOwnerAddonPreferences } from '../../utils/barOwnerAddonPreferences'
+import { BAR_POS_ADDON_CATALOG, resolveBarAddonState } from '../../../../shared/commercialEntitlements.js'
 import { AccessContext, AuthContext, FeaturesContext, OnlineRequestsContext, ProfilesContext, SettingsContext, UnsavedChangesContext } from '../../app-context.jsx'
 import Login from '../Login.jsx'
 import SettingsPage from '../Settings.jsx'
@@ -65,6 +65,12 @@ function LocalBarAddonGate({ addonKey, children }) {
   const trialContext = useContext(TrialAddonContext)
   const [refreshing, setRefreshing] = useState(false)
   const [readMessage, setReadMessage] = useState('')
+  if (!OWNER_ADDON_KEYS.includes(addonKey)) return <section
+    className="m-6 max-w-3xl rounded-xl border border-amber-300 bg-amber-50 p-6 text-amber-950" role="status">
+    <h1 className="text-lg font-bold">This add-on is deferred for local Bar</h1>
+    <p className="mt-2 text-sm">This workspace is unavailable in the current local Bar release. Existing records are unchanged.</p>
+    <a className="mt-4 inline-flex rounded border border-amber-700 px-4 py-2 font-semibold" href="#/hpos/manage">Open Manage</a>
+  </section>
   const entitlement = access?.entitlement && typeof access.entitlement === 'object' ? access.entitlement : {}
   const verified = entitlement.local_entitlement_status === 'verified'
   const absent = entitlement.local_entitlement_status === 'absent' && entitlement.local_entitlement_version === 0
@@ -485,8 +491,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
   }, [sessionScopeKey, trialAddonPrefsVersion])
   const currentOwnerAddonPrefs = ownerAddonPrefs?.scopeKey === sessionScopeKey ? ownerAddonPrefs.values : null
   const localAddonEnabled = useCallback((key) => {
-    if (OWNER_ADDON_KEYS.includes(key) && !ownerAddonEnabled(currentOwnerAddonPrefs, key)) return false
-    return isTrialAddonEnabled(trialBusinessId, key)
+    return ownerAddonDisplayEnabled(currentOwnerAddonPrefs, key, isTrialAddonEnabled(trialBusinessId, key))
   }, [currentOwnerAddonPrefs, trialBusinessId])
   // Licence state used for authorization must come from a fresh in-session
   // service read bound to the current sign-in scope — never a localStorage
@@ -686,7 +691,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
   // Bind the entitlement to the protected adapter authority, not to the same
   // bootstrap object it is read from, so a mismatched or absent committed
   // authority stays fail-closed (unverified, no features).
-  const trialFeatureKeys = useMemo(() => BAR_POS_ADDON_CATALOG.map((addon) => addon.addonKey), [])
+  const trialFeatureKeys = useMemo(() => LOCAL_BAR_ADDON_CATALOG.map((addon) => addon.addonKey), [])
   const localEntitlement = useMemo(() => readLocalEntitlementState(
     bootstrap?.authority,
     entitlementBusinessId,
@@ -745,8 +750,8 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
     // (F13): enterprise_addons gates features (owned ∩ enabled), while
     // owned_addons keeps every owned switch reachable in Settings even when
     // it is currently turned off on this till.
-    const { enterpriseAddons, ownedAddons } = deriveLocalAddonLists(BAR_POS_ADDON_CATALOG, {
-      trialActive,
+    const { enterpriseAddons, ownedAddons } = deriveLocalBarAddonLists({
+      trialActive: trialActive && entitlementsVerified,
       enabledKeys: enabled,
       preferenceEnabled: localAddonEnabled
     })

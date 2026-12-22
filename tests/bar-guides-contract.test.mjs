@@ -12,6 +12,7 @@ import {
 import { registerBarGuideIpc } from '../src/main/barGuidesIpc.js'
 
 const root = process.cwd()
+const appVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version
 const manualRoot = path.join(root, 'docs', 'bar-manual')
 const pdfRoot = path.join(root, 'output', 'pdf')
 const builder = JSON.parse(fs.readFileSync(path.join(root, 'apps', 'hospitality-pos', 'electron-builder.json'), 'utf8'))
@@ -64,7 +65,7 @@ test('approved Bar guide manifest matches both release PDFs', () => {
   const manifest = readBarGuideManifest({ currentDir: path.join(root, 'src', 'main') })
   assert.equal(manifest.productId, 'hospitality-pos')
   assert.equal(manifest.operatingMode, 'bar_only')
-  assert.equal(manifest.appVersion, '1.5.7')
+  assert.equal(manifest.appVersion, appVersion)
   assert.equal(manifest.documents.length, 2)
   for (const definition of Object.values(BAR_GUIDE_DOCUMENTS)) {
     const row = manifest.documents.find((item) => item.id === definition.id)
@@ -98,8 +99,11 @@ test('Bar guide resolver accepts fixed IDs and rejects arbitrary identifiers or 
 })
 
 test('existing directory package contains the approved guide pair', (t) => {
-  const packagedRoot = path.join(root, 'dist', 'hospitality-pos', 'win-unpacked', 'resources', 'bar-guides')
+  const requestedRoot = process.env.BAR_GUIDE_PACKAGED_RESOURCES
+  const packagedRoot = requestedRoot ? path.join(requestedRoot, 'bar-guides')
+    : path.join(root, 'dist', 'hospitality-pos', 'win-unpacked', 'resources', 'bar-guides')
   if (!fs.existsSync(packagedRoot)) {
+    if (requestedRoot) assert.fail('The requested packaged Bar guides directory is missing')
     t.skip('directory package is not present; run the Bar packaging gate to verify packaged resources')
     return
   }

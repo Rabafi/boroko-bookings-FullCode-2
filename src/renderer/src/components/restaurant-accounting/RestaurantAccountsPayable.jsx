@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CreditCard, FileCheck2, FilePlus2, FileText, Plus, RefreshCw, RotateCcw, Send, Trash2 } from 'lucide-react'
-import { useAccess, useAuth, useSettings } from '../../app-context'
+import { useAccess } from '../../app-context'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { AccountingButton, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, today, unwrap, useLocalAccountingScope } from './RestaurantAccountingUi'
 import { createBarLocalAccountsPayableApi } from './barLocalAccountsPayableApi.js'
+import { isCurrentLocalApScope, runConfirmedLocalApOperation } from './apConfirmedOperation.js'
+import { compareLocalApInvoice, hasPendingLocalInvoiceRetry } from './apInvoiceComparison.js'
 import { useAccountingPrompt } from './AccountingPromptDialog'
 
 /** These imported helpers permit omitted props in their implementation; this local component view reflects those runtime defaults/conditionals. */
@@ -57,22 +59,18 @@ function LineEditor({ lines, accounts, onChange, onAdd, onRemove, title = 'Bill 
 }
 
 export default function RestaurantAccountsPayable() {
-  const { user } = useAuth()
-  const { settings: localSettings } = useSettings()
-  const localAuthority = user?.localAuthority === true || localSettings?.authority_mode === 'bar_local'
-
-  const apOperationScope = useCallback((key) => localAuthority
-    ? `bar:${String(localSettings?.lodge_id || user?.lodge_id || '')}:${String(localSettings?.outlet_id || '')}:${String(user?.id || '')}:${key}`
-    : key, [localAuthority, localSettings?.lodge_id, localSettings?.outlet_id, user?.id, user?.lodge_id])
   const access = useAccess()
   const local = useLocalAccountingScope()
+  const localAuthority = local.isLocalBar
   const localApi = useMemo(() => {
     if (!local.isLocalBar || !local.localScopeVerified) return null
     try { return createBarLocalAccountsPayableApi(window.api.barLocal, local.localScope) } catch { return null }
   }, [local.isLocalBar, local.localScopeVerified, local.localScopeKey])
   const { promptText, dialog: promptDialog } = useAccountingPrompt()
   const canManage = canAccessCapability(access, 'accounting.manage')
-  const canPay = canAccessCapability(access, 'accounting.ap_pay')
+  // The local payment command requires accounting.manage and an independent
+  // accounting.approve PIN. Hosted accounting retains its own pay capability.
+  const canPay = canAccessCapability(access, local.isLocalBar ? 'accounting.manage' : 'accounting.ap_pay')
   const canExport = canAccessCapability(access, 'export.manage')
   const [accounts, setAccounts] = useState(/** @type {ApAccountExpectedView[]} */ ([]))
   const [data, setData] = useState(/** @type {ApWorkspaceExpectedView} */ ({ bills: [], suppliers: [], summary: {}, controls: {} }))
@@ -86,6 +84,19 @@ export default function RestaurantAccountsPayable() {
   const [localSuppliers, setLocalSuppliers] = useState([])
   const [localBill, setLocalBill] = useState({ supplierId: '', invoiceNumber: '', invoiceDate: today(), dueDate: today(), payableAccountCode: '', taxAccountCode: '' })
   const [localLines, setLocalLines] = useState(() => [blankLine()])
+  const [loadedLocalScope, setLoadedLocalScope] = useState('')
+  const scopeRef = useRef('')
+  const actionScopeRef = useRef(null)
+  const loadGeneration = useRef(0)
+  const scopeKey = `${local.isLocalBar ? 'bar' : 'cloud'}:${local.localScopeKey}`
+  scopeRef.current = scopeKey
+  actionScopeRef.current = { scopeKey, loadedScope: loadedLocalScope, verified: local.localScopeVerified, canManage, canPay }
+  const requireCurrentApScope = (permission) => {
+    const current = actionScopeRef.current
+    if (!isCurrentLocalApScope(current, scopeKey, permission)) {
+      throw new Error('The local Accounts Payable scope or access changed. Refresh and review the invoice before continuing.')
+    }
+  }
   const [selectedSupplier, setSelectedSupplier] = useState('')
 const [dueFilter, setDueFilter] = useState('all')
   const [statement, setStatement] = useState(null)
@@ -95,30 +106,44 @@ const [dueFilter, setDueFilter] = useState('all')
   const [notice, setNotice] = useState('')
 
   const load = useCallback(async () => {
+    if (scopeRef.current !== scopeKey) return
+    const request = ++loadGeneration.current
+    const current = () => request === loadGeneration.current && scopeRef.current === scopeKey
+    setLoadedLocalScope('')
     setLoading(true); setError('')
     try {
       if (local.isLocalBar) {
         local.requireLocalScope()
         if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar; no cloud accounting request was made.')
         const loaded = await localApi.load()
+        if (!current()) return
         setAccounts(loaded.accounts); setLocalSuppliers(loaded.suppliers); setPayments(Array.isArray(loaded.payments) ? loaded.payments : [])
         setData({ bills: loaded.bills, summary: loaded.summary, controls: loaded.controls })
+        setLoadedLocalScope(scopeKey)
       } else {
         const [a, workspace] = await Promise.all([accountingInvoke('getAccounts'), accountingInvoke('getAp')])
+        if (!current()) return
         const hostedWorkspace = unwrap(workspace, { bills: [], summary: {}, controls: {} })
         setAccounts(unwrap(a, [])); setData(hostedWorkspace); setPayments(Array.isArray(hostedWorkspace.payments) ? hostedWorkspace.payments : [])
       }
-    } catch (e) { setError(e.message) } finally { setLoading(false) }
-  }, [local.isLocalBar, localApi])
+    } catch (e) { if (current()) setError(e.message) } finally { if (current()) setLoading(false) }
+  }, [local.isLocalBar, localApi, scopeKey])
   useEffect(() => { load() }, [load])
+
+  const invoiceComparison = useMemo(() => {
+    if (!local.isLocalBar || loadedLocalScope !== scopeKey) return { exact: [], similar: [] }
+    return compareLocalApInvoice({ supplierId: localBill.supplierId, invoiceNumber: localBill.invoiceNumber,
+      invoiceDate: localBill.invoiceDate, lines: localLines, bills: data.bills })
+  }, [local.isLocalBar, loadedLocalScope, scopeKey, localBill, localLines, data.bills])
 
   const suppliers = useMemo(() => [...new Set(data.bills.map(b => b.supplier_name).filter(Boolean))].sort(), [data.bills])
   useEffect(() => { if (!selectedSupplier && suppliers[0]) setSelectedSupplier(suppliers[0]) }, [selectedSupplier, suppliers])
   useEffect(() => {
     let cancelled = false
+    setStatement(null)
     if (!selectedSupplier) { setStatement(null); return undefined }
     if (local.isLocalBar) {
-      if (!localApi) { setStatement(null); return undefined }
+      if (!localApi || loadedLocalScope !== scopeKey) { setStatement(null); return undefined }
       const supplierRow = data.bills.find(b => b.supplier_name === selectedSupplier)
       const supplierId = supplierRow?.supplier_id || localSuppliers.find(s => s.name === selectedSupplier)?.id || ''
       if (!supplierId) { setStatement(null); return undefined }
@@ -127,7 +152,7 @@ const [dueFilter, setDueFilter] = useState('all')
       accountingInvoke('getApSupplierStatement', selectedSupplier).then(result => { if (!cancelled) setStatement(unwrap(result, null)) }).catch(e => { if (!cancelled) setError(e.message) })
     }
     return () => { cancelled = true }
-  }, [selectedSupplier, local.isLocalBar, localApi])
+  }, [selectedSupplier, local.isLocalBar, localApi, loadedLocalScope, scopeKey, data.bills, localSuppliers])
 
   /** @template {ApBillDraftExpectedView|ApCreditDraftExpectedView} Draft @param {import('react').Dispatch<import('react').SetStateAction<Draft>>} setter @returns {(index: number, key: keyof ApInvoiceLineDraftExpectedView, value: string) => void} */
   const updateLine = (setter) => (index, key, value) => setter(current => ({ ...current, lines: current.lines.map((line, i) => i === index ? { ...line, [key]: value } : line) }))
@@ -150,7 +175,11 @@ const [dueFilter, setDueFilter] = useState('all')
       if (local.isLocalBar) {
         local.requireLocalScope()
         if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar.')
-        await runIdempotent(`bill:${localBill.supplierId}:${localBill.invoiceNumber}`, operationKey => localApi.createDraft({
+        requireCurrentApScope('canManage')
+        const retry = hasPendingLocalInvoiceRetry(window.localStorage, window.sessionStorage, localBill.supplierId, localBill.invoiceNumber)
+        if (!retry && loadedLocalScope !== scopeKey) throw new Error('Refresh the scoped supplier bills before creating a new invoice.')
+        if (!retry && invoiceComparison.exact.length) throw new Error('An invoice with this supplier and number is already visible. Review the existing invoice before creating another.')
+        await runConfirmedLocalApOperation(runIdempotent, `bill:${localBill.supplierId}:${localBill.invoiceNumber}`, operationKey => localApi.createDraft({
           supplier_id: localBill.supplierId, invoice_number: localBill.invoiceNumber, invoice_date: localBill.invoiceDate,
           due_date: localBill.dueDate || null, payable_account_code: localBill.payableAccountCode,
           tax_account_code: localBill.taxAccountCode || null, lines: localLines,
@@ -172,7 +201,8 @@ const [dueFilter, setDueFilter] = useState('all')
         if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar.')
         const pin = await promptText({ kind: 'pin', title: 'Approve bill', label: 'Enter a different authorised manager PIN to approve this bill', confirmLabel: 'Approve' })
         if (!pin) return
-        await runIdempotent(`bill-approval:${bill.id}`, key => localApi.approveInvoice(bill.id, pin, key))
+        requireCurrentApScope('canManage')
+        await runConfirmedLocalApOperation(runIdempotent, `bill-approval:${bill.id}`, key => localApi.approveInvoice(bill.id, pin, key))
         setNotice('Bill approved and accrued to the ledger.'); await load(); return
       }
       if (name === 'submit') await runIdempotent(`bill-submit:${bill.id}`, () => accountingInvoke('submitBill', bill.id))
@@ -189,7 +219,8 @@ const [dueFilter, setDueFilter] = useState('all')
         if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar.')
         const pin = await promptText({ kind: 'pin', title: 'Approve payment', label: 'Enter a different authorised manager PIN to approve this payment', confirmLabel: 'Approve payment' })
         if (!pin) return
-        await runIdempotent(`bill-payment:${payment.billId}:${payment.reference || payment.paymentDate}`, operationKey => localApi.postPayment({
+        requireCurrentApScope('canPay')
+        await runConfirmedLocalApOperation(runIdempotent, `bill-payment:${payment.billId}:${payment.reference || payment.paymentDate}`, operationKey => localApi.postPayment({
           invoice_id: payment.billId, payment_date: payment.paymentDate, amount: payment.amount,
           payment_account_code: payment.paymentAccountId, method: paymentMethod, reference: payment.reference,
         }, pin, operationKey))
@@ -210,7 +241,8 @@ const [dueFilter, setDueFilter] = useState('all')
       if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar.')
       const pin = await promptText({ kind: 'pin', title: 'Approve payment reversal', label: 'Enter a different authorised manager PIN to reverse this payment', confirmLabel: 'Reverse payment' })
       if (!pin) return
-      await runIdempotent(`bill-payment-reversal:${reversal.paymentId}:${reversal.reversalDate}`, operationKey => localApi.reversePayment({
+      requireCurrentApScope('canManage')
+      await runConfirmedLocalApOperation(runIdempotent, `bill-payment-reversal:${reversal.paymentId}:${reversal.reversalDate}`, operationKey => localApi.reversePayment({
         payment_id: reversal.paymentId, reversal_date: reversal.reversalDate, reason: reversal.reason,
       }, pin, operationKey))
       setReversal({ paymentId: '', reversalDate: today(), reason: '' }); setNotice('Payment reversed once and posted to the ledger. The original payment remains in the audit trail.'); await load()
@@ -227,7 +259,8 @@ const [dueFilter, setDueFilter] = useState('all')
       if (local.isLocalBar) {
         local.requireLocalScope()
         if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar.')
-        await runIdempotent(`credit-note:${credit.billId}:${credit.noteNumber}`, operationKey => localApi.createCredit({
+        requireCurrentApScope('canManage')
+        await runConfirmedLocalApOperation(runIdempotent, `credit-note:${credit.billId}:${credit.noteNumber}`, operationKey => localApi.createCredit({
           invoice_id: credit.billId, note_number: credit.noteNumber, note_date: credit.noteDate, reason: credit.reason,
           source_document_ref: credit.sourceDocumentRef, source_document_hash: credit.sourceDocumentHash, lines: credit.lines,
         }, operationKey))
@@ -244,13 +277,15 @@ const [dueFilter, setDueFilter] = useState('all')
       if (local.isLocalBar) {
         local.requireLocalScope()
         if (!localApi) throw new Error('Local Accounts Payable adapters are unavailable. Sign in again to this Bar.')
+        requireCurrentApScope('canManage')
         if (name === 'submit') {
-          await runIdempotent(`credit-note-submit:${note.id}`, key => localApi.submitCredit(note.id, note.version, key))
+          await runConfirmedLocalApOperation(runIdempotent, `credit-note-submit:${note.id}`, key => localApi.submitCredit(note.id, note.version, key))
           setNotice('Credit note submitted for independent approval.')
         } else {
           const pin = await promptText({ kind: 'pin', title: 'Approve credit note', label: 'Enter a different authorised manager PIN to approve this credit note', confirmLabel: 'Approve' })
           if (!pin) return
-          await runIdempotent(`credit-note-approval:${note.id}`, key => localApi.approveCredit(note.id, note.version, pin, key))
+          requireCurrentApScope('canManage')
+          await runConfirmedLocalApOperation(runIdempotent, `credit-note-approval:${note.id}`, key => localApi.approveCredit(note.id, note.version, pin, key))
           setNotice('Credit note approved and posted as an AP reversal.')
         }
         await load(); return
@@ -273,6 +308,13 @@ const [dueFilter, setDueFilter] = useState('all')
     return b.due_bucket === dueFilter
   })
 
+  if (local.isLocalBar && (!local.localScopeVerified || loadedLocalScope !== scopeKey)) {
+    return <AccountingPage title="Accounts payable" description="Verify the current Bar’s supplier invoices before continuing." localReadiness={local.localReadiness}>
+      {error ? <AccountingNotice type="error">{error}</AccountingNotice> : <AccountingNotice>Checking the current Bar’s Accounts Payable records.</AccountingNotice>}
+      <AccountingButton tone="secondary" onClick={load}><RefreshCw size={15}/>Refresh</AccountingButton>
+      {promptDialog}
+    </AccountingPage>
+  }
   return <AccountingPage title="Accounts payable" description="Capture complete supplier invoices, recognize liability only after independent approval, reconcile supplier statements, and correct recognized AP with evidenced credit notes." localReadiness={local.localReadiness} actions={<>{/* Export: no governed local export contract exists for AP (records and
       supplier-statement queries are accounting.read; only outbox bundles and
       payroll exports carry export.manage locally), so no local AP export
@@ -297,6 +339,20 @@ const [dueFilter, setDueFilter] = useState('all')
 
       {localAuthority && canManage && <AccountingPanel title="Local approval queue" description="A manager who did not create the invoice must enter their PIN. Approval posts the invoice accrual atomically."><div className="space-y-2">{data.bills.filter(bill => bill.status === 'draft' || (bill.status === 'approved' && /** @type {number} */ (bill.outstanding) > 0)).length === 0 ? <EmptyState title="No invoices need local approval or payment" /> : data.bills.filter(bill => bill.status === 'draft' || (bill.status === 'approved' && /** @type {number} */ (bill.outstanding) > 0)).map(bill => <div key={bill.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"><span><b>{bill.supplier_name} · {bill.bill_number}</b><br /><small>{bill.status} · Outstanding {money(bill.outstanding)}</small></span><span className="flex gap-2">{bill.status === 'draft' && <AccountingButton busy={busy === `approve:${bill.id}`} onClick={() => action('approve', bill)}><Check size={13} />Approve and post</AccountingButton>}{bill.status === 'approved' && <AccountingButton tone="amber" onClick={() => setPayment({ ...payment, billId: bill.id, amount: String(bill.outstanding) })}><CreditCard size={13} />Pay</AccountingButton>}</span></div>)}</div></AccountingPanel>}
       <div className="grid gap-4 xl:grid-cols-2">
+        {local.isLocalBar && canManage && (invoiceComparison.exact.length > 0 || invoiceComparison.similar.length > 0) &&
+          <AccountingPanel title="Review supplier invoice matches" className="xl:col-span-2">
+            {invoiceComparison.exact.length > 0 && <p role="alert" className="text-sm text-amber-800">
+              This supplier and invoice number already appear in the loaded bills. Review the existing invoice before creating a new one.
+            </p>}
+            {invoiceComparison.similar.length > 0 && <p className="text-sm text-slate-600">
+              Other bills share this date and amount. They may be legitimate separate invoices.
+            </p>}
+            {[...invoiceComparison.exact, ...invoiceComparison.similar].map(bill => <details key={bill.id} className="mt-2 text-sm">
+              <summary>Review {bill.bill_number} · {bill.bill_date} · {money(bill.total)}</summary>
+              <p>{bill.supplier_name} · {bill.status} · Outstanding {money(bill.outstanding)}</p>
+              <p className="text-xs text-slate-500">Bill reference {bill.id}</p>
+            </details>)}
+          </AccountingPanel>}
         {canManage && <div className="space-y-4">{!local.isLocalBar && <AccountingPanel title="AP control accounts"><form className="space-y-3" onSubmit={saveSettings}><label className={labelClass}>Payable liability<select required className={inputClass} value={settings.payableAccountId} onChange={e => setSettings({ ...settings, payableAccountId: e.target.value })}><option value="">Select</option>{liabilities.map(a => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label><label className={labelClass}>Input tax asset (optional)<select className={inputClass} value={settings.inputTaxAccountId} onChange={e => setSettings({ ...settings, inputTaxAccountId: e.target.value })}><option value="">None</option>{assets.map(a => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label><AccountingButton busy={busy === 'settings'} type="submit">Save controls</AccountingButton></form></AccountingPanel>}
           <form className="space-y-4" onSubmit={create}><AccountingPanel title="Create supplier bill" description="Attach a source reference and SHA-256 document hash when available. The server stores the evidence identity and rejects conflicting retries.">{local.isLocalBar && <div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Supplier<select required className={inputClass} value={localBill.supplierId} onChange={e => setLocalBill({ ...localBill, supplierId: e.target.value })}><option value="">Select supplier</option>{localSuppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label className={labelClass}>Invoice number<input required className={inputClass} value={localBill.invoiceNumber} onChange={e => setLocalBill({ ...localBill, invoiceNumber: e.target.value })} /></label><label className={labelClass}>Bill date<input required type="date" className={inputClass} value={localBill.invoiceDate} onChange={e => setLocalBill({ ...localBill, invoiceDate: e.target.value })} /></label><label className={labelClass}>Due date<input type="date" className={inputClass} value={localBill.dueDate} onChange={e => setLocalBill({ ...localBill, dueDate: e.target.value })} /></label><label className={labelClass}>Payable account<select required className={inputClass} value={localBill.payableAccountCode} onChange={e => setLocalBill({ ...localBill, payableAccountCode: e.target.value })}><option value="">Select</option>{liabilities.map(a => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label><label className={labelClass}>Input tax account (optional)<select className={inputClass} value={localBill.taxAccountCode} onChange={e => setLocalBill({ ...localBill, taxAccountCode: e.target.value })}><option value="">None</option>{assets.map(a => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label></div>}
           {!local.isLocalBar && (<div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Supplier<input required className={inputClass} value={form.supplierName} onChange={e => setForm({ ...form, supplierName: e.target.value })} /></label><label className={labelClass}>Invoice number<input required className={inputClass} value={form.billNumber} onChange={e => setForm({ ...form, billNumber: e.target.value })} /></label><label className={labelClass}>Bill date<input required type="date" className={inputClass} value={form.billDate} onChange={e => setForm({ ...form, billDate: e.target.value })} /></label><label className={labelClass}>Due date<input required type="date" className={inputClass} value={form.dueDate} onChange={e => setForm({ ...form, dueDate: e.target.value })} /></label><label className={labelClass}>Currency<input required maxLength="3" className={inputClass} value={form.currency} onChange={e => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></label><label className={labelClass}>Exchange rate<input required type="number" min="0.000001" step="0.000001" className={inputClass} value={form.exchangeRate} onChange={e => setForm({ ...form, exchangeRate: e.target.value })} /></label><label className={labelClass}>Tax code<input className={inputClass} value={form.taxCode} onChange={e => setForm({ ...form, taxCode: e.target.value })} /></label><label className={labelClass}>Notes<input className={inputClass} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label><label className={labelClass}>Document reference<input className={inputClass} value={form.sourceDocumentRef} onChange={e => setForm({ ...form, sourceDocumentRef: e.target.value })} /></label><label className={labelClass}>Document SHA-256<input className={inputClass} placeholder="Required with reference" value={form.sourceDocumentHash} onChange={e => setForm({ ...form, sourceDocumentHash: e.target.value })} /></label></div>)}</AccountingPanel><LineEditor lines={local.isLocalBar ? localLines : form.lines} accounts={expenseAccounts} onChange={local.isLocalBar ? updateLocalLine : updateBillLine} onAdd={local.isLocalBar ? () => setLocalLines(current => [...current, blankLine()]) : addBillLine} onRemove={local.isLocalBar ? (index) => setLocalLines(current => current.filter((_, i) => i !== index)) : removeBillLine} /><AccountingButton busy={busy === 'create'} type="submit"><FilePlus2 size={15} />Create draft</AccountingButton></form>

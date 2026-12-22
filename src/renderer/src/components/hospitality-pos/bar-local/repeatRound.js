@@ -64,7 +64,14 @@ function menuOptionsById(product) {
   return options
 }
 
-const BLOCKING_ISSUES = new Set(['removed', 'unavailable', 'modifier-removed', 'price-unverified'])
+const BLOCKING_ISSUES = new Set(['removed', 'unavailable', 'modifier-removed', 'price-unverified', 'ambiguous-line'])
+
+/** @param {unknown} value @returns {number|null} */
+function positiveSequence(value) {
+  if (!(typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value))) return null
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number > 0 ? number : null
+}
 
 /**
  * @param {{tab: Record<string, unknown>, provenance: Record<string, unknown>|null, menuItems: Array<Record<string, unknown>>}} input
@@ -80,9 +87,17 @@ export function buildRepeatPreview({ tab, provenance, menuItems }) {
   const lines = Array.isArray(tabRecord.lines) ? tabRecord.lines : []
   const provLines = Array.isArray(provenance?.lines) ? provenance.lines : []
   /** @type {Map<string, Record<string, unknown>>} */ const provByLineId = new Map()
+  const ambiguousLineIds = new Set()
+  let ambiguousProvenance = false
   for (const raw of provLines) {
     const row = /** @type {Record<string, unknown>} */ (raw || {})
-    if (row.tab_line_id) provByLineId.set(String(row.tab_line_id), row)
+    if (!row.tab_line_id) continue
+    const id = String(row.tab_line_id)
+    if (provByLineId.has(id) || ambiguousLineIds.has(id)) {
+      provByLineId.delete(id)
+      ambiguousLineIds.add(id)
+      ambiguousProvenance = true
+    } else provByLineId.set(id, row)
   }
   /** @type {Map<string, Record<string, unknown>>} */ const menuById = new Map()
   for (const raw of (Array.isArray(menuItems) ? menuItems : [])) {
@@ -92,6 +107,12 @@ export function buildRepeatPreview({ tab, provenance, menuItems }) {
 
   const lineIdOf = (/** @type {Record<string, unknown>} */ line) => String(line.tab_line_id || line.id || '')
   const isOpen = (/** @type {Record<string, unknown>} */ line) => String(line.status || 'open') === 'open'
+  const lineIds = new Set()
+  for (const raw of lines) {
+    const id = lineIdOf(/** @type {Record<string, unknown>} */ (raw || {}))
+    if (!id || lineIds.has(id)) { ambiguousLineIds.add(id); ambiguousProvenance = true }
+    lineIds.add(id)
+  }
 
   // Group lines by their originating committed tab.add operation. A group
   // is whole only when every line the operation created is still on THIS
@@ -108,18 +129,22 @@ export function buildRepeatPreview({ tab, provenance, menuItems }) {
       continue
     }
     const key = String(prov.operation_id)
-    const seq = prov.addition_commit_sequence == null ? null : Number(prov.addition_commit_sequence)
+    const seq = positiveSequence(prov.addition_commit_sequence)
+    const operationTabId = prov.operation_tab_id ? String(prov.operation_tab_id) : null
+    const operationLineCount = positiveSequence(prov.operation_line_count)
+    if (seq === null) ambiguousProvenance = true
     const existing = groups.get(key)
     if (existing) {
       existing.lines.push(line)
-      if (existing.seq === null || (seq !== null && seq !== existing.seq)) existing.seq = seq
+      if (existing.seq !== seq || existing.operationTabId !== operationTabId
+        || existing.operationLineCount !== operationLineCount) ambiguousProvenance = true
     } else {
       groups.set(key, {
         operationId: key,
         seq,
         lines: [line],
-        operationTabId: prov.operation_tab_id ? String(prov.operation_tab_id) : null,
-        operationLineCount: prov.operation_line_count == null ? null : Number(prov.operation_line_count)
+        operationTabId,
+        operationLineCount
       })
     }
   }
@@ -128,7 +153,7 @@ export function buildRepeatPreview({ tab, provenance, menuItems }) {
   /** @type {string|null} */ let reason = null
   /** @type {Record<string, unknown>[]} */ let candidates = []
   if (groups.size === 0) {
-    reason = provLines.length === 0 ? 'no-provenance' : 'no-additions'
+    reason = ambiguousProvenance ? 'ambiguous-round' : provLines.length === 0 ? 'no-provenance' : 'no-additions'
     candidates = lines.filter((line) => isOpen(/** @type {Record<string, unknown>} */ (line)))
   } else {
     const sorted = [...groups.values()].sort((a, b) =>
@@ -141,11 +166,11 @@ export function buildRepeatPreview({ tab, provenance, menuItems }) {
     const complete = latest.seq !== null && Number.isSafeInteger(latest.seq)
       && wholeHere
       && latest.lines.every((line) => isOpen(line))
-    if (complete && !tiedAtTop) {
+    if (complete && !tiedAtTop && !ambiguousProvenance) {
       mode = 'last-round'
       candidates = latest.lines
     } else {
-      reason = tiedAtTop || latest.seq === null ? 'ambiguous-round' : 'partial-round'
+      reason = ambiguousProvenance || tiedAtTop || latest.seq === null ? 'ambiguous-round' : 'partial-round'
       candidates = lines.filter((line) => isOpen(/** @type {Record<string, unknown>} */ (line)))
     }
     if (mode === 'manual' && !reason && sawNonAdditionLine) reason = 'mixed-provenance'
@@ -158,6 +183,7 @@ export function buildRepeatPreview({ tab, provenance, menuItems }) {
     const product = menuById.get(productId)
     const modifierIds = modifierIdsOfSnapshot(prov?.modifier_snapshot ?? line.modifier_snapshot)
     /** @type {string[]} */ const issues = []
+    if (ambiguousLineIds.has(lineIdOf(line))) issues.push('ambiguous-line')
     /** @type {number|null} */ let expectedUnitPriceCents = null
     const originalUnitPriceCents = moneyToCents(line.unit_price == null ? '' : String(line.unit_price))
     if (!product) {

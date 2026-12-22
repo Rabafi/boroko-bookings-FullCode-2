@@ -1329,8 +1329,8 @@ export default function HposOpenChecks() {
                     : "The verified history does not prove one complete round."
                   }</p>
                 )}
-                {repeatPreview.items.map((/** @type {any} */ item) => (
-                  <label key={item.tabLineId} className="hpos-form-field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {repeatPreview.items.map((/** @type {any} */ item, index) => (
+                  <label key={`${item.tabLineId}:${index}`} className="hpos-form-field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <input type="checkbox" checked={repeatSelected.includes(item.tabLineId)} disabled={repeatBusy || !item.selectable}
                       onChange={(event) => setRepeatSelected((current) => event.target.checked
                         ? [...current, item.tabLineId]
@@ -1344,6 +1344,7 @@ export default function HposOpenChecks() {
                         "unavailable": "unavailable",
                         "modifier-removed": "a modifier is no longer offered",
                         "price-unverified": "price unverified",
+                        "ambiguous-line": "line history is ambiguous; refresh the tab before repeating",
                         "low-stock": "low on hand"
                       }[issue] || issue)).join(", ")}`}
                     </span>

@@ -20,7 +20,7 @@ import { openSqliteIntentJournal } from './sqliteIntents.js'
 import { ServerSetupOrchestrator } from './serverSetup.js'
 import { importUpdatePackageDirectory } from './updates.js'
 import { installStagedDesktopUpdate, readDesktopUpdateState, readDesktopUpdateTrust, stageDesktopUpdatePackage, verifyStagedDesktopUpdate } from './desktopAppUpdate.js'
-import { createLocalDesktopReleaseController } from './desktopReleaseTransport.js'
+import { authorizeLocalDesktopRelease, createLocalDesktopReleaseController } from './desktopReleaseTransport.js'
 import { TrainingSupervisor } from './training.ts'
 import { readNativeHposMenu, retryNativeHposBarProduct, saveNativeHposBarProduct } from './nativeHposMenu.js'
 import { isLocalProfileId, linkLocalBarChooserDraft, readChooserProfiles, readLocalBarChooserEntry, writeLocalBarChooserSummary } from './chooserEntry.js'
@@ -921,7 +921,16 @@ export class BarLocalElectronRuntime {
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
         if (existsSync((/** @type {InitializedBarLocalProfileStateReadView} */ (this)).credentialPath)) {
-          throw new BarLocalAdapterError('AUTHORITY_PROFILE_MISSING', 'A protected Bar device credential exists without its committed authority profile. Repair or re-pair this till before trading; cloud fallback is disabled.')
+          // An interrupted first-owner response can leave the credential on disk
+          // before the authority profile. Only the matching protected setup may
+          // continue; any other orphan remains a repair case.
+          const pending = this.#readProvisioning()
+          const credential = this.#credentialStore().load()
+          if (!pending || pending.kind !== 'owner' || !credential ||
+            typeof pending.request.device_token !== 'string' || credential.device_token !== pending.request.device_token ||
+            !pending.request.journal_private_key || !pending.request.journal_public_key || !pending.request.journal_key_fingerprint) {
+            throw new BarLocalAdapterError('AUTHORITY_PROFILE_MISSING', 'A protected Bar device credential exists without its committed authority profile. Repair or re-pair this till before trading; cloud fallback is disabled.')
+          }
         }
         if(existsSync((/** @type {InitializedBarLocalProfileStateReadView} */ (this)).legacyJournalPath)&&readFileSync((/** @type {InitializedBarLocalProfileStateReadView} */ (this)).legacyJournalPath).length>0){
           throw new BarLocalAdapterError('AUTHORITY_PROFILE_MISSING','Saved Bar operations exist without their committed authority profile. Preserve the original journal and repair this till; cloud fallback is disabled.')
@@ -1319,17 +1328,30 @@ export class BarLocalElectronRuntime {
   /** @param {{base_url:string,certificate_fingerprint?:string|undefined,setup_secret:string,business_name?:string,outlet_name?:string,owner_name?:string,owner_email?:string,owner_password?:string,pin?:string,currency?:string,timezone?:string,device_name?:string,device_platform?:string,business_profile?:Record<string,string>}} request */
   async setupOwner({ base_url, certificate_fingerprint, setup_secret, ...request }) {
     if (this.buildProductId !== 'hospitality-pos') throw new BarLocalAdapterError('WRONG_AUTHORITY', 'Owner setup is only available in Restaurant & Bar POS.')
-    if (this.adapter !== null || existsSync((/** @type {InitializedBarLocalProfileStateReadView} */ (this)).configPath) || existsSync((/** @type {InitializedBarLocalProfileStateReadView} */ (this)).credentialPath)) throw new BarLocalAdapterError('SETUP_ALREADY_COMMISSIONED', 'This installation already has a committed authority profile.')
+    if (this.adapter !== null || existsSync((/** @type {InitializedBarLocalProfileStateReadView} */ (this)).configPath)) throw new BarLocalAdapterError('SETUP_ALREADY_COMMISSIONED', 'This installation already has a committed authority profile.')
     if (this.provisioning) throw new BarLocalAdapterError('SETUP_IN_PROGRESS', 'Another local authority provisioning operation is already running.')
     this.assertNoSavedCloudBusiness()
     this.#assertCloudWorkspaceAvailable()
     if (!this.safeStorage.isEncryptionAvailable()) throw new BarLocalAdapterError('SECURE_STORAGE_UNAVAILABLE', 'OS secure storage is required before commissioning this till.')
     let pending = this.#readProvisioning()
     if (pending && pending.kind !== 'owner') throw new BarLocalAdapterError('PROVISIONING_IN_PROGRESS', 'A saved pairing must be resumed before owner setup can begin.')
+    // The setup response saves the device credential before the authority file.
+    // A crash between those writes may resume only the exact protected owner attempt.
+    const savedCredential = this.#credentialStore().load()
+    if (savedCredential && (!pending || pending.kind !== 'owner' ||
+      typeof pending.request.device_token !== 'string' ||
+      savedCredential.device_token !== pending.request.device_token)) {
+      throw new BarLocalAdapterError('PROVISIONING_RECOVERY_REQUIRED', 'A protected device credential exists without a matching owner setup attempt. Preserve this till and use the approved repair path.')
+    }
     if (pending) {
       const savedOwnerAttempt = pending
       if (!savedOwnerAttempt.request.journal_private_key || !savedOwnerAttempt.request.journal_public_key || !savedOwnerAttempt.request.journal_key_fingerprint) {
         throw new BarLocalAdapterError('PROVISIONING_RECOVERY_REQUIRED', 'This saved owner setup predates signed till journals. Preserve its setup record and contact the approved repair path; do not start a second Bar or consume another setup attempt.')
+      }
+      // A retried commissioning request must retain the original PIN. Do not
+      // silently accept a different PIN entered in the owner setup wizard.
+      if (typeof request.pin === 'string' && request.pin !== savedOwnerAttempt.request.pin) {
+        throw new BarLocalAdapterError('OWNER_SETUP_PIN_MISMATCH', 'Enter the original owner PIN used for this saved setup. If it is unavailable, preserve the setup and use authorized recovery.')
       }
       const ownerPassword = request.owner_password
       base_url = savedOwnerAttempt.request.base_url
@@ -1532,7 +1554,7 @@ export class BarLocalElectronRuntime {
     }
   }
 
-  /** @param {{owner_password?: string}} [request] */
+  /** @param {{owner_password?: string,pin?:string}} [request] */
   async resumeProvisioning(request = {}) {
     const pending = this.#readProvisioning()
     if (!pending) {
@@ -1540,7 +1562,7 @@ export class BarLocalElectronRuntime {
     }
     // Both methods reload the protected pending request and replace these
     // values before using them. Keep the original empty runtime arguments.
-    if (pending.kind === 'owner') return this.setupOwner(/** @type {Parameters<BarLocalElectronRuntime['setupOwner']>[0]} */ ({ owner_password: request.owner_password }))
+    if (pending.kind === 'owner') return this.setupOwner(/** @type {Parameters<BarLocalElectronRuntime['setupOwner']>[0]} */ ({ owner_password: request.owner_password, pin: request.pin }))
     if (pending.kind === 'pairing') return this.pairDevice(/** @type {Parameters<BarLocalElectronRuntime['pairDevice']>[0]} */ ({}))
     throw new BarLocalAdapterError('PROVISIONING_STATE_CORRUPT', 'The saved local setup type is invalid. Preserve this till for recovery.')
   }
@@ -5727,20 +5749,20 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     app.isPackaged ? join(process.resourcesPath, 'bar-desktop-update-trust', 'trust.json') : undefined)
   const desktopUpdateActive = () => !runtime.training && !runtime.switchingWorkspace && !runtime.desktopUpdateInProgress
     && runtime.mode === AUTHORITY_MODES.BAR_LOCAL && (!workspaceHost || workspaceHost.isLocalBarActive())
-  const desktopUpdateCanShowOffer = async () => {
-    if (!desktopUpdateActive()) return false
-    try {
-      await runtime.adminStatus()
-      const policy = await runtime.networkPolicy()
-      return desktopUpdateActive() && policy === 'full'
-    } catch { return false }
-  }
+  const desktopUpdateCanShowOffer = () => authorizeLocalDesktopRelease({
+    productId: buildProductId,
+    isActive: desktopUpdateActive,
+    verifyManager: () => runtime.adminStatus()
+  })
   const desktopRelease = buildProductId === 'hospitality-pos' ? createLocalDesktopReleaseController({
     productId: buildProductId,
     currentVersion: () => app.getVersion(),
     trust: desktopUpdateTrust,
     stagingDir: desktopUpdateStagingDir,
-    authorize: desktopUpdateCanShowOffer
+    authorize: desktopUpdateCanShowOffer,
+    // Background checks retrieve signed metadata only. Installation and
+    // installer downloads still require a freshly verified manager.
+    authorizeCheck: async () => desktopUpdateActive()
   }) : null
   let desktopStageBusy = false
   const desktopUpdateStatus = () => readDesktopUpdateState({
@@ -5861,17 +5883,24 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   runtime.desktopUpdateStatus = desktopUpdateStatus
   runtime.desktopUpdateCanShowOffer = desktopUpdateCanShowOffer
   runtime.desktopUpdateCheck = async (automatic = false, reconnected = false) => {
-    if (runtime.training || runtime.switchingWorkspace || runtime.desktopUpdateInProgress || runtime.mode !== AUTHORITY_MODES.BAR_LOCAL
-      || (workspaceHost && !workspaceHost.isLocalBarActive())) return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'Sign in to the local Bar to check updates.' }
-    try { await runtime.adminStatus() } catch { return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'An authorized local manager must check updates.' } }
-    if (automatic && !await desktopUpdateCanShowOffer()) return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'Online updates are currently unavailable.' }
-    const state = await desktopUpdateStatus()
-    if (state.availability === 'ready') return { success: true, local: true, updateAvailable: true, latestVersion: state.version, state }
+    const denied = { success: false, code: 'UPDATE_POLICY_DENIED', updateAvailable: false, error: 'An authorized local manager must review updates.' }
+    if (!desktopUpdateActive()) return denied
     if (!desktopRelease) return { success: false, code: 'UPDATE_PRODUCT_MISMATCH', error: 'No local release channel is configured.' }
-    return desktopRelease.check({ automatic, reconnected })
+    const manager = await desktopUpdateCanShowOffer()
+    if (!automatic && !manager) return denied
+    if (manager) {
+      const state = await desktopUpdateStatus()
+      if (state.availability === 'ready') return await desktopUpdateCanShowOffer()
+        ? { success: true, local: true, updateAvailable: true, latestVersion: state.version, state } : denied
+    }
+    const result = await desktopRelease.check({ automatic, reconnected, includeCached: manager })
+    // Clear any previous offer on sign-out or role change, and never expose
+    // signed metadata to an unprivileged renderer.
+    return manager && await desktopUpdateCanShowOffer() ? result : denied
   }
   runtime.desktopUpdateDownload = async () => {
     if (!desktopRelease) return { success: false, code: 'UPDATE_PRODUCT_MISMATCH', error: 'No local release channel is configured.' }
+    if (!await desktopUpdateCanShowOffer()) return { success: false, code: 'UPDATE_POLICY_DENIED', error: 'An authorized local manager must download updates.' }
     if (desktopStageBusy) return { success: false, code: 'UPDATE_ALREADY_IN_PROGRESS', error: 'A desktop update is already being staged.' }
     desktopStageBusy = true
     try {

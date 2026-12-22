@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { COMMANDS, QUERIES, validateEnvelope } from '@tsa-bonno/bar-contracts'
 import { ALLOWED_COMMANDS as modernCommands, ALLOWED_QUERIES as modernQueries } from '../../src/main/bar-local/client.js'
 import { ALLOWED_COMMANDS as legacyCommands, ALLOWED_QUERIES as legacyQueries } from '../../legacy-pos/src/main/bar-local/client.js'
-import { OWNER_ADDON_KEYS, ownerAddonEnabled, readOwnerAddonPreferences } from '../../src/renderer/src/utils/barOwnerAddonPreferences.js'
+import { canChangeOwnerAddonPreferences, deriveLocalBarAddonLists, OWNER_ADDON_KEYS, ownerAddonDisplayEnabled,
+  ownerAddonEnabled, readOwnerAddonPreferences } from '../../src/renderer/src/utils/barOwnerAddonPreferences.js'
 
 test('owner preference reads require complete, exact signed-in scope and known keys', () => {
   const scope = { businessId: 'business', outletId: 'outlet', actorId: 'actor', deviceId: 'device' }
@@ -34,4 +35,38 @@ test('owner switch is registered on both clients and rejects deferred or malform
     { addon_key: OWNER_ADDON_KEYS[0], enabled: true, expected_version: -1 }]) {
     assert.throws(() => validateEnvelope(envelope(payload)))
   }
+})
+
+test('local Bar trial and signed access expose only commissioned bundle keys', () => {
+  const [stock, accounting] = OWNER_ADDON_KEYS
+  const options = { trialActive: true, enabledKeys: new Set(['bar_growth_multi_outlet']), preferenceEnabled: () => true }
+  assert.deepEqual(deriveLocalBarAddonLists(options), {
+    ownedAddons: [stock, accounting], enterpriseAddons: [stock, accounting]
+  })
+  const paid = deriveLocalBarAddonLists({ ...options, trialActive: false, enabledKeys: new Set([stock, 'bar_growth_multi_outlet']) })
+  assert.deepEqual(paid, { ownedAddons: [stock], enterpriseAddons: [stock] })
+  const featureOnly = deriveLocalBarAddonLists({ ...options, trialActive: false,
+    enabledKeys: new Set(['inventory_advanced', 'stock_control', 'suppliers', 'purchasing', 'purchase_suggestions',
+      'lots_expiry', 'recipes', 'prep', 'variance', 'wastage', 'stock_valuation', 'advanced_margin']) })
+  assert.deepEqual(featureOnly, { ownedAddons: [], enterpriseAddons: [] })
+  const stockOff = deriveLocalBarAddonLists({ ...options, preferenceEnabled: key => key !== stock })
+  assert.deepEqual(stockOff, { ownedAddons: [stock, accounting], enterpriseAddons: [] })
+})
+
+test('switch permission matches local owner capability and verified access', () => {
+  const owner = { role: 'owner', businessId: 'bar', actorId: 'owner', capabilities: { 'settings.manage': true }, entitlementStatus: 'verified' }
+  assert.equal(canChangeOwnerAddonPreferences(owner), true)
+  for (const change of [{ role: 'manager' }, { businessId: '' }, { actorId: '' },
+    { capabilities: {} }, { entitlementStatus: 'expired' }, { entitlementStatus: 'unverified' }]) {
+    assert.equal(canChangeOwnerAddonPreferences({ ...owner, ...change }), false)
+  }
+})
+
+test('a saved Bar-wide choice supersedes a stale till-only preference', () => {
+  const key = OWNER_ADDON_KEYS[0]
+  assert.equal(ownerAddonDisplayEnabled({ [key]: { enabled: true, version: 0 } }, key, false), false)
+  assert.equal(ownerAddonDisplayEnabled({ [key]: { enabled: true, version: 2 } }, key, false), true)
+  assert.equal(ownerAddonDisplayEnabled({ [key]: { enabled: false, version: 3 } }, key, true), false)
+  assert.equal(ownerAddonDisplayEnabled(null, key, true), false)
+  assert.equal(ownerAddonDisplayEnabled({ 'bar_growth_multi_outlet': { enabled: true, version: 2 } }, 'bar_growth_multi_outlet', true), false)
 })

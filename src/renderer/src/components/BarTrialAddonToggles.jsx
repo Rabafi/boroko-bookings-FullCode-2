@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react'
 import { useAccess, useAuth, useSettings } from '../app-context'
 import { BAR_POS_ADDON_CATALOG } from '../../../shared/commercialEntitlements'
 import { isTrialAddonEnabled, setTrialAddonEnabled, TrialAddonContext } from '../utils/barTrialAddons'
-import { OWNER_ADDON_KEYS } from '../utils/barOwnerAddonPreferences'
+import { canChangeOwnerAddonPreferences, OWNER_ADDON_KEYS, ownerAddonDisplayEnabled } from '../utils/barOwnerAddonPreferences'
 
 // Pending requests retain their exact operation ID and payload across a restart.
 function readPending(key) {
@@ -23,7 +23,8 @@ export default function BarTrialAddonToggles() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const storageKey = `bar-local:owner-addon-request:${businessId}:${user?.id || ''}`
-  const canEdit = user?.role === 'owner' && Boolean(businessId && user?.id)
+  const canEdit = canChangeOwnerAddonPreferences({ role: user?.role, businessId, actorId: user?.id,
+    capabilities: access?.capabilities, entitlementStatus: access?.entitlement?.local_entitlement_status })
   const prefs = access?.entitlement?.addon_preferences
   const owned = Array.isArray(access?.entitlement?.owned_addons) ? access.entitlement.owned_addons : []
   const visible = OWNER_ADDON_KEYS.filter((key) => owned.includes(key))
@@ -70,14 +71,14 @@ export default function BarTrialAddonToggles() {
     <h3 className="text-sm font-bold text-[#35242c]">{trialActive ? 'Add-ons included in your trial' : 'Your add-ons'}</h3>
     {trialActive && <p className="mt-1 text-xs text-[#806d73]">{typeof license?.days_remaining === 'number' ? `${license.days_remaining} days left in your trial` : 'Trial active'}</p>}
     <p className="mt-1 text-xs text-[#806d73]">The owner can switch included add-ons on or off for this Bar. Your licence and existing records remain unchanged.</p>
-    {!canEdit && <p className="mt-1 text-xs text-[#806d73]">Only the signed-in Bar owner can change these preferences.</p>}
+    {!canEdit && <p className="mt-1 text-xs text-[#806d73]">Changing preferences requires the signed-in Bar owner with verified access and settings permission.</p>}
     {!prefs && <p className="mt-1 text-xs text-[#806d73]">Preferences could not be verified. Reconnect to the local Bar service to refresh them.</p>}
     <div className="mt-3 grid gap-2">{visible.map((key) => {
       const addon = BAR_POS_ADDON_CATALOG.find((entry) => entry.addonKey === key)
-      const localOn = isTrialAddonEnabled(businessId, key)
-      const checked = prefs?.[key]?.enabled === true && localOn
-      const stockOff = key === 'bar_accounting_workforce' && (prefs?.bar_stock_purchasing_pro?.enabled !== true
-        || !isTrialAddonEnabled(businessId, 'bar_stock_purchasing_pro') || !owned.includes('bar_stock_purchasing_pro'))
+      const localOn = ownerAddonDisplayEnabled(prefs, key, isTrialAddonEnabled(businessId, key))
+      const checked = localOn
+      const stockOff = key === 'bar_accounting_workforce' && (!ownerAddonDisplayEnabled(prefs, 'bar_stock_purchasing_pro',
+        isTrialAddonEnabled(businessId, 'bar_stock_purchasing_pro')) || !owned.includes('bar_stock_purchasing_pro'))
       return <div key={key}>
         <label className="flex items-start gap-2 text-sm text-[#5d464e]">
           <input type="checkbox" checked={checked} disabled={!canEdit || !prefs?.[key] || busy || Boolean(pending) || (stockOff && !checked)}

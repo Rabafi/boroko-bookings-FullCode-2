@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createHarness, sha256Text } from './harness.mjs'
 
 test('direct tracked sale product costs reconcile to the posted journal', async (t) => {
-  const h = await createHarness(t, { entitlementFeatures: ['bar_accounting_workforce', 'inventory_advanced'], managerCapabilities: ['accounting.read'] })
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'], managerCapabilities: ['accounting.read'] })
   await h.migrator.query(`INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES
     ('1000','Cash','asset'),('1200','Inventory','asset'),('4000','Sales','revenue'),('5000','COGS','expense')`)
   const products = []

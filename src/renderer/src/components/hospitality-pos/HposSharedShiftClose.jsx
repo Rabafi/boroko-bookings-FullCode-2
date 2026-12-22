@@ -42,7 +42,10 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
   const { user } = useAuth()
   const { settings } = useSettings()
   const access = useAccess()
-  const canRepairAttendance = localAuthority && canAccessCapability(access, 'staff.manage')
+  const workforceEnabled = Array.isArray(access?.entitlement?.enterprise_addons)
+    && access.entitlement.enterprise_addons.includes('bar_accounting_workforce')
+  const canRepairAttendance = localAuthority && workforceEnabled && canAccessCapability(access, 'staff.manage')
+  const canDelegateCashup = canAccessCapability(access, 'pos.cashup')
   const barOnly = isBarOnlyMode(settings)
   const lodgeId = user?.lodge_id || ''
   const managerActorId = user?.id || ''
@@ -144,15 +147,15 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     setError('')
     try {
       if (localAuthority) {
-        if (!localApi || !localDrawerApi || !localAttendanceApi) {
+        if (!localApi || !localDrawerApi || (canRepairAttendance && !localAttendanceApi)) {
           throw new Error(localApiState.error || localDrawerApiState.error || localAttendanceApiState.error || 'The local handover is not ready. Sign in again and refresh.')
         }
         // candidates() and read() validate the local scope and each consumed field before resolving.
         const [candidates, saved, handovers, workforce] = await Promise.all([
-          /** @type {Promise<DelegatedCashupCandidateReadView[]>} */ (localApi.candidates()),
+          /** @type {Promise<DelegatedCashupCandidateReadView[]>} */ (canDelegateCashup ? localApi.candidates() : Promise.resolve([])),
           /** @type {Promise<DelegatedCashupRecoveryReadView|null>} */ (localApi.read()),
           /** @type {Promise<SharedDrawerHandoverRecoveryReadView[]>} */ (localDrawerApi.listHandoverRecoveries()),
-          /** @type {Promise<any>} */ (localAttendanceApi.load(window.localStorage)),
+          /** @type {Promise<any>} */ (canRepairAttendance && localAttendanceApi ? localAttendanceApi.load(window.localStorage) : Promise.resolve(null)),
         ])
         if (!isCurrentRequest()) return
         const byShift = new Map(candidates.map((row) => [String(row.shift_id).toLowerCase(), row]))
@@ -172,7 +175,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
         setRecoveryStaff(Array.isArray(workforce?.staff) ? workforce.staff.map((row) => ({ id: row.id, name: row.name })) : [])
         // Stranded attendance diagnostic (R08): independent read; failure
         // here never blocks the handover list above.
-        if (canAccessCapability(access, 'staff.manage')) {
+        if (canRepairAttendance) {
           try {
             const strandedResult = await window.api.barLocal.query('workforce.attendance.stranded', {})
             if (isCurrentRequest() && strandedResult?.complete === true && Array.isArray(strandedResult.data)) {
@@ -211,7 +214,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     } finally {
       if (isCurrentRequest()) setLoading(false)
     }
-  }, [localAuthority, operatorScopeKey, localApi, localApiState.error, localDrawerApi, localDrawerApiState.error, localAttendanceApi, localAttendanceApiState.error, settings?.cash_model, settings?.outlet_id, settings?.outlet_name, access])
+  }, [localAuthority, operatorScopeKey, localApi, localApiState.error, localDrawerApi, localDrawerApiState.error, localAttendanceApi, localAttendanceApiState.error, settings?.cash_model, settings?.outlet_id, settings?.outlet_name, canDelegateCashup, canRepairAttendance])
 
   useEffect(() => {
     if (clearedOperatorScopeRef.current === operatorScopeKey) return
@@ -686,7 +689,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
           })}
         </section>}
 
-        <section className="hpos-attendance-card" aria-label="Local staff cash-up handover">
+        {(canDelegateCashup || delegatedRecovery) && <section className="hpos-attendance-card" aria-label="Local staff cash-up handover">
           <header>
             <span><WalletCards size={24} /></span>
             <div><p>Blind cash-up handover</p><h2>{member ? `Closing Till shift for ${member.name}` : 'Choose an open Till shift'}</h2></div>
@@ -730,7 +733,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
               </>
             )}
           </form>
-        </section>
+        </section>}
         {localDrawerVisible && (
           <div ref={drawerAnchorRef} tabIndex={-1} data-testid="shared-shift-close-drawer-anchor">
             <HposDrawerMovements outletId={localDrawerOutletId} staffId={staffId} />

@@ -1,5 +1,16 @@
 # Candidate v2 QA report — Tsa Bonno Bar customer manual and quick-start
 
+## 22 December repeated round provenance
+
+The manual source explains review of ambiguous round history. Focused repeat
+tests passed. Installed two-till acceptance and PDF review remain pending.
+
+## 22 December scanner keyboard controls
+
+The manual source explains keyboard focus and interrupted scans. Focused
+scanner and basket tests passed. Physical scanner, installed keyboard and
+current PDF review remain pending.
+
 ## 22 December replacement recovery time
 
 The manual and quick-start source explain explicit restore time entry. Focused

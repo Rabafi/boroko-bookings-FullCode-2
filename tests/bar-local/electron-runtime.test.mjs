@@ -246,12 +246,80 @@ test('Modern owner setup resumes the same staged identity after a lost committed
     const encryptedPending = readFileSync(join(userDataPath, 'bar-local', 'provisioning.bin')).toString('utf8')
     assert.equal(encryptedPending.includes(request.owner_password), false, 'raw owner password must not be persisted for retry')
     await assert.rejects(runtime.resumeProvisioning(), { code: 'OWNER_PASSWORD_REQUIRED' })
-    const result = await runtime.resumeProvisioning({ owner_password: request.owner_password })
+    await assert.rejects(runtime.resumeProvisioning({ owner_password: request.owner_password, pin: '9999' }), { code: 'OWNER_SETUP_PIN_MISMATCH' })
+    assert.equal(attempts, 1, 'a different PIN must not be silently replaced or sent')
+    const result = await runtime.resumeProvisioning({ owner_password: request.owner_password, pin: request.pin })
     assert.equal(result.authority_id, authorityId)
     assert.equal(result.device_token, undefined)
     assert.equal(attempts, 2)
     assert.equal(runtime.status().configured, true)
     assert.equal(runtime.status().provisioning_recovery, null)
+  } finally {
+    runtime.close()
+    await new Promise((resolve) => service.close(resolve))
+    rmSync(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('owner setup resumes after the device credential was saved but authority persistence failed', async () => {
+  const userDataPath = mkdtempSync(join(tmpdir(), 'bar-local-owner-write-recovery-'))
+  const storage = fakeSafeStorage()
+  const encrypt = storage.encryptString
+  let failAuthorityWrite = true
+  storage.encryptString = (value) => {
+    if (failAuthorityWrite && value.includes('"post_setup_notice_pending"')) {
+      failAuthorityWrite = false
+      throw new Error('simulated authority storage failure')
+    }
+    return encrypt(value)
+  }
+  let firstRequest = null
+  let attempts = 0
+  const service = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const received = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    attempts += 1
+    if (firstRequest === null) firstRequest = received
+    else assert.deepEqual(received, firstRequest, 'retry must use the same protected setup identity')
+    response.writeHead(attempts === 1 ? 201 : 200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({
+      ok: true, outcome: 'commissioned_local',
+      business_id: 'e513f287-3c0d-4a8a-9e30-3c498de85b99',
+      outlet_id: '1fa934c2-981b-4d4e-8c02-1851cd96c4ea',
+      authority_id: 'a7cf64e8-bf07-4bb6-ac6e-7129c6b26fc7', authority_epoch: 1,
+      device_id: 'a542454b-b1da-4aed-9fc1-6cda6cf07cb2',
+      owner_staff_id: 'ba42454b-b1da-4aed-9fc1-6cda6cf07cb3'
+    }))
+  })
+  await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve))
+  const request = {
+    base_url: `http://127.0.0.1:${service.address().port}`,
+    setup_secret: 'a-local-setup-secret-that-is-long', business_name: 'Recoverable Bar',
+    outlet_name: 'Main', owner_name: 'Owner', owner_email: 'owner@example.test',
+    owner_password: 'a test owner password 123', pin: '482915', device_name: 'Till 1', device_platform: 'modern'
+  }
+  let runtime = new BarLocalElectronRuntime({ userDataPath, safeStorage: storage, buildProductId: 'hospitality-pos' })
+  try {
+    await assert.rejects(runtime.setupOwner(request), /simulated authority storage failure/)
+    const credentialPath = join(userDataPath, 'bar-local', 'device-credential.bin')
+    assert.equal(existsSync(credentialPath), true)
+    assert.equal(existsSync(join(userDataPath, 'bar-local', 'authority.bin')), false)
+    runtime.close()
+    runtime = new BarLocalElectronRuntime({ userDataPath, safeStorage: storage, buildProductId: 'hospitality-pos' })
+    const originalCredential = readFileSync(credentialPath)
+    const altered = JSON.parse(storage.decryptString(originalCredential))
+    altered.device_token = 'unrelated-protected-device-token'
+    writeFileSync(credentialPath, storage.encryptString(JSON.stringify(altered)))
+    assert.throws(() => new BarLocalElectronRuntime({ userDataPath, safeStorage: storage, buildProductId: 'hospitality-pos' }), { code: 'AUTHORITY_PROFILE_MISSING' })
+    await assert.rejects(runtime.resumeProvisioning({ owner_password: request.owner_password }), { code: 'PROVISIONING_RECOVERY_REQUIRED' })
+    assert.equal(attempts, 1, 'a mismatched credential must never reach the authority')
+    writeFileSync(credentialPath, originalCredential)
+    const result = await runtime.resumeProvisioning({ owner_password: request.owner_password })
+    assert.equal(result.authority_mode, 'bar_local')
+    assert.equal(runtime.status().configured, true)
+    assert.equal(runtime.status().provisioning_recovery, null)
+    assert.equal(attempts, 2)
   } finally {
     runtime.close()
     await new Promise((resolve) => service.close(resolve))

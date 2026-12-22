@@ -146,3 +146,29 @@ The stale 0291 stage was rejected. The real GitHub feed lacks a signed manifest,
 See [0294 source qualification](qualification-0294.md). Direct-product profit evidence is available only when reconciled to posted journals. Recovery time entry rejects ambiguous local times, and Command Central rechecks snapshot freshness. The source now guides operators through the separate guarded Main Server upgrade. The installed upgrade and privileged bridge remain unqualified.
 
 The focused run passed 75 tests, with 19 additional support and recovery checks. Affected typechecks passed. The source-draft guides are unapproved. Database qualification through 0294, a matching stage and installer, approved guides and signed online upgrade remain open because of disk and external qualification dependencies. All 38 steps, 157 cards and three phase gates retain their existing unqualified status.
+
+
+## 22 December follow-up qualification
+
+The previous source push was `1e4ccab3`. Follow-up source fixes cover local
+owner add-on access, interrupted owner setup and update completion, initialized
+server resume safeguards, Till scanner and repeat provenance, Basic shift close,
+and local Accounting confirmation and refusal handling. The work remains local
+until the follow-up commit is verified remotely.
+
+The isolated A run in `db-gate-A-followup-tests.log` passed 98 of 101 tests.
+Three failures lacked the signed Stock Pro prerequisite in their fixtures.
+The corrected focused profit and replenishment run passed, with the disposable
+cluster stopped and retired. The full A, B and Physical gates are being rerun
+with the default 4 GiB safeguard. Review their current logs before claiming a pass.
+
+The previous stage was verified against its manifest and preserved at
+`build/bar-local-server-0291-retained` with 2,317 files. Its manifest SHA-256 is
+`71e7eadf697ccf79b83f36e6472d82aef8b096ab689978e1cc32623977b4415e`.
+The retained 1.5.8 installer remains in its original location. A separate named
+output is available for the new unsigned diagnostic build.
+
+The current unapproved guide drafts are described in
+`guide-source-draft-current.json`. Approval, canonical PDF placement, packaged
+ordinary-user access and a current-version manifest remain open. The guide
+contract fails and the package test skips when no package is present.

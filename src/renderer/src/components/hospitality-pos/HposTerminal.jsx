@@ -57,6 +57,7 @@ import { createLocalHposTillApi } from "./bar-local/nativeTillApi.js";
 import { buildProductSearchIndex, countUnfilteredMatches, filterIndexedProducts, lookupBarcode } from "./bar-local/productSearchIndex.js";
 import PriceCheckDialog from "./bar-local/PriceCheckDialog";
 import { appendBasketInverse, applyBasketInverse, createBasketInverse, parseQuickQuantity } from "./bar-local/basketEdits.js";
+import { passScannerKeyToPage } from "./bar-local/scannerKeyboardPolicy.js";
 import { compatibleSalesAlternatives, decodeSalesSuggestions, freezeBasketSuggestions, isEligibleSalesSuggestion, visibleFrozenBasketSuggestions } from "./bar-local/salesSuggestions.js";
 import SalesAlternativesDialog from "./bar-local/SalesAlternativesDialog";
 import { buildTerminalFingerprintInput, cashOptions, centsToMoney, moneyToCents } from "./bar-local/tenderMath.js";
@@ -3908,6 +3909,7 @@ export default function HposTerminal() {
       Boolean(priceCheck) ||
       showShiftStart ||
       showOperatorUnlock ||
+      pendingConfirm != null || alternativeItem != null || scanQuantityOpen || holding || submitting || compBusy ||
       modifierLineId != null ||
       Boolean(completedReceipt);
     const clearIdleTimer = () => {
@@ -3931,7 +3933,13 @@ export default function HposTerminal() {
       // The search input has its own exact-match Enter handling. Other
       // editable fields are deliberately excluded to prevent scan text from
       // entering payment, tab, customer or PIN fields.
-      if (event.target === searchRef.current || isScannerEditableTarget(event.target)) return;
+      const options = decoder.getOptions();
+      if (event.target === searchRef.current || isScannerEditableTarget(event.target) ||
+        passScannerKeyToPage(event, decoder.getBuffer().length, options.minLength, options.prefix)) {
+        decoder.reset();
+        clearIdleTimer();
+        return;
+      }
       const outcome = decoder.consumeKey(event);
       if (outcome.type === "buffered") {
         if (event.key?.length === 1) event.preventDefault();
@@ -3943,9 +3951,11 @@ export default function HposTerminal() {
         return;
       }
       if (outcome.type === "completed") {
+        clearIdleTimer();
+        // A partial scan must not swallow a focused button's Enter or Tab.
+        if (!outcome.result.success && outcome.result.code === "scan_too_short") return;
         event.preventDefault();
         event.stopPropagation();
-        clearIdleTimer();
         handleCompletedScan(outcome.result);
       }
     };
@@ -3955,7 +3965,7 @@ export default function HposTerminal() {
       clearIdleTimer();
       decoder.reset();
     };
-  }, [completedReceipt, handleCompletedScan, modifierLineId, priceCheck, scannerSettings.barcode_scanner_enabled, showOperatorUnlock, showPayment, showShiftStart, scannerOptions]);
+  }, [completedReceipt, handleCompletedScan, modifierLineId, priceCheck, pendingConfirm, alternativeItem, scanQuantityOpen, holding, submitting, compBusy, scannerSettings.barcode_scanner_enabled, showOperatorUnlock, showPayment, showShiftStart, scannerOptions]);
 
   // Barcode / exact name search: Enter completes a manual search or a scan
   // that happened while the search field was focused.
@@ -5041,6 +5051,7 @@ export default function HposTerminal() {
   // keystroke aimed at an input or modal never hijacks the till (item 12).
   useEffect(() => {
     const handler = (e) => {
+      if (e.defaultPrevented) return;
       const target = e.target;
       const tag = target?.tagName;
       const isEditable =
@@ -5096,6 +5107,8 @@ export default function HposTerminal() {
         e.key === "/" &&
         !e.ctrlKey &&
         !e.metaKey &&
+        pendingConfirm == null && !showShiftStart && !showOperatorUnlock && !showPayment &&
+        modifierLineId == null && !priceCheck && !completedReceipt && !alternativeItem && !scanQuantityOpen &&
         document.activeElement?.tagName !== "INPUT"
       ) {
         e.preventDefault();
@@ -5113,6 +5126,10 @@ export default function HposTerminal() {
     showSearchKeyboard,
     showShiftStart,
     shiftBusy,
+    priceCheck,
+    completedReceipt,
+    alternativeItem,
+    scanQuantityOpen,
   ]);
 
   // The on-screen keyboard never outlives a blocking overlay (payment,

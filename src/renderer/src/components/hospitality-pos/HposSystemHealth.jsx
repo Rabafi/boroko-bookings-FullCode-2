@@ -631,7 +631,7 @@ function LocalBarSystemHealth({ canManageBackup, canManageUpdates }) {
             Choose signed desktop update package
           </HposButton>
         </div>
-        <p className="hpos-help-text">Online checks require the enabled network policy and an authorized local manager. Releases are verified against the installed signing key before staging. Offline packages remain available.</p>
+        <p className="hpos-help-text">An authorized local manager can check the approved application release channel. Releases are verified against the installed signing key before staging. Offline packages remain available.</p>
         <p className="hpos-help-text">
           Installing requires no unresolved local operations and creates an encrypted pre-upgrade backup first. The application closes while the signed installer runs; keep the installer package for recovery.
         </p>

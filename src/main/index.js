@@ -3404,7 +3404,7 @@ function setupAutoUpdater(mainWindow, getLocalRuntime) {
   // Check on startup (after a short delay so the app feels snappy)
   setTimeout(() => { runGatedCheck(mainWindow, 'startup').catch(() => {}) }, 8000)
 
-  // Local Bar checks stay quiet offline and require a verified local manager.
+  // Local Bar metadata checks stay quiet offline. Offers require a verified manager.
   const checkLocalDesktopRelease = createLocalDesktopOfferNotifier({
     isLocalActive: () => workspaceHost.isLocalBarActive(),
     check: async reconnected => getLocalRuntime()?.desktopUpdateCheck?.(true, reconnected),

@@ -8,7 +8,7 @@ import {
   DESKTOP_UPDATE_FORMAT, DESKTOP_UPDATE_FORMAT_VERSION,
   desktopUpdateSigningPayloadSha256, verifyStagedDesktopUpdate
 } from '../../src/main/bar-local/desktopAppUpdate.js'
-import { createLocalDesktopOfferNotifier, createLocalDesktopReleaseController, localDesktopReleaseRepo } from '../../src/main/bar-local/desktopReleaseTransport.js'
+import { authorizeLocalDesktopRelease, createLocalDesktopOfferNotifier, createLocalDesktopReleaseController, localDesktopReleaseRepo } from '../../src/main/bar-local/desktopReleaseTransport.js'
 
 function fixture() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
@@ -51,6 +51,75 @@ async function controllerFor(t, f) {
   })
   return { controller, root }
 }
+
+test('signed desktop update authorization is independent of Cloud Sync policy and remains product and manager scoped', async t => {
+  for (const networkPolicy of ['offline', 'licence_only', 'reporting_only', 'full']) {
+    const f = fixture()
+    const root = await mkdtemp(path.join(os.tmpdir(), 'bar-update-policy-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    let active = true
+    let manager = true
+    const authorize = () => authorizeLocalDesktopRelease({
+      productId: 'hospitality-pos', isActive: () => active,
+      verifyManager: async () => { if (!manager) throw Error('Not a manager'); return { networkPolicy } }
+    })
+    const controller = createLocalDesktopReleaseController({ productId: 'hospitality-pos',
+      currentVersion: () => '1.1.0', trust: () => f.trust, stagingDir: () => root, authorize, fetchImpl: f.fetchImpl })
+    assert.equal((await controller.check()).updateAvailable, true, networkPolicy)
+    assert.equal((await controller.download()).success, true, networkPolicy)
+    assert.ok(f.calls.every(url => url === 'https://api.github.com/repos/Rabafi/boroko-hospitality-pos-releases/releases/latest'
+      || url.startsWith('https://github.com/Rabafi/boroko-hospitality-pos-releases/releases/download/v1.2.0/')))
+    const count = f.calls.length
+    manager = false
+    assert.equal((await controller.check()).code, 'UPDATE_POLICY_DENIED')
+    active = false
+    assert.equal((await controller.download()).code, 'UPDATE_POLICY_DENIED')
+    assert.equal(f.calls.length, count, 'unauthorized requests never leave the device')
+  }
+  assert.equal(await authorizeLocalDesktopRelease({ productId: 'restaurant', isActive: () => true,
+    verifyManager: async () => assert.fail('other products must not authorize') }), false)
+  let active = true
+  assert.equal(await authorizeLocalDesktopRelease({ productId: 'hospitality-pos', isActive: () => active,
+    verifyManager: async () => { active = false } }), false, 'recheck scope after authorization')
+})
+
+test('background metadata checks allow active Bar without a manager but never authorize installer downloads', async t => {
+  const f = fixture()
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bar-background-update-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  let active = true
+  let manager = false
+  const authorize = () => authorizeLocalDesktopRelease({ productId: 'hospitality-pos', isActive: () => active,
+    verifyManager: async () => { if (!manager) throw Error('Not a manager') } })
+  const controller = createLocalDesktopReleaseController({ productId: 'hospitality-pos',
+    currentVersion: () => '1.1.0', trust: () => f.trust, stagingDir: () => root,
+    authorize, authorizeCheck: async () => active, fetchImpl: f.fetchImpl, now: () => f.state.now })
+  assert.equal((await controller.check({ automatic: true })).updateAvailable, true)
+  assert.equal(f.calls.length, 2, 'only release metadata and signed manifest are fetched')
+  assert.equal((await controller.download()).code, 'UPDATE_POLICY_DENIED')
+  assert.equal(f.calls.length, 2)
+  manager = true
+  assert.equal((await controller.check({ automatic: true, includeCached: true })).latestVersion, '1.2.0')
+  assert.equal(f.calls.length, 2, 'authorized review can use the verified cached offer')
+  assert.equal((await controller.download()).success, true)
+  active = false
+  const count = f.calls.length
+  assert.equal((await controller.check({ reconnected: true })).code, 'UPDATE_POLICY_DENIED')
+  assert.equal(f.calls.length, count, 'inactive workspace cannot request metadata')
+})
+
+test('background check stops before fetching the manifest when Bar scope changes', async t => {
+  const f = fixture()
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bar-background-scope-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  let active = true
+  f.state.intercept = () => { active = false }
+  const controller = createLocalDesktopReleaseController({ productId: 'hospitality-pos',
+    currentVersion: () => '1.1.0', trust: () => f.trust, stagingDir: () => root,
+    authorize: async () => false, authorizeCheck: async () => active, fetchImpl: f.fetchImpl })
+  assert.equal((await controller.check({ automatic: true })).code, 'UPDATE_POLICY_DENIED')
+  assert.equal(f.calls.length, 1)
+})
 
 test('approved release checks and stages once, with signed on-disk verification', async t => {
   const f = fixture()

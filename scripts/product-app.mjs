@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { PRODUCT_IDS } from '../packages/product-config/index.js'
 import { barLocalInputFingerprint } from './bar-local-build-inputs.mjs'
 import { verifyBarGuidePackage } from './verify-bar-guide-package.mjs'
+import { barDiagnosticOutput } from './bar-diagnostic-output.mjs'
 
 const [productId, action] = process.argv.slice(2)
 const validActions = new Set(['dev', 'build', 'dist', 'publish'])
@@ -134,6 +135,10 @@ function checkBarGuidesForPackaging(publication) {
 }
 
 function localDiagnosticBuilderArguments() {
+  if (process.env.BAR_LOCAL_DIAGNOSTIC_OUTPUT_NAME &&
+    (productId !== 'hospitality-pos' || process.env.BAR_LOCAL_UNSIGNED_DIAGNOSTIC !== '1')) {
+    throw new Error('A separate diagnostic output requires the unsigned Hospitality POS diagnostic mode.')
+  }
   if (productId !== 'hospitality-pos' || process.env.BAR_LOCAL_UNSIGNED_DIAGNOSTIC !== '1') return []
   if (process.platform !== 'win32') throw new Error('The unsigned Windows diagnostic requires Windows.')
   const electronDirectory = path.join(rootDir, 'node_modules', 'electron')
@@ -144,7 +149,9 @@ function localDiagnosticBuilderArguments() {
     throw new Error('The installed Electron distribution does not match its package version.')
   }
   console.warn('[product-app] Building an unsigned local diagnostic with the installed Electron distribution.')
-  return [`--config.electronDist=${distribution}`, '--config.win.signAndEditExecutable=false', '--config.win.signExecutable=false']
+  const output = process.env.BAR_LOCAL_DIAGNOSTIC_OUTPUT_NAME
+    ? [`--config.directories.output=${barDiagnosticOutput(rootDir, process.env.BAR_LOCAL_DIAGNOSTIC_OUTPUT_NAME)}`] : []
+  return [`--config.electronDist=${distribution}`, '--config.win.signAndEditExecutable=false', '--config.win.signExecutable=false', ...output]
 }
 
 if (action === 'dev') {

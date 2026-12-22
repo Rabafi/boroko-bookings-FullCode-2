@@ -2,13 +2,14 @@
 // Deliberately not named test-*.mjs: Node's default discovery would execute
 // this orchestration script recursively as a test and create another cluster.
 import { randomBytes } from 'node:crypto'
-import { mkdir, stat, statfs, readFile, writeFile, appendFile, realpath, rm } from 'node:fs/promises'
-import { openSync, closeSync, existsSync } from 'node:fs'
+import { mkdir, stat, statfs, readFile, writeFile, appendFile, rm } from 'node:fs/promises'
+import { openSync, closeSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { assertStoppedFixturePath } from './lib/isolated-fixture-retirement.mjs'
 
 if (process.env.NODE_TEST_CONTEXT) throw new Error('The isolated database runner must be invoked directly, outside node --test discovery.')
 
@@ -167,10 +168,7 @@ try {
       if(testsPassed && !process.argv.includes('--retain-data')){
         // Only this nonce-named, identity-verified, positively stopped cluster.
         // Keep logs and target identity; never accumulate successful DB copies.
-        if(path.resolve(await realpath(data))!==path.resolve(data)
-          ||!data.startsWith(work+path.sep)||existsSync(path.join(data,'postmaster.pid'))){
-          throw new Error('Refusing fixture retirement: stopped data-directory identity is uncertain')
-        }
+        await assertStoppedFixturePath({ work, data })
         await rm(data,{recursive:true})
         await writeFile(path.join(work,'retired-data.json'),JSON.stringify({data,database,retired_at:new Date().toISOString(),reason:'Successful disposable run; logs retained'},null,2))
         dataRetired=true

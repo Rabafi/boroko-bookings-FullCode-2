@@ -266,9 +266,9 @@ export default function BarMainServerSetupWizard({ status, onBack }) {
           </form>}
 
           {needsOwnerFinish && <form onSubmit={resume} className="grid gap-4" aria-label="Finish creating the local Bar owner">
-            <div><h2 className="font-bold">Create the offline owner sign-in</h2><p className="mt-1 text-sm text-slate-600">The verified server is installed. Finish creating the owner account. These credentials stay in this local Bar.</p></div>
+            <div><h2 className="font-bold">{setup?.owner_setup_stage === 'resume' ? 'Resume the owner sign-in setup' : 'Create the offline owner sign-in'}</h2><p className="mt-1 text-sm text-slate-600">{setup?.owner_setup_stage === 'resume' ? 'Enter the same PIN and password used for this saved attempt. If they are unavailable, preserve the setup and contact authorized support.' : 'The verified server is installed. Finish creating the owner account. These credentials stay in this local Bar.'}</p></div>
             <div className="grid gap-3 sm:grid-cols-2">{field('pin', 'Owner PIN (4–12 digits)', 'password', { required: true, inputMode: 'numeric', minLength: 4, maxLength: 12, pattern: '[0-9]{4,12}' })}{field('owner_password', 'Owner password (12–128 characters)', 'password', { required: true, minLength: 12, maxLength: 128 })}{field('owner_password_confirm', 'Confirm owner password', 'password', { required: true, minLength: 12, maxLength: 128 })}</div>
-            <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-[linear-gradient(120deg,#c95635,#a83c26)] px-4 py-2.5 font-bold text-white disabled:opacity-60">{busy ? 'Creating the local owner…' : 'Create owner sign-in'}</button>
+            <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-[linear-gradient(120deg,#c95635,#a83c26)] px-4 py-2.5 font-bold text-white disabled:opacity-60">{busy ? 'Creating the local owner…' : setup?.owner_setup_stage === 'resume' ? 'Resume saved owner setup' : 'Create owner sign-in'}</button>
           </form>}
           {setup?.available === true && phase === 'complete' && <BarCloudSyncSetupTask
             businessName={form.business_name || prefill.business_name || profile.company_name || ''}

@@ -274,8 +274,10 @@ const build = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run'
 if (build.status !== 0) fail(`Local Bar service build failed (${build.status ?? build.error?.message ?? 'unknown error'}). Existing stage was preserved.`)
 if (barLocalInputFingerprint(REPO_ROOT) !== sourceFingerprint) fail('Local Bar sources changed during the build. Existing stage was preserved; retry after edits finish.')
 const staging = `${output}.tmp-${process.pid}`
-rmSync(staging, { recursive: true, force: true })
-mkdirSync(staging, { recursive: true })
+// A reused process ID must never erase an earlier staging directory.
+mkdirSync(dirname(staging), { recursive: true })
+if (existsSync(staging)) fail(`Refusing to reuse an existing staging directory: ${staging}`)
+mkdirSync(staging)
 try {
   stageServer(join(staging, 'server'))
   stagePostgres(join(staging, 'postgres'))

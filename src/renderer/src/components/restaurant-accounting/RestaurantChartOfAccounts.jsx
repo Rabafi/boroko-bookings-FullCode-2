@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, RefreshCw, Scale, Sparkles } from 'lucide-react'
 import { useAccess, useAuth, useSettings } from '../../app-context'
 import { createBarLocalAccountingApi } from './barLocalAccountingApi.js'
+import { useAccountingPrompt } from './AccountingPromptDialog'
+import { confirmLocalAccountDeactivation } from './accountDeactivationConfirmation.js'
 import { canAccessCapability } from '../../../../shared/accessControl'
 import { AccountingButton, AccountingError, AccountingExportButton, AccountingLoading, AccountingNotice, AccountingPage, AccountingPanel, EmptyState, accountingInvoke, inputClass, labelClass, money, runIdempotent, today, unwrap, useLocalAccountingScope } from './RestaurantAccountingUi'
 
@@ -26,6 +28,7 @@ export default function RestaurantChartOfAccounts() {
     try { return createBarLocalAccountingApi(window.api.barLocal, local.localScope) } catch { return null }
   }, [local.isLocalBar, local.localScopeVerified, local.localScopeKey])
   const canManage = canAccessCapability(access, 'accounting.manage')
+  const { promptText, dialog: promptDialog } = useAccountingPrompt()
   const canExport = canAccessCapability(access, 'export.manage')
   const [accounts, setAccounts] = useState(/** @type {RestaurantAccountReadView[]} */ ([]))
   const [loading, setLoading] = useState(true)
@@ -37,6 +40,8 @@ export default function RestaurantChartOfAccounts() {
   const [openingEvidence, setOpeningEvidence] = useState('')
   const [pendingLocal, setPendingLocal] = useState(/** @type {LocalAccountingPendingIntentExpectedView|null} */ (null))
   const [editingAccount, setEditingAccount] = useState(/** @type {RestaurantAccountReadView|null} */ (null))
+  const confirmationScope = useRef({ key: '', verified: false, canManage: false, accounts })
+  confirmationScope.current = { key: local.localScopeKey, verified: local.localScopeVerified, canManage, accounts }
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -137,7 +142,19 @@ export default function RestaurantChartOfAccounts() {
 
   /** @param {RestaurantAccountReadView} item */
   const deactivate = async (item) => {
-    if (!window.confirm(`Deactivate ${item.code} — ${item.name}? Historical journal activity remains intact.`)) return
+    if (local.isLocalBar) {
+      const scopeKey = local.localScopeKey
+      const enteredCode = await promptText({ title: `Deactivate ${item.code} — ${item.name}?`,
+        label: `Type ${item.code} to confirm. Historical journal activity remains intact.`, confirmLabel: 'Deactivate account' })
+      if (enteredCode === null) return
+      const current = confirmationScope.current
+      if (!confirmLocalAccountDeactivation({ enteredCode, account: item,
+        currentAccount: current.accounts.find(row => row.id === item.id), scopeKey,
+        currentScopeKey: current.key, verified: current.verified, canManage: current.canManage })) {
+        setError('Confirmation or account access changed. Refresh the chart and review the account again.')
+        return
+      }
+    } else if (!window.confirm(`Deactivate ${item.code} — ${item.name}? Historical journal activity remains intact.`)) return
     setBusy(item.id); setError('')
     try {
       if (local.isLocalBar) {
@@ -156,6 +173,7 @@ export default function RestaurantChartOfAccounts() {
       export.manage contracts are outbox bundles and payroll exports), so
       no local export button is offered instead of an ungoverned download. */}
       {!local.isLocalBar && <AccountingExportButton fileName="chart-of-accounts" exportOperation="exportChart" onError={setError}/>}<AccountingButton tone="secondary" onClick={load}><RefreshCw size={15}/>Refresh</AccountingButton></>}>
+    {promptDialog}
     <AccountingNotice>Balances shown here are ledger-derived. Opening balances require an account, an equity offset, a date, and a retry-safe journal posting.</AccountingNotice>
     {local.isLocalBar && <AccountingNotice type="warning">Export is unavailable on a local Bar for the chart of accounts: there is no governed local export contract under export.manage for this report. No chart file is downloaded.</AccountingNotice>}
     {error && <AccountingNotice type="error">{error}</AccountingNotice>}{notice && <AccountingNotice type="success">{notice}</AccountingNotice>}

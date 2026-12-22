@@ -1,5 +1,5 @@
 // @ts-check
-import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto'
+import { createHash, createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -285,9 +285,44 @@ async function readJsonFile(file) {
 
 /** @param {string} file @param {unknown} value */
 async function writeJsonAtomic(file, value) {
-  const temporary = `${file}.tmp-${process.pid}`
-  await writeFile(temporary, JSON.stringify(value, null, 2), { mode: 0o600 })
-  await rename(temporary, file)
+  const temporary = `${file}.tmp-${process.pid}-${randomUUID()}`
+  try {
+    await writeFile(temporary, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, file)
+  } finally { await rm(temporary, { force: true }).catch(() => {}) }
+}
+
+/** @type {Map<string, Promise<void>>} */
+const completionFlights = new Map()
+
+/** @param {string} root @param {Record<string, any>} pending */
+function finishPendingUpdate(root, pending) {
+  const existing = completionFlights.get(root)
+  if (existing) return existing
+  const task = (async () => {
+    const pendingFile = path.join(root, 'pending.json')
+    const current = await readJsonFile(pendingFile)
+    if (!current || current.package_identity !== pending.package_identity || current.target_version !== pending.target_version) {
+      throw new Error('The pending update changed during completion.')
+    }
+    await writeJsonAtomic(path.join(root, 'completed.json'), {
+      version: pending.target_version,
+      completed_at: new Date().toISOString(),
+      previous_version: pending.previous_version ?? null,
+      manifest_sha256: pending.manifest_sha256,
+      installer_sha256: pending.installer_sha256,
+      package_identity: pending.package_identity,
+      installer_file: pending.installer_file,
+      backup_file: pending.backup_file,
+      authorized_by: pending.authorized_by,
+      reason: pending.reason
+    })
+    await rm(path.join(root, 'staged.json'), { force: true })
+    await rm(pendingFile, { force: true })
+  })()
+  const flight = task.finally(() => { completionFlights.delete(root) })
+  completionFlights.set(root, flight)
+  return flight
 }
 
 /**
@@ -468,20 +503,13 @@ export async function readDesktopUpdateState({ stagingDir, currentVersion, produ
     }
     const reached = compareDesktopVersions(currentVersion, pending.target_version)
     if (reached !== null && reached >= 0) {
-      await rm(path.join(stagingRoot, 'pending.json'), { force: true }).catch(() => {})
-      await rm(path.join(stagingRoot, 'staged.json'), { force: true }).catch(() => {})
-      await writeJsonAtomic(path.join(stagingRoot, 'completed.json'), {
-        version: pending.target_version,
-        completed_at: new Date().toISOString(),
-        previous_version: pending.previous_version ?? null,
-        manifest_sha256: pending.manifest_sha256,
-        installer_sha256: pending.installer_sha256,
-        package_identity: pending.package_identity,
-        installer_file: pending.installer_file,
-        backup_file: pending.backup_file,
-        authorized_by: pending.authorized_by,
-        reason: pending.reason
-      }).catch(() => {})
+      // Record the outcome before releasing the pending fence. If storage is
+      // unavailable, retain the original evidence and retry on the next check.
+      try {
+        await finishPendingUpdate(stagingRoot, pending)
+      } catch {
+        return { ...base, availability: 'failed', pendingTarget: pending.target_version, message: 'The running version reached the update target, but its completion record could not be saved. Keep the pending update and backup, restore access to local storage, then check again.' }
+      }
     } else {
       return {
         ...base,

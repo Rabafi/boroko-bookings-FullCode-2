@@ -67,3 +67,7 @@ Use Template for editable defaults, then enter a new identity and choose a stock
 ### Local Bar · owner sales briefing
 
 In Manage > Today, choose Publish owner summary and review the confirmation. Cloud Sync and an approved owner connection are required. Select the matching To date in the Manager owner view. Retry the saved publication in the same owner session if the result is uncertain.
+
+### If first-owner setup was interrupted
+
+Resume saved owner setup with the original PIN and password. If they are unavailable, preserve the saved setup and contact authorised support.

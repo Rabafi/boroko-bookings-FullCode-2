@@ -10,7 +10,8 @@ provisions the database roles and schema with scripts/provision-local.mjs,
 installs the Bar Windows service and registers the encrypted backup task.
 
 All paths are parameterised. No hosted/cloud database operation is performed.
-Re-running against a populated PostgreSQL data directory requires -Upgrade.
+Re-running against a populated PostgreSQL data directory requires an explicit
+queue reconciliation confirmation and a verified, restored backup checkpoint.
 #>
 [CmdletBinding()]
 param(
@@ -674,9 +675,12 @@ if ($Upgrade -and -not $pgInitialized) {
     throw "-Upgrade was supplied but no PostgreSQL cluster exists at $PgDataDir."
 }
 $upgradeProof = $null
-if ($PSBoundParameters.ContainsKey('Upgrade') -and $Upgrade -and -not $ResumeExisting) {
+if ($Upgrade) {
+    # ResumeExisting can encounter a fully provisioned cluster. Treat every
+    # initialized cluster as an upgrade, including a retry of initial setup.
+    # A saved setup identity cannot establish the state of offline tills.
     if (-not $ConfirmDeviceQueuesReconciled) {
-        throw 'Before -Upgrade, reconcile saved operations on every till and confirm with -ConfirmDeviceQueuesReconciled. Offline device queues cannot be inspected by the server.'
+        throw 'Before upgrading or resuming an initialized cluster, reconcile saved operations on every till and confirm with -ConfirmDeviceQueuesReconciled. Offline device queues cannot be inspected by the server.'
     }
     if ($existingEnvironment.Count -eq 0 -or -not $existingEnvironment.ContainsKey('BAR_LOCAL_ADMIN_DATABASE_URL')) {
         throw 'The protected installed service.env and its local backup connection are required to verify an upgrade checkpoint.'

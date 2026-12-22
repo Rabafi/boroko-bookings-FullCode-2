@@ -23,6 +23,17 @@ export function localDesktopReleaseRepo(productId) {
   return `${product.repoOwner}/${product.repoName}`
 }
 
+/** Online desktop updates have their own narrow authorization. The service's
+ * Cloud Sync policy remains unchanged and cannot grant access to this channel.
+ * @param {{productId:string,isActive:()=>boolean,verifyManager:()=>Promise<unknown>}} options */
+export async function authorizeLocalDesktopRelease({ productId, isActive, verifyManager }) {
+  if (productId !== 'hospitality-pos' || !isActive()) return false
+  try {
+    await verifyManager()
+    return isActive()
+  } catch { return false }
+}
+
 /** Deliver each authorized local offer once per availability period. A deferred
  * check retains the previous offer. Scope changes and failed checks clear it.
  * @param {{isLocalActive:()=>boolean,check:(reconnected:boolean)=>Promise<any>,onOffer:(offer:{version:string,releaseNotes:string})=>void,onClear:()=>void}} options */
@@ -88,11 +99,11 @@ function allowedRedirect(url) {
   catch { return false }
 }
 
-/** A single-flight local Bar release controller. All network access requires a
- * fresh privileged authorization. The renderer cannot supply URLs or paths.
+/** A single-flight local Bar release controller. Metadata checks and installer
+ * downloads use separate authorization. The renderer cannot supply URLs or paths.
  * @param {{productId:string,currentVersion:()=>string,trust:()=>import('./desktopAppUpdate.js').DesktopUpdateTrust|null,
- * stagingDir:()=>string,authorize:()=>Promise<boolean>,fetchImpl?:typeof fetch,now?:()=>number}} options */
-export function createLocalDesktopReleaseController({ productId, currentVersion, trust, stagingDir, authorize, fetchImpl = globalThis.fetch, now = Date.now }) {
+ * stagingDir:()=>string,authorize:()=>Promise<boolean>,authorizeCheck?:()=>Promise<boolean>,fetchImpl?:typeof fetch,now?:()=>number}} options */
+export function createLocalDesktopReleaseController({ productId, currentVersion, trust, stagingDir, authorize, authorizeCheck = authorize, fetchImpl = globalThis.fetch, now = Date.now }) {
   const repo = localDesktopReleaseRepo(productId)
   let tail = Promise.resolve()
   let checkFlight = /** @type {Promise<any>|null} */ (null)
@@ -103,14 +114,14 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
   let offer = /** @type {{version:string,notes:string}|null} */ (null)
   /** @template T @param {()=>Promise<T>} work */
   function serial(work) { const p = tail.then(work, work); tail = p.then(() => {}, () => {}); return p }
-  async function requireAuthority() {
-    if (await authorize() !== true) throw releaseError('UPDATE_POLICY_DENIED', 'Online updates require an authenticated local manager and an enabled network policy.')
+  async function requireAuthority(permission = authorize) {
+    if (await permission() !== true) throw releaseError('UPDATE_POLICY_DENIED', 'Online updates are unavailable in this workspace or session.')
   }
 
-  /** @param {string} url @param {AbortSignal} signal @param {boolean} asset */
-  async function request(url, signal, asset) {
+  /** @param {string} url @param {AbortSignal} signal @param {boolean} asset @param {()=>Promise<boolean>} permission */
+  async function request(url, signal, asset, permission) {
     for (let redirects = 0; redirects <= 3; redirects++) {
-      await requireAuthority()
+      await requireAuthority(permission)
       const response = await fetchImpl(url, { signal, redirect: 'manual', headers: { Accept: asset ? 'application/octet-stream' : 'application/vnd.github+json', 'User-Agent': 'Tsa-Bonno-Bar-Desktop-Updater' } })
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get('location')
@@ -125,23 +136,23 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
     throw releaseError('UPDATE_REDIRECT_DENIED', 'The release redirected too many times.')
   }
 
-  /** @template T @param {(signal:AbortSignal)=>Promise<T>} work */
-  async function withPolicy(work) {
+  /** @template T @param {(signal:AbortSignal)=>Promise<T>} work @param {()=>Promise<boolean>} permission */
+  async function withPolicy(work, permission = authorize) {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 15 * 60 * 1000)
-    const monitor = setInterval(() => { void requireAuthority().catch(() => controller.abort()) }, 5000)
+    const monitor = setInterval(() => { void requireAuthority(permission).catch(() => controller.abort()) }, 5000)
     timeout.unref?.(); monitor.unref?.()
     try {
       const result = await work(controller.signal)
-      await requireAuthority()
+      await requireAuthority(permission)
       return result
     }
     finally { clearTimeout(timeout); clearInterval(monitor) }
   }
 
-  /** @param {AbortSignal} signal */
-  async function getOffer(signal) {
-    const metadata = await readJson(await request(`https://api.github.com/repos/${repo}/releases/latest`, signal, false), MAX_METADATA)
+  /** @param {AbortSignal} signal @param {()=>Promise<boolean>} permission */
+  async function getOffer(signal, permission = authorize) {
+    const metadata = await readJson(await request(`https://api.github.com/repos/${repo}/releases/latest`, signal, false, permission), MAX_METADATA)
     if (!metadata || metadata.draft !== false || metadata.prerelease !== false || !metadata.published_at || !/^v?\d+\.\d+\.\d+$/.test(metadata.tag_name)) throw releaseError('UPDATE_RELEASE_INVALID', 'The latest release is not a published stable release.')
     const tag = String(metadata.tag_name)
     const names = new Set(Array.isArray(metadata.assets) ? metadata.assets.map((a) => a?.name) : [])
@@ -149,7 +160,7 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
     const key = trust()
     if (!key) throw releaseError('UPDATE_SIGNING_UNAVAILABLE', 'The approved desktop update signing key is not provisioned.')
     const base = `https://github.com/${repo}/releases/download/${tag}`
-    const raw = await readJson(await request(`${base}/${DESKTOP_UPDATE_MANIFEST_FILE}`, signal, true), MAX_MANIFEST)
+    const raw = await readJson(await request(`${base}/${DESKTOP_UPDATE_MANIFEST_FILE}`, signal, true, permission), MAX_MANIFEST)
     const checked = verifyDesktopUpdateManifest(raw, { productId, currentVersion: currentVersion(), trust: key })
     if (!checked.ok) {
       if (checked.code === 'UPDATE_NOT_NEWER') return null
@@ -162,15 +173,18 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
     return { manifest, raw, base }
   }
 
-  /** @param {{automatic?:boolean,reconnected?:boolean}} [options] */
-  function check({ automatic = false, reconnected = false } = {}) {
+  /** @param {{automatic?:boolean,reconnected?:boolean,includeCached?:boolean}} [options] */
+  function check({ automatic = false, reconnected = false, includeCached = false } = {}) {
     if (checkFlight) return checkFlight
     const reconnectAllowed = reconnected && now() - lastReconnectAttempt >= RETRY_DELAYS[0]
-    if (automatic && !reconnectAllowed && now() < nextAttempt) return Promise.resolve({ success: true, deferred: true, updateAvailable: false })
+    if (automatic && !reconnectAllowed && now() < nextAttempt) {
+      if (includeCached && offer) return Promise.resolve({ success: true, updateAvailable: true, latestVersion: offer.version, releaseNotes: offer.notes, local: true })
+      return Promise.resolve({ success: true, deferred: true, updateAvailable: false })
+    }
     if (reconnectAllowed) lastReconnectAttempt = now()
     const task = serial(async () => {
       try {
-        const result = await withPolicy(getOffer)
+        const result = await withPolicy(signal => getOffer(signal, authorizeCheck), authorizeCheck)
         offer = result ? { version: result.manifest.version, notes: result.manifest.notes || '' } : null
         failures = 0; nextAttempt = now() + RECHECK_MS
         return { success: true, updateAvailable: Boolean(offer), latestVersion: offer?.version || null, releaseNotes: offer?.notes || '', local: true }
@@ -206,7 +220,7 @@ export function createLocalDesktopReleaseController({ productId, currentVersion,
           const handle = await open(file, 'wx', 0o600)
           const hash = createHash('sha256')
           try {
-            const response = await request(`${current.base}/${current.manifest.installer.file}`, signal, true)
+            const response = await request(`${current.base}/${current.manifest.installer.file}`, signal, true, authorize)
             const count = await consumeBody(response, Number(current.manifest.installer.bytes), async chunk => { hash.update(chunk); await handle.writeFile(chunk) })
             if (count !== current.manifest.installer.bytes || hash.digest('hex') !== current.manifest.installer.sha256) throw releaseError('UPDATE_INSTALLER_INVALID', 'The downloaded installer does not match the signed manifest.')
           } finally { await handle.close() }
