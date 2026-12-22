@@ -1,5 +1,13 @@
 # First-client qualification
 
+## 0291 diagnostic candidate
+
+The Windows x64 hospitality POS 1.5.8 installer is at `dist/hospitality-pos/Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe`. SHA-256 is `C1DFCA55BB79EA54B3FABFEB2494DB7CFE7A9400347E96907B616D85DEE6FF5B`. Authenticode reports `NotSigned`. This diagnostic artifact is unsuitable for customer distribution.
+
+The frozen desktop fingerprint matched before and after packaging. The product workflow verified the service stage before NSIS. The payload passed 7-Zip integrity and matched 2,317 service files, with 282 migrations. Packaged offline startup and the Practice setup and guarded reset prompt passed. See `installer-0291-final2-{build.log,payload.json,startup.log,result.json}`.
+
+The isolated database gates passed 97/24/1 and the local UI gate passed 26/26. An installed Windows service upgrade, signed online upgrade, approved packaged guides and physical trading acceptance remain unproved. The public feed still requires a newer approved signed release and provisioned public trust for a real upgrade. No public release or hosted deployment was made.
+
 ## 0290 frozen candidate
 
 The local Windows x64 hospitality POS 1.5.8 NSIS installer is at `dist/hospitality-pos/Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe`. Its SHA-256 is `E204C64DC34A2ACDC6F1ECFD5A82888B1F88B15CBFE9388FD3FF647FB6EB926C`. Authenticode reports `NotSigned`. This diagnostic artifact is unsuitable for customer distribution.

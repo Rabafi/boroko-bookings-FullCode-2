@@ -1,0 +1,7 @@
+typecheck:main EXIT=0
+typecheck:preload EXIT=0
+typecheck:renderer EXIT=0
+typecheck:legacy-shared EXIT=0
+typecheck:bar-contracts EXIT=0
+typecheck:bar-local-service EXIT=0
+typecheck:bar-local-finance EXIT=0

@@ -35,3 +35,15 @@ export function validateCataloguePriceBatch(payload: Payload) {
     preview_hash: string(payload.preview_hash, 'preview_hash', { pattern: /^[0-9a-f]{64}$/, max: 64 }),
     reason: longText(payload.reason, 'reason', 500), approval_id: optionalUuid(payload.approval_id, 'approval_id') }
 }
+
+export function validateCataloguePriceReversalPreview(payload: Payload) {
+  object(payload, 'filters'); keys(payload, 'filters', ['source_operation_id'])
+  return { source_operation_id: uuid(payload.source_operation_id, 'source_operation_id') }
+}
+
+export function validateCataloguePriceReversal(payload: Payload) {
+  object(payload, 'payload'); keys(payload, 'payload', ['source_operation_id','preview_hash','reason','approval_id'])
+  return { source_operation_id: uuid(payload.source_operation_id, 'source_operation_id'),
+    preview_hash: string(payload.preview_hash, 'preview_hash', { pattern: /^[0-9a-f]{64}$/, max: 64 }),
+    reason: longText(payload.reason, 'reason', 500), approval_id: optionalUuid(payload.approval_id, 'approval_id') }
+}

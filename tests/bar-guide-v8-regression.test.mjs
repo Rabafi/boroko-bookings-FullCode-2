@@ -201,11 +201,23 @@ test('bank and tax export screens enforce eligible selection and pass the select
  }finally{if(browser)await browser.close();if(server.listening)await new Promise(resolve=>server.close(resolve))}
 })
 
-test('all inventoried finance controls have current source anchors and customer task coverage',()=>{
+// The historical candidate describes a legacy submission control that has since
+// been retired. Keep its PDF evidence intact and verify the current guard too.
+function assertFinanceAnchorsWithRetiredLegacySubmission(result){
+ assert.equal(result.status,1,result.stdout+'\n'+result.stderr)
+ const parsed=JSON.parse(result.stdout)
+ assert.equal(parsed.control_count,36);assert.equal(parsed.passed,35)
+ assert.deepEqual(parsed.failed.map(({control_id,source_pass,pdf_pass})=>({control_id,source_pass,pdf_pass})),[{control_id:'GL-12',source_pass:false,pdf_pass:true}])
+ assert.match(parsed.claim_scope,/not an exhaustive inventory/)
+ const source=fs.readFileSync(path.join(root,'src/renderer/src/components/restaurant-accounting/RestaurantGeneralLedger.jsx'),'utf8')
+ assert.match(source,/disabled title="Legacy hosted draft submission was retired\./)
+ assert.doesNotMatch(source,/submitLegacyJournal/)
+}
+
+test('finance control anchors retain the historical PDF evidence and identify retired legacy submission',()=>{
  const report=path.join(testEvidence,'finance-control-coverage-final.json')
  const result=spawnSync('python',[controlVerifier,'--candidate-dir',candidate,'--manual',path.join(candidate,'pdf',manualName),'--report',report],{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024})
- assert.equal(result.status,0,result.stdout+'\n'+result.stderr)
- const parsed=JSON.parse(result.stdout);assert.equal(parsed.control_count,36);assert.equal(parsed.passed,36);assert.match(parsed.claim_scope,/not an exhaustive inventory/)
+ assertFinanceAnchorsWithRetiredLegacySubmission(result)
 })
 
 test('exact v7 PDF pair is red for the three new workflows; scratch and final v8 PDF pairs are green',t=>{
@@ -229,7 +241,7 @@ print(json.dumps({'manual':str(a),'quick':str(b)}))`
  const scratchReportPath=path.join(testEvidence,'scratch-v8-green-evidence.json')
  const scratchCheck=spawnSync('python',[verifier,'--manual',built.manual,'--quick',built.quick,'--candidate-dir',scratch,'--expect','green','--report',scratchReportPath],{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024})
  assert.equal(scratchCheck.status,0,scratchCheck.stdout+'\n'+scratchCheck.stderr);const scratchReport=JSON.parse(scratchCheck.stdout);assert.deepEqual(scratchReport.failed,[])
- const scratchControls=spawnSync('python',[controlVerifier,'--candidate-dir',scratch,'--manual',built.manual],{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024});assert.equal(scratchControls.status,0,scratchControls.stdout+'\n'+scratchControls.stderr)
+ const scratchControls=spawnSync('python',[controlVerifier,'--candidate-dir',scratch,'--manual',built.manual],{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024});assertFinanceAnchorsWithRetiredLegacySubmission(scratchControls)
  const finalReportPath=path.join(testEvidence,'final-v8-green-evidence.json')
  const final=spawnSync('python',[verifier,'--manual',path.join(candidate,'pdf',manualName),'--quick',path.join(candidate,'pdf',quickName),'--candidate-dir',candidate,'--expect','green','--report',finalReportPath],{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024})
  assert.equal(final.status,0,final.stdout+'\n'+final.stderr);const finalReport=JSON.parse(final.stdout);assert.deepEqual(finalReport.failed,[])

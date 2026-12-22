@@ -196,7 +196,7 @@ import { buildReportExportRows, escapeSpreadsheetCell, loadCertifiedLocalSalesRe
 import { summarizeWasteMovements } from '../shared/wasteSummary.js'
 import { projectSupportSnapshot } from '../shared/commandCentralIncidents.js'
 import { createCommandCentralSupportDraftStore, resolveAuthorizedSupportDraftScope } from './commandCentralSupportDraftStore.js'
-import { resolveAuthorizedLeadDraftScope } from './commandCentralLeadDraftScope.js'
+import { resolveAuthorizedLeadDraftScope, resolveAuthorizedBroadcastDraftScope, resolveAuthorizedRenewalDraftScope, broadcastDraftScopeKey } from './commandCentralLeadDraftScope.js'
 import {
   getBarTradingBackupAutomationStatus,
   configureBarTradingBackupAutomation,
@@ -6578,7 +6578,12 @@ app.whenReady().then(async () => {
 
   // -- Admin: Broadcasts -----------------------------------------------------
   ipcMain.handle('admin:getBroadcasts', async () => {
-    try { requireMasterAdmin(); await requireCapability('command_central.view'); return await db.getBroadcasts() }
+    try {
+      requireMasterAdmin()
+      if (workspaceHost.isLocalBarActive()) throw new Error('Hosted announcements are unavailable in the local Bar workspace. Protected local drafts remain available.')
+      await requireCapability('command_central.view')
+      return await db.getBroadcasts()
+    }
     catch (error) { throw new Error(/* Expected-data view for the existing Error(message) argument; Error keeps its existing runtime coercion, and this does not validate the caught value. */ /** @type {string} */ ((/** @type {ErrorMessageReadView|null|undefined} */ (error))?.message) || 'Unable to load Command Central broadcasts') }
   })
   ipcMain.handle('admin:getActiveBroadcasts', async () => db.getActiveBroadcasts().catch(() => []))
@@ -6604,6 +6609,44 @@ app.whenReady().then(async () => {
       if (workspaceHost.isLocalBarActive()) throw new Error('Hosted announcements are unavailable in the local Bar workspace.')
       return await db.createBroadcast(data)
     } catch (e) { return { success: false, error: /** @type {ErrorMessageReadView} */ (e).message } }
+  })
+  const renewalDraftStore = createCommandCentralSupportDraftStore({ userDataPath: app.getPath('userData'), safeStorage, kind: 'renewal' })
+  const authorizedRenewalDraftScope = async (expectedOperator) => {
+    const scope = await resolveAuthorizedRenewalDraftScope({
+      getActor: requireMasterAdmin, getGeneration: () => state.authSessionGeneration,
+      requireCapability: () => requireCapability('command_central.licensing.manage'),
+      getAuthorityUrl: () => import.meta.env?.VITE_SUPABASE_URL
+    })
+    if (scope.operatorId !== expectedOperator) throw new Error('The renewal draft operator changed. Reopen the workspace.')
+    return { scope, scopeKey: broadcastDraftScopeKey(scope, state.authSessionGeneration) }
+  }
+  ipcMain.handle('admin:getRenewalDrafts', async (_, operator) => {
+    const { scope, scopeKey } = await authorizedRenewalDraftScope(operator)
+    return { scopeKey, draft: renewalDraftStore.read(scope) }
+  })
+  ipcMain.handle('admin:saveRenewalDrafts', async (_, operator, expectedScopeKey, text, revision) => {
+    const { scope, scopeKey } = await authorizedRenewalDraftScope(operator)
+    if (scopeKey !== expectedScopeKey) throw new Error('The renewal draft scope changed. Reload protected drafts before saving.')
+    return renewalDraftStore.save(scope, text, revision)
+  })
+  const broadcastDraftStore = createCommandCentralSupportDraftStore({ userDataPath: app.getPath('userData'), safeStorage, kind: 'broadcast' })
+  const authorizedBroadcastDraftScope = async (expectedOperator) => {
+    const scope = await resolveAuthorizedBroadcastDraftScope({
+      getActor: requireMasterAdmin, getGeneration: () => state.authSessionGeneration,
+      requireCapability: () => requireCapability('command_central.view'),
+      getAuthorityUrl: () => import.meta.env?.VITE_SUPABASE_URL
+    })
+    if (scope.operatorId !== expectedOperator) throw new Error('The broadcast draft operator changed. Reopen the workspace.')
+    return { scope, scopeKey: broadcastDraftScopeKey(scope, state.authSessionGeneration) }
+  }
+  ipcMain.handle('admin:getBroadcastDrafts', async (_, operator) => {
+    const { scope, scopeKey } = await authorizedBroadcastDraftScope(operator)
+    return { scopeKey, draft: broadcastDraftStore.read(scope) }
+  })
+  ipcMain.handle('admin:saveBroadcastDrafts', async (_, operator, expectedScopeKey, text, revision) => {
+    const { scope, scopeKey } = await authorizedBroadcastDraftScope(operator)
+    if (scopeKey !== expectedScopeKey) throw new Error('The broadcast draft scope changed. Reload protected drafts before saving.')
+    return broadcastDraftStore.save(scope, text, revision)
   })
   ipcMain.handle('admin:updateBroadcast', async (_, id, data) => {
     try {

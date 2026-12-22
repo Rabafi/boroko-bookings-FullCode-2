@@ -1,0 +1,38 @@
+✔ reversal preview requires the original batch and current complete scoped prices (7.0606ms)
+✔ reversal review requires approval and recovers the original operation after a lost reply (5668.7157ms)
+✔ late reversal reads and approvals cannot cross a scope switch and return (4972.2999ms)
+✔ renewal lead time accepts whole days and rejects invalid or out-of-range values (2.8314ms)
+✔ mounted renewal UI uses scoped protected reads and revision-checked writes (2.346ms)
+✔ renewal scope fences operator, project and session changes (5.3713ms)
+✔ protected drafts persist across restart and isolate scope and revision (37.1534ms)
+✔ every conditional error render uses the shared visible-error path (268.9568ms)
+✔ no bare hpos-inline-error divs remain; shared banners own that class (196.0715ms)
+✔ every ErrorNotice import resolves to the shared component (166.374ms)
+✔ error primitives route failures through the shared banner (1.1767ms)
+✔ quick quantities reject partial, fractional, signed and overflowing values (2.1119ms)
+✔ undo reverses one whole addition and preserves subsequent edits (1.7672ms)
+✔ inverse history restores additions, quantities and removed lines with their options and position (1.6423ms)
+✔ reviews only outstanding scoped lines without mutating orders (6.0707ms)
+✔ scope, watermark, version and incomplete evidence fail closed (3.0527ms)
+✔ pagination must finish with unique orders and a progressing cursor (0.5809ms)
+✔ denied and unscoped requests cannot be treated as empty (0.8683ms)
+✔ only known old recorded sales are shown and missing history remains unknown (7.7396ms)
+✔ verified local dates use the configured zone without changing the recorded instant (67.9153ms)
+✔ incomplete, stale, wrong-scope and invalid sales evidence fails closed (2.9021ms)
+✔ basket suggestions retain their original identities until the next basket and fail closed on scope or evidence changes (12.403ms)
+✔ period favourites use the same eligibility guard as basket suggestions (0.4603ms)
+✔ counts distinct products per basket, excludes returns and tests, and retains only derived IDs (1.8465ms)
+✔ cold, incomplete, foreign and duplicate sources fail closed (0.4577ms)
+✔ authority projection requires matching complete scope, watermark and live period (1.1541ms)
+✔ alternatives require matching type, unit, pack and verified availability (0.7477ms)
+✔ renewal preparation preserves historical price provenance and leaves ledger facts unknown (59.7366ms)
+✔ missing, mismatched, duplicate or inexact price evidence blocks pricing (6.0674ms)
+✔ renewal preparation requires a due term and source revision (0.4588ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12497.4487

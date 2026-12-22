@@ -184,7 +184,8 @@ test('15-item efficiency batch: receipt CTAs, multi-add, recent strip, pace, nud
   // In-basket qty badge + undo add.
   assert.match(source, /inBasketQty/)
   assert.match(source, /already in basket/)
-  assert.match(source, /undoLastAdd/)
+  assert.match(source, /undoBasketEdit/)
+  assert.match(source, /applyBasketInverse\(cartRef\.current, inverse/)
   assert.match(source, /Undo/)
   // Multi-add long-press sheet.
   assert.match(source, /onAddQty/)

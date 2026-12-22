@@ -1,8 +1,9 @@
 // @ts-check
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import CataloguePriceReversal from './CataloguePriceReversal.jsx'
 
-/** @param {{bridge:any, items:any[], staffId:string, outletId:string, onApplied:()=>Promise<void>}} props */
-export default function CataloguePriceBatch({ bridge, items, staffId, outletId, onApplied }) {
+/** @param {{bridge:any, items:any[], businessId:string, staffId:string, outletId:string, onApplied:()=>Promise<void>}} props */
+export default function CataloguePriceBatch({ bridge, items, businessId, staffId, outletId, onApplied }) {
   const [selected, setSelected] = useState(/** @type {string[]} */ ([]))
   const [search, setSearch] = useState('')
   const [method, setMethod] = useState('percent')
@@ -16,15 +17,22 @@ export default function CataloguePriceBatch({ bridge, items, staffId, outletId, 
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [journal, setJournal] = useState(/** @type {any[]|null} */ (null))
+  const generation = useRef(0)
 
   const readJournal = async () => {
+    const started = generation.current
     try {
       const open = await bridge.getOpenIntents()
       if (!Array.isArray(open)) throw new Error('Journal unavailable')
-      setJournal(open)
-    } catch { setJournal(null) }
+      if (generation.current === started) setJournal(open)
+    } catch { if (generation.current === started) setJournal(null) }
   }
-  useEffect(() => { void readJournal() }, [bridge, staffId, outletId])
+  useLayoutEffect(() => {
+    generation.current += 1
+    setJournal(null); setBusy(false)
+    return () => { generation.current += 1 }
+  }, [bridge, businessId, staffId, outletId])
+  useEffect(() => { void readJournal() }, [bridge, businessId, staffId, outletId])
   const invalidate = () => { setPreview(null); setRequest(null); setPin(''); setMessage('') }
   const toggle = (id) => {
     invalidate()
@@ -58,7 +66,7 @@ export default function CataloguePriceBatch({ bridge, items, staffId, outletId, 
       if (result?.outcome !== 'committed_local' || result?.receipt?.operation_id !== operationId) {
         throw new Error(result?.error?.message || 'Check the saved operation before making another price change.')
       }
-      setPreview(null); setRequest(null); setSelected([]); setReason(''); setMessage('The approved price batch was confirmed locally.')
+      setPreview(null); setRequest(null); setSelected([]); setReason(''); setMessage(`The approved price batch was confirmed locally. Source operation ${operationId}.`)
       await onApplied()
     } catch (error) { setMessage(error?.message || 'The price batch could not be confirmed. Check the saved operation.') }
     finally { setPin(''); await readJournal(); setBusy(false) }
@@ -69,7 +77,7 @@ export default function CataloguePriceBatch({ bridge, items, staffId, outletId, 
     try {
       const result = await bridge.retryOperation(entry.operation_id)
       if (result?.outcome !== 'committed_local' || result?.receipt?.operation_id !== entry.operation_id) throw new Error(result?.error?.message || 'The original price batch remains unresolved.')
-      setPreview(null); setRequest(null); setSelected([]); setMessage('The original price batch was confirmed.')
+      setPreview(null); setRequest(null); setSelected([]); setMessage(`The original price batch was confirmed. Source operation ${entry.operation_id}.`)
       await onApplied()
     } catch (error) { setMessage(error?.message || 'The saved price batch remains unresolved.') }
     finally { await readJournal(); setBusy(false) }
@@ -107,6 +115,8 @@ export default function CataloguePriceBatch({ bridge, items, staffId, outletId, 
         <button type="button" onClick={invalidate}>Cancel preview</button>
       </div>}
     </fieldset>
+    <CataloguePriceReversal bridge={bridge} businessId={businessId} outletId={outletId} staffId={staffId}
+      journal={journal} busy={busy} setBusy={setBusy} readJournal={readJournal} onApplied={onApplied} />
     {message && <p role="status">{message}</p>}
   </details>
 }

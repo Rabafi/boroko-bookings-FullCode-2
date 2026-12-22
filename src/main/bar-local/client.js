@@ -462,7 +462,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'cashup.handover', 'cashup.delegated_handover', 'cashup.review', 'cashup.reopen', 'reports.close.approve', 'staff.pin.change_own', 'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.liquor_count', 'stock.unit_conversion.update', 'stock.case.receive', 'stock.lot.release',
   'stock.transfer', 'supplier.upsert', 'supplier_item.set', 'purchase_order.create', 'purchase_order.cancel',
   'purchase_order.receive', 'customer.create', 'customer.profile.update', 'customer.credit.payment', 'voucher.issue',
-  'catalogue.upsert', 'catalogue.bar_product.save', 'catalogue.price.batch', 'catalogue.stock_item.save', 'stock.batch.record', 'stock.count.apply', 'catalogue.availability.set', 'expense.create', 'expense.void', 'accounting.expense.recurring',
+  'catalogue.upsert', 'catalogue.bar_product.save', 'catalogue.price.batch', 'catalogue.price.reverse', 'catalogue.stock_item.save', 'stock.batch.record', 'stock.count.apply', 'catalogue.availability.set', 'expense.create', 'expense.void', 'accounting.expense.recurring',
   'accounting.account.upsert', 'control.checklist.start', 'control.checklist.item.set',
   'control.incident.log', 'control.incident.resolve', 'workforce.shift.schedule',
   'workforce.shift.cancel', 'workforce.clock.in', 'workforce.clock.out',
@@ -517,7 +517,7 @@ export const ALLOWED_QUERIES = Object.freeze(new Set([
   // Additional authoritative local Bar reads (Areas 4 and 6).
   'accounting.pos_mappings', 'accounting.ap_supplier_statement', 'outlets.admin_list',
   'pos.tables', 'pos.reservations', 'pos.waitlist', 'pos.tickets', 'pos.stations',
-  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'stock.daily_count_shortlist', 'stock.daily_count_sheet', 'device.receipt_profile', 'device.till_profile', 'business.profile', 'accounting.expense.recurring', 'catalogue.price_preview', 'briefing.snapshot'
+  'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'stock.daily_count_shortlist', 'stock.daily_count_sheet', 'device.receipt_profile', 'device.till_profile', 'business.profile', 'accounting.expense.recurring', 'catalogue.price_preview', 'catalogue.price_reversal_preview', 'briefing.snapshot'
 ]))
 
 // Setup and authenticated maintenance must remain available for a newly
@@ -546,6 +546,7 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'cashup.delegated_handover': 'pos.cashup',
   'sale.commit': 'pos.discount',
   'catalogue.price.batch': 'pos.discount',
+  'catalogue.price.reverse': 'pos.discount',
   'sale.comp': 'pos.discount',
   'terminal.reconcile_no_charge': 'pos.cashup',
   'sale.return': 'pos.void',
@@ -1842,7 +1843,7 @@ export class BarLocalClient {
     if (!record) {
       throw new BarLocalAdapterError('OPERATION_NOT_FOUND', 'No durable intent exists for this operation id.', { operationId: id })
     }
-    if (['stock.batch.record','stock.waste','stock.stocktake','stock.count.apply','stock.liquor_count','catalogue.price.batch','accounting.expense.recurring','briefing.publish'].includes(record.command)) {
+    if (['stock.batch.record','stock.waste','stock.stocktake','stock.count.apply','stock.liquor_count','catalogue.price.batch','catalogue.price.reverse','accounting.expense.recurring','briefing.publish'].includes(record.command)) {
       const route = this.#localRoute(`command:${record.command}`, false)
       const { session, credential } = await this.#requireTillAuth()
       const actor = session.staff.staff_id ?? session.staff.id
@@ -3181,8 +3182,8 @@ export class BarLocalClient {
         body = response.body
       } catch { throw updateRequired() }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0290'
-        || body.command_count !== 159 || body.query_count !== 106) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0291'
+        || body.command_count !== 160 || body.query_count !== 107) {
         throw updateRequired()
       }
       // R17/R18: cache the authoritative service network policy for Main

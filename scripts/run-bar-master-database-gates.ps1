@@ -59,6 +59,7 @@ $selections = @{
     'db-purchasing.test.mjs',
     'db-return-allocation-hardening.test.mjs',
     'db-daily-count-plans.test.mjs',
+    'db-catalogue-price-reversal.test.mjs',
     'db-sales-suggestions.test.mjs',
     'db-published-daily-briefing.test.mjs'
   )

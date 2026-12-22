@@ -1,3 +1,9 @@
+## 2026-12-22 — Bar and Command Central 0291 candidate
+
+The final unsigned Windows 1.5.8 x64 diagnostic installer passed payload verification and packaged offline startup. SHA-256 is `C1DFCA55BB79EA54B3FABFEB2494DB7CFE7A9400347E96907B616D85DEE6FF5B`. It is unsuitable for customer distribution. The installed upgrade and approved guides remain unproved. See [first-client qualification](docs/engineering/bar-master-2026-12-22/first-client-qualification.md).
+
+The isolated 0291 database gates passed 97/24/1 tests. The local UI gate passed 26/26, including protected renewal drafts and prospective price reversal. Desktop, Legacy, contract and service typechecks passed. The full Bar suite still fails guide qualification because historical and approved assets are absent and current source requires fresh guide review. The 157-ID crosswalk remains partial or blocked and all three master phase gates remain open. See [0291 qualification](docs/engineering/bar-master-2026-12-22/qualification-0291.md) and [checkpoint](docs/engineering/bar-master-2026-12-22/checkpoint.md).
+
 ## 2026-12-22 — Bar first-client candidate
 
 Source includes guarded hospitality POS online updates, signed offline import, local service upgrade preflight, and Bar and Command Central master-plan work. Daily local Bar use remains offline. Growth and Multi-Outlet, loyalty in F34 and Growth aspects of W14 remain deferred.

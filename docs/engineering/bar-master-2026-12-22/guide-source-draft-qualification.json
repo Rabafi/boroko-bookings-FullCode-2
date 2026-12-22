@@ -1,0 +1,24 @@
+{
+  "scope": "Editorial review only. Approved manifest and canonical PDFs unchanged.",
+  "limitations": [
+    "Current manuscript additions follow the local review baseline.",
+    "Quick Start pagination and independent visual/accessibility review remain open.",
+    "These files are not eligible for release packaging."
+  ],
+  "drafts": [
+    {
+      "file": ".tmp/bar-guide-source-draft-2026-12-22/Tsa-Bonno-Bar-Customer-Manual-DRAFT.pdf",
+      "sha256": "3adf915432de82f4036bc026deae0e6a25e2fb42e6d86544999322331e45bf2c",
+      "pages": 15,
+      "outline_entries": 39,
+      "all_pages_marked_draft": true
+    },
+    {
+      "file": ".tmp/bar-guide-source-draft-2026-12-22/Tsa-Bonno-Bar-Quick-Start-DRAFT.pdf",
+      "sha256": "3d625b4d843ecb54f03d36a81cbd710abe2dfd00a55df53d911564d592fd726c",
+      "pages": 3,
+      "outline_entries": 14,
+      "all_pages_marked_draft": true
+    }
+  ]
+}

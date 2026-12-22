@@ -1,0 +1,7 @@
+initdb: PASS (C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2\initdb.log)
+start: PASS (C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2\start.log)
+bootstrap: PASS (C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2\bootstrap.log)
+service-build: PASS (C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2\service-build.log)
+service-tests: PASS (C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2\service-tests.log)
+stop: PASS (C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2\stop.log)
+Evidence retained; successful disposable data retired at C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\.tmp\bar-isolated-tests\2026-12-22T13-22-33-541Z-d19c2ae2

@@ -438,8 +438,10 @@ test('Offline Sell declutters so Record payment stays visible', () => {
   assert.match(terminal, /setTimeout\(\(\) => setStockNoticeMin\(true\), 8000\)/, 'Stock strip must collapse after a few seconds');
   // Green unlock success auto-dismisses instead of hiding the footer.
   assert.match(terminal, /setTimeout\(\(\) => setSuccessMessage\(""\), 6000\)/, 'Success strip must disappear after unlock so the cart stays usable');
-  // Undo-add is a slim pill that fades in ~2.5s, never the tall card.
-  assert.match(terminal, /setTimeout\(\(\) => setUndoAdd\(null\), 2500\)/, 'Undo add must disappear after 2-3 seconds so the cart stays usable');
+  // The fresh-line highlight fades; the guarded inverse remains available.
+  assert.match(terminal, /setTimeout\(\(\) => setLastAdded\(null\), 2500\)/, 'Fresh-line highlight must fade after 2-3 seconds');
+  assert.match(terminal, /onClick=\{undoBasketEdit\}>Undo last edit/);
+  assert.match(terminal, /applyBasketInverse\(cartRef\.current, inverse/);
   // Compact Sell: ONLY the cart list scrolls; the footer never scrolls and
   // Record payment stays on screen as the basket grows.
   assert.match(terminal, /ONLY the cart list scrolls/, 'Sell layout must reserve scrolling for the cart list alone');

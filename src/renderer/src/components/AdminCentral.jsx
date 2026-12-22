@@ -7,6 +7,7 @@ import { readPendingSupportIntent, savePendingSupportIntent } from './command-ce
 import { readSupportLifecycleIntent, saveSupportLifecycleIntent, clearSupportLifecycleIntent } from './command-central/supportLifecycleIntent.js'
 import { readCompanyLifecycleIntent, saveCompanyLifecycleIntent, completeCompanyLifecycleIntent, listCompanyLifecycleIntents } from './command-central/companyLifecycleIntent.js'
 import { createLeadDraftWriter, decodeLeadDraft, encodeLeadDraft, rebaseLeadDraft } from './command-central/leadDraftPersistence.js'
+import { decodeBroadcastDrafts, encodeBroadcastDrafts, upsertBroadcastDraft } from './command-central/broadcastDraftPersistence.js'
 import { CC_ADVANCED_DESTINATIONS, CC_EVERYDAY_DESTINATIONS, CC_SECONDARY_DESTINATIONS, destinationForSection } from './command-central/destinations.js'
 import { routeActionForResult } from './command-central/searchAdapter.js'
 import SearchOverlay from './command-central/SearchOverlay.jsx'
@@ -1924,6 +1925,14 @@ function FeatureFlags({ companies, licenses }) {
  * @param {{companies?: AdminCompanyRecord[]}} props
  */
 function Broadcasts({ companies = [] } = {}) {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = commandCentralOperatorScope(user, authRuntimeStatus)
+  return scope ? <ScopedBroadcasts key={scope} companies={companies} operatorId={String(user?.id)} />
+    : <p className="text-xs text-amber-300">Sign in to review announcements and local drafts.</p>
+}
+
+/** @param {{companies?:AdminCompanyRecord[],operatorId:string}} props */
+function ScopedBroadcasts({ companies = [], operatorId }) {
   const toast = useToast()
   const [broadcasts, setBroadcasts] = useState([])
   const [showForm, setShowForm] = useState(false)
@@ -1934,7 +1943,15 @@ function Broadcasts({ companies = [] } = {}) {
   const [loading, setLoading] = useState(true)
   const [reviewSnapshot, setReviewSnapshot] = useState(/** @type {Record<string, unknown>|null} */ (null))
   const [reviewError, setReviewError] = useState('')
-  const [localDrafts, setLocalDrafts] = useState(/** @type {Array<Record<string, unknown>>} */ ([]))
+  const [localDrafts, setLocalDrafts] = useState(/** @type {import('./command-central/broadcastDraftPersistence.js').BroadcastDraft[]} */ ([]))
+  const [draftRevision, setDraftRevision] = useState(0)
+  const [draftScopeKey, setDraftScopeKey] = useState('')
+  const [draftReady, setDraftReady] = useState(false)
+  const [draftError, setDraftError] = useState('')
+  const [draftBusy, setDraftBusy] = useState(false)
+  const draftBusyRef = useRef(false)
+  const draftGeneration = useRef(0)
+  const [editingDraftId, setEditingDraftId] = useState(/** @type {string|null} */ (null))
   const [archiveTarget, setArchiveTarget] = useState(/** @type {Record<string, unknown>|null} */ (null))
   const [loadError, setLoadError] = useState('')
 
@@ -1953,6 +1970,45 @@ function Broadcasts({ companies = [] } = {}) {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  const loadDrafts = useCallback(async () => {
+    const generation = ++draftGeneration.current
+    setDraftReady(false); setDraftError('')
+    try {
+      const result = await window.api.admin.getBroadcastDrafts(operatorId)
+      if (!result.scopeKey) throw new Error('The protected draft scope is unavailable.')
+      const stored = result.draft
+      const drafts = decodeBroadcastDrafts(stored?.text || '')
+      if (generation !== draftGeneration.current) return
+      setLocalDrafts(drafts); setDraftRevision(stored?.revision || 0); setDraftScopeKey(result.scopeKey); setDraftReady(true)
+    } catch (error) {
+      if (generation === draftGeneration.current) setDraftError(error?.message || 'Protected broadcast drafts are unavailable.')
+    }
+  }, [operatorId])
+  useEffect(() => {
+    void loadDrafts()
+    return () => { draftGeneration.current++ }
+  }, [loadDrafts])
+
+  /** @param {import('./command-central/broadcastDraftPersistence.js').BroadcastDraft[]} drafts */
+  const persistDrafts = async (drafts) => {
+    if (!draftReady || draftBusyRef.current) return false
+    const generation = draftGeneration.current
+    draftBusyRef.current = true; setDraftBusy(true); setDraftError('')
+    try {
+      const text = encodeBroadcastDrafts(drafts)
+      const stored = await window.api.admin.saveBroadcastDrafts(operatorId, draftScopeKey, text, draftRevision)
+      if (generation !== draftGeneration.current) return false
+      if (stored.text !== text || stored.revision !== draftRevision + 1) throw new Error('The draft receipt could not be verified. Reload the protected drafts.')
+      setLocalDrafts(drafts); setDraftRevision(stored.revision)
+      return true
+    } catch (error) {
+      if (generation === draftGeneration.current) setDraftError(error?.message || 'The protected draft could not be saved.')
+      return false
+    } finally {
+      if (generation === draftGeneration.current) { draftBusyRef.current = false; setDraftBusy(false) }
+    }
+  }
 
   // Frozen audience basis: enabled companies in scope; disabled companies
   // are the exclusions. An empty/unloaded directory freezes as unknown.
@@ -1985,6 +2041,7 @@ function Broadcasts({ companies = [] } = {}) {
     setShowForm(false)
     setReviewSnapshot(null)
     setReviewError('')
+    setEditingDraftId(null); setForm(emptyForm)
   }
 
   /** @param {string} text */
@@ -2008,8 +2065,12 @@ function Broadcasts({ companies = [] } = {}) {
       return
     }
     if (reviewSnapshot.scheduleMode !== 'post_now') {
-      setLocalDrafts(prev => [reviewSnapshot, ...prev])
+      try {
+        const drafts = upsertBroadcastDraft(localDrafts, form, editingDraftId, crypto.randomUUID(), new Date().toISOString())
+        if (!await persistDrafts(drafts)) return
+      } catch (error) { setDraftError(error?.message || 'The protected draft could not be saved.'); return }
       setReviewSnapshot(null)
+      setShowForm(false); setEditingDraftId(null); setForm(emptyForm)
       toast.success('Saved as a local draft — nothing was posted or sent.')
       return
     }
@@ -2073,6 +2134,10 @@ function Broadcasts({ companies = [] } = {}) {
           <button onClick={load} className="text-xs text-amber-100 underline">Retry</button>
         </div>
       )}
+
+      {draftError && <div role="alert" className="rounded-xl border border-amber-500/30 p-3 text-xs text-amber-200">
+        {draftError} <button type="button" disabled={draftBusy} onClick={() => void loadDrafts()} className="underline">Reload protected drafts</button>
+      </div>}
 
       {showForm && (
         <div className="bg-gray-800 border border-gray-700 rounded-xl p-5 space-y-4">
@@ -2154,7 +2219,7 @@ function Broadcasts({ companies = [] } = {}) {
                 <p key={String(reason)} className="text-[11px] text-amber-300">{String(reason)}</p>
               ))}
               <div className="flex flex-wrap gap-3">
-                <button onClick={postReviewed} disabled={saving || !reviewStaleReason?.current}
+                <button onClick={postReviewed} disabled={saving || draftBusy || (reviewSnapshot.scheduleMode !== 'post_now' && !draftReady) || !reviewStaleReason?.current}
                   className={`flex-1 ${btn()} py-2 rounded-lg text-sm font-medium disabled:opacity-60`}>
                   {saving ? 'Posting…' : reviewSnapshot.scheduleMode === 'post_now' ? 'Post Announcement' : 'Save Local Draft'}
                 </button>
@@ -2171,10 +2236,16 @@ function Broadcasts({ companies = [] } = {}) {
       {localDrafts.length > 0 && (
         <div className="bg-gray-800 border border-gray-700 rounded-xl p-4 space-y-2" role="group" aria-label="Local broadcast drafts">
           <p className="text-xs font-semibold text-white">Local drafts (not posted or sent)</p>
-          {localDrafts.map((d, i) => (
-            <div key={i} className="flex items-center gap-3">
-              <p className="flex-1 min-w-0 text-xs text-gray-300 truncate">{String(d.title || 'Untitled')} — {String(d.message || '')}</p>
-              <button onClick={() => copyDraftText(`${String(d.title || '')}\n${String(d.message || '')}`)} className="text-xs text-purple-400 hover:text-purple-300 shrink-0">Copy</button>
+          {localDrafts.map((d) => (
+            <div key={d.id} className="flex items-center gap-3">
+              <p className="flex-1 min-w-0 text-xs text-gray-300 truncate">{d.form.title || 'Untitled'} — {d.form.message}</p>
+              <button type="button" disabled={draftBusy} onClick={() => {
+                setForm({ ...d.form }); setEditingDraftId(d.id); setReviewSnapshot(null); setReviewError(''); setShowForm(true)
+              }} className="text-xs text-purple-400 underline">Review</button>
+              <button onClick={() => copyDraftText(`${d.form.title}\n${d.form.message}`)} className="text-xs text-purple-400 hover:text-purple-300 shrink-0">Copy</button>
+              <button type="button" disabled={draftBusy || !draftReady} onClick={() => {
+                if (window.confirm('Remove this protected local draft?')) void persistDrafts(localDrafts.filter(item => item.id !== d.id))
+              }} className="text-xs text-gray-300 underline">Remove</button>
             </div>
           ))}
         </div>

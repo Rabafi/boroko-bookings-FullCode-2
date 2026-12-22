@@ -48,3 +48,8 @@
 "NEXT35-lead-20261222","Stock manager","Review observed supplier order-to-receipt days","Pending pagination","source+focused tests+browser fixture","S37","candidate capture; PDF review pending"
 "NEXT36-profit-20261222","Manager with accounting access","Review posted POS gross profit and journal sources","Pending pagination","source+focused tests+browser fixture","S38","candidate capture; PDF review pending"
 "NEXT35-expiry-20261222","Stock manager","Review verified dated stock lots and quarantine","Pending pagination","source+focused tests+browser fixture","S39","candidate capture; PDF review pending"
+"NEXT35-supplier-20261222","Stock manager","Review confirmed unit cost and save preferred supplier","Pending pagination","source+focused tests+browser fixture","S40","candidate capture; PDF review pending"
+"NEXT33-purchasing-20261222","Catalogue manager with purchasing access","Review outstanding purchase order lines before archiving stock","Pending pagination","source+focused tests+browser fixture","S41","candidate capture; PDF review pending"
+"NEXT33-slow-movers-20261222","Catalogue manager with report access","Review stocked products with a verified old recorded sale","Pending pagination","source+focused tests+browser fixture","S42","candidate capture; PDF review pending"
+"NEXT32-basket-history-20261222","Cashier","Undo recent uncommitted basket edits","Pending pagination","source+focused tests+browser fixture","S43","candidate capture; PDF review pending"
+"NEXT33-price-reversal-20261222","Owner with catalogue access","Review and approve a prospective price reversal and check the original operation","Pending pagination","source+focused tests+browser fixture","S44","candidate capture; PDF review pending"

@@ -1,6 +1,6 @@
 import { BAR_LOCAL_ERROR_CODES, BarLocalError } from './errors.js'
 import { validateLocalLogoPngDataUrl } from './localLogo.js'
-import { validateCataloguePriceBatch, validateCataloguePricePreview } from './cataloguePriceBatch.js'
+import { validateCataloguePriceBatch, validateCataloguePricePreview, validateCataloguePriceReversal, validateCataloguePriceReversalPreview } from './cataloguePriceBatch.js'
 import {
   array, boolean, dateString, enumeration, fail, integer, keys, longText, money, monthString,
   object, optionalBoolean, optionalInteger, optionalMoney, optionalString, optionalUuid,
@@ -2605,6 +2605,7 @@ const commandDefinitions = {
   'catalogue.upsert': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateCatalogueUpsert, description: 'Create or version-update a catalogue product with stale-write protection.' },
   'catalogue.bar_product.save': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateBarProductSave, description: 'Atomically save a Bar product, its shared stock identity, pack recipes and one-time opening stock.' },
   'catalogue.price.batch': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: CAPABILITIES.POS_DISCOUNT, validate: validateCataloguePriceBatch, description: 'Apply an independently approved, versioned catalogue price batch.' },
+  'catalogue.price.reverse': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: CAPABILITIES.POS_DISCOUNT, validate: validateCataloguePriceReversal, description: 'Create an independently approved prospective reversal of a committed price batch.' },
   'catalogue.stock_item.save': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, approval: null, validate: validateStockItemSave, description: 'Create counted stock or edit stock metadata without changing sellability, tax or on-hand quantities.' },
   'catalogue.availability.set': { version: 1, capability: CAPABILITIES.MENU_MANAGE, approval: null, validate: validateCatalogueAvailability, description: 'Mark a catalogue product available or sold out in the current outlet.' },
   'expense.create': { version: 1, capability: CAPABILITIES.ACCOUNTING_MANAGE, approval: null, validate: validateExpenseCreate, description: 'Record an outlet expense and post its balanced journal entry.' },
@@ -2805,6 +2806,7 @@ const queryDefinitions = {
   'sales.list': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to', 'limit', 'cursor']) },
   'sales.suggestions': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: (payload) => validateQueryFilters(payload, []) },
   'catalogue.price_preview': { version: 1, capability: CAPABILITIES.MENU_MANAGE, validate: validateCataloguePricePreview },
+  'catalogue.price_reversal_preview': { version: 1, capability: CAPABILITIES.MENU_MANAGE, validate: validateCataloguePriceReversalPreview },
   'reports.sales_controls': { version: 1, capability: CAPABILITIES.POS_REPORTS, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'from', 'to']) },
   'sales.mine': { version: 1, capability: CAPABILITIES.POS_VIEW, validate: validateSalesMineQuery },
   'sales.quote': { version: 1, capability: CAPABILITIES.POS_MANAGE, validate: validateSalesQuoteQuery },

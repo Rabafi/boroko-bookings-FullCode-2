@@ -1077,6 +1077,10 @@ export interface DesktopApi {
     updateLicense(id: string, updates: unknown): Promise<unknown>;
     deleteLicense(id: string): Promise<unknown>;
     getBroadcasts(): Promise<unknown>;
+    getRenewalDrafts(operator: string): Promise<{ scopeKey: string; draft: { text: string; revision: number; updatedAt: string } | null }>;
+    saveRenewalDrafts(operator: string, scopeKey: string, text: string, revision: number): Promise<{ text: string; revision: number; updatedAt: string }>;
+    getBroadcastDrafts(operator: string): Promise<{ scopeKey: string; draft: { text: string; revision: number; updatedAt: string } | null }>;
+    saveBroadcastDrafts(operator: string, scopeKey: string, text: string, revision: number): Promise<{ text: string; revision: number; updatedAt: string }>;
     getActiveBroadcasts(): Promise<unknown>;
     createBroadcast(data: unknown): Promise<unknown>;
     updateBroadcast(id: string, data: unknown): Promise<unknown>;

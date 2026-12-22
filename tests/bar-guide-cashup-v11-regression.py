@@ -66,7 +66,10 @@ def source_checks():
  # Personal offline review can approve provisional counts with no server totals; manual warns to wait.
  assert 'provisionalReview' in text['cash_close'] and 'accepts the counted cash' in text['cash_close']
  # Drawer summary skips unknown outlet states; the customer guide must require per-outlet checks.
- assert "period === 'unknown' || !period" in text['cash_close'] and 'setDrawerReviewCounts({ awaiting, open, loaded: true })' in text['cash_close']
+ assert 'Promise.allSettled(allOutlets.map(readDrawer))' in text['cash_close']
+ assert 'failures.push(' in text['cash_close'] and 'if (!period) continue' in text['cash_close']
+ assert 'setDrawerReviewCounts({ awaiting, open, loaded: failures.length === 0 })' in text['cash_close']
+ assert 'setDrawerReadError(failures.length ?' in text['cash_close']
  assert 'MAX_PROOF_BYTES = 8 * 1024 * 1024' in text['proof']
  assert 'Proof files must be between 1 byte and 8 MB' in text['domain']
  assert 'Durable upload remains unregistered for supervisor recovery' in text['domain']

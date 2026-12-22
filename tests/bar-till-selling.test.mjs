@@ -35,7 +35,7 @@ test('basket supports direct quantity entry without imposing new rules', () => {
   assert.match(source, /inputMode="decimal"/)
   // Zero/negative removes, non-numeric is ignored, positives pass through:
   // integer policy stays downstream where it already lives.
-  assert.match(source, /if \(qty <= 0\) \{\s*\n\s*setCart\(\(prev\) => prev\.filter/)
+  assert.match(source, /if \(qty <= 0\) \{\s*\n\s*editCart\(\(prev\) => prev\.filter\(\(c\) => c\.id !== id\), "Remove item"\)/)
   assert.match(source, /if \(!Number\.isFinite\(qty\)\) return;/)
   assert.equal(/Number\.isInteger\(qty\)/.test(source), false)
 })
@@ -45,11 +45,14 @@ test('basket lines distinguish packs, highlight the last add, and offer Undo', (
   assert.match(source, /packBadgeLabel/)
   assert.match(source, /template_pack_size/)
   assert.match(source, /scrollIntoView\?\.?\(\{ block: "nearest" \}\)/)
-  assert.match(source, /Removed \{lastRemoved\.line\.item_name\}/)
+  assert.match(source, /createBasketInverse\(previous, next, label\)/)
+  assert.match(source, /editCart\(\(prev\) => prev\.filter\(\(c\) => c\.id !== id\), "Remove item"\)/)
+  assert.match(source, /onClick=\{undoBasketEdit\}>Undo last edit/)
+  assert.match(source, /applyBasketInverse\(cartRef\.current, inverse/)
   // Confirm copy is split across the ConfirmDialog title and message props.
   assert.match(source, /"Clear this sale\?"/)
   assert.match(source, /"All unpaid lines will be removed\."/)
-  assert.match(source, /prev\.some\(\(c\) => c\.id === line\.id\)/)
+  assert.match(source, /if \(!inverse \|\| showPayment \|\| holding \|\| submitting \|\| compBusy\) return/)
 })
 
 test('Till shows the open-tab count and resumed-tab identity', () => {

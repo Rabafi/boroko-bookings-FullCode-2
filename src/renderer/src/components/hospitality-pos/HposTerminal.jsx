@@ -56,8 +56,8 @@ import { POSReceipt } from "../shared/POSReceipt";
 import { createLocalHposTillApi } from "./bar-local/nativeTillApi.js";
 import { buildProductSearchIndex, countUnfilteredMatches, filterIndexedProducts, lookupBarcode } from "./bar-local/productSearchIndex.js";
 import PriceCheckDialog from "./bar-local/PriceCheckDialog";
-import { parseQuickQuantity, undoBasketAddition } from "./bar-local/basketEdits.js";
-import { compatibleSalesAlternatives, decodeSalesSuggestions, isEligibleSalesSuggestion, visibleSalesSuggestions } from "./bar-local/salesSuggestions.js";
+import { appendBasketInverse, applyBasketInverse, createBasketInverse, parseQuickQuantity } from "./bar-local/basketEdits.js";
+import { compatibleSalesAlternatives, decodeSalesSuggestions, freezeBasketSuggestions, isEligibleSalesSuggestion, visibleFrozenBasketSuggestions } from "./bar-local/salesSuggestions.js";
 import SalesAlternativesDialog from "./bar-local/SalesAlternativesDialog";
 import { buildTerminalFingerprintInput, cashOptions, centsToMoney, moneyToCents } from "./bar-local/tenderMath.js";
 import {
@@ -1155,7 +1155,37 @@ export default function HposTerminal() {
   const [lowStockMap, setLowStockMap] = useState(/** @type {HposLowStockMap} */ ({}));
   // The basket is assembled from menu actions and persisted/resumed tab rows.
   // Existing recovery and malformed-row behavior is unchanged.
-  const [cart, setCart] = useState(/** @type {HposCartLine[]} */ ([]));
+  const [cart, setCartState] = useState(/** @type {HposCartLine[]} */ ([]));
+  const cartRef = useRef(/** @type {HposCartLine[]} */ ([]));
+  const basketHistoryRef = useRef(/** @type {ReturnType<typeof createBasketInverse>[]} */ ([]));
+  const [basketHistory, setBasketHistory] = useState(/** @type {ReturnType<typeof createBasketInverse>[]} */ ([]));
+  const clearBasketHistory = useCallback(() => {
+    if (basketHistoryRef.current.length) {
+      basketHistoryRef.current = [];
+      setBasketHistory([]);
+    }
+  }, []);
+  // Untracked replacements include restored/resumed baskets and committed work.
+  // They always retire the previous basket's inverse history.
+  const setCart = useCallback((update) => {
+    const previous = cartRef.current;
+    const next = typeof update === "function" ? update(previous) : update;
+    if (next === previous) return;
+    clearBasketHistory();
+    cartRef.current = next;
+    setCartState(next);
+  }, [clearBasketHistory]);
+  const editCart = useCallback((update, label) => {
+    const previous = cartRef.current;
+    const next = update(previous);
+    const inverse = createBasketInverse(previous, next, label);
+    if (!inverse) return;
+    const history = appendBasketInverse(basketHistoryRef.current, inverse);
+    basketHistoryRef.current = history;
+    setBasketHistory(history);
+    cartRef.current = next;
+    setCartState(next);
+  }, []);
   const [localSaleQuoteState, setLocalSaleQuoteState] = useState(null);
   const [localSaleQuoteError, setLocalSaleQuoteError] = useState("");
   const [localTabQuoteState, setLocalTabQuoteState] = useState(null);
@@ -1169,8 +1199,6 @@ export default function HposTerminal() {
   const [lastAdded, setLastAdded] = useState(/** @type {null | {key: string | number, at: number}} */ (null));
   // One-level local undo for the most recent basket add (mis-taps only —
   // never touches a paid order). Snackbars auto-expire; no financial state.
-  const [undoAdd, setUndoAdd] = useState(/** @type {null | {menuItemId: string, lineId: string | number, name: string, at: number, quantity:number, previousQuantity:number}} */ (null));
-  const [lastRemoved, setLastRemoved] = useState(/** @type {null | {line: HposCartLine, index: number}} */ (null));
   const [favourites, setFavourites] = useState(/** @type {string[]} */ ([]));
   const [openTabCount, setOpenTabCount] = useState(0);
   // Shared drawers reconcile every sale inside one open period. The domain
@@ -1255,7 +1283,6 @@ export default function HposTerminal() {
     return undefined;
   }, []);
   const restoredScopeRef = useRef(/** @type {string | null} */ (null));
-  const undoTimerRef = useRef(null);
   const [search, setSearch] = useState("");
   const [savedPreSearchCategory, setSavedPreSearchCategory] = useState(/** @type {string | null} */ (null));
   const [selectedOutlet, setSelectedOutlet] = useState(/** @type {HposOutletRecord | null} */ (null));
@@ -1265,9 +1292,6 @@ export default function HposTerminal() {
     setFavourites(readTillFavourites(lodgeId, selectedOutlet?.id));
   }, [lodgeId, selectedOutlet?.id]);
 
-  useEffect(() => () => {
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-  }, []);
 
   // The last-added highlight is transient: tint + scroll only while fresh.
   useEffect(() => {
@@ -1275,15 +1299,6 @@ export default function HposTerminal() {
     const timer = window.setTimeout(() => setLastAdded(null), 2500);
     return () => window.clearTimeout(timer);
   }, [lastAdded]);
-
-  // Undo affordance expires so a stale snackbar never clears a later basket.
-  // 2.5s: long enough to catch a mis-tap, short enough to never crowd the
-  // payment footer during a fast round.
-  useEffect(() => {
-    if (!undoAdd) return undefined;
-    const timer = window.setTimeout(() => setUndoAdd(null), 2500);
-    return () => window.clearTimeout(timer);
-  }, [undoAdd]);
 
   const toggleFavourite = useCallback(/** @param {string} menuItemId */ (menuItemId) => {
     if (!menuItemId) return;
@@ -1353,7 +1368,11 @@ export default function HposTerminal() {
     mobile_money: "",
   });
   const [tipAmount, setTipAmount] = useState("");
-  const [showPayment, setShowPayment] = useState(false);
+  const [showPayment, setShowPaymentState] = useState(false);
+  const setShowPayment = useCallback((open) => {
+    if (open) clearBasketHistory();
+    setShowPaymentState(open);
+  }, [clearBasketHistory]);
   // Derived AFTER all state above: reading any useState binding before its
   // declaration throws "Cannot access '...' before initialization" on every
   // render and lands the whole Till on the recovery screen (this line once
@@ -3535,6 +3554,9 @@ export default function HposTerminal() {
     ? `hpos:suggestions:${lodgeId}:${selectedOutlet.id}` : "";
   const [suggestionPreference, setSuggestionPreference] = useState(/** @type {{key:string, enabled:boolean}|null} */ (null));
   const [suggestionData, setSuggestionData] = useState(/** @type {{key:string, menu:unknown, aggregate:ReturnType<typeof decodeSalesSuggestions>}|null} */ (null));
+  const [frozenBasketSuggestions, setFrozenBasketSuggestions] = useState(
+    /** @type {{snapshot:ReturnType<typeof freezeBasketSuggestions>}|null} */ (null)
+  );
   const suggestionsEnabled = Boolean(suggestionKey && suggestionPreference?.key === suggestionKey && suggestionPreference.enabled);
   useEffect(() => {
     let enabled = false;
@@ -3577,6 +3599,14 @@ export default function HposTerminal() {
   }, [suggestionsEnabled, suggestionActor, suggestionScope, lodgeId, selectedOutlet?.id, emptyBasket, tillMenuItems]);
   const suggestionAggregate = suggestionData?.key === suggestionScope && suggestionData.menu === tillMenuItems && suggestionsEnabled
     && suggestionData.aggregate && suggestionData.aggregate.validUntil > Date.now() ? suggestionData.aggregate : null;
+  // Capture once when the basket starts. If evidence is unavailable at that
+  // point, keep suggestions hidden until the next basket. Scope changes and
+  // expiry can hide a capture but never replace it during an active sale.
+  useEffect(() => {
+    setFrozenBasketSuggestions((previous) => emptyBasket ? null : previous || {
+      snapshot: freezeBasketSuggestions(suggestionAggregate, cart[0]?.menu_item_id, suggestionScope)
+    });
+  }, [emptyBasket, cart, suggestionAggregate, suggestionScope]);
   useEffect(() => {
     if (!suggestionData?.aggregate) return;
     const timer = window.setTimeout(() => setSuggestionData(null),
@@ -3597,14 +3627,13 @@ export default function HposTerminal() {
     if (!suggestionAggregate) return [];
     const selected = cart.map((line) => line.menu_item_id);
     const catalogue = suggestionCatalogue;
-    const anchor = selected[0];
-    const candidates = anchor ? visibleSalesSuggestions({
-      aggregate: suggestionAggregate, scope: suggestionAggregate.scope, revision: suggestionAggregate.revision,
-      anchor, selected, catalogue
+    const candidates = !emptyBasket ? visibleFrozenBasketSuggestions({
+      frozen: frozenBasketSuggestions?.snapshot, scopeKey: suggestionScope, aggregate: suggestionAggregate,
+      selected, catalogue
     }).map((row) => row.id) : suggestionAggregate.favourites.filter((id) =>
       catalogue.some((item) => item.id === id && isEligibleSalesSuggestion(item)));
     return candidates.map((id) => tillMenuItems.find((item) => item.id === id)).filter(Boolean).slice(0, 3);
-  }, [suggestionAggregate, cart, tillMenuItems, suggestionCatalogue]);
+  }, [suggestionAggregate, cart, tillMenuItems, suggestionCatalogue, emptyBasket, frozenBasketSuggestions, suggestionScope]);
   const alternatives = useMemo(() => {
     if (!alternativeItem || !suggestionsEnabled) return [];
     const source = { ...alternativeItem, priceCents: moneyToCents(alternativeItem.price) };
@@ -3660,7 +3689,7 @@ export default function HposTerminal() {
       // Automatic sold-out: never let the basket exceed the counted stock.
       // The server re-checks at Pay regardless; this stops the extra taps
       // before they reach the error stage.
-      const existing = cart.find((c) => c.menu_item_id === item.id);
+      const existing = cartRef.current.find((c) => c.menu_item_id === item.id);
       const existingQty = existing
         ? Number(existing.quantity || 0)
         : 0;
@@ -3669,9 +3698,8 @@ export default function HposTerminal() {
         setSubmitError(onHandBlock);
         return false;
       }
-      const lineId = existing ? existing.id : Date.now();
-      setUndoAdd({ menuItemId: item.id, lineId, name: item.name, at: Date.now(), quantity, previousQuantity: existingQty });
-      setCart((prev) => {
+      const lineId = existing ? existing.id : crypto.randomUUID();
+      editCart((prev) => {
         const current = prev.find((c) => c.menu_item_id === item.id);
         if (current) {
           return prev.map((c) =>
@@ -3697,11 +3725,11 @@ export default function HposTerminal() {
             barcode: item.barcode || null,
           },
         ];
-      });
+      }, `Add ${item.name}`);
       playTillBeep();
       return true;
     },
-    [cart, location.state?.tabId, onHandRefusal, provisionalBlock, registerTillActivity, getStockIssue],
+    [editCart, location.state?.tabId, onHandRefusal, provisionalBlock, registerTillActivity, getStockIssue],
   );
 
   const outletName = useCallback(
@@ -3868,10 +3896,8 @@ export default function HposTerminal() {
   }, [scanQuantity, clearScanQuantity]);
   useEffect(() => {
     clearScanQuantity();
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    setLastRemoved(null);
-    setUndoAdd(null);
-  }, [user?.id, verifiedOperator?.id, selectedOutlet?.id, showPayment, clearScanQuantity]);
+    clearBasketHistory();
+  }, [user?.id, verifiedOperator?.id, selectedOutlet?.id, showPayment, clearScanQuantity, clearBasketHistory]);
 
   // A wedge scanner is a keyboard, so capture fast keystrokes at page level
   // when Till controls have focus. Editable payment/PIN fields suspend it.
@@ -3997,13 +4023,13 @@ export default function HposTerminal() {
       }
     }
     if (qty <= 0) {
-      setCart((prev) => prev.filter((c) => c.id !== id));
+      editCart((prev) => prev.filter((c) => c.id !== id), "Remove item");
     } else {
-      setCart((prev) =>
+      editCart((prev) =>
         prev.map((c) => (c.id === id ? { ...c, quantity: qty } : c)),
-      );
+      "Change quantity");
     }
-  }, [cart, onHandRefusal, registerTillActivity]);
+  }, [cart, editCart, onHandRefusal, registerTillActivity]);
 
   // Direct quantity entry preserves Till behavior: any positive quantity is
   // accepted (per-caller integer rules are enforced downstream, never here),
@@ -4025,27 +4051,18 @@ export default function HposTerminal() {
       }
     }
     if (qty <= 0) {
-      setCart((prev) => prev.filter((c) => c.id !== id));
+      editCart((prev) => prev.filter((c) => c.id !== id), "Remove item");
     } else {
-      setCart((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, quantity: qty } : c)),
-      );
+      editCart((prev) => prev.map((c) => (c.id === id ? { ...c, quantity: qty } : c)), "Change quantity");
     }
-  }, [cart, onHandRefusal, registerTillActivity]);
+  }, [cart, editCart, onHandRefusal, registerTillActivity]);
 
   /** @type {(id: string | number) => void} */
   const removeLine = useCallback((id) => {
     registerTillActivity();
     setSubmitError("");
-    setCart((prev) => {
-      const index = prev.findIndex((c) => c.id === id);
-      if (index < 0) return prev;
-      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = window.setTimeout(() => setLastRemoved(null), 6000);
-      setLastRemoved({ line: prev[index], index });
-      return prev.filter((c) => c.id !== id);
-    });
-  }, [registerTillActivity]);
+    editCart((prev) => prev.filter((c) => c.id !== id), "Remove item");
+  }, [editCart, registerTillActivity]);
 
   const beginComp = (line) => {
     setCompLineId(line?.id ?? null);
@@ -4087,6 +4104,7 @@ export default function HposTerminal() {
       setCompError("Choose the exact standalone product line to comp.");
       return;
     }
+    clearBasketHistory();
     setCompBusy(true);
     setCompError("");
     try {
@@ -4111,23 +4129,49 @@ export default function HposTerminal() {
     }
   };
 
-  const undoRemove = useCallback(() => {
-    if (!lastRemoved) return;
-    const { line, index } = lastRemoved;
-    const block = onHandRefusal(line.menu_item_id, line.depletion_qty || 1, line.item_name, line.quantity, line.category);
-    if (block) {
-      setSubmitError(block);
-      return;
-    }
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    setLastRemoved(null);
-    setCart((prev) => {
-      if (prev.some((c) => c.id === line.id)) return prev;
-      const next = [...prev];
-      next.splice(Math.min(index, next.length), 0, line);
-      return next;
+  const undoBasketEdit = useCallback(() => {
+    const history = basketHistoryRef.current;
+    const inverse = history[history.length - 1];
+    if (!inverse || showPayment || holding || submitting || compBusy) return;
+    let reason = "The basket changed. Review the current items before continuing.";
+    const restored = applyBasketInverse(cartRef.current, inverse, (next, edit) => {
+      for (const change of edit.changes) {
+        if (!change.before) continue;
+        const line = change.before;
+        const menu = tillMenuItems.find((item) => item.id === line.menu_item_id);
+        const checked = revalidateBasketLines([line], tillMenuItems);
+        if (!menu || checked.dropped || checked.repriced || getStockIssue(menu) !== "ok" || provisionalBlock(menu)) {
+          reason = "This item or its price changed. Refresh the menu and add the current item again.";
+          return false;
+        }
+        if (line.modifiers?.length) {
+          if (modifiersReady !== "ready" || line.modifiers.some((selected) => {
+            const group = modifierGroups.find((entry) => String(entry.id) === String(selected.group_id) && entry.active !== false);
+            const option = group?.options?.find((entry) => String(entry.id) === String(selected.id));
+            return !option || Number(option.price_delta || 0) !== Number(selected.price_delta || 0);
+          })) {
+            reason = "A saved modifier or its price changed. Review the item options again.";
+            return false;
+          }
+        }
+        const quantity = next.filter((entry) => entry.menu_item_id === line.menu_item_id)
+          .reduce((total, entry) => total + Number(entry.quantity || 0), 0);
+        const block = onHandRefusal(line.menu_item_id, menu.depletion_qty || 1, menu.name, quantity, menu.category);
+        if (block) { reason = block; return false; }
+      }
+      return true;
     });
-  }, [lastRemoved, onHandRefusal]);
+    if (!restored) { setSubmitError(reason); return; }
+    const remaining = history.slice(0, -1);
+    basketHistoryRef.current = remaining;
+    setBasketHistory(remaining);
+    cartRef.current = restored;
+    setCartState(restored);
+    setSubmitError("");
+    setLastAdded(null);
+    registerTillActivity();
+  }, [showPayment, holding, submitting, compBusy, tillMenuItems, getStockIssue, provisionalBlock, onHandRefusal,
+    modifiersReady, modifierGroups, registerTillActivity]);
 
   const clearCart = useCallback(() => {
     registerTillActivity();
@@ -4138,13 +4182,11 @@ export default function HposTerminal() {
     clearScanQuantity();
     setPendingConfirm(null);
     setSubmitError("");
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    setLastRemoved(null);
-    setUndoAdd(null);
     setCart([]);
+    clearBasketHistory();
     // Next customer: put the caret back in search so they can scan or type.
     requestAnimationFrame(() => searchRef.current?.focus());
-  }, [clearScanQuantity]);
+  }, [clearScanQuantity, clearBasketHistory, setCart]);
 
   // Payment open with a tender still untaken → soft role=status nudge after
   // 90s. Any tender/method change restarts the clock; closing payment clears it.
@@ -4180,17 +4222,6 @@ export default function HposTerminal() {
     setMultiAddItem(null);
     setMultiAddQty("2");
   }, [addToCart, multiAddItem, multiAddQty]);
-
-  // One-level local undo for the most recent basket add (mis-taps only —
-  // never touches a paid order). Preserve any subsequent edits.
-  const undoLastAdd = useCallback(() => {
-    if (!undoAdd) return;
-    registerTillActivity();
-    setSubmitError("");
-    setCart((prev) => undoBasketAddition(prev, undoAdd));
-    setUndoAdd(null);
-    setLastAdded(null);
-  }, [registerTillActivity, undoAdd]);
 
   // Same again: one tap rebuilds the previous sale from the live catalog
   // (fresh prices). Missing, unavailable or stock-blocked lines are skipped
@@ -4305,7 +4336,7 @@ export default function HposTerminal() {
   /** @param {HposCartLine} line @param {HposModifierOption} option @param {HposModifierGroup} group */
   const toggleModifier = (line, option, group) => {
     registerTillActivity();
-    setCart((previous) =>
+    editCart((previous) =>
       previous.map((entry) => {
         if (entry.id !== line.id) return entry;
         const selected = entry.modifiers || [];
@@ -4348,7 +4379,7 @@ export default function HposTerminal() {
           ),
         };
       }),
-    );
+    "Change item options");
   };
 
   /** @param {string | number} lineId @param {string} value */
@@ -4921,6 +4952,7 @@ export default function HposTerminal() {
       setSubmitError("The hold could not be stored safely on this device. Nothing was held; check storage and retry.");
       return;
     }
+    clearBasketHistory();
     setHolding(true);
     setSubmitError("");
     setSuccessMessage("");
@@ -5446,6 +5478,7 @@ export default function HposTerminal() {
       if (lock?.acquired && lock?.lockId) tabLockId = lock.lockId;
     }
 
+    clearBasketHistory();
     setSubmitting(true);
     setSubmitError("");
     setSuccessMessage("");
@@ -7480,42 +7513,10 @@ export default function HposTerminal() {
               </div>
             </div>
           )}
-          {lastRemoved && (
-            <div
-              role="status"
-              style={{
-                margin: "12px 16px 0",
-                padding: "10px 12px",
-                borderRadius: "10px",
-                background: "rgba(55,70,57,.07)",
-                border: "1px solid rgba(55,70,57,.16)",
-                color: "var(--bb-text)",
-                fontSize: "13px",
-                fontWeight: 600,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <span>Removed {lastRemoved.line.item_name}</span>
-              <button
-                type="button"
-                onClick={undoRemove}
-                style={{
-                  minHeight: "44px",
-                  padding: "0 14px",
-                  borderRadius: "9px",
-                  border: "1px solid rgba(55,70,57,.25)",
-                  background: "#fffdf8",
-                  color: "var(--bb-text)",
-                  fontSize: "13px",
-                  fontWeight: 800,
-                  cursor: "pointer",
-                }}
-              >
-                Undo
-              </button>
+          {!showPayment && basketHistory.length > 0 && (
+            <div role="status" aria-live="polite" className="hpos-inline-notice" style={{ margin: "8px 16px 0" }}>
+              <span>{basketHistory[basketHistory.length - 1]?.label}</span>{" "}
+              <button type="button" className="hpos-secondary-action" onClick={undoBasketEdit}>Undo last edit</button>
             </div>
           )}
           <div
@@ -7994,53 +7995,6 @@ export default function HposTerminal() {
               <span style={{ flex: 1 }}>
                 {submitError ? paymentFriendlyMessage(submitError, "Payment needs attention. Check the details above.") : successMessage}
               </span>
-            </div>
-          )}
-
-          {/* Undo-add is a slim one-line pill (never the tall success card) so
-              it never hides the cart or the payment footer. */}
-          {!submitError && !successMessage && undoAdd && (
-            <div
-              role="status"
-              aria-live="polite"
-              style={{
-                margin: "8px 16px 0",
-                minHeight: 32,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "4px 6px 4px 10px",
-                borderRadius: "999px",
-                background: "#fff7ef",
-                border: "1px solid rgba(201, 86, 53, 0.28)",
-                color: "var(--bb-text)",
-                fontSize: "12px",
-                fontWeight: 700,
-                lineHeight: 1.3,
-              }}
-            >
-              <ShoppingCart size={14} aria-hidden="true" />
-              <span style={{ flex: 1 }}>
-                {`${undoAdd.name} added`}
-              </span>
-              <button
-                type="button"
-                onClick={undoLastAdd}
-                style={{
-                  minHeight: 32,
-                  padding: "0 12px",
-                  borderRadius: "999px",
-                  border: "1px solid rgba(201,86,53,.35)",
-                  background: "#fff",
-                  color: "var(--bb-accent, #c95635)",
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                Undo
-              </button>
             </div>
           )}
 

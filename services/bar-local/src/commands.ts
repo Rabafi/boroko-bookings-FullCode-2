@@ -64,6 +64,7 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'catalogue.upsert': 'bar_local.cmd_catalogue_upsert',
   'catalogue.bar_product.save': 'bar_local.cmd_catalogue_bar_product_save',
   'catalogue.price.batch': 'bar_local.cmd_catalogue_price_batch',
+  'catalogue.price.reverse': 'bar_local.cmd_catalogue_price_reverse',
   'catalogue.stock_item.save': 'bar_local.cmd_catalogue_stock_item_save',
   'catalogue.availability.set': 'bar_local.cmd_catalogue_availability_set',
   'expense.create': 'bar_local.cmd_expense_create',

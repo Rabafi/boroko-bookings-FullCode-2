@@ -59,11 +59,32 @@ export function buildSalesSuggestions({ scope, coverage, sales, minAnchor = 20, 
 export function visibleSalesSuggestions({ aggregate, scope, revision, anchor, selected, catalogue }) {
   if (!aggregate || !sameScope(aggregate.scope, scope) || aggregate.revision !== revision
     || !Array.isArray(catalogue)) return []
+  return eligibleSuggestionRows(aggregate.candidates.get(anchor) || [], selected, catalogue)
+}
+
+function eligibleSuggestionRows(ids, selected, catalogue) {
+  if (!Array.isArray(ids) || !Array.isArray(catalogue)) return []
   const excluded = new Set(Array.isArray(selected) ? selected : [])
   const byId = new Map(catalogue.map((item) => [item.id, item]))
-  return (aggregate.candidates.get(anchor) || []).map((id) => byId.get(id))
+  return ids.map((id) => byId.get(id))
     .filter((item) => isEligibleSalesSuggestion(item) && !excluded.has(item.id))
     .map((item) => ({ id: item.id, priceCents: item.priceCents, reason: 'Often sold together' }))
+}
+
+// Freeze identities at the start of a basket. The current catalogue remains
+// authoritative for eligibility, and a changed or expired source hides the list.
+export function freezeBasketSuggestions(aggregate, anchor, scopeKey) {
+  if (!aggregate || !scopeKey || !anchor || !Number.isFinite(aggregate.validUntil)
+    || !(aggregate.candidates instanceof Map)) return null
+  return { scopeKey, scope: { ...aggregate.scope }, revision: aggregate.revision,
+    validUntil: aggregate.validUntil, ids: [...(aggregate.candidates.get(anchor) || [])].slice(0, 3) }
+}
+
+export function visibleFrozenBasketSuggestions({ frozen, scopeKey, aggregate, selected, catalogue, now = Date.now() }) {
+  if (!frozen || !aggregate || frozen.scopeKey !== scopeKey || !sameScope(frozen.scope, aggregate.scope)
+    || frozen.revision !== aggregate.revision || !Number.isFinite(frozen.validUntil)
+    || !Number.isFinite(aggregate.validUntil) || frozen.validUntil <= now || aggregate.validUntil <= now) return []
+  return eligibleSuggestionRows(frozen.ids, selected, catalogue)
 }
 
 // Accept only the scoped, bounded projection from the local authority. The

@@ -39,11 +39,11 @@ $nextProof = @(
   'Verify a separate physical copy and isolated restoration on a replacement machine.',
   'Exercise Command Central deep links and role changes on scoped records.',
   'Verify support case history, durable intent and independent receipt.',
-  'Verify staged grant, renewal, pricing and billing receipts.',
+  'Verify staged grant, renewal, pricing and billing receipts; protected local renewal drafts are not hosted invoices.',
   'Verify authorized communication, device, release and reset receipts in a safe staging environment.',
-  'Observe scanner, undo, repeat and mixed-tender recovery with physical peripherals.',
-  'Verify catalogue cleanup, independent bulk approval and prospective reversal.',
-  'Verify cold, returned, stale and disconnected sales suggestions in an independent session.',
+  'Observe scanner, bounded basket undo, repeat and mixed-tender recovery with physical peripherals.',
+  'Verify catalogue cleanup, independent bulk approval and prospective reversal; future scheduling requires a durable activation contract.',
+  'Verify cold, returned, stale and disconnected sales suggestions in an independent session with complete historical coverage.',
   'Verify complete trading-day and stockout evidence, supplier lead times and durable count jobs.',
   'Reconcile profit and expense explanations and verify identical phone snapshots.',
   'Verify cross-installation incident coverage and recurrence with authorized evidence.',
@@ -67,7 +67,13 @@ $result = foreach ($section in $sections) {
     Gate = $(if ($number -le 16) { 'Client readiness' } elseif ($number -le 31) { 'Feature completion' } else { 'Everyday experience' })
     Status = 'Partial'
     SourceIds = $($ids -join ';')
-    Evidence = 'source-crosswalk.csv'
+    Evidence = $(switch ($step) {
+      'NEXT-30' { 'source-crosswalk.csv; tests/bar-command-central-protected-renewal.test.mjs; cc30-renewal-draft-impact.md' }
+      'NEXT-32' { 'source-crosswalk.csv; tests/bar-local/basket-edits.test.mjs; docs/engineering/bar-master-2026-12-22/gate-basket.log' }
+      'NEXT-33' { 'source-crosswalk.csv; services/bar-local/tests/db-catalogue-price-reversal.test.mjs; docs/engineering/bar-master-2026-12-22/db-catalogue-price-reversal.log' }
+      'NEXT-34' { 'source-crosswalk.csv; services/bar-local/db/migrations/0289_persistent_sales_suggestions.sql; docs/engineering/bar-master-2026-12-22/db-persistent-sales-suggestions.log' }
+      default { 'source-crosswalk.csv' }
+    })
     NextProof = $nextProof[$number - 1]
   }
 }

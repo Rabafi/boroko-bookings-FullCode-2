@@ -1,0 +1,46 @@
+
+> tsa-bonno-hospitalityos@1.5.8 test:bar-local-ui
+> npm run typecheck:bar-local-finance && node scripts/test-bar-local-ui.mjs
+
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:bar-local-finance
+> tsc --project tsconfig.typecheck-bar-local-finance.json --pretty false
+
+
+> @tsa-bonno/bar-contracts@0.1.0 build
+> tsc -p tsconfig.json
+
+✔ bulk price preview is read-only and unknown application recovers the same operation (13320.2287ms)
+✔ large Command Central work lists page and clear on operator change (41374.8396ms)
+✔ Today displays scoped sales controls only for authorized report users (74351.8492ms)
+✔ original Login offers the saved local Bar separately from ready Restaurant and stale cloud draft (32134.2038ms)
+✔ rendered original Hpos Menu reopens a direct-linked pack product through stock controls after a local save refresh (28873.0871ms)
+✔ rendered original Hpos Stock recovers one saved count and requires a distinct manager PIN for waste (14473.7159ms)
+✔ owner recovery and signed-out help remain keyboard usable on a narrow high-contrast screen (24060.8359ms)
+✔ rendered original My Shift reads and opens a shift through the local database only (52488.4969ms)
+✔ local preferred supplier requires explicit cost and retries the original operation (98225.7145ms)
+✔ price check closes to the unchanged basket and handles a refused quote (79236.065ms)
+✔ available alternatives require explicit selection and preserve the basket on cancel (41287.5852ms)
+✔ Open tabs recovers the saved addition with the original operation (48174.0639ms)
+✔ real Till undoes quantity and removal, then clears history when payment opens (14236.238ms)
+✔ real Till keeps the first suggestion anchor until the basket is empty (25277.9992ms)
+✔ reversal preview requires the original batch and current complete scoped prices (4.9689ms)
+✔ reversal review requires approval and recovers the original operation after a lost reply (17489.4265ms)
+✔ late reversal reads and approvals cannot cross a scope switch and return (15876.557ms)
+✔ renewal candidates, protected recovery, scope changes and failed saves in the rendered workspace (8607.9489ms)
+✔ invoice estimates round quantity multiplication and tax per line with exact decimal arithmetic (3.6473ms)
+✔ invoice estimates reject invalid precision, overflow, zero quantity and out-of-range tax (0.8315ms)
+✔ Hospitality POS fallback uses the original Welcome colours and logo (58998.63ms)
+✔ cold offline renderer paints local progress before the application module and replaces it on first UI commit (13103.8747ms)
+✔ a failed renderer module exposes an actionable local retry instead of a blank screen (34240.0462ms)
+✔ stalled module offers recovery before React without naming another product (7962.4484ms)
+✔ practice setup and reset require explicit confirmation and call only practice IPC (6927.5591ms)
+✔ owner shell installs, survives a cold offline browser restart and removes revoked snapshots (40822.5213ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 827877.8153

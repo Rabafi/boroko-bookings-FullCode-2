@@ -113,9 +113,8 @@ test('product semantics are red on exact v10 and green in scratch/current actual
  }
  const proofTemp=fs.mkdtempSync(path.join(root,'tmp','bar-guide-product-bindings-v12-'))
  const proofSource=fs.readFileSync(path.join(draft,'evidence/verify_binding_evidence_v11.py'),'utf8')
- const v12Root='docs/audits/2026-10-12/bar-v11-continuation/draft-v12-receipt-recovery-01'
- const artifactName=`${v12Root}/evidence/binding-artifact-identities-v12-${process.pid}.json`
- const negativeName=`${v12Root}/evidence/binding-negative-proof-v12-${process.pid}.json`
+ const artifactName=path.join(proofTemp,'binding-artifact-identities.json').split(path.sep).join('/')
+ const negativeName=path.join(proofTemp,'binding-negative-proof.json').split(path.sep).join('/')
  const proofReplacements=[
   ["(E/'binding-artifact-identities-v11.json').write_text(",`(ROOT/'${artifactName}').write_text(`],
   ["(E/'binding-negative-proof-v11.json').write_text(",`(ROOT/'${negativeName}').write_text(`],

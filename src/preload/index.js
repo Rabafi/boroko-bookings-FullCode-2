@@ -880,6 +880,10 @@ const api = {
     deleteLicense: (id) => invoke('admin:deleteLicense', id),
     // Broadcasts
     getBroadcasts: () => invoke('admin:getBroadcasts'),
+    getRenewalDrafts: (operator) => /** @type {Promise<{scopeKey:string,draft:{text:string,revision:number,updatedAt:string}|null}>} */ (invoke('admin:getRenewalDrafts', operator)),
+    saveRenewalDrafts: (operator, scopeKey, text, revision) => /** @type {Promise<{text:string,revision:number,updatedAt:string}>} */ (invoke('admin:saveRenewalDrafts', operator, scopeKey, text, revision)),
+    getBroadcastDrafts: (operator) => /** @type {Promise<{scopeKey:string,draft:{text:string,revision:number,updatedAt:string}|null}>} */ (invoke('admin:getBroadcastDrafts', operator)),
+    saveBroadcastDrafts: (operator, scopeKey, text, revision) => /** @type {Promise<{text:string,revision:number,updatedAt:string}>} */ (invoke('admin:saveBroadcastDrafts', operator, scopeKey, text, revision)),
     getActiveBroadcasts: () => invoke('admin:getActiveBroadcasts'),
     createBroadcast: (data) => invoke('admin:createBroadcast', data),
     updateBroadcast: (id, data) => invoke('admin:updateBroadcast', id, data),

@@ -1,11 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSalesSuggestions, compatibleSalesAlternatives, decodeSalesSuggestions, isEligibleSalesSuggestion, visibleSalesSuggestions } from '../../src/renderer/src/components/hospitality-pos/bar-local/salesSuggestions.js'
+import { buildSalesSuggestions, compatibleSalesAlternatives, decodeSalesSuggestions, freezeBasketSuggestions, isEligibleSalesSuggestion, visibleFrozenBasketSuggestions, visibleSalesSuggestions } from '../../src/renderer/src/components/hospitality-pos/bar-local/salesSuggestions.js'
 
 const scope = { business: 'b', outlet: 'o', catalogueVersion: 'v1', bucket: 'friday-evening' }
 const line = (id, returnedQuantity = 0) => ({ id, quantity: 1, returnedQuantity })
 const sale = (id, lines) => ({ id, scope, status: 'completed', isTest: false, valid: true, lines })
 const coverage = { scope, complete: true, revision: '42', finalBusinessDate: '2026-12-18' }
+
+test('basket suggestions retain their original identities until the next basket and fail closed on scope or evidence changes', () => {
+  const aggregate = { scope, revision: '42', validUntil: 200, candidates: new Map([['a', ['c', 'd']], ['b', ['e']]]) }
+  const frozen = freezeBasketSuggestions(aggregate, 'a', 'terminal:staff')
+  const catalogue = ['c', 'd', 'e'].map(id => ({ id, available: true, stockVerified: true, restricted: false, priceCents: 100 }))
+  const show = (overrides = {}) => visibleFrozenBasketSuggestions({ frozen, scopeKey: 'terminal:staff', aggregate, catalogue, selected: ['b'], now: 100, ...overrides })
+  assert.deepEqual(show().map(row => row.id), ['c', 'd']) // Removing a cannot switch to b's candidates.
+  assert.deepEqual(show({ selected: ['c'] }).map(row => row.id), ['d'])
+  assert.deepEqual(show({ catalogue: catalogue.map(row => row.id === 'c' ? { ...row, stockVerified: false } : row) }).map(row => row.id), ['d'])
+  assert.deepEqual(show({ scopeKey: 'terminal:other' }), [])
+  assert.deepEqual(show({ aggregate: { ...aggregate, revision: '43' } }), [])
+  assert.deepEqual(show({ aggregate: { ...aggregate, scope: { ...scope, outlet: 'other' } } }), [])
+  assert.deepEqual(show({ now: 200 }), [])
+  assert.deepEqual(visibleFrozenBasketSuggestions({ frozen: freezeBasketSuggestions(aggregate, 'b', 'terminal:staff'),
+    scopeKey: 'terminal:staff', aggregate, catalogue, selected: [], now: 100 }).map(row => row.id), ['e'])
+})
 
 test('period favourites use the same eligibility guard as basket suggestions', () => {
   const item = { id: 'b', available: true, stockVerified: true, restricted: false, archived: false, priceCents: 1250 }

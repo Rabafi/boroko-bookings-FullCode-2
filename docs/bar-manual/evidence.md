@@ -1,8 +1,22 @@
 # Evidence register
 
+## 22 December preferred supplier candidate
+
+S40 captures the real preferred-supplier review dialog with fictional stock and
+supplier data. The browser test checks denied access and an original-operation
+retry after a lost reply. Reproduce the raw capture by setting
+`BAR_PREFERRED_SUPPLIER_CAPTURE` to the desired raw PNG path when running
+`node --test services/bar-local/tests/preferred-supplier-rendered.test.mjs`.
+Run `node scripts/annotate-bar-preferred-supplier.mjs` for the annotation.
+PDF placement and approval remain pending.
+
 ## 22 December stock expiry candidate
 
 S39 captures the real read-only stock expiry review with fictional scoped lots.
+
+S41 captures the real open purchasing review using a fictional partially received order. Reproduce it with `scripts/capture-bar-catalogue-purchasing.mjs` and `scripts/annotate-bar-catalogue-purchasing.mjs` using the local Chromium path. Focused tests reject changed scope, version, watermark and incomplete order details. Guide layout and approval remain pending.
+
+S42 captures the slow-moving stock review using fictional recorded sales. The same capture script produces the raw image. Run `scripts/annotate-bar-catalogue-slow-movers.mjs` with Node to annotate it. Missing sale dates remain unknown. Guide layout and approval remain pending.
 The focused tests cover reconciliation, missing dates, scope and changed
 watermarks. Reproduce the captures with `node scripts/capture-bar-stock-expiry.mjs`
 and `node scripts/annotate-bar-stock-expiry.mjs`. PDF placement and approval remain open.
@@ -146,3 +160,5 @@ The earlier candidate v11 maintained behavior result of 34/38 is preserved in it
 22 December 2026: Recurring expense review, payroll source changes and supplier credit-note review instructions were updated. The recurring workspace and recovery control require fictional captures, visual guide review and packaged offline qualification. The approved guide manifest remains unchanged. See remediation-impact-2026-12-22-accounting-review.md.
 
 22 December 2026: Candidate S33 shows the expanded four-weekday comparison with fictional records. Its raw and annotated images are in the 22 December engineering guide captures. The comparison requires matching recorded closed-shift windows and may be unavailable. The narrow-screen keyboard recovery check passed with forced colours and enlarged display. Independent usability, screen-reader, approved PDF and packaged guide checks remain open.
+
+22 December 2026: S44 captures the rendered price reversal review with a fictional source operation, current and restored price, reason and separate manager approval control. Reproduce the raw and numbered annotated files with `BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH` set to an installed Chromium executable and `node scripts/capture-bar-price-reversal.mjs`. The isolated rendered approval, lost-reply and scope-switch tests pass. The capture is a component view awaiting guide layout, visual PDF review and approval. No approved guide or manifest was changed.

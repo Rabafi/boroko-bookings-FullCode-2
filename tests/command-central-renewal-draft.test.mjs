@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { prepareCommercialRenewalDraft, storeCommercialRenewalDraft } from '../src/renderer/src/utils/commercialRenewalDraft.js'
+import { prepareCommercialRenewalDraft } from '../src/renderer/src/utils/commercialRenewalDraft.js'
 
 const license = () => ({ id: 'subscription-1', lodge_id: 'lodge-1', product_id: 'hospitality-pos',
   updated_at: 'revision-1', expires_at: '2027-01-15', currency: 'BWP', commercial_package_key: 'bar_pos',
@@ -11,7 +11,6 @@ const license = () => ({ id: 'subscription-1', lodge_id: 'lodge-1', product_id: 
       { line_type: 'addon', key: 'stock', billing_basis: 'annual_addon', recurring_amount: '2500.00' }],
     totals: { recurring_annual: '2500.00' } } })
 const prepare = (row = license(), extra = {}) => prepareCommercialRenewalDraft({ license: row, today: '2026-12-22', leadDays: 30, operatorId: 'operator-1', ...extra })
-const storage = () => { const data = new Map(); return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) } }
 
 test('renewal preparation preserves historical price provenance and leaves ledger facts unknown', () => {
   const result = prepare()
@@ -41,13 +40,7 @@ test('missing, mismatched, duplicate or inexact price evidence blocks pricing', 
   }
 })
 
-test('repeat preparation reuses a term draft and refuses a changed revision', () => {
-  const local = storage()
-  assert.equal(storeCommercialRenewalDraft(local, prepare()).reused, false)
-  assert.equal(storeCommercialRenewalDraft(local, prepare()).reused, true)
-  const changed = license(); changed.updated_at = 'revision-2'
-  assert.equal(storeCommercialRenewalDraft(local, prepare(changed)).ok, false)
+test('renewal preparation requires a due term and source revision', () => {
   assert.equal(prepare(license(), { leadDays: 10 }).ok, false)
   assert.equal(prepare({ ...license(), updated_at: '' }).ok, false)
-  assert.equal(storeCommercialRenewalDraft({ getItem() { throw Error('denied') }, setItem() {} }, prepare()).ok, false)
 })

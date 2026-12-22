@@ -68,28 +68,3 @@ export function prepareCommercialRenewalDraft({ license, today, leadDays, operat
     pendingChange: 'unknown', discounts: 'unknown', credits: 'unknown', outstanding: 'unknown'
   } }
 }
-
-/**
- * One local draft per subscription and term. A revision change needs review of
- * the existing draft and cannot silently create another occurrence.
- * @param {Pick<Storage,'getItem'|'setItem'>} storage @param {ReturnType<typeof prepareCommercialRenewalDraft>} result
- */
-export function storeCommercialRenewalDraft(storage, result) {
-  if (!result.ok) return result
-  const draft = result.draft
-  const key = `cc-renewal-draft:v1:${encodeURIComponent(draft.subscriptionId)}:${draft.termEnd}`
-  try {
-    const existing = storage.getItem(key)
-    if (existing) {
-      const saved = JSON.parse(existing)
-      if (saved.occurrenceKey !== draft.occurrenceKey) return { ok: false, error: 'The subscription changed. Review the existing renewal draft before preparing another.' }
-      return { ok: true, draft: saved, reused: true }
-    }
-    const serialized = JSON.stringify(draft)
-    storage.setItem(key, serialized)
-    if (storage.getItem(key) !== serialized) throw new Error('Storage verification failed')
-    return { ok: true, draft, reused: false }
-  } catch {
-    return { ok: false, error: 'The local renewal draft could not be saved safely. Check device storage and retry.' }
-  }
-}

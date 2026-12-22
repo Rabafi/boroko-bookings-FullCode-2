@@ -1,0 +1,300 @@
+
+> tsa-bonno-hospitalityos@1.5.8 legacy-pos:test
+> npm --prefix legacy-pos run test
+
+
+> @tsa-bonno/pos-legacy@1.1.0 test
+> node ./tests/legacy-pos-regression.test.mjs && node --test ./tests/pos-hardware-adapter-f06.test.mjs
+
+
+Legacy POS Comprehensive Regression Tests
+
+  [32m✓[0m package-lock.json exists for npm ci viability
+  [32m✓[0m package.json has correct main entry for built output
+  [32m✓[0m electron icon asset exists
+  [32m✓[0m electron-vite config targets chrome108 for renderer
+  [32m✓[0m buildCreatePosOrderPayload includes stable id and create_idempotency_key
+  [32m✓[0m Duplicate replay preserves same idempotency key
+  [32m✓[0m buildCreatePosOrderPayload normalizes payment breakdown
+  [32m✓[0m Offline sale queue item has type rpc and functionName create_pos_order
+  [32m✓[0m Queue item payload is never mutated
+  [32m✓[0m isQueueItemReady resolves dependencies correctly
+  [32m✓[0m Marking item failed after 3 attempts sets manual_review_required
+  [32m✓[0m markItemFailed preserves item structure (id, type, functionName, payload, entityType, entityId)
+  [32m✓[0m markItemFailed preserves full item structure through 4 retries
+  [32m✓[0m Business error sets manual_review_required
+  [32m✓[0m isNetworkError identifies fetch failures
+  [32m✓[0m isNetworkError rejects business errors
+  [32m✓[0m isBusinessError is inverse of isNetworkError
+  [32m✓[0m Offline folio payload requires booking_id
+  [32m✓[0m Offline folio without booking_id produces null booking_id (renderer must block)
+  [32m✓[0m Offline folio queue item preserves booking_id
+  [32m✓[0m buildVoidPayload produces RPC-compatible payload
+  [32m✓[0m buildCashupPayload produces RPC-compatible payload
+  [32m✓[0m Payload builders do not produce raw table insert structures
+  [32m✓[0m Main process has no direct .from().insert() for forbidden tables
+  [32m✓[0m All critical mutations use RPC
+  [32m✓[0m Ticket status update uses RPC
+  [32m✓[0m Ticket status handler includes _pending_sync for offline
+  [32m✓[0m Main process loads and caches outlets
+  [32m✓[0m Main process has getUserOutletFilter
+  [32m✓[0m Main process has all required IPC handlers
+  [32m✓[0m Preload exposes all required API methods
+  [32m✓[0m Main process patches local order state after sync replay
+  [32m✓[0m Main process patches local cashup state after sync replay
+  [32m✓[0m Main process auto-queues on network error during online order
+  [32m✓[0m sanitizePosError handles network errors
+  [32m✓[0m sanitizePosError handles auth errors
+  [32m✓[0m sanitizePosError handles duplicate errors
+  [32m✓[0m normalizePosHardwareSettings produces valid defaults
+  [32m✓[0m All hardware helpers exist and are importable
+  [32m✓[0m buildEscPosReceipt produces a Buffer
+  [32m✓[0m buildCashDrawerPulse produces valid ESC/POS drawer command
+  [32m✓[0m Main process print-receipt handler uses printEscPosReceipt
+  [32m✓[0m Main imports printEscPosReceipt (not buildEscPosReceipt)
+  [32m✓[0m Main process reads local config from userData
+  [32m✓[0m Main process has pos:save-config handler
+  [32m✓[0m App startup initializes Supabase from resolved config chain
+  [32m✓[0m Preload exposes saveConfig
+  [32m✓[0m Main process imports and loads dotenv
+  [32m✓[0m Main process polyfills fetch globals for Electron 22 Supabase client
+  [32m✓[0m Dev mode loads both workspace and legacy POS env files
+  [32m✓[0m Package embeds generated runtime config as extraResource
+  [32m✓[0m Modifier groups use database source of truth when online
+  [32m✓[0m Promotions use database source of truth when online
+  [32m✓[0m Floor layout uses database source of truth when online
+  [32m✓[0m Legacy POS database migration defines required RPC contract
+  [32m✓[0m Legacy POS create_pos_order migration subtracts discounts and validates payment totals
+  [32m✓[0m buildPosTotals computes correctly
+  [32m✓[0m normalizePaymentBreakdown normalizes arrays
+  [32m✓[0m normalizePaymentBreakdown falls back to single method
+  [32m✓[0m POSTerminal renders outlet selector
+  [32m✓[0m POSTerminal enforces offline folio guard
+  [32m✓[0m POSTerminal has staff/cashier selection
+  [32m✓[0m POSTerminal has waiter selection
+  [32m✓[0m POSTerminal has modifier support
+  [32m✓[0m POSTerminal has promotions support
+  [32m✓[0m POSTerminal supports split payments and validates balance
+  [32m✓[0m POSTerminal sends adjusted modifier prices to order payload
+  [32m✓[0m POSTerminal updates customer display from live cart
+  [32m✓[0m All required screens exist
+  [32m✓[0m Display components exist
+  [32m✓[0m Shared layer files all exist
+  [32m✓[0m Shared layer uses no Node.js-only imports in browser-bound code
+  [32m✓[0m Replay sets manual_review_required on business error
+  [32m✓[0m Replay uses markItemFailed(item, err.message)
+  [32m✓[0m .env.example documents local config as preferred
+  [32m✓[0m LOW_RESOURCE.enabled defaults to true
+  [32m✓[0m getLowResourceConfig returns merged config
+  [32m✓[0m Online check interval is at least 30s in low-resource mode
+  [32m✓[0m Sync poll interval is at least 15s
+  [32m✓[0m Display poll interval is at least 15s
+  [32m✓[0m Clock update interval is at least 60s
+  [32m✓[0m Menu query limit does not exceed 250
+  [32m✓[0m Orders query limit does not exceed 100
+  [32m✓[0m Tickets query limit does not exceed 50
+  [32m✓[0m Export max rows does not exceed 500
+  [32m✓[0m Main process uses state.lowResource limits, not hardcoded 500+
+  [32m✓[0m App.jsx uses React.lazy for non-terminal screens
+  [32m✓[0m POSTerminal is NOT lazy-loaded (loaded eagerly)
+  [32m✓[0m Only terminal, orders, cashup, sync visible by default in low-resource mode
+  [32m✓[0m POSTerminal loads core data (menu, outlets, staff) first
+  [32m✓[0m POSTerminal loads rooms/bookings on demand (not at startup)
+  [32m✓[0m POSTerminal accepts lowResource prop
+  [32m✓[0m Main process sets disable-gpu flag
+  [32m✓[0m Main process sets max-old-space-size=128
+  [32m✓[0m Low-memory flags are set before app.whenReady()
+  [32m✓[0m Low-resource autoOpenDisplays is false
+  [32m✓[0m App.jsx does not auto-open customer/kitchen displays
+  [32m✓[0m Tickets screen polls at 15s minimum
+  [32m✓[0m Sync screen polls at 15s minimum
+  [32m✓[0m CustomerDisplay polls at 15s minimum
+  [32m✓[0m CustomerDisplay clock updates at 60s minimum
+  [32m✓[0m KitchenDisplay polls at 15s minimum
+  [32m✓[0m App.jsx online check uses lowResource.onlineCheckMs or 30s minimum
+  [32m✓[0m Login.jsx does NOT show Supabase URL input by default
+  [32m✓[0m Login.jsx does NOT show anon key input by default
+  [32m✓[0m Login.jsx missing config message says contact administrator
+  [32m✓[0m Login.jsx does NOT contain saveConfig call
+  [32m✓[0m Login.jsx does NOT contain "rebuild the app" message
+  [32m✓[0m Login.jsx does NOT contain "Save and continue" button
+  [32m✓[0m Login.jsx only shows email/password login form
+  [32m✓[0m Auth resolves staff profile through auth_user_id and email fallback
+  [32m✓[0m Database contract includes POS staff auth resolver RPC
+  [32m✓[0m Legacy POS issues the compatibility app session after Supabase Auth login
+  [32m✓[0m Renderer-facing user profile strips session secrets
+  [32m✓[0m Legacy POS app-session bridge migration returns lodge name and session token
+  [32m✓[0m Main process normalizes and requires lodge context before live lodge queries
+  [32m✓[0m Rooms and bookings reads match the current production schema
+  [32m✓[0m Terminal keeps desktop POS stock, scanner, and idempotent submit safeguards
+  [32m✓[0m Main process has offline inventory reservation helpers
+  [32m✓[0m Main process has cash-up summarizer in main process
+  [32m✓[0m Main process has offline session/trusted session helpers
+  [32m✓[0m Main process saves trusted session on login
+  [32m✓[0m Auth restore supports offline unlock with credentials
+  [32m✓[0m Void order supports offline with cached orders
+  [32m✓[0m Partial return supports offline operation
+  [32m✓[0m Create order applies offline inventory reservation
+  [32m✓[0m Menu CRUD supports offline with queue replay
+  [32m✓[0m Table/tab CRUD supports offline with queue replay
+  [32m✓[0m Shift open/close supports offline with queue replay
+  [32m✓[0m Modifier groups, promotions, floor layout save offline with queue replay
+  [32m✓[0m Cash-up uses main-process summarizer
+  [32m✓[0m Cash-up summary IPC handler exists
+  [32m✓[0m Sync queue detail handler exists
+  [32m✓[0m Sync queue detail returns entity type, function name, attempts, errors
+  [32m✓[0m Preload exposes getCashupSummary, getSyncQueueDetail, and accepts credentials for restoreSession
+  [32m✓[0m Orders screen has void and partial return actions
+  [32m✓[0m Orders screen shows Actions column
+  [32m✓[0m CashUp screen uses main-process summary and has all-method counted inputs
+  [32m✓[0m Login screen has offline unlock button
+  [32m✓[0m Sync screen shows queue detail with entity type, operation, attempts, and errors
+  [32m✓[0m App.jsx passes onOfflineUnlock to Login
+  [32m✓[0m createQueueItem uses stable ID when id parameter is provided
+  [32m✓[0m createQueueItem generates entityType-entityId ID when no id provided
+  [32m✓[0m isQueueItemReady returns false when dependency is declared but missing from queue
+  [32m✓[0m isQueueItemReady returns true when dependency is synced
+  [32m✓[0m isQueueItemReady returns false when dependency is still pending
+  [32m✓[0m Main process uses queueOfflineRpcMutation (not queueOfflineConfigMutation)
+  [32m✓[0m Menu update queue uses exact RPC args {p_id, p_lodge_id, payload}
+  [32m✓[0m Menu delete queue uses exact RPC args {p_id, p_lodge_id}
+  [32m✓[0m Tab status queue uses exact RPC args {p_tab_id, p_status}
+  [32m✓[0m Legacy tab status preserves known restaurant queue but fails closed for Bar or unknown scope
+  [32m✓[0m Partial return renderer sends minimal payload with order_id, pin, lines
+  [32m✓[0m Partial return main process validates PIN via database RPC
+  [32m✓[0m Partial return uses UUID for return ID (not Date.now)
+  [32m✓[0m Partial return depends on parent order when parent is pending
+  [32m✓[0m Partial return does not create prep tickets
+  [32m✓[0m Direct shift close is blocked in favor of atomic cash-up finalization
+  [32m✓[0m Cash-up recomputes variance in main process (ignores renderer values)
+  [32m✓[0m provider payment references are required before Legacy POS queueing
+  [32m✓[0m legacy v3 orders never opt into server tab name resolution
+  [32m✓[0m Sync queue detail includes isFinancial, displayName, manualReviewAction, canRetry
+  [32m✓[0m Sync uses patchLocalCacheState for all entity types
+  [32m✓[0m Main process has pos:auth-has-trusted-session IPC handler
+  [32m✓[0m Preload exposes hasTrustedSession
+  [32m✓[0m Login.jsx uses hasTrustedSession instead of getSyncStatus
+  [32m✓[0m appendPrepTickets filters out negative-quantity items
+  [32m✓[0m Migration adds pos_override_log.return_order_id column
+  [32m✓[0m Migration creates pos_return_lines table
+  [32m✓[0m Migration adds shift idempotency key indexes
+  [32m✓[0m Return RPC uses pos_return_lines ledger for over-return check
+  [32m✓[0m Return RPC inserts into pos_return_lines ledger
+  [32m✓[0m Return RPC payment breakdown uses negative amounts
+  [32m✓[0m Cash-up summarizer applies sign of order total to payment amounts
+  [32m✓[0m Desktop POS createPosPartialReturnWithPin calls v3 RPC
+  [32m✓[0m Cash-up finalization requires online supervisor authority and a clean financial queue
+  [32m✓[0m Legacy inventory select includes desktop fields
+  [32m✓[0m pos:get-inventory-diagnostics IPC handler exists
+  [32m✓[0m Preload exposes getInventoryDiagnostics
+  [32m✓[0m App.jsx derives lodge name from settings
+  [32m✓[0m Bootstrap returns settingsData for renderer
+  [32m✓[0m Reference data cache fallback is scoped to current lodge
+  [32m✓[0m Full-screen IPC uses fromWebContents
+  [32m✓[0m Migration adds shift idempotency columns before creating indexes
+  [32m✓[0m Return RPC includes original_order_item_id in built return items
+  [32m✓[0m Desktop offline return queues create_pos_return_v3, not createPosOrder
+  [32m✓[0m Desktop FINANCIAL_SYNC_TABLES includes create_pos_return_v3
+  [32m✓[0m App.jsx login and offline unlock use settingsData, not settings
+  [32m✓[0m Sync screen has inventory diagnostics section
+  [32m✓[0m Sync diagnostics shows remote/bar/cached/outlet counts
+  [32m✓[0m Sync diagnostics warns when remote returns 0 but cache has data
+  [32m✓[0m Sync diagnostics warns when no bar outlet inventory found
+  [32m✓[0m App.jsx uses lucide icons for fullscreen toggle
+  [32m✓[0m MenuManagement shows inventory-aware empty state
+  [32m✓[0m POSTerminal shows inventory-aware empty state
+  [32m✓[0m Legacy package config supports GitHub release publishing
+  [32m✓[0m Legacy release script requires GH_TOKEN and publishes with electron-builder
+  [32m✓[0m Legacy main process wires auto-updater IPC and install blockers
+  [32m✓[0m Legacy local Bar mode initiates no passive internet traffic (offline contract)
+  [32m✓[0m Preload exposes update bridge under POS API
+  [32m✓[0m Sync screen includes app update controls and blockers
+  [32m✓[0m Login screen can check/install updates before sign-in
+  [32m✓[0m POSTerminal only calculates and shows tax when VAT is enabled
+  [32m✓[0m POSTerminal never sells virtual inventory rows outside the published catalog
+  [32m✓[0m POSTerminal keeps cart visible by collapsing optional order details
+  [32m✓[0m POSTerminal outlet selector filters by effective inventory outlet and protects active cart
+  [32m✓[0m MenuManagement exposes inventory stock link and depletion quantity
+  [32m✓[0m Inventory diagnostics reports bar outlet names and unlinked bar inventory
+  [32m✓[0m Hardware screen exposes drawer open and card terminal setup
+  [32m✓[0m Hardware adapter can send payment terminal totals
+  [32m✓[0m POSTerminal can send card total to configured terminal bridge
+  [32m✓[0m Legacy login remembers successful emails without storing passwords
+  [32m✓[0m Legacy login and order PIN prompts have visibility toggles
+  [32m✓[0m Legacy POS explains unconfirmed Supabase Auth accounts clearly
+  [32m✓[0m Order history displays purchased line items and keeps actions touch-visible
+  [32m✓[0m Legacy POS installs global touch focus and selection protection
+  [32m✓[0m POSTerminal cart and menu regions are swipe-scrollable
+  [32m✓[0m Legacy updater limits the POSReady 7 certificate exception to GitHub release hosts
+  [32m✓[0m Legacy financial queue is journaled and approval secrets are encrypted
+  [32m✓[0m Legacy release and process hardening is enabled
+  [32m✓[0m Legacy POS participates in the authenticated local lodge mesh
+
+[36mResults: 220 passed, 0 failed[0m
+
+✔ F06 Legacy: correlated approvals still succeed (nested and 00+auth_code) (93.0557ms)
+✔ F06 Legacy: a correlated definitive decline is safely declined (13.5872ms)
+✔ F06 Legacy: late, generic and pending answers stay unresolved, never safely declined (31.566ms)
+✔ §1.1 Legacy: missing request echo never releases approval or no-charge (20.8897ms)
+✔ §1.1 Legacy: generic approved:false and contradictory fields stay unresolved (11.4793ms)
+✔ §1.1 Legacy: amount/currency must match exactly; valid string amounts release (21.3467ms)
+✔ §1.1 Legacy: exact audit F06 probes — only the fully matching decline releases (17.5532ms)
+✔ F06 Legacy: mismatched approval evidence and non-2xx stay unresolved (7.5441ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 584.4119
+
+> tsa-bonno-hospitalityos@1.5.8 typecheck:legacy-shared
+> tsc --project legacy-pos/tsconfig.typecheck-shared.json --pretty false
+
+
+> tsa-bonno-hospitalityos@1.5.8 legacy-pos:build
+> npm --prefix legacy-pos run build
+
+
+> @tsa-bonno/pos-legacy@1.1.0 build
+> npm run prepare:config && electron-vite build
+
+
+> @tsa-bonno/pos-legacy@1.1.0 prepare:config
+> node ./scripts/prepare-runtime-config.mjs
+
+vite v6.4.3 building SSR bundle for production...
+transforming...
+✓ 29 modules transformed.
+rendering chunks...
+out/main/index.cjs  542.19 kB
+✓ built in 5.23s
+vite v6.4.3 building SSR bundle for production...
+transforming...
+✓ 1 modules transformed.
+rendering chunks...
+out/preload/index.cjs  9.94 kB
+✓ built in 143ms
+vite v6.4.3 building for production...
+transforming...
+✓ 1523 modules transformed.
+rendering chunks...
+../../out/renderer/index.html                                          0.81 kB
+../../out/renderer/assets/tsa-bonno-hospitalityos-logo-DgqxyE_R.png  108.00 kB
+../../out/renderer/assets/index-B2XO6qBd.css                          47.50 kB
+../../out/renderer/assets/Tickets-C-qKUi0R.js                          7.54 kB
+../../out/renderer/assets/Tables-DcA5k_Gw.js                           8.69 kB
+../../out/renderer/assets/Shifts-BtMRzt2E.js                          11.80 kB
+../../out/renderer/assets/KitchenDisplay-D1mq04G1.js                  11.86 kB
+../../out/renderer/assets/CustomerDisplay-D3WgbcHs.js                 12.32 kB
+../../out/renderer/assets/icons-DhZUlqvb.js                           15.83 kB
+../../out/renderer/assets/legacyLocalDisplayApis-Dfja2Nbw.js          18.75 kB
+../../out/renderer/assets/Hardware-CfLltRUj.js                        21.11 kB
+../../out/renderer/assets/CashUp-CwvKJTkK.js                          21.55 kB
+../../out/renderer/assets/Orders-Ce606taM.js                          23.91 kB
+../../out/renderer/assets/MenuManagement-CplqZQxu.js                  24.48 kB
+../../out/renderer/assets/Sync-YyHR7NNv.js                            32.38 kB
+../../out/renderer/assets/react-vendor-9v32IRbZ.js                   314.54 kB
+../../out/renderer/assets/index-DgwbPKEk.js                          809.88 kB
+✓ built in 21.77s

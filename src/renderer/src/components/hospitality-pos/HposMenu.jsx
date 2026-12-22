@@ -33,6 +33,8 @@ import { BARCODE_SCANNER_DEFAULTS, createBarcodeScannerDecoder } from "../../../
 import ProductMarginPreview from "./bar-local/ProductMarginPreview.jsx";
 import CataloguePriceBatch from "./bar-local/CataloguePriceBatch.jsx";
 import { catalogueCleanup, recipeConsumption } from "./bar-local/productCatalogueAssist.js";
+import CataloguePurchaseReview from "./bar-local/CataloguePurchaseReview.jsx";
+import CatalogueSlowMoverReview from "./bar-local/CatalogueSlowMoverReview.jsx";
 import HposProductWizard from "./HposProductWizard";
 import BarLocalModifierManager from "./BarLocalModifierManager.jsx";
 
@@ -1438,13 +1440,22 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
         </div>
       )}
       {localAuthority && canManageMenu && user?.role === 'owner' && menuReadVerified && <CataloguePriceBatch
-        key={`${String(user?.id || '')}:${String(settings?.outlet_id || '')}`} bridge={window.api.barLocal} items={items} staffId={String(user?.id || '')}
+        key={`${String(settings?.business_id || settings?.lodge_id || settings?.id || '')}:${String(user?.id || '')}:${String(settings?.outlet_id || '')}`} bridge={window.api.barLocal} items={items} staffId={String(user?.id || '')}
+        businessId={String(settings?.business_id || settings?.lodge_id || settings?.id || '')}
         outletId={String(settings?.outlet_id || '')} onApplied={loadMenu} />}
       {localAuthority && canManageMenu && <details className="hpos-inline-notice">
         <summary>Catalogue review and cleanup</summary>
         {cleanupIssues === null ? <p>Catalogue, stock and recipe details must be verified before review.</p> : <>
           <p>Review each item before making changes. Similar names can represent different packs. Existing receipts and links are preserved.</p>
-          <p>Old unsold products and open purchasing or other outstanding records require complete history and purchasing evidence. They are excluded from this review.</p>
+          <p>Products without a recorded sale and other outstanding records require complete history. They are excluded from this review.</p>
+          {barOnly && canAccessCapability(access, 'pos.reports') && user?.id && settings?.outlet_id
+            && (settings?.business_id || settings?.lodge_id || settings?.id) && <CatalogueSlowMoverReview
+              key={`slow|${String(settings?.business_id || settings?.lodge_id || settings?.id)}|${String(settings.outlet_id)}|${String(user.id)}`}
+              businessId={String(settings?.business_id || settings?.lodge_id || settings?.id)} outletId={String(settings.outlet_id)} actorStaffId={String(user.id)} />}
+          {barOnly && commercialFeatures.has('purchasing') && canAccessCapability(access, 'inventory.view')
+            && user?.id && settings?.outlet_id && (settings?.business_id || settings?.lodge_id || settings?.id) && <CataloguePurchaseReview
+              key={`${String(settings?.business_id || settings?.lodge_id || settings?.id)}|${String(settings.outlet_id)}|${String(user.id)}`}
+              businessId={String(settings?.business_id || settings?.lodge_id || settings?.id)} outletId={String(settings.outlet_id)} actorStaffId={String(user.id)} />}
           {cleanupIssues.length === 0 ? <p>No issues found in the verified catalogue, stock and recipe details.</p> : <ul>
             {cleanupIssues.map((issue, index) => {
               const product = items.find((row) => row.id === issue.id);

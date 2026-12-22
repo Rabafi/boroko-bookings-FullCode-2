@@ -1888,7 +1888,7 @@ export class BarLocalElectronRuntime {
     return this.#openIntents()
       .map((intent) => {
         const summary = { operation_id: intent.operation_id, command: intent.command, state: intent.state, created_at: intent.created_at }
-        if (['stock.batch.record','stock.waste','stock.stocktake','stock.count.apply','stock.liquor_count','catalogue.price.batch','accounting.expense.recurring','briefing.publish'].includes(intent.command)) {
+        if (['stock.batch.record','stock.waste','stock.stocktake','stock.count.apply','stock.liquor_count','catalogue.price.batch','catalogue.price.reverse','accounting.expense.recurring','briefing.publish'].includes(intent.command)) {
           const scope = Object.fromEntries(['business_id','authority_id','authority_epoch','outlet_id','device_id','actor_staff_id']
             .map((key) => [key, intent[key]]))
           return { ...summary, scope, payload_hash: intent.payload_hash, mode: intent.payload?.mode ?? null }

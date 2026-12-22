@@ -98,6 +98,10 @@ Inspect every rendered page at readable size. At minimum, inspect the cover, con
 
 ## Packaging and offline verification
 
+For an editorial review copy, run `python docs/bar-manual/build/build_source_draft_2026_12_22.py` with Python 3.12 and ReportLab available. It writes watermarked drafts only to `.tmp/bar-guide-source-draft-2026-12-22/`. The drafts combine the local-only review baseline with the current manuscript sections and include the candidate screenshot appendix. Review the wording, pagination, accessibility and screenshot placement before preparing an approved layout. The three-page quick-start draft needs pagination review. This command cannot update the approved manifest or canonical PDFs.
+
+Run `python -m unittest discover -s tests -p test_bar_guide_source_draft.py` to verify draft metadata and output restrictions.
+
 The Bar builder packages the approved PDFs from `output/pdf/` into the external resource directory `resources/bar-guides/`, together with the manifest. `HposLayout.jsx` renders `HposNav.jsx`; its Bar-only top-right profile menu opens the Help & guides panel. The renderer requests only `bar-manual` or `bar-quick-start`; preload forwards the fixed identifier; the main process resolves the allowlisted packaged resource and performs the native open or Save dialog operation.
 
 Before release:

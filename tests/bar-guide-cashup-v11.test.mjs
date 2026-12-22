@@ -34,7 +34,7 @@ test('cash-up distinctions are red on exact v10 and pass in isolated scratch and
  const modifierTemp=fs.mkdtempSync(path.join(root,'tmp','bar-guide-cashup-modifier-v12-'))
  const modifierSource=fs.readFileSync(path.join(draft,'evidence/build_modifier_bindings_v11.py'),'utf8')
  const v12Rel='docs/audits/2026-10-12/bar-v11-continuation/draft-v12-receipt-recovery-01'
- const outputStem=`${v12Rel}/evidence/modifier-bindings-source-revalidation-${process.pid}`
+ const outputStem=path.join(modifierTemp,'modifier-bindings-source-revalidation').split(path.sep).join('/')
  const replacements=[
   ["D=ROOT/'docs/audits/2026-10-09/bar-v10-continuation/draft-v11-semantic-review-01'",`D=ROOT/'${v12Rel}'`],
   ["CENSUS=ROOT/'docs/audits/2026-10-09/bar-v10-continuation/discovery/scratch-census-v11a/ui-control-census-v9.csv'","LEGACY_CENSUS=ROOT/'docs/audits/2026-10-09/bar-v10-continuation/discovery/scratch-census-v11a/ui-control-census-v9.csv'\nCENSUS=ROOT/'docs/audits/2026-10-12/bar-v11-continuation/evidence/fresh-census-v12/ui-control-census-v9.csv'"],

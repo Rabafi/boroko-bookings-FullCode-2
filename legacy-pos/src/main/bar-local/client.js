@@ -58,7 +58,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
   'outlet.upsert', 'table.save', 'reservation.create', 'reservation.update', 'reservation.action',
   'waitlist.create', 'waitlist.update', 'waitlist.seat', 'waitlist.remove', 'ticket.status',
   'station.save', 'station.delete', 'customer_display.write', 'device.preferences.update', 'owner.addon.set', 'stock.count.apply', 'lot.register', 'lot.expiry.correct',
-  'accounting.expense.recurring', 'catalogue.price.batch', 'briefing.publish'
+  'accounting.expense.recurring', 'catalogue.price.batch', 'catalogue.price.reverse', 'briefing.publish'
 ]));
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
@@ -81,7 +81,7 @@ export const ALLOWED_QUERIES = Object.freeze(new Set([
   'accounting.pos_mappings', 'accounting.ap_supplier_statement', 'outlets.admin_list',
   'pos.tables', 'pos.reservations', 'pos.waitlist', 'pos.tickets', 'pos.stations',
   'reports.kitchen_timing', 'pos.customer_display', 'device.preferences', 'owner.addon_preferences', 'sales.suggestions', 'stock.blind_count_sheet', 'stock.counts', 'stock.daily_count_shortlist', 'stock.daily_count_sheet', 'device.receipt_profile', 'device.till_profile', 'business.profile',
-  'accounting.expense.recurring', 'catalogue.price_preview', 'briefing.snapshot'
+  'accounting.expense.recurring', 'catalogue.price_preview', 'catalogue.price_reversal_preview', 'briefing.snapshot'
 ]));
 
 /** @type {Readonly<Record<string, string|undefined>>} */
@@ -90,6 +90,7 @@ const APPROVAL_CAPABILITY_BY_COMMAND = Object.freeze({
   'sale.commit': 'pos.discount',
   'sale.comp': 'pos.discount',
   'catalogue.price.batch': 'pos.discount',
+  'catalogue.price.reverse': 'pos.discount',
   'terminal.reconcile_no_charge': 'pos.cashup',
   'sale.return': 'pos.void',
   'sale.void': 'pos.void',
@@ -1119,8 +1120,8 @@ export class LegacyBarLocalClient {
         body = response.body;
       } catch { throw updateRequired(); }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0290'
-        || body.command_count !== 159 || body.query_count !== 106) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0291'
+        || body.command_count !== 160 || body.query_count !== 107) {
         throw updateRequired();
       }
       return body;

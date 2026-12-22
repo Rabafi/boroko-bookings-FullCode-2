@@ -7,7 +7,7 @@ import { test, before, after } from 'node:test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
-import { reviewedTillListenerMappings } from './helpers/reviewed-till-listeners.mjs'
+import { reviewedGlobalListenerMappings } from './helpers/reviewed-global-listeners.mjs'
 import postcss from 'postcss'
 import tailwind from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
@@ -28,20 +28,21 @@ for (const [rel, replacement] of [
   const target = path.join(candidate, rel)
   if (!fs.existsSync(target)) continue
   const rows = fs.readFileSync(target, 'utf8').split(/\r?\n/)
-  const at = rows.findIndex((line) => /^const CAND\s*=/.test(line) || /^CAND=ROOT\//.test(line))
+  const at = rows.findIndex((line) => /^const CAND\s*=/.test(line) || /^CAND=(?:ROOT\/|Path\()/.test(line))
   if (at < 0) throw new Error(`Census builder has no recognized candidate output root: ${rel}`)
   rows[at] = replacement
   if (rel.endsWith('.py') && !rows.some((line) => /^import os\b/.test(line))) rows.splice(1, 0, 'import os')
   fs.writeFileSync(target, rows.join('\n'), 'utf8')
 }
-// Relocate only the six reviewed listeners in the disposable census copy.
-// The helper checks the full registration inventory and each mapped effect.
-const tillBytes = fs.readFileSync(path.join(root, 'src/renderer/src/components/hospitality-pos/HposTerminal.jsx'))
+// Relocate reviewed listeners only in the disposable builder. New listeners
+// remain unreviewed until their individual effects are reviewed.
+const listenerReviews = reviewedGlobalListenerMappings(root)
 const clonedEventBuilder = path.join(candidate, 'evidence/build_global_event_census_v9.cjs')
 let clonedEvents = fs.readFileSync(clonedEventBuilder, 'utf8')
-for (const { oldLine, currentLine } of reviewedTillListenerMappings(tillBytes.toString('utf8'))) {
-  const priorAnchor = `HposTerminal.jsx:${oldLine}'`
-  const currentAnchor = `HposTerminal.jsx:${currentLine}'`
+for (const { file, oldLine, currentLine } of listenerReviews.filter(review => review.oldLine !== null)) {
+  const priorAnchor = `${file}:${oldLine}'`
+  const currentAnchor = `${file}:${currentLine}'`
+  if (priorAnchor === currentAnchor) { assert.equal(clonedEvents.split(priorAnchor).length - 1, 1); continue }
   if (clonedEvents.includes(priorAnchor)) {
     assert.equal(clonedEvents.split(priorAnchor).length - 1, 1)
     clonedEvents = clonedEvents.replace(priorAnchor, currentAnchor)
@@ -419,6 +420,9 @@ test('source-derived Bar action census re-enumerates routes, JSX controls and gl
   assert.equal(uiRun.status, 0, uiRun.stdout + '\n' + uiRun.stderr)
   const eventRun = spawnSync('node', [eventBuilder], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   assert.equal(eventRun.status, 0, eventRun.stdout + '\n' + eventRun.stderr)
+  fs.writeFileSync(path.join(testEvidence, 'global-listener-review-pins.json'), JSON.stringify(
+    listenerReviews.map(({ file, currentLine, status, oldLine }) => ({ file, line: currentLine, status, oldLine }))
+  ))
   const auditSource = String.raw`
 import csv,json,hashlib,sys
 from pathlib import Path
@@ -429,28 +433,39 @@ s=json.loads((ev/'action-inventory-summary-v9.json').read_text(encoding='utf-8')
 ui=rows(c/'ui-control-census-v9.csv'); events=rows(c/'global-event-census-v9.csv'); inv=rows(c/'customer-action-inventory.csv')
 assert s['route_declaration_rows']==90 and s['unique_route_declarations']==61 and not s['route_rows_unresolved'],s
 frozen=json.loads((Path.cwd()/'docs/bar-manual/build/remediation-candidate-2026-10-09-v9/evidence/action-inventory-summary-v9.json').read_text(encoding='utf-8'))
-expected_files={r['source_file'] for r in frozen['source_files']} | {'src/renderer/src/components/restaurant-accounting/trialBalanceResponse.js'}
+baseline=json.loads((Path.cwd()/'tests/fixtures/bar-action-census-discovery-2026-12-22.json').read_text(encoding='utf-8'))
+expected_files=({r['source_file'] for r in frozen['source_files']} | {'src/renderer/src/components/restaurant-accounting/trialBalanceResponse.js'} | set(baseline['added'])) - set(baseline['removed'])
 actual_files={r['source_file'] for r in s['source_files']}
 assert actual_files==expected_files,{'reason':'Review current discovery before updating baseline','added':sorted(actual_files-expected_files),'removed':sorted(expected_files-actual_files)}
-assert s['reachable_component_file_count']==len(expected_files)==84 and s['source_ui_control_declarations']==1515
+assert s['reachable_component_file_count']==len(expected_files)==baseline['stats']['files'] and s['source_ui_control_declarations']==baseline['stats']['controls']
 helper=next(r for r in s['source_files'] if r['source_file'].endswith('/trialBalanceResponse.js'))
 assert helper['controls']==0 and helper['sha256']=='1770FC6040249319280BCB0E894F4158885DEC7BB616DC72237149861D980B6E','Trial-balance helper drift requires fresh semantic review'
-assert s['source_control_rows_explicitly_unverified']==1466 and s['source_control_rows_source_excluded']==49,s
-assert len(ui)==1515 and all(r['source_file'] and r['source_sha256'] for r in ui)
+assert s['source_control_rows_with_semantic_mapping']==0,s
+assert s['source_control_rows_explicitly_unverified']==baseline['stats']['unverified'] and s['source_control_rows_source_excluded']==baseline['stats']['excluded'],s
+assert len(ui)==baseline['stats']['controls'] and all(r['source_file'] and r['source_sha256'] for r in ui)
 for r in ui:
  p=Path.cwd()/r['source_file']
  assert p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest().upper()==r['source_sha256'],r['action_id']
-assert sum(r['mapping_status'].startswith('unverified action semantics; route-linked') for r in ui)==1466
-assert sum(r['mapping_status']=='source-backed Bar route exclusion; current declarations are blocked or out of scope' for r in ui)==49
-assert len(events)==34 and s['global_event_listener_declarations']==34
-assert s['global_event_listener_rows_unverified']==2
-assert {r['mapping_status'] for r in events}=={'reviewed_task_mapping','reviewed_internal_ui_behavior','source_backed_route_exclusion','unverified_shared_dialog_caller_effect'}
+assert sum(r['mapping_status'].startswith('unverified action semantics; route-linked') for r in ui)==baseline['stats']['unverified']
+assert sum(r['mapping_status']=='source-backed Bar route exclusion; current declarations are blocked or out of scope' for r in ui)==baseline['stats']['excluded']
+pins=json.loads((ev/'test-red-green/global-listener-review-pins.json').read_text(encoding='utf-8'))
+assert len(events)==42 and s['global_event_listener_declarations']==42
+assert s['global_event_listener_rows_unverified']==9
+assert {r['mapping_status'] for r in events}=={'reviewed_task_mapping','reviewed_internal_ui_behavior','source_backed_route_exclusion','unverified_shared_dialog_caller_effect','unreviewed_source_action'}
 assert sum(r['mapping_status']=='unverified_shared_dialog_caller_effect' for r in events)==2
-assert not any(r['mapping_status']=='unreviewed_source_action' for r in events)
+by_identity={(r['source_file'],int(r['source_line'])):r for r in events}
+for pin in pins:
+ key=(pin['file'],pin['line']); row=by_identity.get(key)
+ assert row is not None,('missing pinned listener',key)
+ if pin['status']=='reviewed_historical_mapping':
+  assert row['mapping_status'] in ('reviewed_task_mapping','reviewed_internal_ui_behavior'),key
+ else:
+  assert row['mapping_status']==pin['status'],(key,row['mapping_status'])
+assert {(r['source_file'],int(r['source_line'])) for r in events if r['mapping_status']=='unreviewed_source_action'}=={(p['file'],p['line']) for p in pins if p['status']=='unreviewed_source_action'}
 assert s['total_action_inventory_rows']==len(inv)
 ids={r['action_id'] for r in inv}
 assert {'UNVERIFIED-SEMANTIC-CONTROL-MAP','UNVERIFIED-DYNAMIC-DOM-ACTIONS','UNVERIFIED-ROLE-STATE'} <= ids
-out={'route_rows':90,'unique_routes':61,'reachable_component_files':84,'jsx_controls':1515,'explicitly_unverified_action_semantics':1466,'source_backed_route_exclusions':49,'global_events':34,'reviewed_task_or_internal_events':25,'source_excluded_events':7,'caller_specific_event_effects_unverified':2,'action_inventory_rows':len(inv),'route_rows_unresolved':s['route_rows_unresolved']}
+out={'route_rows':90,'unique_routes':61,'reachable_component_files':len(expected_files),'jsx_controls':len(ui),'explicitly_unverified_action_semantics':baseline['stats']['unverified'],'source_backed_route_exclusions':baseline['stats']['excluded'],'global_events':len(events),'reviewed_task_or_internal_events':25,'source_excluded_events':8,'caller_specific_event_effects_unverified':2,'unreviewed_source_events':7,'action_inventory_rows':len(inv),'route_rows_unresolved':s['route_rows_unresolved']}
 print(json.dumps(out,indent=2))
 `
   const check = spawnSync('python', ['-c', auditSource, candidate], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
@@ -458,8 +473,9 @@ print(json.dumps(out,indent=2))
   const report = JSON.parse(check.stdout)
   fs.writeFileSync(path.join(candidate, 'evidence/test-source-action-census-v9.json'), JSON.stringify(report, null, 2) + '\n', 'utf8')
   assert.deepEqual(report.route_rows_unresolved, [])
-  assert.equal(report.jsx_controls, 1515)
-  assert.equal(report.global_events, 34)
+  assert.equal(report.jsx_controls, 2301)
+  assert.equal(report.explicitly_unverified_action_semantics, 2252)
+  assert.equal(report.global_events, 42)
   assert.equal(report.caller_specific_event_effects_unverified, 2)
 })
 

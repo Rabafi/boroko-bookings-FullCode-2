@@ -281,6 +281,13 @@ receipt for fully received orders. Expand a supplier to see the source orders
 and dates. A median needs at least three verified orders. The observation does
 not change the promised delivery date or the quantity ordered.
 
+For an item without a preferred supplier, choose an active supplier in Purchase
+Suggestions. Review the item and supplier, enter the supplier’s confirmed unit
+cost, then choose Save preferred supplier. This saves the preference and cost
+without creating an order. If the result is uncertain, choose Retry saved
+operation before changing another preference or creating an order. Refresh if
+the item or supplier changed.
+
 In Stock, choose Review stock expiry exposure to see recorded remaining lots
 that are expired or expire within 30 days. Quarantined lots are labelled.
 Items with unverified balances are excluded, and lots without an expiry date
@@ -289,7 +296,9 @@ the evidence after stock changes. This review does not write off stock.
 
 ### Local Bar · Till suggestions and briefing comparisons
 
-An authorized manager can switch Sales suggestions on this till on or off. When verified sales history is available, the Till may show Popular in this period or Often sold together. Tap an item to add it through the usual basket checks. For a sold-out item, Find alternatives opens available items with similar type, unit and price. Review the item before choosing Add. Suggestions do not change prices or reserve stock. They do not establish dietary or allergen suitability.
+An authorized manager can switch Sales suggestions on this till on or off. When verified sales history is available, the Till may show Popular in this period or Often sold together. The suggestions stay with the first item in the basket until the basket is empty. Items already selected or no longer eligible are hidden. Tap an item to add it through the usual basket checks. For a sold-out item, Find alternatives opens available items with similar type, unit and price. Review the item before choosing Add. Suggestions do not change prices or reserve stock. They do not establish dietary or allergen suitability.
+
+While a basket is still being edited, choose Undo last edit to reverse a recent addition, quantity change or removal. You can repeat this for recent edits. If the item, price, options or stock changed, review the current menu and add the item again. Undo clears when payment starts, a check is held or submitted, or the operator or outlet changes.
 
 Manage > Today may also show a same-weekday sales comparison when four earlier complete, comparable trading days are verified. Expand the comparison to review the baseline and source dates. The comparison may be absent after a correction, a setup change or when trading history is incomplete. Review sales opens the briefing date in Sales report. Refresh to check updated figures.
 
@@ -330,7 +339,7 @@ future daily selections. Refresh to check the current status.
 
 In Stock Pro, a blind count shows the lot and saved unit or bottle conversion without the expected quantity. Record the count evidence first. Review any variance in Stock and select its disposition before separate manager approval. A changed lot or conversion requires a fresh count.
 
-The owner can open Bulk price review in the sellable catalogue. Select products and enter a fixed change or percentage, the tax basis and effective business date. Review the old and new prices, available margin and pack variants. Only selected products change. A different authorised manager approves the reviewed batch. If a reply is lost, check the saved price batch before attempting another change. Future dates require a supported scheduling workflow.
+The owner can open Bulk price review in the sellable catalogue. Select products and enter a fixed change or percentage, the tax basis and effective business date. Review the old and new prices, available margin and pack variants. Only selected products change. A different authorised manager approves the reviewed batch. Keep the source operation ID shown after confirmation. If a reply is lost, check the saved price batch before attempting another change. Future dates require a supported scheduling workflow. To review a prospective reversal dated today, enter the confirmed batch’s operation ID under Reverse a confirmed price batch. Review the current and restored prices, enter a reason and obtain a different authorised manager’s approval. If the reply is lost, check the saved reversal before making another change. A changed price or previously reversed batch cannot be reversed again.
 
 ### Local Bar · Recurring expense review
 
@@ -345,7 +354,11 @@ If a recurring action has an uncertain result, choose Retry saved recurring acti
 
 In Products, use Template to start a new product with editable category, unit, price and pack layout. Enter a new name and select how it tracks stock. Barcodes, stock links and opening counts start fresh. Similar products can have different packaging. A matching barcode opens the existing product or archived record for review. Confirm restoration before saving an archived product.
 
-The wizard shows the stock consumed by a sale and each selected pack. Recipe previews identify the verified recipe version and ingredient quantities. In Catalogue review and cleanup, review unavailable products, name and unit matches, archived stock with a balance and existing recipes. Open the relevant product or Stock to review it. No records are merged or changed by the review. Old unsold products and outstanding purchasing are excluded until complete evidence is available.
+The wizard shows the stock consumed by a sale and each selected pack. Recipe previews identify the verified recipe version and ingredient quantities. In Catalogue review and cleanup, review unavailable products, name and unit matches, archived stock with a balance and existing recipes. Open the relevant product or Stock to review it. No records are merged or changed by the review. Old unsold products and other outstanding records are excluded until complete evidence is available.
+
+With purchasing access, choose Review open purchasing to see outstanding order lines for the current outlet. Check the order number and received quantity before changing or archiving stock. If the list changed or could not be verified, refresh and review it again. This check makes no changes to orders or stock.
+
+With report access, choose Review slow-moving stock to see stocked products whose last recorded sale was more than 30 days ago. The date uses the verified business timezone, or UTC when the local timezone cannot be verified. The displayed timezone appears beside the date. Products without a verified sale date are excluded. Check the product and its history before changing the catalogue.
 
 ### Local Bar · Replace an unposted payroll snapshot
 

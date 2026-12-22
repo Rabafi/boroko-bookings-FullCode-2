@@ -1,8 +1,18 @@
 # Candidate v2 QA report — Tsa Bonno Bar customer manual and quick-start
 
+## 22 December preferred supplier candidate
+
+S40 shows the confirmed unit-cost review in the isolated rendered test. The
+test checks permission denial and original-operation recovery. PDF placement
+and approval remain pending.
+
 ## 22 December stock expiry candidate
 
 S39 was captured and visually checked using fictional stock and lot responses.
+
+S41 was captured and visually checked using a fictional partially received order. The numbered callouts identify the review control, read-only guidance and order evidence. Pagination and approved PDF review remain pending.
+
+S42 uses fictional sales history. Its callouts identify the review control, the history limitation and the last recorded sale. The component capture was visually checked. Approved PDF placement remains pending.
 The focused reconciliation tests passed. PDF placement and approval remain pending.
 
 ## 22 December posted gross-profit candidate

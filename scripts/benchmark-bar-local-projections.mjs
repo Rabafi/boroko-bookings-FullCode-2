@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks'
 import os from 'node:os'
 import assert from 'node:assert/strict'
 import { buildProductSearchIndex, filterIndexedProducts, lookupBarcode } from '../src/renderer/src/components/hospitality-pos/bar-local/productSearchIndex.js'
-import { parseQuickQuantity, undoBasketAddition } from '../src/renderer/src/components/hospitality-pos/bar-local/basketEdits.js'
+import { parseQuickQuantity, createBasketInverse, applyBasketInverse } from '../src/renderer/src/components/hospitality-pos/bar-local/basketEdits.js'
 import { evaluateTenders, validateTabSettlementQuote } from '../src/renderer/src/components/hospitality-pos/bar-local/tenderMath.js'
 import { deriveWorkAction } from '../src/renderer/src/components/hospitality-pos/bar-local/workAction.js'
 import { deriveDrawerCloseBlockers } from '../src/renderer/src/components/hospitality-pos/bar-local/drawerCloseBlockers.js'
@@ -29,8 +29,8 @@ for (const size of [100, 1000, 5000]) {
   assert.equal(lookupBarcode(index, '00000000')[0].id, 'p0')
   assert.equal(search().length, products.filter((p) => p.name.includes('Drink')).length)
   const lines = [{ id: 'line', menu_item_id: 'p0', quantity: 2 }]
-  const addition = { lineId: 'line', menuItemId: 'p0', previousQuantity: 1, quantity: 1 }
-  assert.equal(undoBasketAddition(lines, addition)[0].quantity, 1)
+  const inverse = createBasketInverse([{ ...lines[0], quantity: 1 }], lines, 'Change quantity')
+  assert.equal(applyBasketInverse(lines, inverse)[0].quantity, 1)
   const tenders = { totalCents: 2500, rows: [{ method: 'cash', amount: '10.00', tendered: '20.00' },
     { method: 'card', amount: '15.00', reference: 'fixture', provider_status: 'locally_asserted' }] }
   assert.equal(evaluateTenders(tenders).changeCents, 1000)
@@ -51,7 +51,7 @@ for (const size of [100, 1000, 5000]) {
     measure('barcode-lookup', () => lookupBarcode(index, '00000000')),
     measure('search', search), measure('scan-lookup', () => lookupBarcode(index, '00000000')),
     measure('quantity-validation', () => parseQuickQuantity('6')),
-    measure('basket-undo', () => undoBasketAddition(lines, addition)),
+    measure('basket-undo', () => applyBasketInverse(lines, inverse)),
     measure('operator-switch-projection', () => deriveWorkAction(work)),
     measure('payment-feedback-projection', () => evaluateTenders(tenders)),
     measure('close-blocker-preview', () => deriveDrawerCloseBlockers(close)),

@@ -1,0 +1,33 @@
+✔ reversal preview requires the original batch and current complete scoped prices (36.9065ms)
+✔ reversal review requires approval and recovers the original operation after a lost reply (8630.3231ms)
+✔ late reversal reads and approvals cannot cross a scope switch and return (14574.8469ms)
+✔ mounted renewal UI uses scoped protected reads and revision-checked writes (4.5818ms)
+✔ renewal scope fences operator, project and session changes (3.6078ms)
+✔ protected drafts persist across restart and isolate scope and revision (47.3413ms)
+✔ quick quantities reject partial, fractional, signed and overflowing values (2.0506ms)
+✔ undo reverses one whole addition and preserves subsequent edits (1.9275ms)
+✔ inverse history restores additions, quantities and removed lines with their options and position (1.4125ms)
+✔ reviews only outstanding scoped lines without mutating orders (11.5537ms)
+✔ scope, watermark, version and incomplete evidence fail closed (5.854ms)
+✔ pagination must finish with unique orders and a progressing cursor (0.9659ms)
+✔ denied and unscoped requests cannot be treated as empty (1.3696ms)
+✔ only known old recorded sales are shown and missing history remains unknown (11.3322ms)
+✔ verified local dates use the configured zone without changing the recorded instant (144.0851ms)
+✔ incomplete, stale, wrong-scope and invalid sales evidence fails closed (2.5905ms)
+✔ basket suggestions retain their original identities until the next basket and fail closed on scope or evidence changes (4.7106ms)
+✔ period favourites use the same eligibility guard as basket suggestions (1.5528ms)
+✔ counts distinct products per basket, excludes returns and tests, and retains only derived IDs (2.87ms)
+✔ cold, incomplete, foreign and duplicate sources fail closed (2.2766ms)
+✔ authority projection requires matching complete scope, watermark and live period (5.2736ms)
+✔ alternatives require matching type, unit, pack and verified availability (3.1763ms)
+✔ renewal preparation preserves historical price provenance and leaves ledger facts unknown (80.9718ms)
+✔ missing, mismatched, duplicate or inexact price evidence blocks pricing (7.6488ms)
+✔ renewal preparation requires a due term and source revision (0.3901ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 25389.3487

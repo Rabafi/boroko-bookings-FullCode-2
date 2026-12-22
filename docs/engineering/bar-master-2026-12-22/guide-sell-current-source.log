@@ -1,0 +1,12 @@
+✔ current cash and provider tender helpers preserve exact sale amount with optional references (9.2527ms)
+✔ exact frozen v10 manual PDF is red for source-verified Sell wording gaps (2296.1575ms)
+✔ new unapproved scratch with sibling screenshots passes current Sell wording checks (41881.9798ms)
+✔ continuation correction resolves the v10 pre-fix hash to the retained artifact, while exposing the frozen row error (1.2589ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 45174.1542

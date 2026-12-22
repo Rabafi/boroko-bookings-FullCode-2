@@ -27,6 +27,30 @@ export function inspectTillListeners(text) {
   return listeners
 }
 
+// Other components also register on media queries and inside imperative
+// functions. Pin the enclosing effect or function, including cleanup.
+export function inspectGlobalListeners(text, filename) {
+  const source = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX)
+  if (source.parseDiagnostics.length) throw new Error(`Cannot parse ${filename} for listener review.`)
+  const result = []
+  function visit(node, effect = null, enclosing = null) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useEffect') effect = node
+    if (ts.isFunctionLike(node)) enclosing = node
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === 'addEventListener') {
+      const [event, callback, capture] = node.arguments
+      const effectText = (effect || enclosing)?.getText(source).replaceAll('\r\n', '\n') ?? ''
+      result.push({ line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+        target: node.expression.expression.getText(source), event: event && ts.isStringLiteral(event) ? event.text : '',
+        callback: callback?.getText(source) ?? '', capture: capture?.getText(source) ?? '', effectText,
+        effectHash: createHash('sha256').update(effectText).digest('hex').toUpperCase() })
+    }
+    ts.forEachChild(node, child => visit(child, effect, enclosing))
+  }
+  visit(source)
+  return result
+}
+
 // Reviewed against the current Till effects. The full registration inventory
 // catches new global listeners, while effect hashes cover the six census
 // mappings and their cleanup, conditions and dependencies.

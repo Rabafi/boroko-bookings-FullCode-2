@@ -1,0 +1,311 @@
+[bar-update-trust] Unconfigured; online and offline signed updates remain unavailable.
+
+> @tsa-bonno/bar-local-service@0.1.0 build
+> npm --prefix ../../packages/bar-contracts run build && tsc -p tsconfig.json
+
+
+> @tsa-bonno/bar-contracts@0.1.0 build
+> tsc -p tsconfig.json
+
+(node:14868) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[stage-bar-local-server] Verified 2316 files in C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\bar-local-server.tmp-14868
+[stage-bar-local-server] Staged 2316 files for service 0.1.0, PostgreSQL 17.6, Node v24.14.0.
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 330 modules transformed.
+rendering chunks...
+[plugin vite:reporter]
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/authSession.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshLifecycle.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshQueueMerge.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/auth.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/authLogin.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/authUsers.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/infrastructure.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/profiles.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter]
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackup.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackupAutomation.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/database.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackupAutomation.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterRecovery.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter]
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterAudit.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/starterBackupAutomation.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/database.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter]
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshQueueMerge.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshClient.js, C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshLifecycle.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshServer.js, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter]
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshStateSync.js is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshQueueMerge.js but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/main/domains/mesh/meshServer.js, dynamic import will not move module into another chunk.
+
+out/hospitality-pos/main/barStorageWorker.js                             1.84 kB
+out/hospitality-pos/main/chunks/meshLifecycle-BJtmkUAH.js                7.70 kB
+out/hospitality-pos/main/chunks/releaseDiscoveryService-B9xJWgoY.js     41.14 kB
+out/hospitality-pos/main/index.js                                    5,315.60 kB
+✓ built in 13.18s
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 2 modules transformed.
+rendering chunks...
+out/hospitality-pos/preload/index.mjs  130.71 kB
+✓ built in 191ms
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 2548 modules transformed.
+rendering chunks...
+[plugin vite:reporter]
+(!) C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/renderer/src/components/GlobalSearch.jsx is dynamically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/renderer/src/components/AdminCentral.jsx but also statically imported by C:/Users/Botswapelo Studios/Documents/Work/Tsa Bonno HospitalityOS/src/renderer/src/components/command-central/SearchOverlay.jsx, dynamic import will not move module into another chunk.
+
+../../out/hospitality-pos/renderer/index.html                                                    4.31 kB
+../../out/hospitality-pos/renderer/assets/tsa-bonno-hotelos-logo-light-B0qWLep3.png             33.60 kB
+../../out/hospitality-pos/renderer/assets/tsa-bonno-lodgingos-logo-light-Clos4yRk.png           35.56 kB
+../../out/hospitality-pos/renderer/assets/tsa-bonno-restaurant-bar-os-logo-light-DnRTBnOp.png   39.74 kB
+../../out/hospitality-pos/renderer/assets/tsa-bonno-hotelos-logo-color-v-igh5RB.png             52.46 kB
+../../out/hospitality-pos/renderer/assets/tsa-bonno-lodgingos-logo-color-CwAI4z2g.png           58.52 kB
+../../out/hospitality-pos/renderer/assets/tsa-bonno-restaurant-bar-os-logo-color-nJlNzSJU.png   65.57 kB
+../../out/hospitality-pos/renderer/assets/HposSystemHealth-BSbzSxQM.css                          7.63 kB
+../../out/hospitality-pos/renderer/assets/index-B328uLKD.css                                   481.06 kB
+../../out/hospitality-pos/renderer/assets/publicEndpoints-BjDdR9DS.js                            0.38 kB
+../../out/hospitality-pos/renderer/assets/adminExport-BaKRbpKp.js                                0.42 kB
+../../out/hospitality-pos/renderer/assets/localDate-b2hcwXOZ.js                                  0.64 kB
+../../out/hospitality-pos/renderer/assets/transportUnpack-DzbUZmJQ.js                            0.87 kB
+../../out/hospitality-pos/renderer/assets/archivedStock-DFbREY_R.js                              0.98 kB
+../../out/hospitality-pos/renderer/assets/StatusBadge-DMMcS_Dx.js                                0.99 kB
+../../out/hospitality-pos/renderer/assets/UsageLimitIndicator-BkYOOYEk.js                        1.34 kB
+../../out/hospitality-pos/renderer/assets/selfHealingRetry-CTAozov5.js                           1.59 kB
+../../out/hospitality-pos/renderer/assets/bookingFinancials-CbFZvWfS.js                          1.73 kB
+../../out/hospitality-pos/renderer/assets/hposFloorApi-SaaSOg2T.js                               1.88 kB
+../../out/hospitality-pos/renderer/assets/cloudSyncIntent-DX8KA8B5.js                            2.04 kB
+../../out/hospitality-pos/renderer/assets/marketProfiles-D5ynfivO.js                             2.07 kB
+../../out/hospitality-pos/renderer/assets/wasteSummary-DVkHyQlk.js                               2.15 kB
+../../out/hospitality-pos/renderer/assets/DataViewToolbar-BVq1cOQK.js                            2.24 kB
+../../out/hospitality-pos/renderer/assets/UpgradeNudgeBanner-FZNX6lrl.js                         2.29 kB
+../../out/hospitality-pos/renderer/assets/HposUi-C2AVMWst.js                                     2.53 kB
+../../out/hospitality-pos/renderer/assets/paymentMethods-C4icfKge.js                             2.66 kB
+../../out/hospitality-pos/renderer/assets/EnterpriseAddonPlaceholder-DRgDSPtt.js                 2.81 kB
+../../out/hospitality-pos/renderer/assets/businessDate-CGpfoFqC.js                               3.05 kB
+../../out/hospitality-pos/renderer/assets/hposStationsApi-ByIS6c59.js                            3.19 kB
+../../out/hospitality-pos/renderer/assets/HorizontalScrollArea-gmWy345d.js                       3.23 kB
+../../out/hospitality-pos/renderer/assets/tillSound-CqRXvixX.js                                  3.25 kB
+../../out/hospitality-pos/renderer/assets/ErrorNotice-CCU3J8Na.js                                3.36 kB
+../../out/hospitality-pos/renderer/assets/ConfirmDialog-Cl3dJxjL.js                              3.45 kB
+../../out/hospitality-pos/renderer/assets/barcodeScanner-BT66Fy-j.js                             4.40 kB
+../../out/hospitality-pos/renderer/assets/hposKitchenApi-Dn872pyL.js                             4.41 kB
+../../out/hospitality-pos/renderer/assets/subscriptionRequest-RNW97RXj.js                        4.53 kB
+../../out/hospitality-pos/renderer/assets/SavedLocalBarLoginChoice-Znzmv7G9.js                   4.68 kB
+../../out/hospitality-pos/renderer/assets/purchaseSuggestionClassifier-DqLIerCN.js               4.84 kB
+../../out/hospitality-pos/renderer/assets/BarTraining-Bn81wQzr.js                                5.18 kB
+../../out/hospitality-pos/renderer/assets/uiVocabulary-CoRJ04Zo.js                               5.56 kB
+../../out/hospitality-pos/renderer/assets/supportThreads-BC-_ts3M.js                             6.02 kB
+../../out/hospitality-pos/renderer/assets/hposReservationsApi-DPYO6r8p.js                        6.62 kB
+../../out/hospitality-pos/renderer/assets/AccountingPromptDialog-BhANxoMr.js                     6.73 kB
+../../out/hospitality-pos/renderer/assets/RestaurantAlerts-CWzWeyZH.js                           6.94 kB
+../../out/hospitality-pos/renderer/assets/dayUseReporting-BcxC_qvu.js                            7.04 kB
+../../out/hospitality-pos/renderer/assets/hposSetupReadiness-lU0VMs2m.js                         7.31 kB
+../../out/hospitality-pos/renderer/assets/barLocalOutletAdminApi-TVLGu4MJ.js                     7.37 kB
+../../out/hospitality-pos/renderer/assets/workAction-BPUgk50W.js                                 7.90 kB
+../../out/hospitality-pos/renderer/assets/cashupSubmission-C8vLQgjO.js                           8.08 kB
+../../out/hospitality-pos/renderer/assets/RestaurantChecklists-B_0ahufv.js                       8.50 kB
+../../out/hospitality-pos/renderer/assets/HotelRolesConfig-D-BX8Wjj.js                           8.58 kB
+../../out/hospitality-pos/renderer/assets/BarCloudSyncSetupTask-B3UPpZN7.js                      9.01 kB
+../../out/hospitality-pos/renderer/assets/posFinancialTruth-BI_oHpcN.js                          9.36 kB
+../../out/hospitality-pos/renderer/assets/managedSetup-ZyN63qgf.js                               9.91 kB
+../../out/hospitality-pos/renderer/assets/HotelKpis-BhU1ET3G.js                                 10.35 kB
+../../out/hospitality-pos/renderer/assets/HposAttendanceKiosk-C-OC3BVm.js                       10.37 kB
+../../out/hospitality-pos/renderer/assets/UsageUpgradePrompt-z3r2w3_p.js                        10.82 kB
+../../out/hospitality-pos/renderer/assets/Welcome-ChUQelnv.js                                   11.03 kB
+../../out/hospitality-pos/renderer/assets/MasterSetup-DmroT-SG.js                               11.36 kB
+../../out/hospitality-pos/renderer/assets/HposSharedCashup-bXEfylgt.js                          11.63 kB
+../../out/hospitality-pos/renderer/assets/RestaurantOwnerDigest-Bd906rOI.js                     11.76 kB
+../../out/hospitality-pos/renderer/assets/accommodation-D2WWZ8lP.js                             11.79 kB
+../../out/hospitality-pos/renderer/assets/RestaurantCustomers-_oUiVRy8.js                       12.03 kB
+../../out/hospitality-pos/renderer/assets/RestaurantKitchenAnalytics-DJoi8OgN.js                12.16 kB
+../../out/hospitality-pos/renderer/assets/dailySalesBriefing-B2ikPZkQ.js                        12.46 kB
+../../out/hospitality-pos/renderer/assets/RestaurantStations-BfU_EaU2.js                        12.61 kB
+../../out/hospitality-pos/renderer/assets/AdvancedHousekeeping-CBRaRgN1.js                      12.64 kB
+../../out/hospitality-pos/renderer/assets/DatabaseRecoveryPanel-CJ3oY7yh.js                     12.70 kB
+../../out/hospitality-pos/renderer/assets/barRecoveryProtection-CXAIJpZQ.js                     12.87 kB
+../../out/hospitality-pos/renderer/assets/HposFloorPlan-DYFdHYSW.js                             12.89 kB
+../../out/hospitality-pos/renderer/assets/nativeStockApi-Dn4cvBRL.js                            12.95 kB
+../../out/hospitality-pos/renderer/assets/StaffProductivityPanel-jKhpnnsb.js                    13.67 kB
+../../out/hospitality-pos/renderer/assets/ccReleaseRecovery-ldlNOCie.js                         13.95 kB
+../../out/hospitality-pos/renderer/assets/RestaurantTables-B-RJqyQm.js                          14.32 kB
+../../out/hospitality-pos/renderer/assets/barLocalAccountingApi-Csut41fV.js                     14.41 kB
+../../out/hospitality-pos/renderer/assets/systemHealthIssues-jgyfFjSk.js                        14.88 kB
+../../out/hospitality-pos/renderer/assets/tenderMath-DrUf9V-W.js                                15.38 kB
+../../out/hospitality-pos/renderer/assets/RoomAttributes-BHLo7uEJ.js                            15.47 kB
+../../out/hospitality-pos/renderer/assets/GuestPortalConfig-Ct4qRo4o.js                         15.89 kB
+../../out/hospitality-pos/renderer/assets/OfflineNotice-CCwpHyMq.js                             16.02 kB
+../../out/hospitality-pos/renderer/assets/RestaurantMenu-DE8AIXG8.js                            16.02 kB
+../../out/hospitality-pos/renderer/assets/EarlyLateCheckout-B-nOCvzB.js                         16.30 kB
+../../out/hospitality-pos/renderer/assets/barLocalStockProApi-DyCD7pPX.js                       16.36 kB
+../../out/hospitality-pos/renderer/assets/hposOpenChecksApi-DOo30xHR.js                         16.52 kB
+../../out/hospitality-pos/renderer/assets/RoomMoves-jENWPYtg.js                                 16.65 kB
+../../out/hospitality-pos/renderer/assets/barLocalWorkforceAttendanceApi-BK0fY1CZ.js            16.94 kB
+../../out/hospitality-pos/renderer/assets/SurfaceIntelligence-F-Gzjyy0.js                       17.05 kB
+../../out/hospitality-pos/renderer/assets/CancellationPolicies-Bv0RoWYC.js                      17.31 kB
+../../out/hospitality-pos/renderer/assets/propertyPresentation-BoDH9baH.js                      17.36 kB
+../../out/hospitality-pos/renderer/assets/barLocalBalanceSheetApi-KajOB-rZ.js                   17.48 kB
+../../out/hospitality-pos/renderer/assets/RestaurantDailyClose-BNfB15c4.js                      17.66 kB
+../../out/hospitality-pos/renderer/assets/CorporateBilling-DWdkDsqm.js                          18.24 kB
+../../out/hospitality-pos/renderer/assets/NightAuditEnterprise-CeYnLTvM.js                      18.26 kB
+../../out/hospitality-pos/renderer/assets/BasicReports-C3Yi4-4k.js                              18.34 kB
+../../out/hospitality-pos/renderer/assets/RestaurantCashDrawer-Ck_oG8Bo.js                      18.37 kB
+../../out/hospitality-pos/renderer/assets/FloorsSections-Cvh7Nq8X.js                            18.52 kB
+../../out/hospitality-pos/renderer/assets/RestaurantAccountingUi-By36Guws.js                    18.70 kB
+../../out/hospitality-pos/renderer/assets/RestaurantBalanceSheet-BjGGZpuP.js                    18.72 kB
+../../out/hospitality-pos/renderer/assets/OperationsCompliance-_iROQU9M.js                      18.86 kB
+../../out/hospitality-pos/renderer/assets/BulkActions-BzBai7_G.js                               18.99 kB
+../../out/hospitality-pos/renderer/assets/LocalCatalogueTransfer-NA1VuG-l.js                    19.09 kB
+../../out/hospitality-pos/renderer/assets/GroupOperations-DdUH_DaJ.js                           19.39 kB
+../../out/hospitality-pos/renderer/assets/barLocalGeneralLedgerApi-bc3o6oI1.js                  19.48 kB
+../../out/hospitality-pos/renderer/assets/CorporateAccounts-BNf6wqB2.js                         19.50 kB
+../../out/hospitality-pos/renderer/assets/HposKitchen-B6uHCp8M.js                               19.54 kB
+../../out/hospitality-pos/renderer/assets/RestaurantKitchen-BssxDbbD.js                         19.64 kB
+../../out/hospitality-pos/renderer/assets/RevenueManager-DIiCuTJO.js                            20.02 kB
+../../out/hospitality-pos/renderer/assets/RestaurantShifts-CqiXKyUs.js                          20.10 kB
+../../out/hospitality-pos/renderer/assets/RestaurantStaffPerformance-B6wxFtkP.js                20.10 kB
+../../out/hospitality-pos/renderer/assets/RateCalendar-D2mzwHwG.js                              20.90 kB
+../../out/hospitality-pos/renderer/assets/RoomTypes-DH5XuUt_.js                                 21.47 kB
+../../out/hospitality-pos/renderer/assets/HousekeepingCommandCenter-CecSPzI6.js                 21.95 kB
+../../out/hospitality-pos/renderer/assets/BarMainServerSetupWizard-WYw9mLP5.js                  22.05 kB
+../../out/hospitality-pos/renderer/assets/PromoCodes-AOUiF_Ol.js                                22.74 kB
+../../out/hospitality-pos/renderer/assets/MultiPropertyDashboard-Cp6QUY-h.js                    23.09 kB
+../../out/hospitality-pos/renderer/assets/RestaurantChartOfAccounts-BYpJW6yv.js                 23.17 kB
+../../out/hospitality-pos/renderer/assets/RatePlans-t7dywAnV.js                                 23.84 kB
+../../out/hospitality-pos/renderer/assets/RestaurantCombos-Ccja7KOx.js                          24.17 kB
+../../out/hospitality-pos/renderer/assets/MaintenanceEnterprise-BjUg2rGp.js                     24.46 kB
+../../out/hospitality-pos/renderer/assets/bankStatementParser-CZtzFwzv.js                       24.90 kB
+../../out/hospitality-pos/renderer/assets/ExecutiveCockpit-DO9SvjMl.js                          25.26 kB
+../../out/hospitality-pos/renderer/assets/EnterpriseWorkflowWorkspace-CUHxBZoC.js               25.70 kB
+../../out/hospitality-pos/renderer/assets/Receipt-Cmp4e2x2.js                                   26.35 kB
+../../out/hospitality-pos/renderer/assets/RestaurantRecipeVariance-DevIs5pY.js                  26.36 kB
+../../out/hospitality-pos/renderer/assets/barLocalPurchasingApi-CCYMnWFv.js                     27.40 kB
+../../out/hospitality-pos/renderer/assets/HposCustomers-D_LUou8-.js                             27.62 kB
+../../out/hospitality-pos/renderer/assets/HposServiceReservations-Ba6KwnMN.js                   27.84 kB
+../../out/hospitality-pos/renderer/assets/PaymentGatewayConfig-BLT5dLn-.js                      28.03 kB
+../../out/hospitality-pos/renderer/assets/HotelDashboard-DgvI-zmX.js                            28.79 kB
+../../out/hospitality-pos/renderer/assets/LodgeChooser-qGBQRa6E.js                              28.93 kB
+../../out/hospitality-pos/renderer/assets/AccountingDashboard-DFpN5IWE.js                       28.94 kB
+../../out/hospitality-pos/renderer/assets/HotelHome-8_XhGTi-.js                                 29.78 kB
+../../out/hospitality-pos/renderer/assets/HposTeam-p70kbitM.js                                  30.40 kB
+../../out/hospitality-pos/renderer/assets/Calendar-DQjVA1Oo.js                                  30.50 kB
+../../out/hospitality-pos/renderer/assets/AdvancedReports-CJkb-qg0.js                           31.47 kB
+../../out/hospitality-pos/renderer/assets/BookingEngine-C9FMVOEa.js                             31.56 kB
+../../out/hospitality-pos/renderer/assets/GuestCRM-Bu9KOIVR.js                                  32.59 kB
+../../out/hospitality-pos/renderer/assets/RestaurantPrepBatches-BgkiFq7M.js                     32.87 kB
+../../out/hospitality-pos/renderer/assets/ChannelManager-d3GGZKm8.js                            32.87 kB
+../../out/hospitality-pos/renderer/assets/hposDrawerApi-CoE0P6Be.js                             33.01 kB
+../../out/hospitality-pos/renderer/assets/NightAudit-BH4r0y6F.js                                33.41 kB
+../../out/hospitality-pos/renderer/assets/HposMyCashup-BQzVUaF7.js                              33.43 kB
+../../out/hospitality-pos/renderer/assets/barLocalAccountsPayableApi-CZIo5rCz.js                33.56 kB
+../../out/hospitality-pos/renderer/assets/RoomGrid-DDkfo99f.js                                  33.68 kB
+../../out/hospitality-pos/renderer/assets/AdminToday-Bw_Ebhyk.js                                33.70 kB
+../../out/hospitality-pos/renderer/assets/Guests-DovU6GGL.js                                    35.24 kB
+../../out/hospitality-pos/renderer/assets/HotelLayout-D2zW2p9C.js                               35.54 kB
+../../out/hospitality-pos/renderer/assets/POSReceipt-DVC7pAwd.js                                37.32 kB
+../../out/hospitality-pos/renderer/assets/Notifications-Bm9QRh2h.js                             37.39 kB
+../../out/hospitality-pos/renderer/assets/StarterRecoveryWorkspace-Dk6pg__6.js                  37.45 kB
+../../out/hospitality-pos/renderer/assets/RestaurantReservations-s32_u1B-.js                    38.19 kB
+../../out/hospitality-pos/renderer/assets/SystemHealth-D15KJq2V.js                              38.47 kB
+../../out/hospitality-pos/renderer/assets/GuestMessaging-Dlx4HR28.js                            38.51 kB
+../../out/hospitality-pos/renderer/assets/StarterBackup-DUMgPBeq.js                             39.76 kB
+../../out/hospitality-pos/renderer/assets/SubscriptionRequests-Dyt_YBqG.js                      40.78 kB
+../../out/hospitality-pos/renderer/assets/RestaurantBudgets-BdubaKul.js                         41.65 kB
+../../out/hospitality-pos/renderer/assets/Login-DPkbX26j.js                                     41.68 kB
+../../out/hospitality-pos/renderer/assets/SubscriptionPackageBuilder-u9cjlGL5.js                42.64 kB
+../../out/hospitality-pos/renderer/assets/RestaurantTaxReturns-C6xsoQNy.js                      45.83 kB
+../../out/hospitality-pos/renderer/assets/RestaurantRecipes-B2OU4fv5.js                         45.87 kB
+../../out/hospitality-pos/renderer/assets/dates-Dd3WYdun.js                                     46.49 kB
+../../out/hospitality-pos/renderer/assets/Expenses-DiadlIFo.js                                  48.63 kB
+../../out/hospitality-pos/renderer/assets/Client360-Zjovthyu.js                                 48.74 kB
+../../out/hospitality-pos/renderer/assets/HposSetupReadiness-nBe-tWGV.js                        49.40 kB
+../../out/hospitality-pos/renderer/assets/CheckinWorkflow-NyUgJZEG.js                           52.35 kB
+../../out/hospitality-pos/renderer/assets/HposControl-BvBxik2S.js                               54.18 kB
+../../out/hospitality-pos/renderer/assets/Setup-B6Ev0Rnv.js                                     57.14 kB
+../../out/hospitality-pos/renderer/assets/Folios-DAMQs0qg.js                                    59.03 kB
+../../out/hospitality-pos/renderer/assets/Fleet-Dg0jCc38.js                                     60.51 kB
+../../out/hospitality-pos/renderer/assets/Maintenance-DU8dmfZ1.js                               61.44 kB
+../../out/hospitality-pos/renderer/assets/hposCashupApi-BmrUcqZ1.js                             62.87 kB
+../../out/hospitality-pos/renderer/assets/RestaurantAccountsPayable-DGZJfJyg.js                 63.60 kB
+../../out/hospitality-pos/renderer/assets/HposMySales-CxJ22R_u.js                               64.03 kB
+../../out/hospitality-pos/renderer/assets/RestaurantGrowthControls-DO3GiWjT.js                  64.88 kB
+../../out/hospitality-pos/renderer/assets/HposMyShift-CDea0cTB.js                               65.89 kB
+../../out/hospitality-pos/renderer/assets/RestaurantPurchaseSuggestions-Ca2ymjOH.js             65.94 kB
+../../out/hospitality-pos/renderer/assets/Releases-CyFG7Ywq.js                                  66.08 kB
+../../out/hospitality-pos/renderer/assets/Housekeeping-Cl53YXaf.js                              70.11 kB
+../../out/hospitality-pos/renderer/assets/SubscriptionAccessPanel-DgyOIW3R.js                   70.33 kB
+../../out/hospitality-pos/renderer/assets/HposReports-Df-UiBEC.js                               72.06 kB
+../../out/hospitality-pos/renderer/assets/StaffOperations-BXFpXnIn.js                           72.11 kB
+../../out/hospitality-pos/renderer/assets/HposBusinessControl-DuzTiQ8T.js                       72.64 kB
+../../out/hospitality-pos/renderer/assets/RestaurantStock-C_hRz9ru.js                           73.06 kB
+../../out/hospitality-pos/renderer/assets/HposProductWizard-Sc6bqzNy.js                         74.21 kB
+../../out/hospitality-pos/renderer/assets/HposExpenses-Bb1J-I98.js                              76.27 kB
+../../out/hospitality-pos/renderer/assets/Conference-DKrLjvVm.js                                77.27 kB
+../../out/hospitality-pos/renderer/assets/HposManageHub-Og8tTcn5.js                             78.24 kB
+../../out/hospitality-pos/renderer/assets/RestaurantPurchasing-DJh259T5.js                      79.27 kB
+../../out/hospitality-pos/renderer/assets/RestaurantAccountingActivation-BOaK-cFm.js            82.33 kB
+../../out/hospitality-pos/renderer/assets/Rooms-C3dZZCjX.js                                     82.42 kB
+../../out/hospitality-pos/renderer/assets/Quotations-BHXbs4I9.js                                83.26 kB
+../../out/hospitality-pos/renderer/assets/Prepayments-Biz6ejb1.js                               83.36 kB
+../../out/hospitality-pos/renderer/assets/VenueManagement-De7nTSGq.js                           84.08 kB
+../../out/hospitality-pos/renderer/assets/RestaurantGeneralLedger-hioaXluE.js                   84.90 kB
+../../out/hospitality-pos/renderer/assets/barLocalRestaurantStockApi-BOnMYUxM.js                89.43 kB
+../../out/hospitality-pos/renderer/assets/HposLayout-6NLDdAIi.js                                89.82 kB
+../../out/hospitality-pos/renderer/assets/icons-DcpJYtVo.js                                     91.17 kB
+../../out/hospitality-pos/renderer/assets/LocalBarHposShell-Dm6GXLVs.js                         92.26 kB
+../../out/hospitality-pos/renderer/assets/HposSharedShiftClose-okslwmNQ.js                      93.71 kB
+../../out/hospitality-pos/renderer/assets/AssetManagement-Bi2GU1Sq.js                           94.19 kB
+../../out/hospitality-pos/renderer/assets/MultiOutletPos-BRyd-_OZ.js                            95.74 kB
+../../out/hospitality-pos/renderer/assets/LicensingWorkbench-Cs00gVQ3.js                       100.63 kB
+../../out/hospitality-pos/renderer/assets/Dashboard-GEIm6yr-.js                                102.99 kB
+../../out/hospitality-pos/renderer/assets/Inventory-BeoyqHGD.js                                104.05 kB
+../../out/hospitality-pos/renderer/assets/RoomSupplies-DyZ4n6_7.js                             104.67 kB
+../../out/hospitality-pos/renderer/assets/RestaurantBankReconciliation-C3jW5bCu.js             105.20 kB
+../../out/hospitality-pos/renderer/assets/nativeTillApi-Db1kt9h4.js                            107.54 kB
+../../out/hospitality-pos/renderer/assets/DataManagement-Ce9x-GgO.js                           109.53 kB
+../../out/hospitality-pos/renderer/assets/Layout-Clkuq2h5.js                                   111.27 kB
+../../out/hospitality-pos/renderer/assets/HposOpenChecks-6fJEjwoW.js                           113.88 kB
+../../out/hospitality-pos/renderer/assets/BookingInvoices-BjZJbbvc.js                          123.48 kB
+../../out/hospitality-pos/renderer/assets/HposStock-e8q-Xgy8.js                                139.03 kB
+../../out/hospitality-pos/renderer/assets/HposCashClose-BdlwHA7k.js                            145.92 kB
+../../out/hospitality-pos/renderer/assets/SystemHealthPanel-CVuVY7vu.js                        146.01 kB
+../../out/hospitality-pos/renderer/assets/OpsAi-C0jLcpdw.js                                    156.86 kB
+../../out/hospitality-pos/renderer/assets/Reports-Qhi0HYJa.js                                  159.60 kB
+../../out/hospitality-pos/renderer/assets/RestaurantPayroll-D_iFW08h.js                        170.23 kB
+../../out/hospitality-pos/renderer/assets/Bookings-5jJRvYy5.js                                 171.49 kB
+../../out/hospitality-pos/renderer/assets/Staff-Bqm5N9p9.js                                    171.68 kB
+../../out/hospitality-pos/renderer/assets/HposMenu-DLRnhKkW.js                                 172.63 kB
+../../out/hospitality-pos/renderer/assets/LodgeFoodBeverageHub-Dq0hXmoc.js                     181.42 kB
+../../out/hospitality-pos/renderer/assets/RestaurantWorkspace-C-w-R_7q.js                      196.35 kB
+../../out/hospitality-pos/renderer/assets/DayUse-BudFLEVO.js                                   224.46 kB
+../../out/hospitality-pos/renderer/assets/Settings-RwI_BFjP.js                                 343.89 kB
+../../out/hospitality-pos/renderer/assets/POS-BSPCFqi8.js                                      383.51 kB
+../../out/hospitality-pos/renderer/assets/HposSystemHealth-BtcmaaMV.js                         450.14 kB
+../../out/hospitality-pos/renderer/assets/HposTerminal-BVRw3SIK.js                             453.50 kB
+../../out/hospitality-pos/renderer/assets/AdminCentral-OU3ugZpG.js                             517.49 kB
+../../out/hospitality-pos/renderer/assets/index-BzNJAJ18.js                                    618.49 kB
+../../out/hospitality-pos/renderer/assets/react-vendor-o2uhzPFp.js                             629.45 kB
+✓ built in 36.89s
+[stage-bar-local-server] Source fingerprint and 282 migration(s) match the staged payload
+[stage-bar-local-server] Verified 2316 files in C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\bar-local-server
+[product-app] Diagnostic installer only. Approved Bar guides are unavailable. The approved Bar guide manifest does not cover this application version.
+[product-app] Building an unsigned local diagnostic with the installed Electron distribution.
+  • electron-builder  version=26.15.3 os=10.0.19044
+  • loaded configuration  file=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\apps\hospitality-pos\electron-builder.json
+  • detected workspace root for project using lock file  pm=npm config=undefined resolved=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS projectDir=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS
+  • executing @electron/rebuild  electronVersion=42.11.10 arch=x64 buildFromSource=false workspaceRoot=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • preparing       moduleName=better-sqlite3 arch=x64
+  • finished        moduleName=better-sqlite3 arch=x64
+  • completed installing native dependencies
+  • packaging       platform=win32 arch=x64 electron=42.11.10 appOutDir=dist\hospitality-pos\win-unpacked
+  • using custom unpacked Electron distribution  electronDist=node_modules\electron\dist
+  • copying unpacked Electron  source=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\node_modules\electron\dist destination=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\dist\hospitality-pos\win-unpacked
+  • searching for node modules  pm=npm searchDir=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS
+  • duplicate dependency references  dependencies=["debug@4.4.3","debug@4.4.3","@emnapi/runtime@1.11.3","@types/node@24.19.1","once@1.4.0","once@1.4.0","pump@3.0.4","readable-stream@3.6.2","end-of-stream@1.4.5","js-yaml@4.3.2","react-dom@19.2.8"]
+  • file source doesn't exist  from=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\output\pdf
+  • updating asar integrity executable resource  executablePath=dist\hospitality-pos\win-unpacked\Tsa Bonno Restaurant & Bar POS.exe
+  • file source doesn't exist  from=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\output\pdf
+  • executable resource editing and code signing skipped — signAndEditExecutable is false. To skip only code signing while keeping icon and metadata applied, use signExecutable: false instead.  exe=dist\hospitality-pos\win-unpacked\Tsa Bonno Restaurant & Bar POS.exe
+  • building        target=nsis file=dist\hospitality-pos\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe archs=x64 oneClick=false perMachine=false
+  • resolved ELECTRON_BUILDER_NSIS_DIR from environment variable  ELECTRON_BUILDER_NSIS_DIR=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\electron-builder-cache\nsis-3.0.4.1\nsis-3.0.4.1-1mx3n
+  • resolved ELECTRON_BUILDER_7ZIP_PATH from environment variable  ELECTRON_BUILDER_7ZIP_PATH=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\electron-builder-cache\7zip@1.0.0\7zip-win-x64-a34pt\bin\7za.exe
+  • resolved ELECTRON_BUILDER_NSIS_RESOURCES_DIR from environment variable  ELECTRON_BUILDER_NSIS_RESOURCES_DIR=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\electron-builder-cache\nsis-resources-3.4.1\nsis-resources-3.4.1-2jx2y
+  • resolved ELECTRON_BUILDER_NSIS_DIR from environment variable  ELECTRON_BUILDER_NSIS_DIR=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\electron-builder-cache\nsis-3.0.4.1\nsis-3.0.4.1-1mx3n
+  • file signing skipped via signExecutable configuration  file=dist\hospitality-pos\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.__uninstaller.exe
+  • resolved ELECTRON_BUILDER_NSIS_DIR from environment variable  ELECTRON_BUILDER_NSIS_DIR=C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS\build\electron-builder-cache\nsis-3.0.4.1\nsis-3.0.4.1-1mx3n
+  • file signing skipped via signExecutable configuration  file=dist\hospitality-pos\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe
+  • building block map  blockMapFile=dist\hospitality-pos\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe.blockmap
