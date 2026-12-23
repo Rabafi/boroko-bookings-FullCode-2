@@ -4,6 +4,7 @@ import fs from 'node:fs'
 
 const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 const admin = read('services/bar-local/src/admin.ts')
+const licenceWorker = read('services/bar-local/src/operations/cloudSyncLicenceWorker.ts')
 const wizard = read('src/renderer/src/components/hospitality-pos/BarMainServerSetupWizard.jsx')
 const readiness = read('src/renderer/src/components/hospitality-pos/HposSetupReadiness.jsx')
 const task = read('src/renderer/src/components/hospitality-pos/BarCloudSyncSetupTask.jsx')
@@ -11,15 +12,19 @@ const task = read('src/renderer/src/components/hospitality-pos/BarCloudSyncSetup
 // RS12: the licence purpose guard must precede the token-refreshing
 // getVerifiedOwnerSession call inside the entitlement-refresh handler, so a
 // denied policy creates zero external calls (including auth renewal).
-test('RS12 licence guard precedes getVerifiedOwnerSession in admin.ts', () => {
+test('RS12 licence route and worker guard policy before refreshing the owner session', () => {
   const handlerStart = admin.indexOf("if (pathname === '/v1/admin/entitlement/refresh' && method === 'POST')")
   assert.ok(handlerStart > -1)
   const segment = admin.slice(handlerStart, handlerStart + 4000)
   const guardAt = segment.indexOf("assertNetworkPurpose(ctx, 'licence',")
-  const sessionAt = segment.indexOf('getVerifiedOwnerSession(scope)')
-  assert.ok(guardAt > -1, 'licence purpose guard present')
-  assert.ok(sessionAt > -1, 'verified-owner session call present')
-  assert.ok(guardAt < sessionAt, 'policy guard must run before any token refresh')
+  const workerAt = segment.indexOf('worker.deliver(')
+  assert.ok(guardAt > -1, 'direct licence purpose guard present')
+  assert.ok(workerAt > guardAt, 'direct route is guarded before delegating to Cloud Sync')
+  const policyAt = licenceWorker.indexOf('const policy = await deps.getPolicy()')
+  const policyDenialAt = licenceWorker.indexOf("new CloudSyncLicenceError('NETWORK_POLICY'", policyAt)
+  const ownerSessionAt = licenceWorker.indexOf('await deps.sessions.getVerifiedOwnerSession(')
+  assert.ok(policyAt > -1 && policyDenialAt > policyAt && ownerSessionAt > policyDenialAt,
+    'the worker rejects disallowed policy before the token-refreshing session provider')
   // The old post-session guard must not remain.
   assert.equal(admin.includes("ctx.config.networkPolicy !== 'full'"), false)
 })

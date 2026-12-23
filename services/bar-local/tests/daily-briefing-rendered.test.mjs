@@ -9,7 +9,7 @@ import tailwindcss from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
 import { renderedFixtureLifecycle } from '../../../tests/bar-local/fixtures/rendered-fixture-lifecycle.mjs'
 
-test('Today displays scoped sales controls only for authorized report users', { timeout: 60000 }, async (t) => {
+test('Today displays scoped sales controls only for authorized report users', { timeout: 120000 }, async (t) => {
   const entry = `
     import React from 'react'; import {createRoot} from 'react-dom/client'; import {MemoryRouter,useLocation} from 'react-router';
     import {AuthContext,SettingsContext,AccessContext} from './src/renderer/src/app-context.jsx';
@@ -46,13 +46,27 @@ test('Today displays scoped sales controls only for authorized report users', { 
   const posCss = readFileSync('src/renderer/src/styles/hospitality-pos.css', 'utf8')
   const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' })
     .end(`<!doctype html><html data-product="hospitality-pos"><style>${baseCss.css}\n${posCss}</style><div id="root"></div><script>${bundle.outputFiles[0].text}</script></html>`))
-  const lifecycle = renderedFixtureLifecycle(t, server)
+  const lifecycle = renderedFixtureLifecycle(t, server, { closeTimeoutMs: 15000 })
   t.signal.throwIfAborted()
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.signal.throwIfAborted()
-  const browser = await chromium.launch({ headless: true, timeout: 15000, args: ['--disable-background-networking'],
-    executablePath: process.env.BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH })
-  await lifecycle.setBrowser(browser)
+  // Own the browser process so a hung Chrome shutdown can be terminated
+  // without touching any other browser or masking the test assertions.
+  const browserHost = await chromium.launchServer({ host: '127.0.0.1', headless: true, timeout: 15000,
+    args: ['--disable-background-networking'], executablePath: process.env.BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH })
+  const closeBrowser = async () => {
+    let timer
+    try {
+      await Promise.race([browserHost.close(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Owned browser close timed out')), 5000)
+      })])
+    } catch { await browserHost.kill() }
+    finally { clearTimeout(timer) }
+  }
+  let browser
+  try { browser = await chromium.connect(browserHost.wsEndpoint(), { timeout: 15000 }) }
+  catch (error) { await browserHost.kill(); throw error }
+  await lifecycle.setBrowser({ close: closeBrowser })
   const page = await browser.newPage()
   page.setDefaultTimeout(8000)
   page.setDefaultNavigationTimeout(10000)
@@ -60,6 +74,7 @@ test('Today displays scoped sales controls only for authorized report users', { 
   page.on('pageerror', error => pageErrors.push(error.message))
   const origin = `http://127.0.0.1:${server.address().port}`
   await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+  try {
   await page.goto(origin)
   try { await page.getByText('Sales briefing · 2025-12-31').waitFor({ timeout: 8000 }) }
   catch (error) {
@@ -98,4 +113,10 @@ test('Today displays scoped sales controls only for authorized report users', { 
   await page.getByRole('button', { name: '2025-12-17 · BWP 400.00' }).click()
   await page.waitForFunction(() => document.querySelector('[data-testid="route"]')?.textContent === '/hpos/reports?briefingDate=2025-12-17')
   assert.deepEqual(pageErrors, [], 'Briefing must render without browser exceptions')
+  } catch (error) {
+    console.error('Today briefing assertion failed:', error)
+    throw error
+  } finally {
+    await page.close().catch(() => {})
+  }
 })

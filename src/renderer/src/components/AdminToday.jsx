@@ -1,5 +1,5 @@
 // @ts-check
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CalendarCheck, AlertTriangle, RefreshCw, Receipt, Server, LifeBuoy, Users, Clock } from 'lucide-react'
 import { useAuth } from '../app-context'
 import { useScopedRead } from '../utils/useScopedRead'
@@ -39,6 +39,11 @@ export default function AdminToday({ onNavigate, onOpenCompanyById }) {
   const operatorScope = commandCentralOperatorScope(user, authRuntimeStatus)
   const [stateSavingId, setStateSavingId] = useState(/** @type {string|null} */ (null))
   const [stateError, setStateError] = useState('')
+  const [clock, setClock] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
   const [visible, setVisible] = useState(/** @type {{scope:string|null, active:number, snoozed:number}} */ ({ scope: null, active: 50, snoozed: 30 }))
   const activeLimit = visible.scope === operatorScope ? visible.active : 50
   const snoozedLimit = visible.scope === operatorScope ? visible.snoozed : 30
@@ -85,7 +90,7 @@ export default function AdminToday({ onNavigate, onOpenCompanyById }) {
     { enabled: !!operatorScope }
   )
 
-  const work = useMemo(() => buildWorkList({ data, loadFailed: !!error, states: data?.work_item_states ?? undefined }), [data, error])
+  const work = useMemo(() => buildWorkList({ data, loadFailed: !!error, states: data?.work_item_states ?? undefined, now: clock }), [data, error, clock])
 
   /** @param {{id:string, companyId?:string|null, severity?:string, state?: {assignee?:string|null, snoozeUntil?:string|null, resolution?:string|null, status?:string|null, severityAtSnooze?:string|null, version?:number|null}|null}} item @param {{assignee_email?: string|null, snooze_until?: string|null, clear?: boolean}} change */
   const saveItemState = async (item, change) => {
@@ -153,11 +158,24 @@ export default function AdminToday({ onNavigate, onOpenCompanyById }) {
         </div>
       )}
 
+      {work.incompleteSources.length > 0 && !loading && (
+        <div className="bg-amber-950/30 border border-amber-900/40 rounded-xl p-4 space-y-2" role="status">
+          <p className="text-sm font-semibold text-amber-300">Some work could not be identified safely</p>
+          <p className="text-xs text-amber-200/80">Verified items remain visible. Counts for these sources are incomplete. Retry to reload the missing identifiers.</p>
+          <ul className="space-y-1">
+            {work.incompleteSources.map((source) => <li key={source.key} className="flex items-center gap-2 text-xs text-amber-200">
+              <span className="flex-1">{source.label}: {source.skippedRows} unidentified {source.skippedRows === 1 ? 'row' : 'rows'} skipped</span>
+              <button onClick={() => reload()} className="underline hover:text-white">Retry</button>
+            </li>)}
+          </ul>
+        </div>
+      )}
+
       {loading && !data && (
         <div className="bg-gray-800 rounded-xl p-8 text-center text-gray-500 animate-pulse" role="status">Loading today’s work…</div>
       )}
 
-      {!loading && work.items.length === 0 && work.unavailableSources.length === 0 && (
+      {!loading && work.items.length === 0 && work.unavailableSources.length === 0 && work.incompleteSources.length === 0 && (
         <div className="bg-gray-800 rounded-xl p-6 text-center text-gray-400 text-sm" role="status">
           No open work in the checked sources.
         </div>

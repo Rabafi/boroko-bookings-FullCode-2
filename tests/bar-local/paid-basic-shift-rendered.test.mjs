@@ -73,14 +73,14 @@ createRoot(document.getElementById('root')).render(<App />)
 `
 
 test('paid Basic cashier starts a personal shift and opens a shared drawer without workforce or delegated cash-up access', {
-  timeout: 60000, skip: !executable && 'No installed Chromium found; this test never downloads a browser.'
+  timeout: 120000, skip: !executable && 'No installed Chromium found; this test never downloads a browser.'
 }, async t => {
   const bundle = await esbuild.build({ stdin: { contents: entry, resolveDir: process.cwd(), loader: 'jsx' },
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' } })
   const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' })
     .end(`<!doctype html><div id="root"></div><script>${bundle.outputFiles[0].text}</script>`))
-  const lifecycle = renderedFixtureLifecycle(t, server)
+  const lifecycle = renderedFixtureLifecycle(t, server, { closeTimeoutMs: 15000 })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const browser = await chromium.launch({ headless: true, executablePath: executable })
   await lifecycle.setBrowser(browser)
@@ -104,4 +104,5 @@ test('paid Basic cashier starts a personal shift and opens a shared drawer witho
   assert.equal(calls.some(([kind, name]) => kind === 'query' && (name.startsWith('workforce.') || name === 'cashup.delegated_candidates')), false)
   assert.equal(await page.getByTestId('shared-shift-close-error-anchor').count(), 0)
   assert.deepEqual(errors, [])
+  await page.close()
 })

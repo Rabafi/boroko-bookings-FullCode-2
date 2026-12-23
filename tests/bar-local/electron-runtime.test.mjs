@@ -537,6 +537,7 @@ test('preload IPC exposes only the fixed local adapter operations', async () => 
       'barLocal:desktopUpdateInstall', 'barLocal:adminCloudSyncStatus', 'barLocal:adminCloudRecoveryStatus', 'barLocal:adminCloudRecoveryStatusSavedSession',
       'barLocal:adminCloudRecoveryRevokeSavedSession', 'barLocal:cloudRecoveryCheckpointSessionStatus', 'barLocal:cloudRecoveryEnableCheckpointSession', 'barLocal:cloudRecoveryDisableCheckpointSession',
       'barLocal:cloudRecoveryLoadEscrowedKey', 'barLocal:licenseStatus', 'barLocal:forcePromoteStandby', 'barLocal:refreshEntitlement',
+      'barLocal:licenceEnrollmentStatus', 'barLocal:enrollLicence',
       'barLocal:getEntitlementDeliveryStatus', 'barLocal:entitlementChangedPing', 'barLocal:failoverStatus', 'barLocal:adminCloudRecoveryLinkSavedSession',
       'barLocal:adminCloudRecoveryUploadSavedSession', 'barLocal:adminCloudSyncConfig', 'barLocal:adminCloudSyncClaimOwnerLink', 'barLocal:adminCloudSyncRun',
       'barLocal:refreshReadiness', 'barLocal:databaseRecoveryStatus', 'barLocal:getCatalogueSnapshot'

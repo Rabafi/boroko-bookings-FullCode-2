@@ -253,12 +253,14 @@ export default function Login({ localAuthority = false, initialLoginNotice = '',
             // (installation + business + authority generation) before the
             // intent is consumed; staff sign-ins never consume it.
             if (String(res?.session?.staff?.role || '').toLowerCase() === 'owner') {
+              const localStatus = /** @type {{adapter?:{authority?:{authority_id?:string,authority_epoch?:number}}}|null} */ (await window.api.barLocal.getStatus().catch(() => null))
+              const authority = localStatus?.adapter?.authority
               const syncIntent = consumeCloudSyncIntent(window.localStorage, {
                 businessId: String(res?.session?.business_id || ''),
-                authorityId: String(res?.session?.authority_id || ''),
-                authorityEpoch: Number.isSafeInteger(res?.session?.authority_epoch) ? res.session.authority_epoch : null
+                authorityId: String(authority?.authority_id || ''),
+                authorityEpoch: Number.isSafeInteger(authority?.authority_epoch) ? authority.authority_epoch : null
               })
-              if (syncIntent?.kind === 'account') { navigate('/hpos/system-health?tab=recovery', { replace: true }); return }
+              if (syncIntent?.kind === 'account') { navigate('/hpos/setup-readiness', { replace: true }); return }
               if (syncIntent?.kind === 'import') { navigate('/settings', { replace: true }); return }
             }
             navigate('/hpos/pos', { replace: true })

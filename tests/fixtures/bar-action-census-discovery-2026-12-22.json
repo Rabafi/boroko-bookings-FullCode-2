@@ -100,13 +100,19 @@
     "src/renderer/src/components/restaurant/purchaseSuggestionClassifier.js",
     "src/renderer/src/components/restaurant/replenishmentPlan.js",
     "src/renderer/src/components/restaurant/stockPlanningReview.js",
-    "src/renderer/src/components/restaurant/supplierLeadTimeEvidence.js"
+    "src/renderer/src/components/restaurant/supplierLeadTimeEvidence.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/StockMovementReview.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/scannerKeyboardPolicy.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/stockMovementReview.js",
+    "src/renderer/src/components/restaurant-accounting/accountDeactivationConfirmation.js",
+    "src/renderer/src/components/restaurant-accounting/apConfirmedOperation.js",
+    "src/renderer/src/components/restaurant-accounting/apInvoiceComparison.js"
   ],
   "removed": [],
   "stats": {
-    "files": 184,
-    "controls": 2301,
-    "unverified": 2252,
+    "files": 190,
+    "controls": 2303,
+    "unverified": 2254,
     "excluded": 49
   }
 }

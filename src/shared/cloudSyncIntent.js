@@ -57,7 +57,9 @@ export function consumeCloudSyncIntent(storage, { businessId = '', authorityId =
       storage.removeItem(INTENT_KEY)
       return null
     }
-    if (intent.businessId && businessId && intent.businessId !== businessId) return null
+    // A missing caller identity cannot consume a scoped continuation.
+    if (intent.businessId && (!businessId || intent.businessId !== businessId)) return null
+    if (intent.authorityId && (!authorityId || authorityEpoch === null || authorityEpoch === undefined)) return null
     if (intent.installationId && intent.installationId !== installationId(storage)) {
       storage.removeItem(INTENT_KEY)
       return null
@@ -75,4 +77,37 @@ export function consumeCloudSyncIntent(storage, { businessId = '', authorityId =
     storage.removeItem(INTENT_KEY)
     return intent
   } catch { return null }
+}
+
+// Read only the validated runtime authority and authenticated local owner.
+// Names and persisted setup steps cannot establish an authority identity.
+export function licenceViewIdentity(status, ownerRequired = false) {
+  const a = status?.adapter?.authority
+  const session = status?.session
+  const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+  if (status?.authority_mode !== 'bar_local' || status?.training || !uuid(a?.business_id)
+    || !uuid(a?.authority_id) || !Number.isSafeInteger(a.authority_epoch) || a.authority_epoch < 1) return null
+  const owner = status.session_active && session?.staff?.role === 'owner'
+    ? (session.staff.id ?? session.staff.staff_id) : null
+  const validOwner = uuid(owner) && session.business_id === a.business_id
+    && session.authority_epoch === a.authority_epoch && uuid(session.device_id)
+  if (ownerRequired && !validOwner) return null
+  return { businessId: a.business_id, authorityId: a.authority_id, authorityEpoch: a.authority_epoch,
+    ownerId: validOwner ? owner : '', deviceId: validOwner ? session.device_id : '' }
+}
+
+export function licenceViewScope(identity) {
+  return identity ? JSON.stringify([identity.businessId, identity.authorityId, identity.authorityEpoch,
+    identity.ownerId, identity.deviceId]) : ''
+}
+
+// The entitlement endpoint exposes the locally installed signed projection.
+// This proves a signed grant was recorded, including base-only grants. It
+// cannot establish a cloud link or current validity after grant expiry.
+export function hasRecordedSignedLicence(response, identity) {
+  const grant = response?.entitlement
+  return Boolean(identity && response?.ok === true && grant?.business_id === identity.businessId
+    && Number.isSafeInteger(grant.version) && grant.version > 0
+    && typeof grant.digest === 'string' && /^[0-9a-f]{64}$/.test(grant.digest)
+    && typeof grant.signer_key_id === 'string' && grant.signer_key_id.length > 0)
 }

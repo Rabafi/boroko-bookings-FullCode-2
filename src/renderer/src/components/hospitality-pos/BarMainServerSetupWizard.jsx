@@ -186,16 +186,7 @@ export default function BarMainServerSetupWizard({ status, onBack }) {
   // route, which shows Login while there is no session.
   // V04: the owner's Cloud Sync choice must survive the sign-in navigation
   // and be consumed once after correct local owner login (readiness).
-  const persistCloudSyncIntent = (kind) => {
-    recordCloudSyncIntent(window.localStorage, {
-      kind,
-      businessId: String(status?.business_id || status?.business?.id || ''),
-      authorityId: String(status?.authority_id || ''),
-      authorityEpoch: Number.isSafeInteger(status?.authority_epoch) ? status.authority_epoch : null
-    })
-  }
-
-  const openBarSignIn = async () => {
+  const openBarSignIn = async (kind = '') => {
     if (busy) return
     setBusy(true)
     setError('')
@@ -203,6 +194,23 @@ export default function BarMainServerSetupWizard({ status, onBack }) {
       const result = await window.api?.barLocal?.selectLocalBarWorkspace?.()
       if (result && result.workspace && result.workspace !== 'local_bar') {
         throw new Error('The Bar workspace did not confirm the change. Use Bar choices to open your Bar.')
+      }
+      if (kind) {
+        const local = /** @type {{adapter?:{authority?:{business_id?:string,authority_id?:string,authority_epoch?:number}}}|null} */ (await window.api.barLocal.getStatus().catch(() => null))
+        const authority = local?.adapter?.authority
+        if (authority?.business_id && authority.authority_id && Number.isSafeInteger(authority.authority_epoch)) {
+          if (kind === 'defer') {
+              try {
+                const at = new Date().toISOString()
+                window.localStorage.setItem(`bar-cloud-sync-setup:${authority.business_id}:${authority.authority_id}:${authority.authority_epoch}`,
+                  JSON.stringify({ stage: 'deferred', deferredAt: at, lastAttemptAt: at, issueCode: null }))
+              } catch { /* Offline trading remains available if local storage is unavailable. */ }
+            }
+            recordCloudSyncIntent(window.localStorage, { kind, businessId: authority.business_id,
+            authorityId: authority.authority_id, authorityEpoch: authority.authority_epoch })
+        } else if (kind === 'account') {
+          throw new Error('The commissioned Bar identity could not be verified. Sign in to the Bar and open Setup Readiness to connect your licence.')
+        }
       }
       window.location.hash = '#/hpos/pos'
       // The shell chooses wizard vs sign-in from a startup snapshot. Reload so a
@@ -272,10 +280,9 @@ export default function BarMainServerSetupWizard({ status, onBack }) {
           </form>}
           {setup?.available === true && phase === 'complete' && <BarCloudSyncSetupTask
             businessName={form.business_name || prefill.business_name || profile.company_name || ''}
-            businessId={String(status?.business_id || status?.business?.id || '')}
-            onOpenAccountSetup={() => { persistCloudSyncIntent('account'); void openBarSignIn() }}
-            onImportLicence={() => { persistCloudSyncIntent('import'); void openBarSignIn() }}
-            onContinueOffline={() => { persistCloudSyncIntent('defer'); void openBarSignIn() }}
+            onOpenAccountSetup={() => void openBarSignIn('account')}
+            onImportLicence={() => void openBarSignIn('import')}
+            onContinueOffline={() => void openBarSignIn('defer')}
           />}
         </>}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">

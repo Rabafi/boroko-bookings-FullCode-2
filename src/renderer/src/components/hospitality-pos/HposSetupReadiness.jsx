@@ -525,13 +525,17 @@ export default function HposSetupReadiness() {
   // local owner login, resuming the exact step the owner chose.
   useEffect(() => {
     if (!localOwner) return
-    // Verify installation+business binding BEFORE consuming (NEXT-13):
-    // a foreign business keeps its intent for its own owner login.
-    const intent = consumeCloudSyncIntent(window.localStorage, { businessId })
-    if (!intent) return
-    if (intent.kind === 'account') navigate('/hpos/system-health?tab=recovery')
-    else if (intent.kind === 'import') navigate('/settings')
-    // 'defer': the setup task's own persisted stage already shows deferred.
+    let active = true
+    void window.api.barLocal.getStatus().then(raw => {
+      const status = /** @type {{adapter?:{authority?:{business_id?:string,authority_id?:string,authority_epoch?:number}}}} */ (raw)
+      const authority = status?.adapter?.authority
+      if (!active || !authority || authority.business_id !== businessId) return
+      const intent = consumeCloudSyncIntent(window.localStorage, { businessId,
+        authorityId: authority.authority_id, authorityEpoch: authority.authority_epoch })
+      if (intent?.kind === 'import') navigate('/settings')
+      // The account task is already open here. Deferred work remains available.
+    }).catch(() => {})
+    return () => { active = false }
   }, [localOwner, businessId, navigate]);
 
   // Refresh always rechecks core local readiness and optional cloud recovery.
@@ -652,8 +656,10 @@ export default function HposSetupReadiness() {
     </HposNotice>}
     {localOwner && <BarCloudSyncSetupTask
       businessName={String(settings?.business_name || settings?.name || '')}
+      key={scopeKey}
       businessId={businessId}
-      onOpenAccountSetup={() => navigate('/hpos/system-health?tab=recovery')}
+      ownerId={String(user?.id || '')}
+      ownerAuthorized
       onImportLicence={() => navigate('/settings')}
     />}
     {!loading && readStatus && readStatus.complete !== true && !localAuthority && <HposNotice tone="warning">Setup evidence is not verified{readStatus.online === false ? ' because this POS is offline' : ''}. {readStatus.error || 'Reconnect and refresh before treating any stage as complete.'}</HposNotice>}

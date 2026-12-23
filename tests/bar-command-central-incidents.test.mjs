@@ -67,6 +67,24 @@ test('local work follows verified revision and never infers failure from silence
   assert.match(work({ ...evidence, freshness: 'stale' })[0].reason, /current state is unknown/)
 })
 
+test('Today keeps independent verified follow-ups and ages them without inventing incidents', () => {
+  const evidence = { businessId: 'company-a', generation: 2, revision: 4, freshness: 'known', observedAt: at(2),
+    licenceAssignment: 'assigned', licenceAcknowledged: false, pendingOperations: 3 }
+  const work = (local, clock = now) => buildWorkList({ data: { local_support_evidence: local }, now: clock }).items
+  const current = work(evidence)
+  assert.deepEqual(current.map(item => item.id), ['local-support:company-a:pending:2:4', 'local-support:company-a:licence:2:4'])
+  assert.ok(current.every(item => item.companyId === 'company-a' && item.localOnly))
+  const stale = work(evidence, now + 24 * 3600000)
+  assert.equal(stale.length, 1)
+  assert.match(stale[0].reason, /current state is unknown/)
+  assert.match(stale[0].id, /:refresh:/)
+  assert.deepEqual(work({ ...evidence, observedAt: 'invalid' }), [])
+  assert.deepEqual(work({ ...evidence, observedAt: new Date(now + 1).toISOString() }), [])
+  assert.deepEqual(work({ ...evidence, businessId: 'other:scope' }), [])
+  assert.deepEqual(work({ ...evidence, licenceAcknowledged: null, pendingOperations: null }), [])
+  assert.notEqual(work({ ...evidence, revision: 5 })[0].id, current[0].id)
+})
+
 test('local review guidance expires and operator notes remain explicit and scoped', () => {
   const snapshot = {
     businessId: 'company-a', revision: 4, observedAt: at(1), freshness: 'known', serviceVersion: '1.5.8',

@@ -127,7 +127,7 @@ test('owner shell installs, survives a cold offline browser restart and removes 
     await unlock.getByRole('button', { name: 'Unlock locally' }).click()
     await cold.getByText('123.45 (currency unavailable)').first().waitFor()
     await cold.getByText('Offline view · Last received figures only.', { exact: false }).waitFor()
-    assert.equal(hits.length, priorHits, 'cold offline opening must not reach the fixture server')
+    assert.deepEqual(hits.slice(priorHits), [], 'cold offline opening must not reach the fixture server')
     await context.close(); context = null
     const expired = await launch(true, OWNER_VAULT_TTL_MS + 60000)
     const expiredForm = expired.locator('form').filter({ has: expired.getByRole('heading', { name: 'Unlock saved offline view' }) })

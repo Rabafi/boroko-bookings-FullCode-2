@@ -404,6 +404,14 @@ export interface DesktopApi {
     licenseStatus(): Promise<unknown>;
     forcePromoteStandby(request: { password: string; reason: string; confirm: string }): Promise<unknown>;
     refreshEntitlement(): Promise<unknown>;
+    licenceEnrollmentStatus(): Promise<{ available: boolean; policy: string }>;
+    enrollLicence(request: { consent: true; account:
+      | { action: 'sign_in' | 'sign_up'; email: string; password: string }
+      | { action: 'verify'; email: string; token: string }
+      | { action: 'resend'; email: string } }): Promise<{
+        ok: boolean; licence_enrollment: { status: 'verified' | 'verification_pending' | 'verification_sent' };
+        refresh: { status: 'installed' | 'pending' | 'failed' } | null;
+      }>;
     getEntitlementDeliveryStatus(): Promise<unknown>;
     failoverStatus(): Promise<unknown>;
     serverSetupChooseRecoveryKit(): Promise<unknown>;

@@ -84,7 +84,7 @@
     "callback": "onKeyDown",
     "capture": "true",
     "marker": "handleCompletedScan",
-    "effectHash": "3118B81BAF5C4D6614C7FF7EB96CB2E5A1B30CCDCC746D524B8A5EB7F2A33DF7",
+      "effectHash": "78EBB54518D12BB83C2019B18C744A4D15842E21BCB332067393C60D99120D49",
     "status": "reviewed_historical_mapping"
   },
   {
@@ -95,7 +95,7 @@
     "callback": "handler",
     "capture": "",
     "marker": "setShowPayment",
-    "effectHash": "4B3A93A25298C3C39DBC754F564F07C0FFF9C71C62AD1D07215B7A3283F22600",
+      "effectHash": "8C47AE8F2DD607078CFB094EC8576D96DB44F792EACE0A74890F20C42955AFD3",
     "status": "reviewed_historical_mapping"
   },
   {

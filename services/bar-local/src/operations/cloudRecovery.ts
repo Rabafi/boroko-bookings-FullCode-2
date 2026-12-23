@@ -433,7 +433,10 @@ export async function requestCloudRecoveryOwnerBinding(options: {
   const begin = await requestRecoveryAction({ projectOrigin: origin.origin, publishableKey, jwt: options.jwt,
     timeoutMs, action: { action: 'begin_owner_link', ...scope, local_owner_staff_id: localOwnerStaffId } })
   const beginData = asRecord(begin.data) ?? begin
-  if (beginData.already_linked === true) {
+  // The current receiver returns owner_link directly for an existing link.
+  // Older receivers may also include already_linked. Both paths must verify
+  // the complete binding against the authenticated account and local owner.
+  if (beginData.already_linked === true || beginData.owner_link != null) {
     const existing = validateCloudRecoveryOwnerBinding(beginData.owner_link, scope)
     if (!existing || existing.auth_user_id !== authUser.id || existing.local_owner_staff_id !== localOwnerStaffId) {
       throw new Error('The existing recovery owner link does not match this signed-in account and local Bar owner.')

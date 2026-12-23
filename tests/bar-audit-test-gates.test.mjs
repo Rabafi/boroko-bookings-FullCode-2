@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { childProcessExitCode } from '../scripts/test-run-result.mjs'
-import { collectBarTests, runBarSuite } from './run-bar-suite.mjs'
+import { BAR_TEST_SHARD_SIZE, BAR_TEST_WORKERS, collectBarTests, createBarTestShards, runBarSuite } from './run-bar-suite.mjs'
 import { rejectsSqlState } from './helpers/sql-state.mjs'
 import { discoverRestaurantSuites, runRestaurantSuite, selectRestaurantSuites } from './run-restaurant-suite.mjs'
 const log = { log() {}, error() {} }
@@ -47,7 +47,22 @@ test('Bar gate invokes Node tests without a shell and propagates failure', () =>
   assert.equal(invocation[0],process.execPath)
   assert.equal(invocation[1][0],'--test')
   assert.equal(invocation[2].shell,false)
-  assert.match(invocation[1][1],/bar-example\.test\.mjs$/)
+  assert.equal(invocation[1][1],`--test-concurrency=${BAR_TEST_WORKERS}`)
+  assert.match(invocation[1][2],/bar-example\.test\.mjs$/)
+})
+
+test('Bar gate runs every bounded shard after a failure and returns failure', () => {
+  const files = Array.from({ length: BAR_TEST_SHARD_SIZE * 2 + 1 }, (_, index) => `bar-${index}.test.mjs`)
+  assert.deepEqual(createBarTestShards(files).map(shard => shard.length), [BAR_TEST_SHARD_SIZE, BAR_TEST_SHARD_SIZE, 1])
+  const calls = []
+  const code = runBarSuite({ files, log, run: (...args) => {
+    calls.push(args)
+    return { status: calls.length === 2 ? 7 : 0 }
+  } })
+  assert.equal(code, 7)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls.slice(1).flatMap(call => call[1].slice(2)).map(file => file.split(/[\\/]/).at(-1)), files)
+  assert.ok(calls.slice(1).every(call => call[2].shell === false))
 })
 test('Bar gate cannot silently succeed when no test files exist', () => {
   assert.equal(runBarSuite({files:[],log,run:()=>{throw new Error('must not run')}}),1)

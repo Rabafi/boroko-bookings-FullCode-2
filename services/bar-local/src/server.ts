@@ -21,6 +21,7 @@ import { createCloudSyncController } from './operations/cloudSync.js'
 import { createCloudRecoveryRuntimeProvider } from './operations/cloudRecoveryRuntime.js'
 import type { CloudRecoverySchedulerInfrastructureV1 } from './operations/cloudRecoverySchedulerTransfer.js'
 import { createCloudRecoveryServiceSessionProvider } from './operations/cloudRecoveryServiceSession.js'
+import { createCloudSyncLicenceService } from './operations/cloudSyncLicenceService.js'
 import type { CloudRecoveryServiceSessionProviderV1 } from './operations/cloudRecoveryServiceSession.js'
 import { createPostgresCloudRecoveryScheduleStore } from './operations/cloudRecoverySchedulePostgresStore.js'
 import { createCloudRecoveryPackageCollectorV1 } from './operations/cloudRecoveryCollector.js'
@@ -468,6 +469,8 @@ export async function startServer(options: StartServerOptions = {}) {
     && config.cloudRecovery.publishableKey && config.backup.keyConfigured
     ? createCloudRecoveryServiceSessionProvider(config)
     : null)
+  const cloudSyncLicence = createCloudSyncLicenceService(config,
+    config.training || config.recovery?.replacementCandidateMode ? null : cloudRecoveryAuthority)
   // Use only the owner session protected for this service identity. Even a
   // trusted scheduler dependency cannot substitute an Electron/renderer JWT.
   // Public recovery transport must be integrated with the Cloud Sync worker
@@ -479,6 +482,7 @@ export async function startServer(options: StartServerOptions = {}) {
     cloudRecoveryAuthority,
     cloudRecoveryPackages,
     cloudRecoverySessions,
+    cloudSyncLicence,
     cloudRecoveryCheckpointSessions,
     cloudRecoveryRuntime,
     cloudRecoveryCutoffs: cloudRecoveryScheduleStore,

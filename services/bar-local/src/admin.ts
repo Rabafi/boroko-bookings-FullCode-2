@@ -65,6 +65,8 @@ import {
 } from './operations/cloudRecovery.js'
 import type { CloudRecoveryCutoffV1, CloudRecoveryOwnerChallengeV1, CloudRecoveryScopeV1 } from './operations/cloudRecovery.js'
 import type { CloudRecoveryServiceSessionProviderV1 } from './operations/cloudRecoveryServiceSession.js'
+import { CloudSyncLicenceError, cloudSyncLicenceRequestDigest, createCloudSyncLicenceWorker } from './operations/cloudSyncLicenceWorker.js'
+import type { CloudSyncLicenceService } from './operations/cloudSyncLicenceService.js'
 import type { CheckpointSessionProvider } from './operations/cloudRecoveryCheckpointSession.js'
 import { downloadCloudRecoveryPackage, uploadCloudRecoveryPackage } from './operations/cloudRecoveryTransfer.js'
 import type { CloudRecoveryPackageBuildResultV1 } from './operations/cloudRecoveryTransfer.js'
@@ -135,6 +137,8 @@ export interface AdminHandlerOptions {
   cloudRecoveryAuthority?: CloudRecoveryAuthoritySignerProvider | null
   cloudRecoveryPackages?: CloudRecoveryPackageProvider | null
   cloudRecoverySessions?: CloudRecoveryServiceSessionProviderV1 | null
+  /** Trusted composition only. Absent by default and never supplied by HTTP. */
+  cloudSyncLicence?: CloudSyncLicenceService | null
   /** Owner-enabled checkpoint session for unattended collection; never renderer-supplied. */
   cloudRecoveryCheckpointSessions?: CheckpointSessionProvider | null
   /** Read-only status from the local scheduler; no renderer can construct or replace it. */
@@ -1071,16 +1075,7 @@ export function expectedEntitlementRequestDigest(
   scope: CloudRecoveryScopeV1 & { device_id: string },
   supportedFeatures: readonly string[] = ENTITLEMENT_FEATURES
 ): string {
-  return createHash('sha256').update(canonicalJson({
-    business_id: scope.business_id.toLowerCase(),
-    authority_id: scope.authority_id.toLowerCase(),
-    authority_epoch: scope.authority_epoch,
-    device_id: scope.device_id.toLowerCase(),
-    supported_features: [...new Set(supportedFeatures)].sort(),
-    purpose: 'licence_delivery',
-    action: 'sync_entitlement_grant',
-    contract: 2
-  }), 'utf8').digest('hex')
+  return cloudSyncLicenceRequestDigest(scope, supportedFeatures)
 }
 
 function entitlementDeliveryStale(message: string): BarLocalError {
@@ -1089,6 +1084,23 @@ function entitlementDeliveryStale(message: string): BarLocalError {
     message,
     { httpStatus: 409, details: { reason_code: 'ENTITLEMENT_DELIVERY_STALE' } }
   )
+}
+
+function licenceWorkerError(error: unknown): never {
+  if (!(error instanceof CloudSyncLicenceError)) throw error
+  if (error.code === 'ENTITLEMENT_DELIVERY_STALE') throw entitlementDeliveryStale(error.message)
+  if (error.code === 'CAPABILITY_DENIED') throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, error.message, { httpStatus: 403 })
+  if (error.code === 'ENTITLEMENT_DELIVERY_CONFLICT') {
+    throw new BarLocalError('ENTITLEMENT_DELIVERY_CONFLICT' as BarLocalErrorCode, error.message, { httpStatus: 409, details: { reason_code: error.code } })
+  }
+  throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, error.message, { httpStatus: 403, details: { reason_code: error.code } })
+}
+
+async function licenceAuthority(ctx: AdminRequestContext, auth: AdminSession): Promise<CloudRecoveryScopeV1 | null> {
+  const authority = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
+  if (!authority || authority.business_id !== auth.context.business_id || typeof authority.authority_id !== 'string'
+    || !Number.isSafeInteger(Number(authority.authority_epoch))) return null
+  return { business_id: auth.context.business_id, authority_id: authority.authority_id, authority_epoch: Number(authority.authority_epoch) }
 }
 
 async function boundedFetchJson(url: URL, body: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
@@ -1180,6 +1192,8 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
       (method === 'POST' && pathname === '/v1/admin/cloud-sync/config') ||
       (method === 'POST' && pathname === '/v1/admin/cloud-sync/link') ||
       (method === 'POST' && pathname === '/v1/admin/cloud-sync/run') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-sync/licence/enroll') ||
+      (method === 'POST' && pathname === '/v1/admin/cloud-sync/licence/revoke') ||
       (method === 'GET' && pathname === '/v1/admin/entitlement') ||
       (method === 'POST' && pathname === '/v1/admin/entitlement/refresh') ||
       (method === 'GET' && pathname === '/v1/admin/license') ||
@@ -2530,110 +2544,90 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         return true
       }
 
+      if ((pathname === '/v1/admin/cloud-sync/licence/enroll' || pathname === '/v1/admin/cloud-sync/licence/revoke') && method === 'POST') {
+        requireCapability(auth, ADMIN_CAPABILITY)
+        requireLoopback(req)
+        options.assertWriteAuthority?.()
+        if (auth.context.role !== 'owner') throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'Only the local Bar owner can manage licence enrollment.', { httpStatus: 403 })
+        const licence = options.cloudSyncLicence
+        const body = await readHttpJson(req, { limitBytes: 16384 })
+        const enroll = pathname.endsWith('/enroll')
+        if (!licence || (enroll && !licence.available)) throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Cloud Sync licence enrollment is unavailable under this configuration or policy.', { httpStatus: 503 })
+        allowOnlyKeys(body, enroll ? ['consent', 'business_id', 'authority_id', 'authority_epoch', 'device_id', 'account']
+          : ['consent', 'business_id', 'authority_id', 'authority_epoch', 'device_id'])
+        const scope = await licenceAuthority(ctx, auth)
+        if (!scope || body.consent !== true || body.business_id !== scope.business_id || body.authority_id !== scope.authority_id
+          || body.authority_epoch !== scope.authority_epoch || body.device_id !== auth.deviceId) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'Confirm the current Bar authority and paired device before managing licence enrollment.', { httpStatus: 409 })
+        }
+        const scopedDevice = { ...scope, device_id: auth.deviceId }
+        try {
+          if (!enroll) {
+            const sessions = licence.sessionsForDevice(auth.deviceId)
+            await licence.runForDevice(auth.deviceId, async () => {
+              const status = await sessions.getStatus(scope)
+              if (status.signed_in && status.local_owner_staff_id !== auth.context.staff_id) {
+                throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'This licence session belongs to another local owner.', { httpStatus: 403 })
+              }
+              if (status.signed_in && status.user_id) await sessions.clear(scope, status.user_id)
+            })
+            await audit(ctx, correlationId, 'admin.cloud_sync.licence_revoked_locally', scopedDevice, auth)
+            sendJson(res, 200, { ok: true, licence_enrollment: { status: 'revoked', ...scopedDevice } }, correlationId)
+            return true
+          }
+          const result = await licence.enroll({ consent: body.consent, scope: scopedDevice, account: body.account,
+            actor: { role: auth.context.role, staff_id: auth.context.staff_id, device_id: auth.deviceId, capabilities: auth.context.capabilities },
+            getAuthority: () => licenceAuthority(ctx, auth) })
+          if (result.status === 'verified') await audit(ctx, correlationId, 'admin.cloud_sync.licence_enrolled', {
+            ...scopedDevice, binding_id: result.binding_id
+          }, auth)
+          sendJson(res, 200, { ok: true, licence_enrollment: { ...result, ...scopedDevice } }, correlationId)
+          return true
+        } catch (error) { licenceWorkerError(error) }
+      }
+
       if (pathname === '/v1/admin/entitlement/refresh' && method === 'POST') {
         requireCapability(auth, ADMIN_CAPABILITY)
         requireLoopback(req)
         options.assertWriteAuthority?.()
-        // RS12 ordering: the policy guard MUST precede
-        // getVerifiedOwnerSession below — that call refreshes the owner
-        // token over the network (/auth/v1/token). Denied paths create
-        // zero external calls, including auth renewal (RS12-B).
-        assertNetworkPurpose(ctx, 'licence', 'sync_entitlement_grant')
-        if (!options.cloudRecoverySessions || !ctx.config.cloudRecovery.projectOrigin || !ctx.config.cloudRecovery.publishableKey) {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Automatic licence delivery needs the recovery account session and project configuration.', { httpStatus: 503 })
+        // The direct hosted route remains closed. Only a trusted, internally
+        // composed Cloud Sync licence transport can service this operation.
+        const transport = options.cloudSyncLicence?.transport
+        if (!transport) assertNetworkPurpose(ctx, 'licence', 'sync_entitlement_grant')
+        const sessions = options.cloudSyncLicence?.sessionsForDevice(auth.deviceId)
+        if (!transport || !sessions) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The approved Cloud Sync licence transport and verified owner session are required.', { httpStatus: 503 })
+        }
+        if (!await options.cloudSyncLicence?.isAvailableFor(await licenceAuthority(ctx, auth))) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The protected entitlement trust or licence authority is unavailable.', { httpStatus: 503 })
         }
         const body = await readHttpJson(req, { limitBytes: 1024 })
         allowOnlyKeys(body, ['delivery_id', 'request_digest'])
-        // §2 identity: BOTH fields are mandatory on the sync path. Missing
-        // or malformed identity refuses here — before the owner-session
-        // token refresh and before any Edge traffic — so an identity-less
-        // retry can never be rebound to different terms.
         const deliveryId = typeof body.delivery_id === 'string' ? body.delivery_id.toLowerCase() : ''
         const requestDigest = typeof body.request_digest === 'string' ? body.request_digest.toLowerCase() : ''
         if (!ENTITLEMENT_DELIVERY_UUID_RE.test(deliveryId) || !ENTITLEMENT_DELIVERY_DIGEST_RE.test(requestDigest)) {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'Licence delivery needs its stable delivery_id and canonical request_digest from the trusted coordinator.', { httpStatus: 400 })
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'Licence delivery needs its stable delivery_id and canonical request_digest.', { httpStatus: 400 })
         }
-        const authority = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
-        if (!authority || authority.business_id !== auth.context.business_id
-          || typeof authority.authority_id !== 'string' || !Number.isSafeInteger(Number(authority.authority_epoch))) {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'The active Bar authority could not be verified for licence delivery.', { httpStatus: 409 })
-        }
-        const scope: CloudRecoveryScopeV1 = { business_id: auth.context.business_id,
-          authority_id: authority.authority_id, authority_epoch: Number(authority.authority_epoch) }
-        // Recompute the canonical digest from THIS scope + session device:
-        // a digest minted for another Bar/authority/epoch/device refuses.
-        if (expectedEntitlementRequestDigest({ ...scope, device_id: auth.deviceId }, [...ENTITLEMENT_FEATURES]) !== requestDigest) {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'The licence delivery digest does not match this Bar, authority and device. No licence refresh was started.', { httpStatus: 400 })
-        }
-        const owner = await options.cloudRecoverySessions.getVerifiedOwnerSession(scope)
-        if (!owner) {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.AUTH_REQUIRED, 'Sign in to the verified recovery account linked to this Bar to receive its licence.', { httpStatus: 401 })
-        }
-        let loaded: Record<string, unknown>
+        const worker = createCloudSyncLicenceWorker({
+          transport, supportedFeatures: ENTITLEMENT_FEATURES, sessions,
+          getPolicy: () => ctx.config.networkPolicy,
+          getAuthority: () => licenceAuthority(ctx, auth),
+          installVerifiedGrant: async (_actor, grant) => {
+            options.assertWriteAuthority?.()
+            return activateEntitlementGrant(ctx.config, ctx.pool, { tokenHash: auth.tokenHash, deviceId: auth.deviceId }, grant)
+          }
+        })
+        let outcome: Awaited<ReturnType<typeof worker.deliver>>
         try {
-          loaded = await requestRecoveryAction({
-            projectOrigin: ctx.config.cloudRecovery.projectOrigin,
-            publishableKey: ctx.config.cloudRecovery.publishableKey,
-            jwt: owner.jwt,
-            timeoutMs: ctx.config.cloudRecovery.requestTimeoutMs,
-            action: { action: 'sync_entitlement_grant_v2', ...scope, delivery_id: deliveryId,
-              request_digest: requestDigest, device_id: auth.deviceId, supported_features: [...ENTITLEMENT_FEATURES] }
-          })
-        } catch (error) {
-          // The Edge refusal messages for a stale/conflicting delivery are
-          // distinctive; surface them under the coordinator's codes so the
-          // next attempt mints a NEW delivery instead of replaying this one.
-          const message = error instanceof Error ? error.message : ''
-          if (/terms changed since this delivery was reserved|authority generation has changed or the owner link was revoked/.test(message)) {
-            throw entitlementDeliveryStale('The licence terms changed since this delivery was reserved. No licence was installed; retry to start a new delivery attempt.')
-          }
-          if (/already bound to a different request/.test(message)) {
-            throw new BarLocalError('ENTITLEMENT_DELIVERY_CONFLICT' as BarLocalErrorCode,
-              'This licence delivery identity is already bound to a different request. No licence was installed; retry to start a new delivery attempt.',
-              { httpStatus: 409, details: { reason_code: 'ENTITLEMENT_DELIVERY_CONFLICT' } })
-          }
-          throw error
-        }
-        // §2 completion recheck: before installing anything, prove the
-        // linked owner session is STILL bound to the exact scope this
-        // delivery started from, and that the receiver bound this grant to
-        // THIS delivery identity. A stale generation refuses the install
-        // and keeps the prior verified grant untouched.
-        const authorityNow = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.service_authority', [])
-        if (!authorityNow || authorityNow.business_id !== scope.business_id
-          || authorityNow.authority_id !== scope.authority_id
-          || Number(authorityNow.authority_epoch) !== scope.authority_epoch) {
-          throw entitlementDeliveryStale('The Bar authority changed while the licence was being delivered. No licence was installed; the previously verified grant is unchanged. Retry the refresh.')
-        }
-        const linkedStatus: { signed_in: boolean; user_id?: string } | null =
-          await options.cloudRecoverySessions.getStatus(scope).catch(() => null)
-        if (!linkedStatus?.signed_in || linkedStatus.user_id !== owner.auth_user_id) {
-          throw entitlementDeliveryStale('The linked owner session changed while the licence was being delivered. No licence was installed; the previously verified grant is unchanged. Sign in again and retry.')
-        }
-        const echoedDeliveryId = typeof loaded.delivery_id === 'string' ? loaded.delivery_id.toLowerCase() : ''
-        const echoedRequestDigest = typeof loaded.request_digest === 'string' ? loaded.request_digest.toLowerCase() : ''
-        const echoedTermsDigest = typeof loaded.terms_digest === 'string' ? loaded.terms_digest.toLowerCase() : null
-        if (echoedDeliveryId !== deliveryId || echoedRequestDigest !== requestDigest
-          || (echoedTermsDigest !== null && !ENTITLEMENT_DELIVERY_DIGEST_RE.test(echoedTermsDigest))) {
-          throw entitlementDeliveryStale('The licence service did not bind the returned grant to this delivery identity. No licence was installed; retry the refresh.')
-        }
-        const grant = isRecord(loaded.grant) ? loaded.grant : null
-        if (!grant) {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'The licence service returned no signed grant for this Bar.', { httpStatus: 404 })
-        }
-        // activateEntitlementGrant verifies the signature and 0240-installs;
-        // its read-back asserts the installed digest/features/business match
-        // the verified grant exactly (supersession reconciled, never assumed).
-        const result = await activateEntitlementGrant(ctx.config, ctx.pool,
-          { tokenHash: auth.tokenHash, deviceId: auth.deviceId }, grant)
+          outcome = await options.cloudSyncLicence!.runForDevice(auth.deviceId, () => worker.deliver({ actor: { role: auth.context.role, staff_id: auth.context.staff_id,
+            device_id: auth.deviceId, capabilities: auth.context.capabilities }, delivery_id: deliveryId, request_digest: requestDigest }))
+        } catch (error) { licenceWorkerError(error) }
+        const result = outcome.entitlement
         await audit(ctx, correlationId, 'admin.entitlement.refreshed', {
           version: result.version, key_id: result.key_id, delivery_id: deliveryId, request_digest: requestDigest
         }, auth)
         sendJson(res, 200, {
-          ok: true,
-          delivery_id: deliveryId,
-          request_digest: requestDigest,
-          terms_digest: echoedTermsDigest,
+          ok: true, delivery_id: deliveryId, request_digest: requestDigest, terms_digest: outcome.terms_digest,
           entitlement: { version: result.version, features: result.features, business_id: result.business_id, digest: result.digest },
           message: 'The signed licence grant was verified and installed.'
         }, correlationId)
@@ -2650,9 +2644,11 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         requireCapability(auth, ADMIN_CAPABILITY)
         const trust = await describeEntitlementTrust(ctx.config)
         const entitlement = await readEntitlementState(ctx.pool)
+        const licenceSyncAvailable = await options.cloudSyncLicence?.isAvailableFor(await licenceAuthority(ctx, auth)) ?? false
         sendJson(res, 200, {
           ok: true,
           command: 'entitlement-status',
+          licence_sync_available: licenceSyncAvailable,
           trust,
           entitlement,
           activation_available: trust.configured,

@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPlanningBalances } from '../../src/renderer/src/components/restaurant/stockPlanningReview.js'
+import { buildPlanningBalances, recordedDemandEvidence } from '../../src/renderer/src/components/restaurant/stockPlanningReview.js'
+
+test('recorded depletion is visible without claiming a complete demand calendar', () => {
+  const window = { windowStart: '2026-11-24', windowEnd: '2026-12-21', businessDate: '2026-12-22', tradingDays: 28 }
+  const row = { net_demand_units: '12.345678', positive_demand_days: 4, unit: 'litre' }
+  const evidence = recordedDemandEvidence(row, window)
+  assert.equal(evidence.netMicros, 12345678n)
+  assert.equal(evidence.saleDays, 4)
+  assert.equal(evidence.forecastAvailable, false)
+  assert.match(evidence.reason, /stockout coverage is unverified/)
+  assert.equal(recordedDemandEvidence({ ...row, net_demand_units: '-2' }, window).netMicros, -2000000n)
+  for (const invalid of [{ ...row, positive_demand_days: 29 }, { ...row, positive_demand_days: -1 },
+    { ...row, net_demand_units: 'unknown' }, { ...row, unit: '' }]) {
+    assert.equal(recordedDemandEvidence(invalid, window), null)
+  }
+  assert.equal(recordedDemandEvidence(row, { ...window, windowEnd: '2026-12-22' }), null)
+  assert.equal(recordedDemandEvidence(row, { ...window, windowStart: '2026-11-31' }), null)
+})
 
 const fixture = () => ({
   businessDate: '2026-12-22',

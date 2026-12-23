@@ -21,6 +21,7 @@ import { ServerSetupOrchestrator } from './serverSetup.js'
 import { importUpdatePackageDirectory } from './updates.js'
 import { installStagedDesktopUpdate, readDesktopUpdateState, readDesktopUpdateTrust, stageDesktopUpdatePackage, verifyStagedDesktopUpdate } from './desktopAppUpdate.js'
 import { authorizeLocalDesktopRelease, createLocalDesktopReleaseController } from './desktopReleaseTransport.js'
+import { buildLicenceEnrollmentRequest, finishLicenceEnrollment, licenceEnrollmentScope, verifyLicenceEnrollment } from './licenceEnrollment.js'
 import { TrainingSupervisor } from './training.ts'
 import { readNativeHposMenu, retryNativeHposBarProduct, saveNativeHposBarProduct } from './nativeHposMenu.js'
 import { isLocalProfileId, linkLocalBarChooserDraft, readChooserProfiles, readLocalBarChooserEntry, writeLocalBarChooserSummary } from './chooserEntry.js'
@@ -1187,6 +1188,7 @@ export class BarLocalElectronRuntime {
         business_id: this.session.business_id,
         outlet_id: this.session.outlet_id,
         device_id: this.session.device_id,
+        authority_epoch: this.session.authority_epoch,
         expires_at: this.session.expires_at
       },
       readiness: this.lastReadiness,
@@ -2920,6 +2922,35 @@ export class BarLocalElectronRuntime {
     return this.#ensureEntitlementDeliveryCoordinator().runManual()
   }
 
+  async adminLicenceEnrollmentStatus() {
+    const scope = licenceEnrollmentScope(this.status())
+    if (!scope) return { available: false, policy: 'offline' }
+    const policy = await this.networkPolicy()
+    const entitlement = await this.#requireClient().adminEntitlement()
+    if (JSON.stringify(scope) !== JSON.stringify(licenceEnrollmentScope(this.status()))) return { available: false, policy: 'offline' }
+    return { available: ['full', 'licence_only'].includes(policy) && entitlement?.licence_sync_available === true, policy }
+  }
+
+  /** @param {unknown} input */
+  async adminEnrollLicence(input) {
+    const before = this.status()
+    const request = buildLicenceEnrollmentRequest(before, input)
+    const scope = licenceEnrollmentScope(before)
+    const ownerId = before.session?.staff?.id ?? before.session?.staff?.staff_id
+    const sameOwner = () => {
+      const current = this.status()
+      return (current.session?.staff?.id ?? current.session?.staff?.staff_id) === ownerId
+        && JSON.stringify(scope) === JSON.stringify(licenceEnrollmentScope(current))
+    }
+    if (!(await this.adminLicenceEnrollmentStatus()).available) throw new BarLocalAdapterError('NETWORK_POLICY', 'Licence account connection is unavailable. Continue offline or import a signed licence file.')
+    if (!sameOwner()) throw new BarLocalAdapterError('WRONG_AUTHORITY', 'The local owner or Bar changed. Review the connection again.')
+    const response = await this.#requireClient().adminEnrollLicence(request)
+    const enrollment = verifyLicenceEnrollment(response, scope)
+    if (!sameOwner()) throw new BarLocalAdapterError('WRONG_AUTHORITY', 'The Bar changed while linking. The original link may have been saved; check that Bar before retrying.')
+    // A verified link survives a failed or interrupted licence delivery.
+    return finishLicenceEnrollment(enrollment, () => this.adminRefreshEntitlement())
+  }
+
   async adminFailoverStatus() {
     return this.#requireClient().adminFailoverStatus()
   }
@@ -3101,12 +3132,17 @@ export class BarLocalElectronRuntime {
     return createEntitlementDeliveryCoordinator({
       getScope: () => this.#entitlementDeliveryScope(),
       supportedFeatures: [...ENTITLEMENT_FEATURES],
-      publicTransportAvailable: false,
+      publicTransportAvailable: true,
       getPolicy: () => this.networkPolicy(),
       // §2 completion: the coordinator's stable delivery identity is passed
       // through verbatim — client validates shape, service re-derives the
       // digest from its authoritative scope, Edge binds it in SQL.
-      refresh: (identity) => this.#requireClient().adminRefreshEntitlement(identity),
+      refresh: async (identity) => {
+        const client = this.#requireClient()
+        const status = await client.adminEntitlement()
+        if (status?.licence_sync_available !== true) throw new BarLocalAdapterError('NETWORK_POLICY', 'The local licence delivery worker is unavailable. Import a signed licence file instead.')
+        return client.adminRefreshEntitlement(identity)
+      },
       onInstalled: (outcome) => this.#broadcastEntitlementChanged({ source: 'sync', ...outcome }),
       store: {
         load: () => {
@@ -5930,6 +5966,8 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   ipcMain.handle('barLocal:licenseStatus', () => runtime.adminLicenseStatus())
   ipcMain.handle('barLocal:forcePromoteStandby', (_event, request) => runtime.adminForcePromoteStandby(request))
   ipcMain.handle('barLocal:refreshEntitlement', () => runtime.adminRefreshEntitlement())
+  ipcMain.handle('barLocal:licenceEnrollmentStatus', () => runtime.adminLicenceEnrollmentStatus())
+  ipcMain.handle('barLocal:enrollLicence', (_event, input) => runtime.adminEnrollLicence(input))
   ipcMain.handle('barLocal:getEntitlementDeliveryStatus', () => runtime.entitlementDeliveryStatus())
   ipcMain.handle('barLocal:entitlementChangedPing', () => { runtime.broadcastEntitlementChanged({ source: 'signed_import' }); return { ok: true } })
   ipcMain.handle('barLocal:failoverStatus', () => runtime.adminFailoverStatus())

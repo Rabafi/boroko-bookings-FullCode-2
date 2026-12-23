@@ -129,6 +129,40 @@ export function refreshSupportSnapshotFreshness(snapshot, now = Date.now()) {
   return { ...snapshot, freshness, versionReview: supportVersionReview(snapshot.serviceVersion, freshness) }
 }
 
+/** Project separate actionable facts from one authorized retained snapshot.
+ * An old observation establishes a need to refresh, never a current fault.
+ * This does not establish an incident population or a resolved incident.
+ * @param {any} snapshot @param {number} [now]
+ */
+export function localSupportFollowups(snapshot, now = Date.now()) {
+  if (!snapshot || !token(snapshot.businessId) || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1
+    || !['known', 'stale'].includes(snapshot.freshness) || !Number.isFinite(now)) return []
+  const observed = time(snapshot.observedAt)
+  if (observed === null || observed > now) return []
+  const stale = snapshot.freshness === 'stale' || now - observed > 86400000
+  const generation = Number.isSafeInteger(snapshot.generation) && snapshot.generation > 0 ? snapshot.generation : 'unknown'
+  const issues = []
+  if (stale) issues.push({ issue: 'refresh', reason: 'Snapshot is stale; current state is unknown',
+    nextStep: 'Request a fresh authorized snapshot', urgent: false })
+  else {
+    if (snapshot.licenceAssignment === 'assigned' && snapshot.licenceAcknowledged === false) {
+      issues.push({ issue: 'licence', reason: 'Licence acknowledgement missing',
+        nextStep: 'Review licence installation acknowledgement', urgent: false })
+    }
+    if (Number.isSafeInteger(snapshot.pendingOperations) && snapshot.pendingOperations > 0) {
+      issues.push({ issue: 'pending', reason: `${snapshot.pendingOperations} pending operation(s)`,
+        nextStep: 'Review local operations in System Health', urgent: true })
+    }
+  }
+  return issues.map(({ issue, reason, nextStep, urgent }) => ({
+    id: `local-support:${snapshot.businessId}:${issue}:${generation}:${snapshot.revision}`,
+    bucket: urgent ? 0 : 2, kind: 'local_support', sourceKey: 'local_support',
+    companyId: snapshot.businessId, entityId: snapshot.businessId, title: 'Local Bar support follow-up',
+    reason: `${reason} · observed ${new Date(observed).toISOString()}`, nextStep,
+    section: 'companies', status: null, dueAt: null, severity: urgent ? 'high' : 'medium', observations: 1, localOnly: true
+  }))
+}
+
 /** Read-only local checks. No step runs a command or establishes root cause.
  * @param {ReturnType<typeof refreshSupportSnapshotFreshness>} snapshot */
 export function supportReviewGuidance(snapshot) {

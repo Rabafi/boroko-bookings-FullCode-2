@@ -6,7 +6,7 @@ import { buildWorkList } from '../src/renderer/src/components/command-central/wo
 
 const now = Date.parse('2026-12-22T12:00:00Z')
 const customers = Array.from({ length: 10000 }, (_, i) => ({
-  id: 'business-' + i, lodge_name: 'Synthetic company ' + (i % 100), device_id: 'device-' + i,
+  id: 'business-' + i, lodge_id: 'business-' + i, lodge_name: 'Synthetic company ' + (i % 100), device_id: 'device-' + i,
   failed_queue_count: 1, issue_type: i % 5 ? 'sync_failure' : 'mismatch',
   reported_at: '2026-12-22T11:00:00Z'
 }))

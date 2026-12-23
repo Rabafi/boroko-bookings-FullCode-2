@@ -26,8 +26,20 @@ test('drill target earlier than the base is refused; the base instant itself is 
   assert.match(before.reason, /earlier than the chosen recovery base/)
   assert.equal(validateDrillTarget(base, base, NOW).ok, true, 'base instant needs no WAL replay')
   assert.equal(validateDrillTarget('2026-12-13T07:00:00.000Z', base, NOW).ok, true)
-  // A missing/unparseable base instant does not weaken the other checks.
-  assert.equal(validateDrillTarget('2026-12-13T07:00:00.000Z', 'not-a-date', NOW).ok, true)
+  // An unverified base instant cannot establish a safe lower boundary.
+  assert.equal(validateDrillTarget('2026-12-13T07:00:00.000Z', 'not-a-date', NOW).ok, false)
+})
+
+test('drill boundaries preserve microseconds and reject invalid calendar dates', () => {
+  const base = '2026-12-13T06:00:00.123456Z'
+  assert.equal(validateDrillTarget('2026-12-13T08:00:00.123455+02:00', base, NOW).ok, false)
+  assert.equal(validateDrillTarget('2026-12-13T08:00:00.123456+02:00', base, NOW).ok, true)
+  assert.equal(validateDrillTarget('2026-12-13T06:00:00.123457Z', base, NOW).ok, true)
+  assert.equal(validateDrillTarget('2026-12-13T12:00:00.000001Z', null, NOW).ok, false)
+  for (const value of ['2026-02-29T00:00:00Z', '2026-04-31T00:00:00Z', '2026-12-13T24:00:00Z', '2026-12-13T00:00:00+24:00']) {
+    assert.equal(validateDrillTarget(value, null, NOW).ok, false, value)
+  }
+  assert.equal(validateDrillTarget('2024-02-29T00:00:00Z', null, NOW).ok, true)
 })
 
 const pkg = (id, created_at, overrides = {}) => ({
@@ -63,4 +75,16 @@ test('suggestion falls back to the base instant without healthy WAL, and to null
   assert.equal(suggestDrillTarget({ packages: [], archive: null }, NOW), null)
   // A base from the future is not eligible yet.
   assert.equal(suggestDrillTarget({ packages: [pkg('future', '2026-12-14T06:00:00.000Z')], archive: null }, NOW), null)
+})
+
+test('suggestions retain the exact authenticated base and archive instants', () => {
+  const base = '2026-12-13T06:00:00.123456Z'
+  const archived = '2026-12-13T07:00:00.987654Z'
+  const packages = [pkg('older', '2026-12-13T06:00:00.123455Z'), pkg('newer', base)]
+  const fallback = suggestDrillTarget({ packages, archive: null }, NOW)
+  assert.equal(fallback.base_id, 'newer')
+  assert.equal(fallback.target_time, base)
+  assert.equal(validateDrillTarget(fallback.target_time, base, NOW).ok, true)
+  const wal = suggestDrillTarget({ packages, archive: { enabled: true, last_archived_time: archived, failed_count: 0 } }, NOW)
+  assert.equal(wal.target_time, archived)
 })

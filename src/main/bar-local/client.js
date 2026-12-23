@@ -2448,6 +2448,11 @@ export class BarLocalClient {
    * acknowledged watermark.
    * @returns {Promise<Record<string, unknown>>}
    */
+  /** @param {Record<string, unknown>} request */
+  async adminEnrollLicence(request) {
+    return this.#adminRequest('POST', '/v1/admin/cloud-sync/licence/enroll', request, false)
+  }
+
   async adminCloudSyncStatus() {
     return this.#adminRequest('GET', '/v1/admin/cloud-sync')
   }

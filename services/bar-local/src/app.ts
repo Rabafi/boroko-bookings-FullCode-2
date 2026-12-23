@@ -56,6 +56,7 @@ import type { FailoverController } from './operations/failover.js'
 import type { CloudRecoveryRuntimeProvider } from './operations/cloudRecoveryRuntime.js'
 import type { DurableCloudRecoveryScheduleStoreV1 } from './operations/cloudRecoveryScheduler.js'
 import type { CloudRecoveryServiceSessionProviderV1 } from './operations/cloudRecoveryServiceSession.js'
+import type { CloudSyncLicenceService } from './operations/cloudSyncLicenceService.js'
 import type { CheckpointSessionProvider } from './operations/cloudRecoveryCheckpointSession.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -895,6 +896,7 @@ export interface AppOptions {
   cloudRecoveryAuthority?: CloudRecoveryAuthoritySignerProvider | null
   cloudRecoveryPackages?: CloudRecoveryPackageProvider | null
   cloudRecoverySessions?: CloudRecoveryServiceSessionProviderV1 | null
+  cloudSyncLicence?: CloudSyncLicenceService | null
   cloudRecoveryCheckpointSessions?: CheckpointSessionProvider | null
   cloudRecoveryRuntime?: CloudRecoveryRuntimeProvider | null
   cloudRecoveryCutoffs?: DurableCloudRecoveryScheduleStoreV1 | null
@@ -1143,6 +1145,7 @@ export function createApp(options: AppOptions) {
     cloudRecoveryAuthority: options.cloudRecoveryAuthority,
     cloudRecoveryPackages: options.cloudRecoveryPackages,
     cloudRecoverySessions: options.cloudRecoverySessions,
+    cloudSyncLicence: options.cloudSyncLicence,
     cloudRecoveryCheckpointSessions: options.cloudRecoveryCheckpointSessions,
     cloudRecoveryRuntime: options.cloudRecoveryRuntime,
     cloudRecoveryCutoffs: options.cloudRecoveryCutoffs,

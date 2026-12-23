@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import { loadLargeStockMovements, projectLargeStockMovements } from '../../src/renderer/src/components/hospitality-pos/bar-local/stockMovementReview.js'
 
 const end = '2026-12-22T12:00:00Z'
@@ -7,6 +8,13 @@ const day = 86400000
 const rows = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, item_id: 'p', operation_id: `op${i}`,
   movement_type: 'sale.depletion', quantity: '-1', created_at: new Date(Date.parse(end) - (20 - i) * day).toISOString() }))
 const large = { id: 'large', item_id: 'p', operation_id: 'large-op', movement_type: 'sale.depletion', quantity: '-4', created_at: end }
+
+test('movement evidence failures use the shared visible error notice', () => {
+  const source = readFileSync(new URL('../../src/renderer/src/components/hospitality-pos/bar-local/StockMovementReview.jsx', import.meta.url), 'utf8')
+  assert.match(source, /import \{ ErrorNotice \} from ['"]\.\.\/\.\.\/shared\/ErrorNotice['"]/)
+  assert.match(source, /\{error && <ErrorNotice>\{error\}<\/ErrorNotice>\}/)
+  assert.match(source, /catch \(cause\) \{ setError\(cause\?\.message/)
+})
 
 test('compares distinct prior operations on multiple dates and excludes legitimate receipts and conversions', () => {
   const signals = projectLargeStockMovements([...rows, large, { ...large, id: 'receipt', movement_type: 'purchase.receive', quantity: '100' },

@@ -1,5 +1,28 @@
 import { stockMicros } from './purchaseSuggestionClassifier.js'
 
+/** Read the recorded depletion aggregate without treating observed sale days
+ * as a complete trading calendar. The local contract includes restocked
+ * returns in net demand and does not certify stockout or opening coverage.
+ * @param {any} row @param {any} snapshot
+ */
+export function recordedDemandEvidence(row, snapshot) {
+  const date = (value) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+    const ms = Date.parse(value + 'T00:00:00Z')
+    return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value ? ms : null
+  }
+  const start = date(snapshot?.windowStart), end = date(snapshot?.windowEnd), today = date(snapshot?.businessDate)
+  const net = stockMicros(row?.net_demand_units)
+  const days = row?.positive_demand_days
+  if (start === null || end === null || today === null || start > end || end >= today
+    || end - start > 89 * 86400000 || net === null || !Number.isSafeInteger(days)
+    || days < 0 || days > (end - start) / 86400000 + 1
+    || typeof row?.unit !== 'string' || !row.unit.trim()) return null
+  return { netMicros: net, saleDays: days, unit: row.unit, windowStart: snapshot.windowStart,
+    windowEnd: snapshot.windowEnd, forecastAvailable: false,
+    reason: 'Open-day and stockout coverage is unverified.' }
+}
+
 // Lot balances are already expressed in the product's base stock unit. Require
 // a real balance and complete lot reconciliation before using them in a draft.
 export function buildPlanningBalances({ stockRows, lotRows, orderRows, replenishmentRows, businessDate, horizonDays, inboundState }) {

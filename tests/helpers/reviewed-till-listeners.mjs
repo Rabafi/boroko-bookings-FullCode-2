@@ -65,8 +65,8 @@ const registrations = [
 const reviewed = [
   [1858, 'document', 'visibilitychange', 'handleVisible', 'refreshOpenTabs', '2E2D8772DDFE3A988C78570706690D91228A1DE8F33B215EF4BF83FBDF7B4F79'],
   [1901, 'document', 'visibilitychange', 'handleVisible', 'refreshDrawerGate', '74D65EE6505DC4EB72EF5576CA01EAA3E4C168E6ECDF65C3A2CF7640A48E18E0'],
-  [2639, 'window', 'keydown', 'onKeyDown', 'handleCompletedScan', '3118B81BAF5C4D6614C7FF7EB96CB2E5A1B30CCDCC746D524B8A5EB7F2A33DF7'],
-  [3433, 'window', 'keydown', 'handler', 'setShowPayment', '4B3A93A25298C3C39DBC754F564F07C0FFF9C71C62AD1D07215B7A3283F22600'],
+  [2639, 'window', 'keydown', 'onKeyDown', 'handleCompletedScan', '78EBB54518D12BB83C2019B18C744A4D15842E21BCB332067393C60D99120D49'],
+  [3433, 'window', 'keydown', 'handler', 'setShowPayment', '8C47AE8F2DD607078CFB094EC8576D96DB44F792EACE0A74890F20C42955AFD3'],
   [3481, 'document', 'pointerdown', 'onPointerDown', 'setShowSearchKeyboard', '1DF0F2FE2EC293BB4D96CA9E55C302908E7DB8E31074C85BFD9C966577481B4A'],
   [3524, 'document', 'keydown', 'trapTab', 'returnFocusTo', '81900F6B2A66A5C6E5C50F9ACE4404235E88191652534E375E84644EB52C7530']
 ]

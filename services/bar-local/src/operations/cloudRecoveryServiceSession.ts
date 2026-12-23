@@ -6,6 +6,7 @@ import type { ServiceConfig } from '../config.js'
 import type { CloudRecoveryOwnerSessionV1 } from './cloudRecoveryScheduler.js'
 import { loadEncryptionKey } from './backup.js'
 import { requestCloudRecoveryStatus } from './cloudRecovery.js'
+import { cloudSyncLicenceProject, verifyCloudSyncLicenceLink } from './cloudSyncLicenceAccount.js'
 import type { CloudRecoveryOwnerBindingV1, CloudRecoveryScopeV1 } from './cloudRecovery.js'
 
 const SESSION_SCHEMA = 1
@@ -28,6 +29,14 @@ interface StoredSession {
   readonly verified_at: string
   readonly refresh_token: string
   readonly updated_at: string
+  readonly purpose?: 'licence'
+  readonly device_id?: string
+}
+
+export type LicenceSessionPurpose = { readonly purpose: 'licence'; readonly deviceId: string }
+
+function assertPurpose(purpose?: LicenceSessionPurpose): void {
+  if (purpose && (purpose.purpose !== 'licence' || !UUID.test(purpose.deviceId))) throw new Error('A paired device is required for licence storage.')
 }
 
 function sameScope(left: CloudRecoveryScopeV1, right: CloudRecoveryScopeV1): boolean {
@@ -45,20 +54,25 @@ function fileName(scope: CloudRecoveryScopeV1): string {
   return `${digest}.session.enc`
 }
 
-function deriveKey(config: ServiceConfig, scope: CloudRecoveryScopeV1, authUserId: string, salt: Buffer): Buffer {
+function deriveKey(config: ServiceConfig, scope: CloudRecoveryScopeV1, authUserId: string, salt: Buffer, purpose?: LicenceSessionPurpose): Buffer {
   if (!config.backup.keyConfigured || !config.backup.keyFile) throw new Error('The service-owned backup key is unavailable for the protected recovery-account store.')
   const key = loadEncryptionKey({ keyFile: config.backup.keyFile })
   try {
     return Buffer.from(hkdfSync('sha256', key.material, salt,
-      Buffer.from(`bar-local-cloud-recovery-owner-session-v1:${scope.business_id}:${scope.authority_id}:${scope.authority_epoch}:${authUserId}`, 'utf8'), 32))
+      Buffer.from(purpose
+        ? `bar-local-cloud-sync-licence-session-v1:${purpose.deviceId}:${scope.business_id}:${scope.authority_id}:${scope.authority_epoch}:${authUserId}`
+        : `bar-local-cloud-recovery-owner-session-v1:${scope.business_id}:${scope.authority_id}:${scope.authority_epoch}:${authUserId}`, 'utf8'), 32))
   } finally { key.material.fill(0) }
 }
 
-function validateStored(value: unknown, scope: CloudRecoveryScopeV1, projectOrigin: string): StoredSession {
+function validateStored(value: unknown, scope: CloudRecoveryScopeV1, projectOrigin: string, purpose?: LicenceSessionPurpose): StoredSession {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The protected recovery-account record is malformed.')
   const row = value as Record<string, unknown>
   const keys = ['schema', 'project_origin', 'business_id', 'authority_id', 'authority_epoch', 'auth_user_id', 'email', 'local_owner_staff_id', 'binding_id', 'verified_at', 'refresh_token', 'updated_at'].sort()
+  if (purpose) keys.push('purpose', 'device_id')
+  keys.sort()
   if (Object.keys(row).sort().join('|') !== keys.join('|') || row.schema !== SESSION_SCHEMA
+    || (purpose && (row.purpose !== 'licence' || row.device_id !== purpose.deviceId))
     || row.project_origin !== projectOrigin || row.business_id !== scope.business_id
     || row.authority_id !== scope.authority_id || row.authority_epoch !== scope.authority_epoch
     || typeof row.auth_user_id !== 'string' || !UUID.test(row.auth_user_id)
@@ -95,8 +109,10 @@ export interface CloudRecoveryServiceSessionStoreV1 {
   clear(scope: CloudRecoveryScopeV1, authUserId?: string): Promise<void>
 }
 
-export function createCloudRecoveryServiceSessionStore(config: ServiceConfig): CloudRecoveryServiceSessionStoreV1 {
-  const directory = path.join(config.backup.dir, 'cloud-recovery', 'owner-sessions')
+export function createCloudRecoveryServiceSessionStore(config: ServiceConfig, purpose?: LicenceSessionPurpose): CloudRecoveryServiceSessionStoreV1 {
+  assertPurpose(purpose)
+  const directory = purpose ? path.join(config.backup.dir, 'cloud-sync', 'licence-sessions', purpose.deviceId)
+    : path.join(config.backup.dir, 'cloud-recovery', 'owner-sessions')
   const projectOrigin = config.cloudRecovery.projectOrigin
   const publishableKey = config.cloudRecovery.publishableKey
   const fileFor = (scope: CloudRecoveryScopeV1) => path.join(directory, fileName(scope))
@@ -131,13 +147,13 @@ export function createCloudRecoveryServiceSessionStore(config: ServiceConfig): C
     const nonce = bytes.subarray(SESSION_MAGIC.length + 32, headerLength)
     const tag = bytes.subarray(bytes.length - 16)
     const ciphertext = bytes.subarray(headerLength, bytes.length - 16)
-    const key = deriveKey(config, scope, userId, salt)
+    const key = deriveKey(config, scope, userId, salt, purpose)
     try {
       const decipher = createDecipheriv('aes-256-gcm', key, nonce)
       decipher.setAAD(Buffer.from(`${scope.business_id}:${scope.authority_id}:${scope.authority_epoch}:${userId}`, 'utf8'))
       decipher.setAuthTag(tag)
       const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()])
-      try { return validateStored(JSON.parse(plaintext.toString('utf8')), scope, projectOrigin) }
+      try { return validateStored(JSON.parse(plaintext.toString('utf8')), scope, projectOrigin, purpose) }
       finally { plaintext.fill(0) }
     } catch { throw new Error('The protected recovery-account record failed authentication. Preserve it and sign in again.') }
     finally { key.fill(0) }
@@ -149,7 +165,7 @@ export function createCloudRecoveryServiceSessionStore(config: ServiceConfig): C
     const userIdBytes = Buffer.from(record.auth_user_id.replaceAll('-', ''), 'hex')
     const salt = randomBytes(16)
     const nonce = randomBytes(12)
-    const key = deriveKey(config, scope, record.auth_user_id, salt)
+    const key = deriveKey(config, scope, record.auth_user_id, salt, purpose)
     const plaintext = Buffer.from(JSON.stringify(record), 'utf8')
     if (plaintext.length > MAX_SESSION_BYTES) throw new Error('The protected recovery-account record exceeds its size limit.')
     try {
@@ -174,6 +190,9 @@ export function createCloudRecoveryServiceSessionStore(config: ServiceConfig): C
       ownerBinding: CloudRecoveryOwnerBindingV1
       email: string
     }) {
+      if (purpose && (!cloudSyncLicenceProject(config) || !['full', 'licence_only'].includes(config.networkPolicy))) {
+        throw new Error('Licence enrollment is disabled or unconfigured.')
+      }
       if (!scopeValid(input.scope) || !projectOrigin || !publishableKey || !JWT.test(input.accessToken)
         || typeof input.refreshToken !== 'string' || input.refreshToken.length < 16 || input.refreshToken.length > 8192
         || !EMAIL.test(input.email) || input.email.length > 254) throw new Error('The verified local owner, recovery account and exact Bar scope are required.')
@@ -199,19 +218,27 @@ export function createCloudRecoveryServiceSessionStore(config: ServiceConfig): C
         || typeof authUser.email_confirmed_at !== 'string' || !Number.isFinite(Date.parse(authUser.email_confirmed_at))) {
         throw new Error('The recovery session is not the verified account linked to this local Bar owner.')
       }
-      const status = await requestCloudRecoveryStatus({ projectOrigin, publishableKey,
-        timeoutMs: config.cloudRecovery.requestTimeoutMs, jwt: input.accessToken, scope: input.scope })
-      if (status.owner_link !== 'verified' || status.business_id !== input.scope.business_id
-        || status.authority_id !== input.scope.authority_id || status.authority_epoch !== input.scope.authority_epoch) {
-        throw new Error('The recovery receiver did not confirm the owner link for this exact Bar scope.')
+      if (purpose) {
+        const verified = await verifyCloudSyncLicenceLink(config, input.scope, input.accessToken, binding.local_owner_staff_id)
+        if (!verified || verified.binding_id !== binding.binding_id || verified.auth_user_id !== binding.auth_user_id) {
+          throw new Error('The licence receiver did not confirm this exact owner link.')
+        }
+      } else {
+        const status = await requestCloudRecoveryStatus({ projectOrigin, publishableKey,
+          timeoutMs: config.cloudRecovery.requestTimeoutMs, jwt: input.accessToken, scope: input.scope })
+        if (status.owner_link !== 'verified' || status.business_id !== input.scope.business_id
+          || status.authority_id !== input.scope.authority_id || status.authority_epoch !== input.scope.authority_epoch) {
+          throw new Error('The recovery receiver did not confirm the owner link for this exact Bar scope.')
+        }
       }
       await write(validateStored({ schema: SESSION_SCHEMA, project_origin: projectOrigin,
         business_id: input.scope.business_id, authority_id: input.scope.authority_id,
         authority_epoch: input.scope.authority_epoch, auth_user_id: binding.auth_user_id,
         email: input.email.trim().toLowerCase(), local_owner_staff_id: binding.local_owner_staff_id,
         binding_id: binding.binding_id, verified_at: binding.verified_at,
-        refresh_token: input.refreshToken, updated_at: new Date().toISOString()
-      }, input.scope, projectOrigin))
+        refresh_token: input.refreshToken, updated_at: new Date().toISOString(),
+        ...(purpose ? { purpose: 'licence', device_id: purpose.deviceId } : {})
+      }, input.scope, projectOrigin, purpose))
     },
     async rotate(scope: CloudRecoveryScopeV1, authUserId: string, refreshToken: string) {
       const current = await read(scope)
@@ -261,8 +288,8 @@ export interface CloudRecoveryServiceSessionProviderV1 {
   getStatus(scope: CloudRecoveryScopeV1): Promise<{ signed_in: boolean; email?: string; user_id?: string; binding_id?: string; local_owner_staff_id?: string }>
 }
 
-export function createCloudRecoveryServiceSessionProvider(config: ServiceConfig): CloudRecoveryServiceSessionProviderV1 {
-  const store = createCloudRecoveryServiceSessionStore(config)
+export function createCloudRecoveryServiceSessionProvider(config: ServiceConfig, purpose?: LicenceSessionPurpose): CloudRecoveryServiceSessionProviderV1 {
+  const store = createCloudRecoveryServiceSessionStore(config, purpose)
   return Object.freeze({
     store,
     async getStatus(scope: CloudRecoveryScopeV1) {
@@ -271,6 +298,7 @@ export function createCloudRecoveryServiceSessionProvider(config: ServiceConfig)
       return stored ? { signed_in: true, email: stored.email, user_id: stored.auth_user_id, binding_id: stored.binding_id, local_owner_staff_id: stored.local_owner_staff_id } : { signed_in: false }
     },
     async getVerifiedOwnerSession(scope: CloudRecoveryScopeV1) {
+      if (purpose && (!cloudSyncLicenceProject(config) || !['full', 'licence_only'].includes(config.networkPolicy))) return null
       const origin = config.cloudRecovery.projectOrigin
       const key = config.cloudRecovery.publishableKey
       if (!origin || !key || !scopeValid(scope)) return null
@@ -297,14 +325,21 @@ export function createCloudRecoveryServiceSessionProvider(config: ServiceConfig)
         await store.clear(scope, stored.auth_user_id)
         throw new Error('The recovery account no longer matches the verified owner link. Sign in and link the correct account again.')
       }
-      const status = await requestCloudRecoveryStatus({ projectOrigin: origin, publishableKey: key,
-        timeoutMs: config.cloudRecovery.requestTimeoutMs, jwt: accessToken, scope })
-      if (status.owner_link !== 'verified' || status.business_id !== scope.business_id
-        || status.authority_id !== scope.authority_id || status.authority_epoch !== scope.authority_epoch) {
+      // The auth server may invalidate the previous refresh token immediately.
+      // Persist its replacement only after the returned identity is verified,
+      // so a transient link-check failure can be retried without losing it.
+      await store.rotate(scope, stored.auth_user_id, nextRefreshToken)
+      const linked = purpose
+        ? await verifyCloudSyncLicenceLink(config, scope, accessToken, stored.local_owner_staff_id)
+        : await requestCloudRecoveryStatus({ projectOrigin: origin, publishableKey: key,
+          timeoutMs: config.cloudRecovery.requestTimeoutMs, jwt: accessToken, scope })
+      const verified = purpose ? !!linked && 'binding_id' in linked && linked.binding_id === stored.binding_id && linked.auth_user_id === stored.auth_user_id
+        : !!linked && 'owner_link' in linked && linked.owner_link === 'verified' && linked.business_id === scope.business_id
+          && linked.authority_id === scope.authority_id && linked.authority_epoch === scope.authority_epoch
+      if (!verified) {
         await store.clear(scope, stored.auth_user_id)
         throw new Error('The recovery receiver no longer verifies this owner link for the active Bar scope.')
       }
-      await store.rotate(scope, stored.auth_user_id, nextRefreshToken)
       return Object.freeze({ jwt: accessToken, auth_user_id: stored.auth_user_id,
         auth_email_verified: true, owner_link_verified: true,
         local_owner_staff_id: stored.local_owner_staff_id, business_id: scope.business_id,
@@ -313,7 +348,7 @@ export function createCloudRecoveryServiceSessionProvider(config: ServiceConfig)
   })
 }
 
-async function assertCurrentOwner(config: ServiceConfig, scope: CloudRecoveryScopeV1, staffId: string): Promise<boolean> {
+export async function assertCurrentOwner(config: ServiceConfig, scope: CloudRecoveryScopeV1, staffId: string): Promise<boolean> {
   if (!config.replication.adminDatabaseUrl || !config.replication.pgDataDir) return false
   const client = new pg.Client({ connectionString: config.replication.adminDatabaseUrl,
     connectionTimeoutMillis: 10000, application_name: 'bar-local-cloud-recovery-session' })

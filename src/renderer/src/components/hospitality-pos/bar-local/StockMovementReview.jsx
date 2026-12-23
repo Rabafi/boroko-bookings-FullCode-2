@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ErrorNotice } from '../../shared/ErrorNotice'
 import { loadLargeStockMovements } from './stockMovementReview.js'
 
 /** @param {{bridge:any, businessId:string, outletId:string, actorStaffId:string, productId:string}} props */
@@ -21,7 +22,7 @@ export default function StockMovementReview({ bridge, businessId, outletId, acto
     <button type="button" disabled={busy || !bridge || !businessId || !outletId || !actorStaffId || !productId} onClick={() => void review()}>
       {busy ? 'Reviewing movement evidence…' : 'Review movement evidence'}
     </button>
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorNotice>{error}</ErrorNotice>}
     {signals && (signals.length ? <ul>{signals.map(signal => <li key={`${signal.operationId}:${signal.reason}`}>
       <strong>{signal.date} · {signal.quantity} {signal.unit}</strong> · {signal.reason === 'sale.recipe.depletion' ? 'Recipe sale' : 'Sale'}
       <small style={{ display: 'block' }}>Earlier median {signal.median} {signal.unit} across {signal.sample} operations on {signal.days} posting dates.</small>

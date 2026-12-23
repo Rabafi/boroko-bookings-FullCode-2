@@ -16,6 +16,7 @@
 
 import { isLeadWorkStage as sharedIsLeadWorkStage, isOpenTicketStatus } from '../../utils/commandCentralCards.js'
 import { presentMoneyAmount } from '../../utils/adminMetrics.js'
+import { localSupportFollowups } from '../../../../shared/commandCentralIncidents.js'
 
 export const LIVE_WORK_STATUSES = Object.freeze(['open', 'acknowledged', 'in_progress'])
 
@@ -102,9 +103,16 @@ export function normalizeWorkItemStates(input) {
   return map
 }
 
+// Work state is persisted against these keys. Display names and document
+// numbers can collide across companies and must never identify an issue.
+/** @param {unknown} value */
+function stableId(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value) ? value : null
+}
+
 /** @param {Record<string, unknown>} row */
 function companyIdOf(row) {
-  return text(row.lodge_id || row.company_id || row.companyId)
+  return stableId(row.lodge_id) || stableId(row.company_id) || stableId(row.companyId)
 }
 
 /**
@@ -126,10 +134,14 @@ export function buildWorkList(input = {}) {
   const payloadUsable = !!input?.loadFailed !== true && !!data && typeof data === 'object' && !Array.isArray(data) && /** @type {Record<string, unknown>} */ (data).ok !== false
   if (!payloadUsable) {
     for (const source of WORK_SOURCES) unavailableSources.push({ ...source })
-    return { items: [], snoozedItems: [], unavailableSources, countsBySource, totalLive: 0, totalSnoozed: 0, totalObservations: 0 }
+    return { items: [], snoozedItems: [], unavailableSources, incompleteSources: [], countsBySource, totalLive: 0, totalSnoozed: 0, totalObservations: 0 }
   }
   const payload = /** @type {Record<string, unknown>} */ (data)
   const items = []
+  /** @type {Map<string, number>} */
+  const skipped = new Map()
+  /** @param {string} key */
+  const markIncomplete = (key) => skipped.set(key, (skipped.get(key) || 0) + 1)
 
   // ── failed_devices: group repeat reports per company+device into one issue ──
   {
@@ -140,12 +152,13 @@ export function buildWorkList(input = {}) {
     } else {
       const groups = new Map()
       for (const raw of rows) {
-        if (!raw || typeof raw !== 'object') continue
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { markIncomplete(key); continue }
         const row = /** @type {Record<string, unknown>} */ (raw)
         const companyId = companyIdOf(row)
-        const companyLabel = text(row.lodge_name || row.company_name) || companyId || 'Unknown company'
-        const deviceId = text(row.device_id) || text(row.client_type) || 'device'
-        const groupKey = `${companyId || companyLabel}|${deviceId}`
+        const deviceId = stableId(row.device_id)
+        if (!companyId || !deviceId) { markIncomplete(key); continue }
+        const companyLabel = text(row.lodge_name || row.company_name) || companyId
+        const groupKey = `${companyId}|${deviceId}`
         const existing = groups.get(groupKey)
         const failed = Number(row.failed_queue_count || 0)
         const latest = text(row.reported_at)
@@ -162,7 +175,7 @@ export function buildWorkList(input = {}) {
             kind: key,
             sourceKey: key,
             companyId,
-            entityId: text(row.device_id),
+            entityId: deviceId,
             title: `${companyLabel} — ${deviceId}`,
             failedQueue: failed,
             issueTypes: [text(row.issue_type) || 'sync_failure'],
@@ -198,17 +211,18 @@ export function buildWorkList(input = {}) {
     } else {
       const seen = new Map()
       for (const raw of rows) {
-        if (!raw || typeof raw !== 'object') continue
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { markIncomplete(key); continue }
         const row = /** @type {Record<string, unknown>} */ (raw)
         if (!isLiveWorkStatus(row.status)) continue
-        const id = text(row.id) || text(row.entity_id)
-        const dedupeKey = id || `${text(row.title) || 'ticket'}|${text(row.company_name) || ''}`
+        const id = stableId(row.id) || stableId(row.entity_id)
+        if (!id) { markIncomplete(key); continue }
+        const dedupeKey = id
         const existing = seen.get(dedupeKey)
         if (existing) { existing.observations += 1; continue }
         const priority = text(row.priority) || 'Normal'
         const urgent = ['urgent', 'critical'].includes(priority.toLowerCase())
         const item = {
-          id: `urgent_tickets:${id || dedupeKey}`,
+          id: `urgent_tickets:${id}`,
           bucket: urgent ? 0 : 1,
           kind: key,
           sourceKey: key,
@@ -239,12 +253,13 @@ export function buildWorkList(input = {}) {
     } else {
       const seen = new Map()
       for (const raw of rows) {
-        if (!raw || typeof raw !== 'object') continue
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { markIncomplete(key); continue }
         const row = /** @type {Record<string, unknown>} */ (raw)
         const paymentStatus = (text(row.payment_status) || '').toLowerCase()
         if (paymentStatus && !['unpaid', 'partial'].includes(paymentStatus)) continue
-        const id = text(row.id) || text(row.booking_number) || text(row.booking_id)
-        const dedupeKey = id || `${text(row.lodge_name) || ''}|${text(row.booking_number) || ''}`
+        const id = stableId(row.id) || stableId(row.booking_id)
+        if (!id) { markIncomplete(key); continue }
+        const dedupeKey = id
         const existing = seen.get(dedupeKey)
         if (existing) { existing.observations += 1; continue }
         const daysOverdue = Number(row.days_overdue || 0)
@@ -284,11 +299,12 @@ export function buildWorkList(input = {}) {
     } else {
       const seen = new Map()
       for (const raw of rows) {
-        if (!raw || typeof raw !== 'object') continue
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { markIncomplete(key); continue }
         const row = /** @type {Record<string, unknown>} */ (raw)
         if (!isLeadWorkStage(row.stage || row.status)) continue
-        const id = text(row.id)
-        const dedupeKey = id || `${text(row.contact_name) || ''}|${text(row.lodge_name) || ''}`
+        const id = stableId(row.id) || stableId(row.lead_id)
+        if (!id) { markIncomplete(key); continue }
+        const dedupeKey = id
         const existing = seen.get(dedupeKey)
         if (existing) { existing.observations += 1; continue }
         const followUpAt = text(row.follow_up_at)
@@ -326,10 +342,11 @@ export function buildWorkList(input = {}) {
     } else {
       const seen = new Map()
       for (const raw of rows) {
-        if (!raw || typeof raw !== 'object') continue
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { markIncomplete(key); continue }
         const row = /** @type {Record<string, unknown>} */ (raw)
-        const id = text(row.id) || companyIdOf(row)
-        const dedupeKey = id || text(row.lodge_name) || 'trial'
+        const id = stableId(row.id) || companyIdOf(row)
+        if (!id) { markIncomplete(key); continue }
+        const dedupeKey = id
         const existing = seen.get(dedupeKey)
         if (existing) { existing.observations += 1; continue }
         const daysLeft = row.days_left === null || row.days_left === undefined ? null : Number(row.days_left)
@@ -356,20 +373,14 @@ export function buildWorkList(input = {}) {
     }
   }
 
-  // A local snapshot can establish a specific follow-up. It cannot establish
-  // a fault merely because contact is old. The revision reopens changed work.
-  const local = payload.local_support_evidence
-  if (local && typeof local === 'object' && typeof local.businessId === 'string'
-    && Number.isSafeInteger(local.revision) && ['known', 'stale'].includes(local.freshness)) {
-    const issue = local.freshness === 'stale' ? 'refresh' : local.licenceAssignment === 'assigned' && local.licenceAcknowledged === false ? 'licence'
-      : Number.isSafeInteger(local.pendingOperations) && local.pendingOperations > 0 ? 'pending' : null
-    if (issue) items.push({ id: `local-support:${local.businessId}:${issue}:${local.generation || 'unknown'}:${local.revision}`,
-      bucket: issue === 'pending' ? 0 : 2, kind: 'local_support', sourceKey: 'local_support',
-      companyId: local.businessId, entityId: local.businessId, title: 'Local Bar support follow-up',
-      reason: `${issue === 'refresh' ? 'Snapshot is stale; current state is unknown' : issue === 'licence' ? 'Licence acknowledgement missing' : `${local.pendingOperations} pending operation(s)`} · observed ${local.observedAt}`,
-      nextStep: issue === 'refresh' ? 'Request a fresh authorized snapshot' : issue === 'licence' ? 'Review licence installation acknowledgement' : 'Review local operations in System Health',
-      section: 'companies', status: null, dueAt: null, severity: issue === 'pending' ? 'high' : 'medium', observations: 1, localOnly: true })
-  }
+  const incompleteSources = [...skipped].map(([key, skippedRows]) => {
+    countsBySource[key] = null
+    return { ...SOURCE_BY_KEY[key], skippedRows }
+  })
+
+  // Each verified fact has its own revision-bound work item. Stale evidence
+  // requests a refresh without asserting that any previous fault persists.
+  items.push(...localSupportFollowups(payload.local_support_evidence, now))
 
   const severityRank = { high: 0, medium: 1, low: 2 }
   // Within a bucket, integrity/trading sources precede customer-waiting ones.
@@ -429,6 +440,7 @@ export function buildWorkList(input = {}) {
     items: activeItems,
     snoozedItems,
     unavailableSources,
+    incompleteSources,
     countsBySource,
     totalLive: activeItems.length,
     totalSnoozed: snoozedItems.length,

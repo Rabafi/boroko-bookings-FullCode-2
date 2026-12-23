@@ -675,7 +675,13 @@ export async function recoveryStatus(config: ServiceConfig) {
   try {
     const client = await admin(config)
     try {
-      archiveRow = (await client.query("SELECT current_setting('archive_mode') AS mode, current_setting('archive_command') AS command, current_setting('server_version_num')::int AS server_version_num, archived_count, failed_count, last_archived_wal, last_archived_time, last_failed_time, (SELECT system_identifier::text FROM pg_control_system()) AS system_identifier FROM pg_stat_archiver")).rows[0] as Record<string, unknown>
+    // Preserve PostgreSQL's microseconds for recovery suggestions. The pg
+    // driver's default Date conversion truncates them to milliseconds.
+    archiveRow = (await client.query(`SELECT current_setting('archive_mode') AS mode, current_setting('archive_command') AS command,
+      current_setting('server_version_num')::int AS server_version_num, archived_count, failed_count, last_archived_wal,
+      to_char(last_archived_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') || 'Z' AS last_archived_time,
+      to_char(last_failed_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') || 'Z' AS last_failed_time,
+      (SELECT system_identifier::text FROM pg_control_system()) AS system_identifier FROM pg_stat_archiver`)).rows[0] as Record<string, unknown>
       try {
         const row = (await client.query("SELECT business_id::text AS business_id, authority_id::text AS authority_id, authority_epoch FROM bar_local.authority WHERE singleton")).rows[0] as Record<string, unknown> | undefined
         const epochValue = row ? Number(row.authority_epoch) : Number.NaN

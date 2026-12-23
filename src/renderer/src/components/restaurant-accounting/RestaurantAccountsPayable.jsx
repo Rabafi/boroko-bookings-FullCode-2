@@ -137,6 +137,8 @@ const [dueFilter, setDueFilter] = useState('all')
   }, [local.isLocalBar, loadedLocalScope, scopeKey, localBill, localLines, data.bills])
 
   const suppliers = useMemo(() => [...new Set(data.bills.map(b => b.supplier_name).filter(Boolean))].sort(), [data.bills])
+  const statementBills = local.isLocalBar ? data.bills : null
+  const statementSuppliers = local.isLocalBar ? localSuppliers : null
   useEffect(() => { if (!selectedSupplier && suppliers[0]) setSelectedSupplier(suppliers[0]) }, [selectedSupplier, suppliers])
   useEffect(() => {
     let cancelled = false
@@ -144,15 +146,15 @@ const [dueFilter, setDueFilter] = useState('all')
     if (!selectedSupplier) { setStatement(null); return undefined }
     if (local.isLocalBar) {
       if (!localApi || loadedLocalScope !== scopeKey) { setStatement(null); return undefined }
-      const supplierRow = data.bills.find(b => b.supplier_name === selectedSupplier)
-      const supplierId = supplierRow?.supplier_id || localSuppliers.find(s => s.name === selectedSupplier)?.id || ''
+      const supplierRow = statementBills.find(b => b.supplier_name === selectedSupplier)
+      const supplierId = supplierRow?.supplier_id || statementSuppliers.find(s => s.name === selectedSupplier)?.id || ''
       if (!supplierId) { setStatement(null); return undefined }
       localApi.statement(supplierId).then(result => { if (!cancelled) setStatement(result) }).catch(e => { if (!cancelled) setError(e.message) })
     } else {
       accountingInvoke('getApSupplierStatement', selectedSupplier).then(result => { if (!cancelled) setStatement(unwrap(result, null)) }).catch(e => { if (!cancelled) setError(e.message) })
     }
     return () => { cancelled = true }
-  }, [selectedSupplier, local.isLocalBar, localApi, loadedLocalScope, scopeKey, data.bills, localSuppliers])
+  }, [selectedSupplier, local.isLocalBar, localApi, loadedLocalScope, scopeKey, statementBills, statementSuppliers])
 
   /** @template {ApBillDraftExpectedView|ApCreditDraftExpectedView} Draft @param {import('react').Dispatch<import('react').SetStateAction<Draft>>} setter @returns {(index: number, key: keyof ApInvoiceLineDraftExpectedView, value: string) => void} */
   const updateLine = (setter) => (index, key, value) => setter(current => ({ ...current, lines: current.lines.map((line, i) => i === index ? { ...line, [key]: value } : line) }))

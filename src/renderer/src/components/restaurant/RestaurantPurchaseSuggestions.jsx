@@ -8,6 +8,7 @@ import { createBarLocalRestaurantStockApi } from './barLocalRestaurantStockApi'
 import { createBarLocalPurchasingApi } from './barLocalPurchasingApi'
 import { formatCents, lineEstimateCents, stockMicros, stockQuantityFromMicros } from './purchaseSuggestionClassifier.js'
 import { computeReplenishmentPlan } from './replenishmentPlan.js'
+import { recordedDemandEvidence } from './stockPlanningReview.js'
 import SupplierLeadTimeEvidence from './SupplierLeadTimeEvidence.jsx'
 import LocalPreferredSupplierReview from './LocalPreferredSupplierReview.jsx'
 import { preferredSupplierReviewPayload } from './preferredSupplierReview.js'
@@ -422,6 +423,7 @@ export default function RestaurantPurchaseSuggestions() {
                   const pid = String(planRow.product_id)
                   const suggestionRow = byId.get(pid)
                   const { plan, targetText, packText, balance } = planFor(planRow, suggestionRow)
+                  const demand = localAuthority ? recordedDemandEvidence(planRow, replenishment) : null
                   const included = Object.hasOwn(plannerQty, pid)
                   const includable = Boolean(suggestionWatermark === replenishment.snapshot_watermark && suggestionRow && rowSelectable(suggestionRow) && plan.orderedMicros !== null && plan.orderedMicros > 0n)
                   const lots = balance?.expiring || []
@@ -433,9 +435,10 @@ export default function RestaurantPurchaseSuggestions() {
                       <strong className="block text-sm text-[#35242c]">{planRow.name || 'Inventory item'} <small className="font-semibold text-[#806d73]">· on hand {stockQuantityFromMicros(stockMicros(String(planRow.on_hand ?? '')) ?? 0n)} {planRow.unit || ''}</small></strong>
                       <small className="mt-1 block text-xs text-[#806d73]">
                         {balance ? `Usable ${stockQuantityFromMicros(balance.usable)} ${planRow.unit || ''} · excluded ${stockQuantityFromMicros(balance.unusable)}` : 'Balance or lot coverage unverified. Planning is unavailable.'}
-                        {' · Insufficient verified history for a forecast.'}
+                        {demand ? ` · Recorded net sale depletion ${stockQuantityFromMicros(demand.netMicros)} ${demand.unit} · ${demand.saleDays} day(s) with sale depletion.` : ' · Recorded demand evidence unavailable.'}
                         {balance?.inbound != null ? ` · dated inbound ${stockQuantityFromMicros(balance.inbound)}` : ' · inbound date requires review'}
                       </small>
+                      {demand && <small className="mt-1 block text-xs text-[#806d73]">Forecast unavailable · {demand.reason} Returns restocked in this window reduce net depletion.</small>}
                       {lots.length > 0 && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">Dated usable lots (FEFO): {lots.map((lot) => `${lot.expires_on}: ${stockQuantityFromMicros(lot.amount)}`).join(' · ')}</small>}
                       {suggestionWatermark !== replenishment.snapshot_watermark && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">Stock changed. Refresh suggestions and planning before including a line.</small>}
                       {suggestionRow && rowProblems(suggestionRow).length > 0 && <small className="mt-1 block text-xs font-semibold text-[#8b3027]">{problemText(suggestionRow)}</small>}
