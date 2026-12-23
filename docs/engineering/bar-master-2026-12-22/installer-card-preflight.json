@@ -1,0 +1,9 @@
+{
+  "free_before_bytes": 3245649920,
+  "required_bytes": 4294967296,
+  "exit": 1,
+  "output_created": false,
+  "free_after_bytes": 3245649920,
+  "shortfall_bytes": 1049317376,
+  "reason": "Build requires 4 GiB free. Available 3245649920 bytes."
+}

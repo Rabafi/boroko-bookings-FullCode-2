@@ -61,7 +61,8 @@ export const SUPPORTED_MARKET_CURRENCIES = Object.freeze(
  * @returns {MarketProfile | null}
  */
 export function resolveMarketProfile(currency) {
-  const code = String(currency ?? '').trim().toUpperCase()
+  if (typeof currency !== 'string') return null
+  const code = currency.trim().toUpperCase()
   if (!code) return null
   return Object.values(MARKET_PROFILES).find((profile) => profile.currency === code) || null
 }
@@ -71,11 +72,9 @@ export function resolveMarketProfile(currency) {
  * @returns {MarketProfile}
  */
 export function assertSupportedMarketCurrency(currency) {
-  const profile = resolveMarketProfile(currency)
-  if (!profile) {
-    throw new Error(`Unsupported currency ${String(currency ?? '').trim().toUpperCase() || '(empty)'}. Supported market currencies: ${SUPPORTED_MARKET_CURRENCIES.join(', ')}.`)
-  }
-  return profile
+  const result = validateMarketCombination({ currency })
+  if (!result.profile) throw new Error(result.errors[0])
+  return result.profile
 }
 
 /**
@@ -93,16 +92,19 @@ export function validateMarketCombination(input = {}) {
     errors.push(`Unsupported currency ${String(input.currency ?? '').trim().toUpperCase() || '(empty)'}. Supported market currencies: ${SUPPORTED_MARKET_CURRENCIES.join(', ')}.`)
     return { ok: false, errors, profile: null }
   }
-  if (input.minorScale !== undefined && input.minorScale !== null && Number(input.minorScale) !== profile.minorScale) {
+  if (input.minorScale !== undefined && input.minorScale !== profile.minorScale) {
     errors.push(`${profile.currency} uses minor scale ${profile.minorScale}; got ${String(input.minorScale)}.`)
   }
-  const increment = Number(input.cashIncrementCents)
-  if (input.cashIncrementCents !== undefined && input.cashIncrementCents !== null) {
-    if (!Number.isSafeInteger(increment) || increment <= 0) {
+  const increment = input.cashIncrementCents
+  if (increment !== undefined) {
+    if (typeof increment !== 'number' || !Number.isSafeInteger(increment) || increment <= 0) {
       errors.push('Cash increment must be a positive whole number of minor units.')
-    } else if (profile.denominationsCents.some((denomination) => denomination % increment !== 0)) {
-      errors.push(`Cash increment ${increment} does not divide every ${profile.currency} denomination.`)
+    } else if (increment !== profile.cashIncrementCents) {
+      errors.push(`${profile.currency} uses cash increment ${profile.cashIncrementCents}; got ${increment}.`)
     }
+  }
+  if (input.denominationsCents !== undefined && !Array.isArray(input.denominationsCents)) {
+    errors.push('Denominations must be an array of reviewed minor-unit values.')
   }
   if (Array.isArray(input.denominationsCents) && input.denominationsCents.length) {
     const seen = new Set()

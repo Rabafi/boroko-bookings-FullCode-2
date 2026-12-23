@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-22",
+  "channel": "Rabafi/boroko-hospitality-pos-releases",
+  "requests": [
+    {
+      "host": "api.github.com",
+      "status": 200
+    }
+  ],
+  "result": {
+    "success": false,
+    "updateAvailable": false,
+    "local": true,
+    "code": "UPDATE_MANIFEST_REQUIRED",
+    "error": "This release has no signed desktop update manifest. Use an approved offline package."
+  },
+  "installed": false,
+  "trustConfigured": false
+}

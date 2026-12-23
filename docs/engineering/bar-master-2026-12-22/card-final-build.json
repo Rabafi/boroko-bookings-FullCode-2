@@ -1,0 +1,10 @@
+[
+  {
+    "task": "typecheck:renderer",
+    "exit": 0
+  },
+  {
+    "task": "build:hospitality-pos",
+    "exit": 0
+  }
+]

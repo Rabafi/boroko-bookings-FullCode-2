@@ -698,7 +698,7 @@ export default function HposLayout() {
   );
 
   return (
-    <div className="hpos-app-shell">
+    <div className="hpos-app-shell" data-bar-only={barOnly ? 'true' : undefined}>
       <a className="hpos-skip-link" href="#hpos-main">
         Skip to main workspace
       </a>

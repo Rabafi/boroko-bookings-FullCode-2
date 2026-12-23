@@ -172,3 +172,24 @@ The current unapproved guide drafts are described in
 `guide-source-draft-current.json`. Approval, canonical PDF placement, packaged
 ordinary-user access and a current-version manifest remain open. The guide
 contract fails and the package test skips when no package is present.
+# 22 December continuation
+
+The previous source push was `db3db3e7`. A separate unsigned 1.5.8 diagnostic installer passed payload and isolated unpacked startup checks before the latest source edits. See `installer-followup-result.json` and `qualification-followup.md`. The old installer remains preserved.
+
+The earlier A, B and Physical database gates passed 101/101, 24/24 and 1/1. The current isolated physical boundary rerun is recorded in `db-physical-boundary-followup.log`. Follow-up source covers microsecond recovery boundaries, local Command Central follow-ups, recorded stock depletion, supplier refresh and scoped licence enrollment. Recheck current test and build evidence before advancing any gate.
+
+Verified redundant unpacked output and a byte-identical installer copy were retired with receipts in `installer-unpacked-retirement.json` and `installer-duplicate-retirement.json`. The retained installers and recovery material were preserved. Full UI and source gates require their final recorded outcomes. Stage and package again after source changes settle, using a new diagnostic output name.
+
+## Current candidate checkpoint
+
+The current source includes owner-bound licence enrollment, verified token recovery, stable Command Central work identities, scoped follow-ups, recorded stock depletion and exact recovery targets. The [current qualification](qualification-current.md) records the 1.5.8 unsigned installer, archive parity, 31/31 UI gate, isolated database gates, guide review and remaining external proof. The master validator passed 157 cards and 38 steps. All three phase gates remain open.
+
+The next local gate is the full bounded Bar regression suite. After that, run the remaining typechecks and affected builds, record failures without changing historical approval pins, then commit the scoped source and evidence and verify the remote head. The installed Windows upgrade, signed online release, approved guides, real devices and independent acceptance require separate proof.
+
+## 23 December continuation
+
+The 14-shard regression run completed with 1,476 passed, one failed and eight skipped before the final escrow-guidance change. The guide version mismatch remains open. The post-change focused run passed 54/54, and all affected typechecks and both application builds passed. The final-candidate full run is recorded separately in `test-bar-final-candidate.log`.
+
+The latest unsigned diagnostic installer predates the final profit and recovery changes. The guarded installer build needs 4 GiB free. See [current qualification](qualification-current.md) for the artifact identity, verified cleanup, local evidence and remaining installed or staged work. The S51 guide drafts remain unapproved. All 38 steps and 157 cards remain mapped, with all three gates open.
+
+The final local source also adds Bar-only keyboard focus and long-label wrapping, with five focused Chromium checks and an S52 draft capture. The goal service reports `usageLimited` and cannot resume it through the available goal tools. Work continued directly as requested. The proposed calendar and return-attribution migrations remain outside the automatic release path pending guarded database qualification. See [open contracts](next35-36-open-contracts.md).

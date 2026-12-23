@@ -106,13 +106,15 @@
     "src/renderer/src/components/hospitality-pos/bar-local/stockMovementReview.js",
     "src/renderer/src/components/restaurant-accounting/accountDeactivationConfirmation.js",
     "src/renderer/src/components/restaurant-accounting/apConfirmedOperation.js",
-    "src/renderer/src/components/restaurant-accounting/apInvoiceComparison.js"
+    "src/renderer/src/components/restaurant-accounting/apInvoiceComparison.js",
+    "src/renderer/src/components/hospitality-pos/bar-local/LocalSlowMoverReview.jsx",
+    "src/renderer/src/components/hospitality-pos/bar-local/localSlowMoverReview.js"
   ],
   "removed": [],
   "stats": {
-    "files": 190,
-    "controls": 2303,
-    "unverified": 2254,
+    "files": 192,
+    "controls": 2305,
+    "unverified": 2256,
     "excluded": 49
   }
 }

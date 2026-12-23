@@ -1,0 +1,40 @@
+{
+  "scope": "Synthetic Bar-only ProductCard keyboard focus",
+  "fixture": "Scoped regression test fixture",
+  "raw": {
+    "file": "raw/52-bar-card-keyboard-focus.png",
+    "sha256": "205438f5f960952739aee55999dcdf7f6e2a4e51ff7421c997ca3e2c29121d98"
+  },
+  "annotated": {
+    "file": "annotated/52-bar-card-keyboard-focus-annotated.png",
+    "sha256": "d282be67f7b4db76c9c64ebd798de00fdccb6823902ea79c788a77b00a3283f0"
+  },
+  "source": {
+    "terminal": "090371bc50ec485e9dc6ca28a3bb2708faf30b43ad812b463fd0efb97a22c947",
+    "css": "4928751605bd36be3c9eda12469540dad4d768400f6c9c1ee341efaa95e2ab24"
+  },
+  "marks": [
+    [
+      18,
+      18,
+      "1",
+      34,
+      34
+    ],
+    [
+      18,
+      104,
+      "2",
+      52,
+      86
+    ],
+    [
+      302,
+      18,
+      "3",
+      259,
+      61
+    ]
+  ],
+  "limits": "Synthetic component capture. Visual editorial approval and physical accessibility testing remain required."
+}

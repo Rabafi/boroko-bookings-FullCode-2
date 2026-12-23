@@ -39,25 +39,58 @@ function addProductEvidence(target, evidence, revenue, cost) {
   return true
 }
 
+// Allocate the rounded aggregate average in cents. Floor each product's exact
+// average, then give remaining cents to the largest fractional remainders.
+// Stable product IDs break ties, so page or insertion order cannot change it.
+function allocateProductAverage(identities, days, field, target) {
+  const divisor = BigInt(days.length - 1), allocations = new Map(), remainders = []
+  let rawTotal = 0n, floors = 0n
+  for (const id of identities.keys()) {
+    let sum = 0n
+    for (const day of days.slice(1)) {
+      const value = day.products.get(id)?.[field] ?? 0
+      if (!Number.isSafeInteger(value) || value < 0) return null
+      sum += BigInt(value)
+    }
+    const floor = sum / divisor, remainder = sum % divisor
+    if (floor > BigInt(Number.MAX_SAFE_INTEGER)) return null
+    allocations.set(id, Number(floor)); remainders.push({ id, remainder })
+    rawTotal += sum; floors += floor
+  }
+  const expectedRaw = days.slice(1).reduce((sum, day) => sum + BigInt(day[field]), 0n)
+  if (rawTotal !== expectedRaw || (rawTotal + divisor / 2n) / divisor !== BigInt(target)) return null
+  const extra = BigInt(target) - floors
+  if (extra < 0n || extra > BigInt(remainders.filter(row => row.remainder > 0n).length)) return null
+  remainders.sort((a, b) => a.remainder === b.remainder ? a.id.localeCompare(b.id) : a.remainder > b.remainder ? -1 : 1)
+  for (let i = 0; i < Number(extra); i++) {
+    const id = remainders[i].id, next = safe(allocations.get(id) + 1)
+    if (next === null) return null
+    allocations.set(id, next)
+  }
+  return allocations
+}
+
 function compareProducts(days, total) {
   const identities = new Map()
   for (const day of days) for (const [id, row] of day.products) if (!identities.has(id)) identities.set(id, row.name)
+  const revenues = allocateProductAverage(identities, days, 'revenue', total.baselineRevenue)
+  const costs = allocateProductAverage(identities, days, 'cost', total.baselineCost)
+  if (!revenues || !costs) return null
   const rows = []
-  let currentRevenue = 0, currentCost = 0, baselineRevenue = 0, baselineCost = 0
+  let currentRevenue = 0, currentCost = 0, changeTotal = 0
   for (const [id, name] of identities) {
-    const values = days.map(day => day.products.get(id) || { revenue: 0, cost: 0 })
-    const r = average(values.slice(1).map(v => v.revenue)), c = average(values.slice(1).map(v => v.cost))
-    if (r === null || c === null) return null
-    const current = values[0], profit = safe(current.revenue-current.cost), baselineProfit = safe(r-c)
-    if (profit === null || baselineProfit === null || safe(profit-baselineProfit) === null
+    const current = days[0].products.get(id) || { revenue: 0, cost: 0 }
+    const baselineRevenue = revenues.get(id), baselineCost = costs.get(id)
+    const profit = safe(current.revenue-current.cost), baselineProfit = safe(baselineRevenue-baselineCost)
+    const change = profit === null || baselineProfit === null ? null : safe(profit-baselineProfit)
+    const revenueChange = safe(current.revenue-baselineRevenue), costChange = safe(current.cost-baselineCost)
+    if ([profit, baselineProfit, change, revenueChange, costChange].some(v => v === null)
       || safe(currentRevenue += current.revenue) === null || safe(currentCost += current.cost) === null
-      || safe(baselineRevenue += r) === null || safe(baselineCost += c) === null) return null
-    rows.push({ id, name, revenue: current.revenue, cost: current.cost, profit, baselineProfit, change: profit-baselineProfit })
+      || safe(changeTotal += change) === null) return null
+    rows.push({ id, name, revenue: current.revenue, cost: current.cost, profit, baselineRevenue, baselineCost,
+      baselineProfit, revenueChange, costChange, change })
   }
-  // Per-product averages can round differently from the aggregate. Withhold
-  // the breakdown whenever that difference prevents an exact reconciliation.
-  if (currentRevenue !== total.currentRevenue || currentCost !== total.currentCost
-    || baselineRevenue !== total.baselineRevenue || baselineCost !== total.baselineCost) return null
+  if (currentRevenue !== total.currentRevenue || currentCost !== total.currentCost || changeTotal !== total.profitDelta) return null
   return rows.sort((a,b) => a.change-b.change || a.id.localeCompare(b.id))
 }
 
@@ -155,6 +188,7 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
   if (profitDelta === null || safe(revenueDelta-costDelta) !== profitDelta) return null
   const total = { currentRevenue: current.revenue, currentCost: current.cost, currentProfit, baselineRevenue, baselineCost,
     baselineProfit, revenueDelta, costDelta, profitDelta }
-  return { ...total, productBreakdown: productCoverage ? compareProducts(result, total) : null,
+  const productBreakdown = productCoverage ? compareProducts(result, total) : null
+  return { ...total, productBreakdown, productRounding: productBreakdown ? 'largest_remainder_cents' : null,
     days: result.map(({ date, journals }) => ({ date, journals })) }
 }

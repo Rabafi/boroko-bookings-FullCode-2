@@ -5,3 +5,7 @@
 # files, restage anything, or repair already-installed function bodies.
 # Existing CRLF worktree files keep their bytes until re-checked-out.
 supabase/migrations/*.sql text eol=lf
+
+# Historical source fixtures are pinned to the exact Git blob bytes.
+tests/fixtures/bar-guide-v5-source/*.txt -text
+tests/fixtures/bar-guide-product-source/*.txt -text

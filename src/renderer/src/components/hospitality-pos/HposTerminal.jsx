@@ -452,6 +452,7 @@ function ProductCard({ item, onAdd, onAddQty, onPriceCheck, onAlternatives, onTo
   };
   return (
     <div
+      className="hpos-product-card"
       style={{
         background: blocked ? "#f7f1e8" : categoryTone,
         border: `1px solid ${blocked ? "rgba(55,70,57,.08)" : "rgba(55,70,57,.12)"}`,
@@ -475,6 +476,7 @@ function ProductCard({ item, onAdd, onAddQty, onPriceCheck, onAlternatives, onTo
           discoverable via aria-disabled rather than disappearing. */}
       <button
         type="button"
+        className="hpos-product-card__select"
         tabIndex={blocked ? -1 : 0}
         aria-disabled={blocked}
         aria-label={
@@ -555,6 +557,7 @@ function ProductCard({ item, onAdd, onAddQty, onPriceCheck, onAlternatives, onTo
         }}
       >
         <span
+          className="hpos-product-card__name"
           style={{
             fontSize: "16px",
             fontWeight: 800,

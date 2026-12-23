@@ -1,0 +1,22 @@
+[
+  {
+    "task": "typecheck:bar-contracts",
+    "exit": 0
+  },
+  {
+    "task": "typecheck:bar-local-service",
+    "exit": 0
+  },
+  {
+    "task": "typecheck:bar-local-storage",
+    "exit": 0
+  },
+  {
+    "task": "typecheck:main",
+    "exit": 0
+  },
+  {
+    "task": "typecheck:renderer",
+    "exit": 0
+  }
+]

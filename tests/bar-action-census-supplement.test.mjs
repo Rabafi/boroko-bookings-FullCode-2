@@ -12,7 +12,8 @@ const review = JSON.parse(fs.readFileSync('tests/fixtures/bar-action-census-foll
 test('newly reachable sources retain their reviewed control and listener boundaries', () => {
   for (const entry of review.files) {
     const source = fs.readFileSync(entry.file)
-    assert.equal(crypto.createHash('sha256').update(source).digest('hex').toUpperCase(), entry.sha256,
+    const normalized = source.toString('utf8').replace(/\r\n/g, '\n')
+    assert.equal(crypto.createHash('sha256').update(normalized).digest('hex').toUpperCase(), entry.sha256_lf,
       `${entry.file} changed; repeat the semantic review`)
     assert.ok(fs.existsSync(entry.behavior_test), `Missing behavior coverage ${entry.behavior_test}`)
     const ast = parse(source.toString('utf8'), { sourceType: 'module', plugins: ['jsx', 'typescript'] })
@@ -22,7 +23,16 @@ test('newly reachable sources retain their reviewed control and listener boundar
         const tag = node.name.name
         const events = node.attributes.filter(a => a.type === 'JSXAttribute' && /^on[A-Z]/.test(a.name.name))
         if (['button', 'input', 'select', 'textarea', 'a', 'form'].includes(tag) || events.length) controls++
-        if (tag === 'button') {
+        if (entry.file.endsWith('/LocalSlowMoverReview.jsx') && tag === 'select') {
+          assert.ok(events.some(a => a.name.name === 'onChange' &&
+            /setDays\(Number\(event\.target\.value\)\)/.test(source.toString('utf8').slice(a.start, a.end))))
+        }
+        if (entry.file.endsWith('/LocalSlowMoverReview.jsx') && tag === 'button') {
+          assert.ok(events.some(a => a.name.name === 'onClick' &&
+            /setRefresh\(value => value \+ 1\)/.test(source.toString('utf8').slice(a.start, a.end))))
+          assert.ok(node.attributes.some(a => a.type === 'JSXAttribute' && a.name.name === 'disabled' &&
+            source.toString('utf8').slice(a.start, a.end) === 'disabled={loading}'))
+        } else if (tag === 'button') {
           assert.equal(entry.file.endsWith('/StockMovementReview.jsx'), true)
           assert.ok(events.some(a => a.name.name === 'onClick' &&
             /review\(\)/.test(source.toString('utf8').slice(a.start, a.end))))

@@ -18,6 +18,7 @@ import { AUTHORITY_MODES, BarLocalAdapterError, normalizeFingerprint, requireUui
 import { decodeJournalRecord, journalProtection } from '../../shared/barLocalJournalProtection.js'
 import { openSqliteIntentJournal } from './sqliteIntents.js'
 import { ServerSetupOrchestrator } from './serverSetup.js'
+import { describeReplacementEscrowSession } from './escrowGuidance.js'
 import { importUpdatePackageDirectory } from './updates.js'
 import { installStagedDesktopUpdate, readDesktopUpdateState, readDesktopUpdateTrust, stageDesktopUpdatePackage, verifyStagedDesktopUpdate } from './desktopAppUpdate.js'
 import { authorizeLocalDesktopRelease, createLocalDesktopReleaseController } from './desktopReleaseTransport.js'
@@ -4328,7 +4329,10 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     return result
   })
   ipcMain.handle('barLocal:serverSetupPreflight', () => serverSetup.preflight())
-  ipcMain.handle('barLocal:serverSetupStatus', () => serverSetup.status())
+  ipcMain.handle('barLocal:serverSetupStatus', async () => {
+    const status = await serverSetup.status()
+    return { ...status, replacement_escrow_session: describeReplacementEscrowSession(serverSetup.readState(), replacementRecoverySelection) }
+  })
   ipcMain.handle('barLocal:serverSetupBegin', async (_event, request) => {
     if (request?.workflow !== 'replacement_restore') {
       await clearPreparedCloudRecoverySelection()
@@ -4625,6 +4629,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
       return {
         selected: true,
         source: 'verified_cloud',
+        key_source: prepared.key_source,
         package_id: prepared.package_id,
         recoverable_at: prepared.recoverable_at,
         target_time: prepared.target_time,

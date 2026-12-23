@@ -288,16 +288,24 @@ export function classifySignedOutStatus(status) {
  * identity, credentials or operation bodies — so a locked-out person can
  * preview and copy it locally. Nothing is ever sent automatically.
  */
-export function buildSignedOutDiagnosticSummary({ status, classification, checkedAtIso, lastReadyAtIso, appVersion } = {}) {
+export function buildSignedOutDiagnosticSummary({ status, checkedAtIso, lastReadyAtIso, appVersion } = {}) {
   const record = status && typeof status === 'object' ? status : {}
-  const result = classification && typeof classification === 'object'
-    ? classification
-    : classifySignedOutStatus(record)
-  const phase = typeof record.phase === 'string' && record.phase ? record.phase : 'unknown'
+  // This preview is available before sign-in. Never interpolate arbitrary
+  // service strings or caller-provided classification text into it.
+  const phases = new Set(['service_down', 'database_down', 'restarting', 'database_disabled', 'ready', 'unknown'])
+  const codes = new Set([...SIGNED_OUT_CODES, ...DENIED_CODES, ...UNSUPPORTED_CODES, ...TRANSIENT_CODES])
+  const phase = phases.has(record.phase) ? record.phase : 'unknown'
+  const rawCode = record.error_code || record.code
+  const code = codes.has(rawCode) ? rawCode : null
   const disk = record.disk && typeof record.disk === 'object' ? record.disk : null
-  const diskState = typeof disk?.state === 'string' && disk.state ? disk.state : 'unknown'
-  const freeBytes = Number(disk?.free_bytes)
-  const safeVersion = typeof appVersion === 'string' && /^[\dA-Za-z.\-+]{1,32}$/.test(appVersion.trim())
+  const diskState = ['ok', 'warning', 'critical', 'unknown'].includes(disk?.state) ? disk.state : 'unknown'
+  const freeBytes = typeof disk?.free_bytes === 'number' ? disk.free_bytes : NaN
+  const safeTime = (value) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value ? value : null
+  const checked = safeTime(checkedAtIso)
+  const lastReady = safeTime(lastReadyAtIso)
+  const result = classifySignedOutStatus({ phase, error_code: code, service_reachable: record.service_reachable, disk: { state: diskState } })
+  const safeVersion = typeof appVersion === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:[-+][A-Za-z\d.\-]{1,16})?$/.test(appVersion.trim())
     ? appVersion.trim()
     : 'unknown'
   const reachable = record.service_reachable === true ? 'yes' : record.service_reachable === false ? 'no' : 'unknown'
@@ -308,9 +316,9 @@ export function buildSignedOutDiagnosticSummary({ status, classification, checke
     `Database phase: ${phase}`,
     `Disk state: ${diskState}${Number.isFinite(freeBytes) && freeBytes >= 0 ? ` (${Math.round(freeBytes)} bytes free)` : ''}`,
     `Result code: ${result.code || phase}`,
-    `Last successful stage: ${typeof lastReadyAtIso === 'string' && lastReadyAtIso ? `database ready at ${lastReadyAtIso}` : 'not reached this session'}`,
+    `Last successful stage: ${lastReady ? `database ready at ${lastReady}` : 'not reached this session'}`,
     `App version: ${safeVersion}`,
-    `Reference: ${typeof checkedAtIso === 'string' && checkedAtIso ? checkedAtIso : 'not recorded'}`,
+    `Reference: ${checked || 'not recorded'}`,
     `Next step: ${result.nextStep || 'Ask the Bar owner or support and share this summary.'}`,
     'Nothing was sent automatically. Share this only with support you contacted.',
   ]

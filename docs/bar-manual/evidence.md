@@ -193,3 +193,13 @@ See `remediation-impact-2026-12-22-count-selection-capture.md`.
 S46 shows the isolated HposStock movement dialog with fictional scoped history. The candidate capture awaits guide approval. The focused projection and rendered tests cover bounded evidence and read-only display. See `remediation-impact-2026-12-22-stock-movement-review.md`.
 
 The 0293 and 0294 source changes add replenishment paging and optional reconciled direct-product comparisons. The manual describes the coverage limits and the separate guarded server upgrade. Updated screenshots and installed review remain pending.
+
+22 December 2026: S48 shows fictional recorded depletion and unavailable forecast coverage. S49 shows the local owner’s licence consent form. Both were captured in isolated rendered tests and annotated in the margin with `node scripts/annotate-bar-licence-stock-review.mjs`. The captures await guide approval.
+
+23 December 2026: S50 shows the real LocalSlowMoverReview component inside a Reports card with fictional scoped stock and direct-sale records. The raw and annotated images were visually inspected. The review window, refresh control and evidence limits are visible. The isolated browser regression also covers stale watermarks, wrong scope and late replies after an outlet switch. The image is a component fixture, and installed guide access and approval remain pending. Reproduce candidate captures with `node docs/bar-manual/build/capture_local_slow_movers.mjs`; outputs stay in `.tmp/bar-slow-mover-capture/`.
+
+23 December 2026: S51 shows the actual replacement wizard with a fictional unavailable escrow session. The local rendered fixture confirms the warning and disabled Start isolated import action. Reproduce with `node docs/bar-manual/build/capture_replacement_escrow_warning.mjs`; outputs stay in `.tmp/bar-replacement-escrow-capture/`. The capture contains no business details or recovery keys. Approval and installed guide access remain pending.
+
+## Bar product card keyboard focus
+
+S52 records the scoped Bar card with fictional long text. Chromium checks cover keyboard activation, focus and wrapping in normal and forced colors, with Restaurant mode unchanged. Physical accessibility and editorial approval remain open.

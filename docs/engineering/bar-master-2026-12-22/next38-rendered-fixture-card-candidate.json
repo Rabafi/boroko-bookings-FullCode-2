@@ -1,0 +1,81 @@
+{
+  "recordedAt": "2026-12-23T04:25:24.182Z",
+  "scope": "Synthetic ProductCard, scanner decoder, search index and fixture basket only",
+  "host": {
+    "platform": "win32",
+    "release": "10.0.19044",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-6500U CPU @ 2.50GHz",
+    "logicalCpus": 4,
+    "node": "v24.14.0",
+    "browser": "158.0.8127.108",
+    "viewport": [
+      1280,
+      800
+    ]
+  },
+  "environment": {
+    "concurrentLoad": "Not recorded",
+    "externalRequests": 0,
+    "browserErrors": 0,
+    "products": 5000,
+    "visibleCards": 24
+  },
+  "method": {
+    "launchMs": 1316.631,
+    "firstDisplayMs": 390.41150000000016,
+    "warmups": 5,
+    "warmSamples": 30,
+    "note": "First display is a single fresh browser context, including navigation and two frames. First action is per path in the same browser. Times start in-page before synthetic DOM events; two frames are a paint proxy. No real scanner, application startup, database, IPC, authority checks, LAN, payment, close, or physical hardware is measured. Concurrent load prevents budget certification."
+  },
+  "results": [
+    {
+      "kind": "scan",
+      "first": {
+        "committedMs": 18.399999991059303,
+        "frameMs": 400.09999999403954
+      },
+      "warmSamples": 30,
+      "commit": {
+        "p50Ms": 2.3999999910593033,
+        "p95Ms": 3.0999999940395355
+      },
+      "twoAnimationFrames": {
+        "p50Ms": 29.799999997019768,
+        "p95Ms": 31
+      }
+    },
+    {
+      "kind": "line-add",
+      "first": {
+        "committedMs": 3.300000011920929,
+        "frameMs": 27.80000001192093
+      },
+      "warmSamples": 30,
+      "commit": {
+        "p50Ms": 2.2999999970197678,
+        "p95Ms": 3.699999988079071
+      },
+      "twoAnimationFrames": {
+        "p50Ms": 30.5,
+        "p95Ms": 31.200000002980232
+      }
+    },
+    {
+      "kind": "lookup",
+      "first": {
+        "committedMs": 12.700000002980232,
+        "frameMs": 30.700000002980232
+      },
+      "warmSamples": 30,
+      "commit": {
+        "p50Ms": 9.099999994039536,
+        "p95Ms": 19.100000008940697
+      },
+      "twoAnimationFrames": {
+        "p50Ms": 29.799999997019768,
+        "p95Ms": 31.299999997019768
+      }
+    }
+  ]
+}

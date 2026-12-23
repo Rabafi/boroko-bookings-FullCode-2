@@ -1,0 +1,20 @@
+{
+  "source_commit": "406bd947093ecdb36c94e8a0a14c2684b974f8ca",
+  "files": [
+    {
+      "source": "src/renderer/src/components/restaurant/RestaurantPurchasing.jsx",
+      "fixture": "RestaurantPurchasing.jsx.txt",
+      "sha256": "2C35AA2D3DE5A7E6A89D8ABADA4040ED99854C08A6029E317A59582C20DF524D",
+      "git_blob": "118ab40699d9992450279442a0c380f4118e2a53",
+      "bytes": 36246
+    },
+    {
+      "source": "src/renderer/src/components/hospitality-pos/HposCashupProofs.jsx",
+      "fixture": "HposCashupProofs.jsx.txt",
+      "sha256": "BBD5AD9F53BA24251EDB1D44352E53D10505FFA5898A5B54B000D16BC6E44327",
+      "git_blob": "cf60850bb8c535d5b55288dad0b67c3e1acbc8cb",
+      "bytes": 7542
+    }
+  ],
+  "scope": "Historical v5 verifier source bindings only. Inert source snapshots, not current application code."
+}

@@ -73,7 +73,7 @@ def setup_styles():
         "h1": ParagraphStyle("h1", fontName="DraftVeraBold", fontSize=16, leading=21, textColor=accent, spaceBefore=14, spaceAfter=7, keepWithNext=True),
         "h2": ParagraphStyle("h2", fontName="DraftVeraBold", fontSize=12, leading=16, textColor=ink, spaceBefore=10, spaceAfter=5, keepWithNext=True),
         "body": ParagraphStyle("body", fontName="DraftVera", fontSize=10, leading=15, textColor=ink, spaceAfter=8, splitLongWords=True),
-        "quick": ParagraphStyle("quick", fontName="DraftVera", fontSize=12, leading=18, textColor=ink, spaceAfter=10, splitLongWords=True),
+        "quick": ParagraphStyle("quick", fontName="DraftVera", fontSize=11.5, leading=17, textColor=ink, spaceAfter=8, splitLongWords=True),
         "small": ParagraphStyle("small", fontName="DraftVera", fontSize=8.5, leading=12, textColor=ink, spaceAfter=7),
         "bullet": ParagraphStyle("bullet", fontName="DraftVera", fontSize=10, leading=15, leftIndent=13, firstLineIndent=-9, textColor=ink, spaceAfter=5),
     }
@@ -149,7 +149,7 @@ class DraftDoc(SimpleDocTemplate):
 
 
 def screenshot_appendix(styles):
-    result = [PageBreak(), paragraph("Candidate screenshot review", styles["h1"]),
+    result = [paragraph("Candidate screenshot review", styles["h1"]),
               paragraph("Fictional component captures. Verify captions and current-build applicability before approval.", styles["small"])]
     with (ROOT / "screenshots.csv").open(encoding="utf-8-sig", newline="") as stream:
         shots = sorted((row for row in csv.DictReader(stream) if re.fullmatch(r"S(?:3[1-9]|4[0-5])", row["ID"])), key=lambda row: row["ID"])
@@ -165,6 +165,29 @@ def screenshot_appendix(styles):
         result.append(KeepTogether([paragraph(shot["ID"] + " · " + shot["Workflow"], styles["h2"]),
                                     Image(str(path), width=width * scale, height=height * scale),
                                     paragraph(shot["Caption"], styles["small"]), Spacer(1, 9)]))
+    return result
+
+
+def followup_capture_appendix(styles):
+    """Include unapproved fictional captures for visual review in the draft only."""
+    root = ROOT / "assets" / "screenshots" / "annotated"
+    captures = (
+        ("48-stock-planning-demand-annotated.png", "Plan replenishment", "1 Planning controls. 2 Movement window. 3 Forecast coverage. 4 Target and pack size. Candidate pending approval."),
+        ("49-licence-consent-annotated.png", "Licence connection", "1 Licence setup. 2 Information sent. 3 Account action. 4 Consent. Candidate pending approval."),
+        ("50-local-slow-movers-annotated.png", "Local Slow movers", "1 Review window. 2 Refresh review. 3 Evidence limits and recorded quantities. Candidate pending approval."),
+        ("51-replacement-escrow-warning-annotated.png", "Replacement recovery warning", "1 Preserve the candidate and saved request. 2 Import is unavailable; contact support. Candidate pending approval."),
+        ("52-bar-card-keyboard-focus-annotated.png", "Bar product card keyboard focus", "1 Visible focus. 2 Wrapped product name. 3 Favourite control. Candidate pending approval."),
+    )
+    result = [PageBreak(), paragraph("Follow-up screenshot review", styles["h1"])]
+    for filename, title, caption in captures:
+        path = root / filename
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        width, height = ImageReader(str(path)).getSize()
+        scale = min(165 * mm / width, 105 * mm / height)
+        result.append(KeepTogether([paragraph(title, styles["h2"]),
+                                    Image(str(path), width=width * scale, height=height * scale),
+                                    paragraph(caption, styles["small"]), Spacer(1, 9)]))
     return result
 
 
@@ -184,6 +207,7 @@ def build(kind: str, directory: Path = DRAFT_ROOT) -> Path:
     story.extend(blocks(current, styles, quick=kind == "quick"))
     if kind == "manual":
         story.extend(screenshot_appendix(styles))
+        story.extend(followup_capture_appendix(styles))
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".pdf", delete=False) as stream:
         temporary = Path(stream.name)

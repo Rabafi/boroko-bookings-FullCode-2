@@ -1,0 +1,58 @@
+[
+  {
+    "local_log": "test-bar-card-candidate.log",
+    "local_log_sha256": "47b9448d54bcb3c75fbcd8e3d7c094bde610e33291be882d1d2c5610020db4ee",
+    "task": "test:bar",
+    "counts": {
+      "tests": 1493,
+      "pass": 1484,
+      "todo": 0,
+      "cancelled": 0,
+      "skipped": 8,
+      "fail": 1
+    },
+    "exit": 1
+  },
+  {
+    "local_log": "ui-gate-card-candidate.log",
+    "local_log_sha256": "6557576cb00513ebb7e3b9e1ebaf13a98a447b72670c22249718896fbb38436d",
+    "task": "test:bar-local-ui",
+    "counts": {
+      "tests": 31,
+      "pass": 31,
+      "todo": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "fail": 0
+    },
+    "exit": 0
+  },
+  {
+    "local_log": "card-focused.log",
+    "local_log_sha256": "4d17177ab1335dab044f74cc353dcc8d33060726329f6f79b8f97a8e80c214df",
+    "task": "card-focused",
+    "counts": {
+      "tests": 10,
+      "pass": 10,
+      "todo": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "fail": 0
+    },
+    "exit": 0
+  },
+  {
+    "local_log": "guide-behavior-final.log",
+    "local_log_sha256": "b9cd599c81d34d0b1eeb2e32b75e486aab413fffe7aa40e4963a8c3484bacc45",
+    "task": "test:bar-guide-behavior",
+    "counts": {
+      "tests": 47,
+      "pass": 45,
+      "todo": 0,
+      "cancelled": 0,
+      "skipped": 2,
+      "fail": 0
+    },
+    "exit": 0
+  }
+]

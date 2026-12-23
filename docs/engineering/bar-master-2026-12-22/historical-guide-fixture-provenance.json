@@ -1,0 +1,2513 @@
+{
+  "source_commit": "406bd947093ecdb36c94e8a0a14c2684b974f8ca",
+  "reason": "Restore absent historical source fixtures for existing pinned PDF contract tests from local Git blobs. Existing paths were preserved.",
+  "restored": [
+    {
+      "file": "docs/audits/2026-10-09/bar-v10-continuation/draft-v11-sell-expanded/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "git_blob": "095da8e9c7932e925764029fa088eb967fd247bf",
+      "bytes": 3769484,
+      "sha256": "D6DF89E324526FABA7AD10F0CF35FD114637AF79AD3AD07051A30325270760BD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "git_blob": "fdfe69220ced5a1f859b1d20bb0499651253e729",
+      "bytes": 11362185,
+      "sha256": "BCBF6AF4589E679F4571D6F8FC6054153262E349ED861C0427195689E08D7058"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/pdf/Tsa-Bonno-Bar-Quick-Start.pdf",
+      "git_blob": "fe863b9bdc9acee5785bb9e9813db8e087387ccd",
+      "bytes": 875541,
+      "sha256": "20D8FE253D12489713DA196A060D9F0EA8BA84E1200A804DD4413F779707C435"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/.build/capture-harness.bundle.css",
+      "git_blob": "4ef45a173f0b191d2a87f7ac99d2ab85e6ec4708",
+      "bytes": 171817,
+      "sha256": "F255F9C591E39868D55F908AA5E335043EFCD1775D3CA983B08C3EDA727D3004"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/.build/capture-harness.bundle.js",
+      "git_blob": "fd89929f6d34a41371da783d24153213ef4507ae",
+      "bytes": 2941597,
+      "sha256": "68A06CA08B797EB8B78FD2DBAB0865DC7DE8BAC394C56F6CE297924B02A40C8B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/.build/capture-luna-bar-warning.bundle.css",
+      "git_blob": "4ef45a173f0b191d2a87f7ac99d2ab85e6ec4708",
+      "bytes": 171817,
+      "sha256": "F255F9C591E39868D55F908AA5E335043EFCD1775D3CA983B08C3EDA727D3004"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/.build/capture-luna-bar-warning.bundle.js",
+      "git_blob": "fd89929f6d34a41371da783d24153213ef4507ae",
+      "bytes": 2941597,
+      "sha256": "68A06CA08B797EB8B78FD2DBAB0865DC7DE8BAC394C56F6CE297924B02A40C8B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/00-first-launch-splash-annotated.png",
+      "git_blob": "fd691b23efcbc51388309f899d170f11327cc32f",
+      "bytes": 43353,
+      "sha256": "B39008DB46A316CEE29639AB123E899967FA0C29A4389FA16E8D99305AD9DFE1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/01-bar-workspace-sell-annotated.png",
+      "git_blob": "853eabadbc532c93a5efb2a0bd4077a1d020fa4e",
+      "bytes": 228676,
+      "sha256": "4EF9E7C513F8F0082A19C392A28C3C40E4FAE34631A006DBAE575670582D51D6"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/02-products-catalogue-annotated.png",
+      "git_blob": "fbf2eb76560d1d07a2142582091bb591130c10fc",
+      "bytes": 388012,
+      "sha256": "4ED9D1D13533C43D461A7B83E2135BCCFA7715CA34AA6E356D7B454F514E65B3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/03-service-stock-annotated.png",
+      "git_blob": "d90311447ef9c127e65aea0ee510495702065606",
+      "bytes": 393316,
+      "sha256": "9D9DA8E343EB2CBF0CFB83BE57B86D2E2807C435CC0D575F2705EA45A3756599"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/04-cash-and-close-annotated.png",
+      "git_blob": "55cb9f0e37add67efc231f7bb50491e1725b436a",
+      "bytes": 410566,
+      "sha256": "BCF594C878CC68F42935B091CEDAA7F48786AB64EE096F8F4F9D016A54E5B5D1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/05-open-tabs-annotated.png",
+      "git_blob": "630dd09197edf0fd173bfa782217a43a66496552",
+      "bytes": 411718,
+      "sha256": "48E23A6AAFC9DD74F0C68126C74A0C860AE6E2F51702EBF458BEA5DB81E48699"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/06-manage-workspace-annotated.png",
+      "git_blob": "5f016fc5ed3f7522f9079eebf0aab5026666e333",
+      "bytes": 569722,
+      "sha256": "2AEDEA41BA30469690693B0E6045243E772FA5BCC2827A6DF0341D253BE0AB1F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/07-opening-shift-annotated.png",
+      "git_blob": "39ab897dbf82edf1bbbc23ca8adc350d82db0edf",
+      "bytes": 447106,
+      "sha256": "DC3A7C441FEDD43C13B970E26094EF1595F5525EF8AF140FE55D38A706D62B68"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/08-till-unlock-annotated.png",
+      "git_blob": "64e7fdd92131e1705ca83d71c887e22a59663149",
+      "bytes": 187671,
+      "sha256": "CAF9317E2AF1E6F5495CFAC3F5883539C3A4A79D4A6E869C0230C82F33243FAF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/09-payment-panel-annotated.png",
+      "git_blob": "557b6de25302d23c7e0e5a443a1cc2631c5fcbab",
+      "bytes": 238622,
+      "sha256": "2311049562B49F453809F50685630C2B87AF64F477FF43313DEF18573CA6F770"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/10-sales-report-annotated.png",
+      "git_blob": "3a9e33f9b9b3f2acffba3a3a562f93cb0acf7dd6",
+      "bytes": 444561,
+      "sha256": "23E486622E383D617B4F6B2434CCA39AF429C0179E287CD436BE28D487F8F2CE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/11-customers-loyalty-annotated.png",
+      "git_blob": "7a33585fc419ef3b5f8d53db8f87b243c4f1d27e",
+      "bytes": 412523,
+      "sha256": "0D9547A67EE6B734757771628D5BDB5DDCF3CC5DEF03C3C4933973F7FEF21EF2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/12-expense-register-annotated.png",
+      "git_blob": "2526f6a4a257779765f8fe1555338911c35578db",
+      "bytes": 440875,
+      "sha256": "1A1D7C359CA5A47A1828833626BA2CBD73DCFFEBC97B3126D9A231B57A3110C0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/13-split-dialog-annotated.png",
+      "git_blob": "faa80bbad092fb52298a74b663d3f7e9519683e0",
+      "bytes": 24813,
+      "sha256": "4472B0DDB5B1340C2CCF276E565A6289BB59867E3481E863918B8E93900E00F5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/14-transfer-waiter-annotated.png",
+      "git_blob": "ae9d5d8f2aac4ab497c904c18cf258938477d8a6",
+      "bytes": 48327,
+      "sha256": "A4B53BBBB6E06C70B37BF8A5942C6C5575C8DAE21CF4DFB67AF2906955D53724"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/15-tab-recovery-inbox-annotated.png",
+      "git_blob": "77c2f30ed760796973bcdb5deabc7346f7301cab",
+      "bytes": 154739,
+      "sha256": "D5DC6A6354AD8667FD7B111409B063E278A939E7ECC896FE1F785C7A52136AD5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/17-completed-receipt-annotated.png",
+      "git_blob": "7aa958e3513744b5590a14964db093600a9ecb07",
+      "bytes": 32681,
+      "sha256": "23B18CDE57FB52903C82E7B7FCBB859DCF7B4577B6DA87947F5022893077CAA8"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/18-sale-detail-reprint-annotated.png",
+      "git_blob": "173d89289601052583a109d8fe292a5d59696f90",
+      "bytes": 25553,
+      "sha256": "18319E3DF03A34C759707413CD7CB40688A7FD6739CF9DABF9D8B74A857FBCCC"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/19-sale-correction-request-annotated.png",
+      "git_blob": "4d621a7959bf5ce2f3be5286db5cbf03885f5c76",
+      "bytes": 318531,
+      "sha256": "92269BDA1689A8FE26151FA1305B81A27678D771FCE70F8421BA4AD57B185DD4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/20-product-edit-annotated.png",
+      "git_blob": "d8cfa0aa68987f36c7de820863eaab0d3ae81d7c",
+      "bytes": 356086,
+      "sha256": "D4944E3C1B3C8586E1F5B6D10D25C42B7919D4C6BE44A1981F657A5C972FE8BD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/21-stock-delivery-annotated.png",
+      "git_blob": "db4913f14b31102fd3aac8dc4aaad6fb5e3a9b72",
+      "bytes": 69825,
+      "sha256": "550617708B94D46DFE11D76DA6AD1A09AC24CBC3B356F1850176623B83A8CA17"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/22-stock-count-annotated.png",
+      "git_blob": "fdeac10a3623f366544a521975061e852ca5497b",
+      "bytes": 51926,
+      "sha256": "6C2FB6F36D068A951A68F0ADD8D387084851898B979CF3E28366D7F32011171E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/23-operator-cashup-annotated.png",
+      "git_blob": "14800117dbbcc1e1b794bcf3617ec369c4f9b0ef",
+      "bytes": 107614,
+      "sha256": "7EF8C4B5B62DA5EED3CB058763B36A8E0A46D85BA9EE0826DF8E73F7BFC595C1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/24-manager-cashup-review-annotated.png",
+      "git_blob": "bc8361a01c49855bf2a5de11e78bce1ddaf0f579",
+      "bytes": 412598,
+      "sha256": "130A57102E8F01E6ADC81195D898D9513184D56343B6776AEF9ABFB20497FCEF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/25-manager-cashup-approval-annotated.png",
+      "git_blob": "5e4298419b0fb61f6efa10e79c7d6e739799fe93",
+      "bytes": 376086,
+      "sha256": "461046E1982799E917571219485C520086B7F495EE766E1AD8099258B8A1CA43"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/26-count-all-annotated.png",
+      "git_blob": "bea450e2b62d58385eeebff7a18658b34a08a686",
+      "bytes": 42384,
+      "sha256": "A42659AADDB0AE31160068C30522341289E38BDE0790CE159DA7E6C8976C192E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/27-mesh-identity-warning-annotated.png",
+      "git_blob": "d4cbd2b54e904242c46d4c78d192f6227d053495",
+      "bytes": 6962,
+      "sha256": "88BF39D5F38112C9BB42967A00BD723B84D2460AFEF2723B62489C0FEF050EF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/28-mesh-network-warning-annotated.png",
+      "git_blob": "cb11503cbedada2bd72d642ea927f6660413ba2a",
+      "bytes": 6067,
+      "sha256": "DAB17620550A21259ACE2D72794CF8DF3BE581E4DB5857303AEF74E02843257D"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/annotated/29-sales-historical-receipt-annotated.png",
+      "git_blob": "7a70571d39e9ba42fb83baaaa51e1d1f4a1595bf",
+      "bytes": 29304,
+      "sha256": "0DABB27B6B9C19D9CE0432974F590FABB0A8AFA54BFBC7ADE35089868297CB20"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/00-first-launch-splash.png",
+      "git_blob": "3513c6acc69a9872eb844ebcbc266a6ee1a7aafb",
+      "bytes": 47787,
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/01-bar-workspace-sell.png",
+      "git_blob": "d8300c298fb4b36b64b3bf0771afaf89fba94287",
+      "bytes": 274234,
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/02-products-catalogue.png",
+      "git_blob": "cd4067bba09befb697b7e87041636b666b8fb5e6",
+      "bytes": 566233,
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/03-service-stock.png",
+      "git_blob": "e9bba1be40f0b76e0b590b7fd2ecc4d0e1f09dc8",
+      "bytes": 541145,
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/04-cash-and-close.png",
+      "git_blob": "bffe85e491caf099e73615d60911a594837a1e8f",
+      "bytes": 489192,
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/05-open-tabs.png",
+      "git_blob": "3f7048809a08fe9f3ebb204edc9f7ba9de305f8d",
+      "bytes": 503352,
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/06-manage-workspace.png",
+      "git_blob": "18b9a004cc5749ae50f182af63df731e9e41535b",
+      "bytes": 671924,
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/07-opening-shift.png",
+      "git_blob": "fbf2e70a293d78e1738919e4e827323a81641291",
+      "bytes": 549207,
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/08-till-unlock.png",
+      "git_blob": "9536b77d3656538ed0ac278c4494013346b197fa",
+      "bytes": 214061,
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/09-payment-panel.png",
+      "git_blob": "fbb9f1936cccef70d91c11b36b2530ec8b6c3fa1",
+      "bytes": 293527,
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/10-sales-report.png",
+      "git_blob": "9ca1f409f360757c51fce950fd354e92a3df8af8",
+      "bytes": 517755,
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/11-customers-loyalty.png",
+      "git_blob": "daf5046c8f6a24518dc857535a3c555304f1d878",
+      "bytes": 506727,
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/12-expense-register.png",
+      "git_blob": "7a1f5889e102bdd63bc577054b10d3f2e8698e30",
+      "bytes": 548948,
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/13-split-dialog.png",
+      "git_blob": "5dcb14f591da11cb53f9ba0f5d1c2192917582ba",
+      "bytes": 21716,
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/14-transfer-waiter.png",
+      "git_blob": "f551b6364832b3f9ebacb227c49028cc88a03b81",
+      "bytes": 81672,
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/15-tab-recovery-inbox.png",
+      "git_blob": "7e8904a9e9b8ecc5c9e8242a7245c5436b01656d",
+      "bytes": 167583,
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/17-completed-receipt.png",
+      "git_blob": "50124a5e1d86b51d5bd14bb6a3931e3757ece338",
+      "bytes": 25809,
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/18-sale-detail-reprint.png",
+      "git_blob": "6005934c8128d57c3ed83bf73382a12fdb4d74da",
+      "bytes": 19963,
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/19-sale-correction-request.png",
+      "git_blob": "7ce2438c3af7ea84212b0ae35eee813b45cd2c43",
+      "bytes": 399587,
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/20-product-edit.png",
+      "git_blob": "4ce0f361abb87e88a1cb6373f34d4b73fc13ed1f",
+      "bytes": 493433,
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/21-stock-delivery.png",
+      "git_blob": "38fdd0b48fabd320f78f1eea5cd366737ac65fbf",
+      "bytes": 113894,
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/22-stock-count.png",
+      "git_blob": "96d27b938bddceb367a7f0f77798ab4c169f2a51",
+      "bytes": 49070,
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/23-operator-cashup.png",
+      "git_blob": "f64fb9e3347fb533fe93e79f7327ada1eb799298",
+      "bytes": 164132,
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/24-manager-cashup-review.png",
+      "git_blob": "0dd5c52da9702d6159e01d4555ef101667f1beb7",
+      "bytes": 489291,
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/25-manager-cashup-approval.png",
+      "git_blob": "9062495bd7d6744d81b58bce2fc353ec13e74e6e",
+      "bytes": 432087,
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/26-count-all.png",
+      "git_blob": "0c8518d43236857b2c3b55494e520b0f387fed08",
+      "bytes": 35977,
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/27-mesh-identity-warning.png",
+      "git_blob": "3287bab90f75a450d1b19f1042a99aac1515901c",
+      "bytes": 7151,
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/28-mesh-network-warning.png",
+      "git_blob": "0326be546e51ea86ef22e161f8269692889e1f3e",
+      "bytes": 6863,
+      "sha256": "FAC9904E0580011D1F1A63B24C22817FE9C56335AB0C76C76D845927D7A308A0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v2/screenshots/raw/29-sales-historical-receipt.png",
+      "git_blob": "6ce5899fc68ccb427d0af4853f2d8e0f11f34ca1",
+      "bytes": 23152,
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "git_blob": "ecf32c5d5f7bb480815f039dd39a1f0f0c1a1fe9",
+      "bytes": 11362319,
+      "sha256": "46B4B5AC5F04A82C898295919BBFA620DAF182CD915387A9AEDF3884A84C37F4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/pdf/Tsa-Bonno-Bar-Quick-Start.pdf",
+      "git_blob": "7dedb3f1cb43c55850db32310165ad8c0171d2aa",
+      "bytes": 875868,
+      "sha256": "7E5BDBB7D57FDA1DA4FC83677ED5296B41C56543F7F2AC7B4DB426AE80769551"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/.build/capture-harness.bundle.css",
+      "git_blob": "4ef45a173f0b191d2a87f7ac99d2ab85e6ec4708",
+      "bytes": 171817,
+      "sha256": "F255F9C591E39868D55F908AA5E335043EFCD1775D3CA983B08C3EDA727D3004"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/.build/capture-harness.bundle.js",
+      "git_blob": "fd89929f6d34a41371da783d24153213ef4507ae",
+      "bytes": 2941597,
+      "sha256": "68A06CA08B797EB8B78FD2DBAB0865DC7DE8BAC394C56F6CE297924B02A40C8B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/.build/capture-luna-bar-warning.bundle.css",
+      "git_blob": "4ef45a173f0b191d2a87f7ac99d2ab85e6ec4708",
+      "bytes": 171817,
+      "sha256": "F255F9C591E39868D55F908AA5E335043EFCD1775D3CA983B08C3EDA727D3004"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/.build/capture-luna-bar-warning.bundle.js",
+      "git_blob": "fd89929f6d34a41371da783d24153213ef4507ae",
+      "bytes": 2941597,
+      "sha256": "68A06CA08B797EB8B78FD2DBAB0865DC7DE8BAC394C56F6CE297924B02A40C8B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/00-first-launch-splash-annotated.png",
+      "git_blob": "fd691b23efcbc51388309f899d170f11327cc32f",
+      "bytes": 43353,
+      "sha256": "B39008DB46A316CEE29639AB123E899967FA0C29A4389FA16E8D99305AD9DFE1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/01-bar-workspace-sell-annotated.png",
+      "git_blob": "853eabadbc532c93a5efb2a0bd4077a1d020fa4e",
+      "bytes": 228676,
+      "sha256": "4EF9E7C513F8F0082A19C392A28C3C40E4FAE34631A006DBAE575670582D51D6"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/02-products-catalogue-annotated.png",
+      "git_blob": "fbf2eb76560d1d07a2142582091bb591130c10fc",
+      "bytes": 388012,
+      "sha256": "4ED9D1D13533C43D461A7B83E2135BCCFA7715CA34AA6E356D7B454F514E65B3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/03-service-stock-annotated.png",
+      "git_blob": "d90311447ef9c127e65aea0ee510495702065606",
+      "bytes": 393316,
+      "sha256": "9D9DA8E343EB2CBF0CFB83BE57B86D2E2807C435CC0D575F2705EA45A3756599"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/04-cash-and-close-annotated.png",
+      "git_blob": "55cb9f0e37add67efc231f7bb50491e1725b436a",
+      "bytes": 410566,
+      "sha256": "BCF594C878CC68F42935B091CEDAA7F48786AB64EE096F8F4F9D016A54E5B5D1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/05-open-tabs-annotated.png",
+      "git_blob": "630dd09197edf0fd173bfa782217a43a66496552",
+      "bytes": 411718,
+      "sha256": "48E23A6AAFC9DD74F0C68126C74A0C860AE6E2F51702EBF458BEA5DB81E48699"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/06-manage-workspace-annotated.png",
+      "git_blob": "5f016fc5ed3f7522f9079eebf0aab5026666e333",
+      "bytes": 569722,
+      "sha256": "2AEDEA41BA30469690693B0E6045243E772FA5BCC2827A6DF0341D253BE0AB1F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/07-opening-shift-annotated.png",
+      "git_blob": "39ab897dbf82edf1bbbc23ca8adc350d82db0edf",
+      "bytes": 447106,
+      "sha256": "DC3A7C441FEDD43C13B970E26094EF1595F5525EF8AF140FE55D38A706D62B68"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/08-till-unlock-annotated.png",
+      "git_blob": "64e7fdd92131e1705ca83d71c887e22a59663149",
+      "bytes": 187671,
+      "sha256": "CAF9317E2AF1E6F5495CFAC3F5883539C3A4A79D4A6E869C0230C82F33243FAF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/09-payment-panel-annotated.png",
+      "git_blob": "557b6de25302d23c7e0e5a443a1cc2631c5fcbab",
+      "bytes": 238622,
+      "sha256": "2311049562B49F453809F50685630C2B87AF64F477FF43313DEF18573CA6F770"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/10-sales-report-annotated.png",
+      "git_blob": "3a9e33f9b9b3f2acffba3a3a562f93cb0acf7dd6",
+      "bytes": 444561,
+      "sha256": "23E486622E383D617B4F6B2434CCA39AF429C0179E287CD436BE28D487F8F2CE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/11-customers-loyalty-annotated.png",
+      "git_blob": "7a33585fc419ef3b5f8d53db8f87b243c4f1d27e",
+      "bytes": 412523,
+      "sha256": "0D9547A67EE6B734757771628D5BDB5DDCF3CC5DEF03C3C4933973F7FEF21EF2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/12-expense-register-annotated.png",
+      "git_blob": "2526f6a4a257779765f8fe1555338911c35578db",
+      "bytes": 440875,
+      "sha256": "1A1D7C359CA5A47A1828833626BA2CBD73DCFFEBC97B3126D9A231B57A3110C0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/13-split-dialog-annotated.png",
+      "git_blob": "faa80bbad092fb52298a74b663d3f7e9519683e0",
+      "bytes": 24813,
+      "sha256": "4472B0DDB5B1340C2CCF276E565A6289BB59867E3481E863918B8E93900E00F5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/14-transfer-waiter-annotated.png",
+      "git_blob": "ae9d5d8f2aac4ab497c904c18cf258938477d8a6",
+      "bytes": 48327,
+      "sha256": "A4B53BBBB6E06C70B37BF8A5942C6C5575C8DAE21CF4DFB67AF2906955D53724"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/15-tab-recovery-inbox-annotated.png",
+      "git_blob": "77c2f30ed760796973bcdb5deabc7346f7301cab",
+      "bytes": 154739,
+      "sha256": "D5DC6A6354AD8667FD7B111409B063E278A939E7ECC896FE1F785C7A52136AD5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/17-completed-receipt-annotated.png",
+      "git_blob": "7aa958e3513744b5590a14964db093600a9ecb07",
+      "bytes": 32681,
+      "sha256": "23B18CDE57FB52903C82E7B7FCBB859DCF7B4577B6DA87947F5022893077CAA8"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/18-sale-detail-reprint-annotated.png",
+      "git_blob": "173d89289601052583a109d8fe292a5d59696f90",
+      "bytes": 25553,
+      "sha256": "18319E3DF03A34C759707413CD7CB40688A7FD6739CF9DABF9D8B74A857FBCCC"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/19-sale-correction-request-annotated.png",
+      "git_blob": "4d621a7959bf5ce2f3be5286db5cbf03885f5c76",
+      "bytes": 318531,
+      "sha256": "92269BDA1689A8FE26151FA1305B81A27678D771FCE70F8421BA4AD57B185DD4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/20-product-edit-annotated.png",
+      "git_blob": "d8cfa0aa68987f36c7de820863eaab0d3ae81d7c",
+      "bytes": 356086,
+      "sha256": "D4944E3C1B3C8586E1F5B6D10D25C42B7919D4C6BE44A1981F657A5C972FE8BD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/21-stock-delivery-annotated.png",
+      "git_blob": "db4913f14b31102fd3aac8dc4aaad6fb5e3a9b72",
+      "bytes": 69825,
+      "sha256": "550617708B94D46DFE11D76DA6AD1A09AC24CBC3B356F1850176623B83A8CA17"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/22-stock-count-annotated.png",
+      "git_blob": "fdeac10a3623f366544a521975061e852ca5497b",
+      "bytes": 51926,
+      "sha256": "6C2FB6F36D068A951A68F0ADD8D387084851898B979CF3E28366D7F32011171E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/23-operator-cashup-annotated.png",
+      "git_blob": "14800117dbbcc1e1b794bcf3617ec369c4f9b0ef",
+      "bytes": 107614,
+      "sha256": "7EF8C4B5B62DA5EED3CB058763B36A8E0A46D85BA9EE0826DF8E73F7BFC595C1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/24-manager-cashup-review-annotated.png",
+      "git_blob": "bc8361a01c49855bf2a5de11e78bce1ddaf0f579",
+      "bytes": 412598,
+      "sha256": "130A57102E8F01E6ADC81195D898D9513184D56343B6776AEF9ABFB20497FCEF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/25-manager-cashup-approval-annotated.png",
+      "git_blob": "5e4298419b0fb61f6efa10e79c7d6e739799fe93",
+      "bytes": 376086,
+      "sha256": "461046E1982799E917571219485C520086B7F495EE766E1AD8099258B8A1CA43"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/26-count-all-annotated.png",
+      "git_blob": "bea450e2b62d58385eeebff7a18658b34a08a686",
+      "bytes": 42384,
+      "sha256": "A42659AADDB0AE31160068C30522341289E38BDE0790CE159DA7E6C8976C192E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/27-mesh-identity-warning-annotated.png",
+      "git_blob": "d4cbd2b54e904242c46d4c78d192f6227d053495",
+      "bytes": 6962,
+      "sha256": "88BF39D5F38112C9BB42967A00BD723B84D2460AFEF2723B62489C0FEF050EF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/28-mesh-network-warning-annotated.png",
+      "git_blob": "cb11503cbedada2bd72d642ea927f6660413ba2a",
+      "bytes": 6067,
+      "sha256": "DAB17620550A21259ACE2D72794CF8DF3BE581E4DB5857303AEF74E02843257D"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/annotated/29-sales-historical-receipt-annotated.png",
+      "git_blob": "7a70571d39e9ba42fb83baaaa51e1d1f4a1595bf",
+      "bytes": 29304,
+      "sha256": "0DABB27B6B9C19D9CE0432974F590FABB0A8AFA54BFBC7ADE35089868297CB20"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/00-first-launch-splash.png",
+      "git_blob": "3513c6acc69a9872eb844ebcbc266a6ee1a7aafb",
+      "bytes": 47787,
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/01-bar-workspace-sell.png",
+      "git_blob": "d8300c298fb4b36b64b3bf0771afaf89fba94287",
+      "bytes": 274234,
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/02-products-catalogue.png",
+      "git_blob": "cd4067bba09befb697b7e87041636b666b8fb5e6",
+      "bytes": 566233,
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/03-service-stock.png",
+      "git_blob": "e9bba1be40f0b76e0b590b7fd2ecc4d0e1f09dc8",
+      "bytes": 541145,
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/04-cash-and-close.png",
+      "git_blob": "bffe85e491caf099e73615d60911a594837a1e8f",
+      "bytes": 489192,
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/05-open-tabs.png",
+      "git_blob": "3f7048809a08fe9f3ebb204edc9f7ba9de305f8d",
+      "bytes": 503352,
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/06-manage-workspace.png",
+      "git_blob": "18b9a004cc5749ae50f182af63df731e9e41535b",
+      "bytes": 671924,
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/07-opening-shift.png",
+      "git_blob": "fbf2e70a293d78e1738919e4e827323a81641291",
+      "bytes": 549207,
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/08-till-unlock.png",
+      "git_blob": "9536b77d3656538ed0ac278c4494013346b197fa",
+      "bytes": 214061,
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/09-payment-panel.png",
+      "git_blob": "fbb9f1936cccef70d91c11b36b2530ec8b6c3fa1",
+      "bytes": 293527,
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/10-sales-report.png",
+      "git_blob": "9ca1f409f360757c51fce950fd354e92a3df8af8",
+      "bytes": 517755,
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/11-customers-loyalty.png",
+      "git_blob": "daf5046c8f6a24518dc857535a3c555304f1d878",
+      "bytes": 506727,
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/12-expense-register.png",
+      "git_blob": "7a1f5889e102bdd63bc577054b10d3f2e8698e30",
+      "bytes": 548948,
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/13-split-dialog.png",
+      "git_blob": "5dcb14f591da11cb53f9ba0f5d1c2192917582ba",
+      "bytes": 21716,
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/14-transfer-waiter.png",
+      "git_blob": "f551b6364832b3f9ebacb227c49028cc88a03b81",
+      "bytes": 81672,
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/15-tab-recovery-inbox.png",
+      "git_blob": "7e8904a9e9b8ecc5c9e8242a7245c5436b01656d",
+      "bytes": 167583,
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/17-completed-receipt.png",
+      "git_blob": "50124a5e1d86b51d5bd14bb6a3931e3757ece338",
+      "bytes": 25809,
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/18-sale-detail-reprint.png",
+      "git_blob": "6005934c8128d57c3ed83bf73382a12fdb4d74da",
+      "bytes": 19963,
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/19-sale-correction-request.png",
+      "git_blob": "7ce2438c3af7ea84212b0ae35eee813b45cd2c43",
+      "bytes": 399587,
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/20-product-edit.png",
+      "git_blob": "4ce0f361abb87e88a1cb6373f34d4b73fc13ed1f",
+      "bytes": 493433,
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/21-stock-delivery.png",
+      "git_blob": "38fdd0b48fabd320f78f1eea5cd366737ac65fbf",
+      "bytes": 113894,
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/22-stock-count.png",
+      "git_blob": "96d27b938bddceb367a7f0f77798ab4c169f2a51",
+      "bytes": 49070,
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/23-operator-cashup.png",
+      "git_blob": "f64fb9e3347fb533fe93e79f7327ada1eb799298",
+      "bytes": 164132,
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/24-manager-cashup-review.png",
+      "git_blob": "0dd5c52da9702d6159e01d4555ef101667f1beb7",
+      "bytes": 489291,
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/25-manager-cashup-approval.png",
+      "git_blob": "9062495bd7d6744d81b58bce2fc353ec13e74e6e",
+      "bytes": 432087,
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/26-count-all.png",
+      "git_blob": "0c8518d43236857b2c3b55494e520b0f387fed08",
+      "bytes": 35977,
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/27-mesh-identity-warning.png",
+      "git_blob": "3287bab90f75a450d1b19f1042a99aac1515901c",
+      "bytes": 7151,
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/28-mesh-network-warning.png",
+      "git_blob": "0326be546e51ea86ef22e161f8269692889e1f3e",
+      "bytes": 6863,
+      "sha256": "FAC9904E0580011D1F1A63B24C22817FE9C56335AB0C76C76D845927D7A308A0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-06-v3/screenshots/raw/29-sales-historical-receipt.png",
+      "git_blob": "6ce5899fc68ccb427d0af4853f2d8e0f11f34ca1",
+      "bytes": 23152,
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v4/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "git_blob": "a863c9661708fcbd7046284d06a72c5e06297c4b",
+      "bytes": 2699857,
+      "sha256": "5BD2C96C58564B0D6C592CDB8F71A29C9D8A351E523AEA853EA73261929A6031"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v4/pdf/Tsa-Bonno-Bar-Quick-Start.pdf",
+      "git_blob": "20a86a9ddd104a218b9e3ccb74f80c2364eaf073",
+      "bytes": 85189,
+      "sha256": "B6E8B61AF5D5439E3049819611A65433F448BB92EEE06E1259D4BB9C35C4C76A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/build_candidate.py",
+      "git_blob": "05bad3e682ee4f05216e3090677a302528f9fbb7",
+      "bytes": 41142,
+      "sha256": "A32784B58AE2A39C67C95CA9EC6DA5F0865A0D6E34D34FECAC686EFE184DAA67"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/content/candidate-content.json",
+      "git_blob": "e3b8cedc4c06adeb3c79638995c919b14df2e6f7",
+      "bytes": 174954,
+      "sha256": "8D4CA31DBBEF6B667E827263B6B93CCBB528A7460942B8DEB5158DBE25436930"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/content/manual-source.md",
+      "git_blob": "12c9a252be41b35d95d66945e3c29b3de48e184c",
+      "bytes": 120433,
+      "sha256": "EB9641459C6CABDC29C0ABF064455F3514A4536BB9945C2445B14BC27373439B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/content/quick-start-source.md",
+      "git_blob": "c4fc26da8abd55a26b85d6a84b8139e44e48ad98",
+      "bytes": 6540,
+      "sha256": "40494643DD52C542BB5CCBC618CD82A8D5A18261AE3989488083FA4A6C13AE0A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/evidence/candidate-capture-results.json",
+      "git_blob": "d37c00d5a1bd05a0b0c668496f7969c7f08b8706",
+      "bytes": 29625,
+      "sha256": "A34F09F5CF20A909F66A2FF535A2A846546B293968EA738C26F01337C83C05FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/evidence/capture_candidate_ui.mjs",
+      "git_blob": "e4a6a592e41c46ac2eb03b18b392d14807a81b89",
+      "bytes": 16935,
+      "sha256": "83F733F2BE677023EBBEBC1F8B09C237901CFCF6C9A1D83E40386422AC7081FC"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/evidence/mesh-identity-conflict-snapshot.json",
+      "git_blob": "366103b716dd09b546a091ff5d787d2a14436de0",
+      "bytes": 2439,
+      "sha256": "53F86A9317320DA2422C2523FA5B7148E00C17CC8F6B6039D91CB951A42695D7"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/evidence/verify_candidate.py",
+      "git_blob": "2cb515f5e50a5223e3b5b9af88d77cd81af8858f",
+      "bytes": 25517,
+      "sha256": "1BBC3C074DF246F721911743AB67FADE4923644207F2950DF2EFB027A94C8B81"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "git_blob": "f77af964835855a41268f4dc758e396407f1bba4",
+      "bytes": 2619022,
+      "sha256": "6EDA880C918EA8C4E614B297985CF5B5CABA61B1D0361C710F6E77D3B5935078"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/pdf/Tsa-Bonno-Bar-Quick-Start.pdf",
+      "git_blob": "1e505844f5610017b13b97a73feabaeb105be9e4",
+      "bytes": 85541,
+      "sha256": "79DE3626A58C525941DF8DC3F9C4A3CF438FEDC00196C6937E16A2466CD99D86"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots.csv",
+      "git_blob": "95b909722eda67ee682419562e81259b14ce9e9e",
+      "bytes": 15465,
+      "sha256": "226536BA57AF83E0F01A20773139E3FA855A9D365007F860E7EE5929E1E03E0A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/00-first-launch-splash.png",
+      "git_blob": "3513c6acc69a9872eb844ebcbc266a6ee1a7aafb",
+      "bytes": 47787,
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/01-bar-workspace-sell.png",
+      "git_blob": "d8300c298fb4b36b64b3bf0771afaf89fba94287",
+      "bytes": 274234,
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/02-products-catalogue.png",
+      "git_blob": "cd4067bba09befb697b7e87041636b666b8fb5e6",
+      "bytes": 566233,
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/03-service-stock.png",
+      "git_blob": "e9bba1be40f0b76e0b590b7fd2ecc4d0e1f09dc8",
+      "bytes": 541145,
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/04-cash-and-close.png",
+      "git_blob": "bffe85e491caf099e73615d60911a594837a1e8f",
+      "bytes": 489192,
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/05-open-tabs.png",
+      "git_blob": "3f7048809a08fe9f3ebb204edc9f7ba9de305f8d",
+      "bytes": 503352,
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/06-manage-workspace.png",
+      "git_blob": "18b9a004cc5749ae50f182af63df731e9e41535b",
+      "bytes": 671924,
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/07-opening-shift.png",
+      "git_blob": "fbf2e70a293d78e1738919e4e827323a81641291",
+      "bytes": 549207,
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/08-till-unlock.png",
+      "git_blob": "9536b77d3656538ed0ac278c4494013346b197fa",
+      "bytes": 214061,
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/09-payment-panel.png",
+      "git_blob": "fbb9f1936cccef70d91c11b36b2530ec8b6c3fa1",
+      "bytes": 293527,
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/10-sales-report.png",
+      "git_blob": "9ca1f409f360757c51fce950fd354e92a3df8af8",
+      "bytes": 517755,
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/11-customers-loyalty.png",
+      "git_blob": "daf5046c8f6a24518dc857535a3c555304f1d878",
+      "bytes": 506727,
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/12-expense-register.png",
+      "git_blob": "7a1f5889e102bdd63bc577054b10d3f2e8698e30",
+      "bytes": 548948,
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/13-split-dialog.png",
+      "git_blob": "5dcb14f591da11cb53f9ba0f5d1c2192917582ba",
+      "bytes": 21716,
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/14-transfer-waiter.png",
+      "git_blob": "f551b6364832b3f9ebacb227c49028cc88a03b81",
+      "bytes": 81672,
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/15-tab-recovery-inbox.png",
+      "git_blob": "7e8904a9e9b8ecc5c9e8242a7245c5436b01656d",
+      "bytes": 167583,
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/17-completed-receipt.png",
+      "git_blob": "50124a5e1d86b51d5bd14bb6a3931e3757ece338",
+      "bytes": 25809,
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/18-sale-detail-reprint.png",
+      "git_blob": "6005934c8128d57c3ed83bf73382a12fdb4d74da",
+      "bytes": 19963,
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/19-sale-correction-request.png",
+      "git_blob": "7ce2438c3af7ea84212b0ae35eee813b45cd2c43",
+      "bytes": 399587,
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/20-product-edit.png",
+      "git_blob": "4ce0f361abb87e88a1cb6373f34d4b73fc13ed1f",
+      "bytes": 493433,
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/21-stock-delivery.png",
+      "git_blob": "38fdd0b48fabd320f78f1eea5cd366737ac65fbf",
+      "bytes": 113894,
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/22-stock-count.png",
+      "git_blob": "96d27b938bddceb367a7f0f77798ab4c169f2a51",
+      "bytes": 49070,
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/23-operator-cashup.png",
+      "git_blob": "f64fb9e3347fb533fe93e79f7327ada1eb799298",
+      "bytes": 164132,
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/24-manager-cashup-review.png",
+      "git_blob": "0dd5c52da9702d6159e01d4555ef101667f1beb7",
+      "bytes": 489291,
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/25-manager-cashup-approval.png",
+      "git_blob": "9062495bd7d6744d81b58bce2fc353ec13e74e6e",
+      "bytes": 432087,
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/26-count-all.png",
+      "git_blob": "0c8518d43236857b2c3b55494e520b0f387fed08",
+      "bytes": 35977,
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/27-mesh-identity-warning.png",
+      "git_blob": "3287bab90f75a450d1b19f1042a99aac1515901c",
+      "bytes": 7151,
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/28-mesh-network-warning.png",
+      "git_blob": "0326be546e51ea86ef22e161f8269692889e1f3e",
+      "bytes": 6863,
+      "sha256": "FAC9904E0580011D1F1A63B24C22817FE9C56335AB0C76C76D845927D7A308A0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/29-sales-historical-receipt.png",
+      "git_blob": "6ce5899fc68ccb427d0af4853f2d8e0f11f34ca1",
+      "bytes": 23152,
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/00-first-launch-splash-annotated.png",
+      "git_blob": "fd691b23efcbc51388309f899d170f11327cc32f",
+      "bytes": 43353,
+      "sha256": "B39008DB46A316CEE29639AB123E899967FA0C29A4389FA16E8D99305AD9DFE1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/01-bar-workspace-sell-annotated.png",
+      "git_blob": "853eabadbc532c93a5efb2a0bd4077a1d020fa4e",
+      "bytes": 228676,
+      "sha256": "4EF9E7C513F8F0082A19C392A28C3C40E4FAE34631A006DBAE575670582D51D6"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/02-products-catalogue-annotated.png",
+      "git_blob": "fbf2eb76560d1d07a2142582091bb591130c10fc",
+      "bytes": 388012,
+      "sha256": "4ED9D1D13533C43D461A7B83E2135BCCFA7715CA34AA6E356D7B454F514E65B3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/03-service-stock-annotated.png",
+      "git_blob": "d90311447ef9c127e65aea0ee510495702065606",
+      "bytes": 393316,
+      "sha256": "9D9DA8E343EB2CBF0CFB83BE57B86D2E2807C435CC0D575F2705EA45A3756599"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/04-cash-and-close-annotated.png",
+      "git_blob": "55cb9f0e37add67efc231f7bb50491e1725b436a",
+      "bytes": 410566,
+      "sha256": "BCF594C878CC68F42935B091CEDAA7F48786AB64EE096F8F4F9D016A54E5B5D1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/05-open-tabs-annotated.png",
+      "git_blob": "630dd09197edf0fd173bfa782217a43a66496552",
+      "bytes": 411718,
+      "sha256": "48E23A6AAFC9DD74F0C68126C74A0C860AE6E2F51702EBF458BEA5DB81E48699"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/06-manage-workspace-annotated.png",
+      "git_blob": "5f016fc5ed3f7522f9079eebf0aab5026666e333",
+      "bytes": 569722,
+      "sha256": "2AEDEA41BA30469690693B0E6045243E772FA5BCC2827A6DF0341D253BE0AB1F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/07-opening-shift-annotated.png",
+      "git_blob": "39ab897dbf82edf1bbbc23ca8adc350d82db0edf",
+      "bytes": 447106,
+      "sha256": "DC3A7C441FEDD43C13B970E26094EF1595F5525EF8AF140FE55D38A706D62B68"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/08-till-unlock-annotated.png",
+      "git_blob": "64e7fdd92131e1705ca83d71c887e22a59663149",
+      "bytes": 187671,
+      "sha256": "CAF9317E2AF1E6F5495CFAC3F5883539C3A4A79D4A6E869C0230C82F33243FAF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/09-payment-panel-annotated.png",
+      "git_blob": "557b6de25302d23c7e0e5a443a1cc2631c5fcbab",
+      "bytes": 238622,
+      "sha256": "2311049562B49F453809F50685630C2B87AF64F477FF43313DEF18573CA6F770"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/10-sales-report-annotated.png",
+      "git_blob": "3a9e33f9b9b3f2acffba3a3a562f93cb0acf7dd6",
+      "bytes": 444561,
+      "sha256": "23E486622E383D617B4F6B2434CCA39AF429C0179E287CD436BE28D487F8F2CE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/11-customers-loyalty-annotated.png",
+      "git_blob": "7a33585fc419ef3b5f8d53db8f87b243c4f1d27e",
+      "bytes": 412523,
+      "sha256": "0D9547A67EE6B734757771628D5BDB5DDCF3CC5DEF03C3C4933973F7FEF21EF2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/12-expense-register-annotated.png",
+      "git_blob": "2526f6a4a257779765f8fe1555338911c35578db",
+      "bytes": 440875,
+      "sha256": "1A1D7C359CA5A47A1828833626BA2CBD73DCFFEBC97B3126D9A231B57A3110C0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/13-split-dialog-annotated.png",
+      "git_blob": "faa80bbad092fb52298a74b663d3f7e9519683e0",
+      "bytes": 24813,
+      "sha256": "4472B0DDB5B1340C2CCF276E565A6289BB59867E3481E863918B8E93900E00F5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/14-transfer-waiter-annotated.png",
+      "git_blob": "ae9d5d8f2aac4ab497c904c18cf258938477d8a6",
+      "bytes": 48327,
+      "sha256": "A4B53BBBB6E06C70B37BF8A5942C6C5575C8DAE21CF4DFB67AF2906955D53724"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/15-tab-recovery-inbox-annotated.png",
+      "git_blob": "77c2f30ed760796973bcdb5deabc7346f7301cab",
+      "bytes": 154739,
+      "sha256": "D5DC6A6354AD8667FD7B111409B063E278A939E7ECC896FE1F785C7A52136AD5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/17-completed-receipt-annotated.png",
+      "git_blob": "7aa958e3513744b5590a14964db093600a9ecb07",
+      "bytes": 32681,
+      "sha256": "23B18CDE57FB52903C82E7B7FCBB859DCF7B4577B6DA87947F5022893077CAA8"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/18-sale-detail-reprint-annotated.png",
+      "git_blob": "173d89289601052583a109d8fe292a5d59696f90",
+      "bytes": 25553,
+      "sha256": "18319E3DF03A34C759707413CD7CB40688A7FD6739CF9DABF9D8B74A857FBCCC"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/19-sale-correction-request-annotated.png",
+      "git_blob": "4d621a7959bf5ce2f3be5286db5cbf03885f5c76",
+      "bytes": 318531,
+      "sha256": "92269BDA1689A8FE26151FA1305B81A27678D771FCE70F8421BA4AD57B185DD4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/20-product-edit-annotated.png",
+      "git_blob": "d8cfa0aa68987f36c7de820863eaab0d3ae81d7c",
+      "bytes": 356086,
+      "sha256": "D4944E3C1B3C8586E1F5B6D10D25C42B7919D4C6BE44A1981F657A5C972FE8BD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/21-stock-delivery-annotated.png",
+      "git_blob": "db4913f14b31102fd3aac8dc4aaad6fb5e3a9b72",
+      "bytes": 69825,
+      "sha256": "550617708B94D46DFE11D76DA6AD1A09AC24CBC3B356F1850176623B83A8CA17"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/22-stock-count-annotated.png",
+      "git_blob": "fdeac10a3623f366544a521975061e852ca5497b",
+      "bytes": 51926,
+      "sha256": "6C2FB6F36D068A951A68F0ADD8D387084851898B979CF3E28366D7F32011171E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/23-operator-cashup-annotated.png",
+      "git_blob": "14800117dbbcc1e1b794bcf3617ec369c4f9b0ef",
+      "bytes": 107614,
+      "sha256": "7EF8C4B5B62DA5EED3CB058763B36A8E0A46D85BA9EE0826DF8E73F7BFC595C1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/24-manager-cashup-review-annotated.png",
+      "git_blob": "bc8361a01c49855bf2a5de11e78bce1ddaf0f579",
+      "bytes": 412598,
+      "sha256": "130A57102E8F01E6ADC81195D898D9513184D56343B6776AEF9ABFB20497FCEF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/25-manager-cashup-approval-annotated.png",
+      "git_blob": "5e4298419b0fb61f6efa10e79c7d6e739799fe93",
+      "bytes": 376086,
+      "sha256": "461046E1982799E917571219485C520086B7F495EE766E1AD8099258B8A1CA43"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/26-count-all-annotated.png",
+      "git_blob": "bea450e2b62d58385eeebff7a18658b34a08a686",
+      "bytes": 42384,
+      "sha256": "A42659AADDB0AE31160068C30522341289E38BDE0790CE159DA7E6C8976C192E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/27-mesh-identity-warning-annotated.png",
+      "git_blob": "d4cbd2b54e904242c46d4c78d192f6227d053495",
+      "bytes": 6962,
+      "sha256": "88BF39D5F38112C9BB42967A00BD723B84D2460AFEF2723B62489C0FEF050EF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/29-sales-historical-receipt-annotated.png",
+      "git_blob": "7a70571d39e9ba42fb83baaaa51e1d1f4a1595bf",
+      "bytes": 29304,
+      "sha256": "0DABB27B6B9C19D9CE0432974F590FABB0A8AFA54BFBC7ADE35089868297CB20"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/29-sales-receipt-controls-and-total.png",
+      "git_blob": "aefb444742a03e782f99e8ce92d508c4205ff931",
+      "bytes": 22899,
+      "sha256": "ECD5726B555593D19DF153BCCC3DC280210DD9BDEDDC1AF335CEA05B3AD8779E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/37-cashier-profile-help-guides-annotated.png",
+      "git_blob": "a187e0edce673dc2c1bd40fc25c66df967871cde",
+      "bytes": 44734,
+      "sha256": "EBFBFD3CF276DE94C5DEA6137D6EDA6A846C8777DB29786401C7A69302E28945"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/38-cash-received-p85-p100-change-p15-annotated.png",
+      "git_blob": "0d957241fcfddcd2d188722b9639d0ca60587ed9",
+      "bytes": 20902,
+      "sha256": "EB073946EFB77F2D03406BC2D4B77DE91862779DA28155849C29496F69BD566A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/39-product-wizard-stock-units-annotated.png",
+      "git_blob": "d953207a71f2e8cd11ed6ea4abcf6c9a07e73152",
+      "bytes": 46051,
+      "sha256": "478795E094DB48CABEF6F6506C4F3F706DFD6DED83ADD962D426D6058D92C106"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/40-product-modifier-groups-annotated.png",
+      "git_blob": "1dffcabccef7a4922ee4944a670f18979161dbba",
+      "bytes": 58503,
+      "sha256": "8E92AF5760B7821D25BCDE47772BFC9B56BA4EA577037EE39FC67D6E4EAE29BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/41-pool-table-product-setup-annotated.png",
+      "git_blob": "48ccad471b2d62da16aa4e54b576904bccca3dca",
+      "bytes": 71611,
+      "sha256": "1F66C3724B5F81E691392C7CB841634A8192ED526EE3DBD1BDEC2746D56CEACA"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/42-shared-drawer-opening-annotated.png",
+      "git_blob": "73cd758e272c4e70be057813ffaa5ea35672404d",
+      "bytes": 54596,
+      "sha256": "D0ABE4A7B2DDD8F3C5D4364B4A25B1625F0A42C3B92C99D001FC4B0FBE22E544"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/43-shared-drawer-movement-entry-annotated.png",
+      "git_blob": "8e0a3908684ef290c808de5848d4aac2c772735e",
+      "bytes": 44591,
+      "sha256": "44D014C2A44EA7F142B90E21D9DD18017B111A7AD2D50470197D388AAB36AEA4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/44-shared-drawer-blind-close-annotated.png",
+      "git_blob": "a03d7846fd64a9f2afccd68d2ad7c9abb53c9cee",
+      "bytes": 79385,
+      "sha256": "21B1AD9DF59B2C19B67E51D55920AD621D4E37EC5840FC41894FE124BD6C3CFE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/45-product-pending-publication-annotated.png",
+      "git_blob": "872be3bf69488f88635d300549f49fb4d2deab25",
+      "bytes": 97093,
+      "sha256": "42DA030A182664A1D6491A04BFBECA610435E009B092DA580AE9C2CCEFA2DD1A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/46-product-no-stock-tracking-annotated.png",
+      "git_blob": "71f5d2e0839ef6b45384a4a94c44a89c347cf3e9",
+      "bytes": 84557,
+      "sha256": "7DABD77CC91FD30309FF29DE926F1745DF527E50C52C0DE2E0C4B485F50FB46D"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/47-product-pack-options-annotated.png",
+      "git_blob": "fd61635090dcf9dc2053ed3ff7325b17ba1b48f6",
+      "bytes": 75601,
+      "sha256": "82BA414D19C494946D09208A7F8B9947326E5E86AA60BF8068E7A873E80F948F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/48-product-stock-only-mode-annotated.png",
+      "git_blob": "7f0bc5889375d5fdb62ed114e4edda211ea31cd3",
+      "bytes": 99267,
+      "sha256": "B2ABC894939CB0D6976685EBC9DCBA4E5199A035A2579979A777E52E16076EDE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/annotated/52-transfer-waiter-dialog-annotated.png",
+      "git_blob": "37afb93e9e1428064ec45863e32c81d82fbda437",
+      "bytes": 38553,
+      "sha256": "0B0679DD4DBE37F820DE4AAB81896FC2287EE0FD27BB3B8C5B329355E513C3C2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/crops/28-mesh-network-note.png",
+      "git_blob": "eeca2480d7232876c0b1a244e94a5d1759b9787e",
+      "bytes": 6589,
+      "sha256": "0E25DEF71156B875E46DE8C39ECDDCA5832C73CDDD3C8D3E5C0EE42B7FC751AF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/crops/51-historical-receipt-controls-and-total.png",
+      "git_blob": "87c6f4250178644647c83682b0524fd26077f7a1",
+      "bytes": 27697,
+      "sha256": "340EA6FF07D98ED59E0A3BA62110D2FD9F30F05B1F81FD9420836762C1DD035C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/crops/52-transfer-waiter-authorization-context.png",
+      "git_blob": "e9951531f7b5e6b9785b6d8db6df1ac280d2c995",
+      "bytes": 20122,
+      "sha256": "8D978AA7167090538A5BCB0AF25B5DC0293B8043D5AF429D4D4213BD23C7A988"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/crops/52-transfer-waiter-authorization-only.png",
+      "git_blob": "9b5fe50f0d96836fc48ac66f724b481f0b77343f",
+      "bytes": 24198,
+      "sha256": "8590FD9B4B60054E4C2EF2B760E374CC685461339F32A12A3EDFCF5E6A3EBE79"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/crops/53-product-stock-only-panels.png",
+      "git_blob": "eee8262db57a2e6be204934ebbab70e602efde0c",
+      "bytes": 32103,
+      "sha256": "799E19C6629A578B0D62573E0BC2F09BEF45A553C170AC4EB25BF54CC82082B4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/00-first-launch-splash.png",
+      "git_blob": "3513c6acc69a9872eb844ebcbc266a6ee1a7aafb",
+      "bytes": 47787,
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/01-bar-workspace-sell.png",
+      "git_blob": "d8300c298fb4b36b64b3bf0771afaf89fba94287",
+      "bytes": 274234,
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/02-products-catalogue.png",
+      "git_blob": "cd4067bba09befb697b7e87041636b666b8fb5e6",
+      "bytes": 566233,
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/03-service-stock.png",
+      "git_blob": "e9bba1be40f0b76e0b590b7fd2ecc4d0e1f09dc8",
+      "bytes": 541145,
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/04-cash-and-close.png",
+      "git_blob": "bffe85e491caf099e73615d60911a594837a1e8f",
+      "bytes": 489192,
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/05-open-tabs.png",
+      "git_blob": "3f7048809a08fe9f3ebb204edc9f7ba9de305f8d",
+      "bytes": 503352,
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/06-manage-workspace.png",
+      "git_blob": "18b9a004cc5749ae50f182af63df731e9e41535b",
+      "bytes": 671924,
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/07-opening-shift.png",
+      "git_blob": "fbf2e70a293d78e1738919e4e827323a81641291",
+      "bytes": 549207,
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/08-till-unlock.png",
+      "git_blob": "9536b77d3656538ed0ac278c4494013346b197fa",
+      "bytes": 214061,
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/09-payment-panel.png",
+      "git_blob": "fbb9f1936cccef70d91c11b36b2530ec8b6c3fa1",
+      "bytes": 293527,
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/10-sales-report.png",
+      "git_blob": "9ca1f409f360757c51fce950fd354e92a3df8af8",
+      "bytes": 517755,
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/11-customers-loyalty.png",
+      "git_blob": "daf5046c8f6a24518dc857535a3c555304f1d878",
+      "bytes": 506727,
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/12-expense-register.png",
+      "git_blob": "7a1f5889e102bdd63bc577054b10d3f2e8698e30",
+      "bytes": 548948,
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/13-split-dialog.png",
+      "git_blob": "5dcb14f591da11cb53f9ba0f5d1c2192917582ba",
+      "bytes": 21716,
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/14-transfer-waiter.png",
+      "git_blob": "f551b6364832b3f9ebacb227c49028cc88a03b81",
+      "bytes": 81672,
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/15-tab-recovery-inbox.png",
+      "git_blob": "7e8904a9e9b8ecc5c9e8242a7245c5436b01656d",
+      "bytes": 167583,
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/17-completed-receipt.png",
+      "git_blob": "50124a5e1d86b51d5bd14bb6a3931e3757ece338",
+      "bytes": 25809,
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/18-sale-detail-reprint.png",
+      "git_blob": "6005934c8128d57c3ed83bf73382a12fdb4d74da",
+      "bytes": 19963,
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/19-sale-correction-request.png",
+      "git_blob": "7ce2438c3af7ea84212b0ae35eee813b45cd2c43",
+      "bytes": 399587,
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/20-product-edit.png",
+      "git_blob": "4ce0f361abb87e88a1cb6373f34d4b73fc13ed1f",
+      "bytes": 493433,
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/21-stock-delivery.png",
+      "git_blob": "38fdd0b48fabd320f78f1eea5cd366737ac65fbf",
+      "bytes": 113894,
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/22-stock-count.png",
+      "git_blob": "96d27b938bddceb367a7f0f77798ab4c169f2a51",
+      "bytes": 49070,
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/23-operator-cashup.png",
+      "git_blob": "f64fb9e3347fb533fe93e79f7327ada1eb799298",
+      "bytes": 164132,
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/24-manager-cashup-review.png",
+      "git_blob": "0dd5c52da9702d6159e01d4555ef101667f1beb7",
+      "bytes": 489291,
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/25-manager-cashup-approval.png",
+      "git_blob": "9062495bd7d6744d81b58bce2fc353ec13e74e6e",
+      "bytes": 432087,
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/26-count-all.png",
+      "git_blob": "0c8518d43236857b2c3b55494e520b0f387fed08",
+      "bytes": 35977,
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/27-mesh-identity-warning.png",
+      "git_blob": "3287bab90f75a450d1b19f1042a99aac1515901c",
+      "bytes": 7151,
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/28-mesh-network-warning.png",
+      "git_blob": "c4dbea8691bac90fcf021ef44af515ffd9e051fa",
+      "bytes": 63911,
+      "sha256": "E388EA28D05B939C3F348F72EAD753570D17E500066F62FE036A7E11DC530244"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/29-sales-historical-receipt.png",
+      "git_blob": "6ce5899fc68ccb427d0af4853f2d8e0f11f34ca1",
+      "bytes": 23152,
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/30-current-sell-cashier.png",
+      "git_blob": "7ac4d5c478d214728a5ac23934be90492e2115b7",
+      "bytes": 221861,
+      "sha256": "87B47B7F7C93D4C01C402615DA894DE4E81B49521FAD8C8FE81A9D5253C6C83E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/31-current-cash-payment.png",
+      "git_blob": "28a53f10aae27b7ee2eb1821aba24ad3c541bcb2",
+      "bytes": 248162,
+      "sha256": "533C7FAB6B5169401208174A62AEC515C7FAE9419C3230C8C85CBA757865AB86"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/32-current-products-manager.png",
+      "git_blob": "1e1ae931c01f86742452aeced947a2c2068575a4",
+      "bytes": 489032,
+      "sha256": "A6BC4DB2022E748233398A2269E2E317E8B0C0BD464AD4EF15E3A49926400ACB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/33-current-cash-personal.png",
+      "git_blob": "3e95f1d4a74d6df742cb849aa007113c51a00bb9",
+      "bytes": 456083,
+      "sha256": "98A287B1611558C353C2D41FC071F26BC4EC8DDBEF8B1E637645C46055578D6E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/34-current-sell-shared-drawer.png",
+      "git_blob": "fd468642d421e69eec449e010a3cacfe02c83f11",
+      "bytes": 223818,
+      "sha256": "FC26FE5CE12B9ECF2432E174879D88BB38F15E519833B650072A27C40C41FA5C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/35-current-manage-manager.png",
+      "git_blob": "6b6cc11f172dcecf0a8a0c7bdc391bbc2ac05b7e",
+      "bytes": 592319,
+      "sha256": "16AC1FCCA8CB4F7921E5941567A47DAF128925ED04D59EBDB34490019F84B747"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/36-current-sell-touch.png",
+      "git_blob": "9bba900ee9de9972288d07572b35cd5a4ee6e90b",
+      "bytes": 183837,
+      "sha256": "E00CA09E5EF065B3A8C4F0A3EF6C72C1A11AB0F8C11DC9BEC1CE6EC6D832D5C6"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/37-cashier-profile-help-guides.png",
+      "git_blob": "d991aeb47b659eeace7177b855815a76081c1c74",
+      "bytes": 244632,
+      "sha256": "FA1EDB120B2E4C9F6223F3F6FA5A544491958E3820BBA0CE41DCAA566C4B23A2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/38-cash-received-p85-p100-change-p15.png",
+      "git_blob": "8a2de17cb58fd1e1f199f861200f8b7f0fe24197",
+      "bytes": 250808,
+      "sha256": "286E557158788B4497FCFF1E51F588802E40427EBBC7AFAEBBEFC55FD75D7755"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/39-product-wizard-stock-units.png",
+      "git_blob": "d73490f469bcd65553436579b2e21d609f801089",
+      "bytes": 108765,
+      "sha256": "3F05A94DBF9ECCF46C81848164BDE68584A46B0AD5E831A79809601E52BAB18D"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/40-product-modifier-groups.png",
+      "git_blob": "86c532fd3585d211437d7642ad239e10d1bb3c50",
+      "bytes": 78925,
+      "sha256": "C5C9C8AAAFBF57393D9FA29776E1C51A2E7EB4A53ED11B70294E63522DE41D0E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/41-pool-table-product-setup.png",
+      "git_blob": "6ed64ff417ddb05d53b686ca96206a3bff70b39c",
+      "bytes": 131624,
+      "sha256": "77D6CDDD7C15BEAC352FB082D10EC6FA42B86387F81702616DF18ED252BDE99B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/42-shared-drawer-opening.png",
+      "git_blob": "1593f52495092d7de6e5fd5d37331e04965019f7",
+      "bytes": 78955,
+      "sha256": "0D7D045905A9A2350AC4F92A33026F9007C3FE7CBCAD48982BEB8FE108B9404A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/43-shared-drawer-movements-handover.png",
+      "git_blob": "583043ed1672611281956cf38007ccc5c8707910",
+      "bytes": 123462,
+      "sha256": "14B95217739AFA63E0B8651B9DEBE77C1988AA43C32CA962D55A4AF50031EF91"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/44-shared-drawer-blind-close.png",
+      "git_blob": "7753df494c6f72f10aeccf991db996088bd938a1",
+      "bytes": 107510,
+      "sha256": "CCD4ADA589062D19BBBB67F5C209857122DBF7231CAE3267B7D4853CB1F7ECA2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/45-product-pending-publication.png",
+      "git_blob": "c21d5605c084738280290c3072ea15c116054836",
+      "bytes": 484510,
+      "sha256": "D593967BF06F881DC18B991D95859B55EACA6D9505B82550C96D7B66A8CE3C71"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/46-product-no-stock-tracking.png",
+      "git_blob": "788b4e53f4f474e480e9c421af3059c4b32386e9",
+      "bytes": 121323,
+      "sha256": "E40108FC330DF5CC930DAAB27F3E684AB84FE5133DA1312F16BFF030403116BA"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/47-product-pack-options.png",
+      "git_blob": "f20f5fd37a6f13eace962aa1794fe53998a5a9a8",
+      "bytes": 108854,
+      "sha256": "15B53E3F0920973F6B34FCA9D242D23C5AEFC5C216B5007828F0A0B438F0C668"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/48-product-stock-only-mode.png",
+      "git_blob": "9daf907b33ab4b18d6ae60e20676e927d08662a9",
+      "bytes": 146108,
+      "sha256": "3A8CBDE9906C34AE2BEC460D0D239513897A98828A721F704A5E5424FF77AD7C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/49-manager-cash-close-review.png",
+      "git_blob": "b45811188009a973361b4e0f579c82d38c5949ce",
+      "bytes": 104532,
+      "sha256": "8E38361E0685C287D95A91143F4056DF9394C2C99852B8B7DDE25D75E73ADAF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/50-po-receive-location-dialog.png",
+      "git_blob": "a5966e4e42de89271e6d715eb95664241567fb05",
+      "bytes": 15731,
+      "sha256": "12792419AEFD85F035022815F008592B5193312EC8671497107DCF0CAAA6B94E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/51-historical-receipt-overlay.png",
+      "git_blob": "82337456ef96c882fa824d053e450ab8f374a76d",
+      "bytes": 160821,
+      "sha256": "6F82635BFF7E89EB7251F11FA80808A62D0A4C35152D97CDC4301FC01AE949CD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/52-transfer-waiter-dialog.png",
+      "git_blob": "39e0d2fbebe6be178de89938116b148f273c1471",
+      "bytes": 58821,
+      "sha256": "923D4CAE0D4FE93DC7ACCCF81D450BBC6BD8E3923C7AA986E9B27FF5E08C1826"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/screenshots/raw/53-product-stock-only-ingredient.png",
+      "git_blob": "9728894f581f76a2c6eee42a6f400bcf3a0e9697",
+      "bytes": 146561,
+      "sha256": "A5D07D3AD3DC8078E184CC800A9CB0DD1E5DC480185B36A53171D60B1519F757"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-07-v5/task-page-ranges.csv",
+      "git_blob": "228cf96d59cacec5b1b2c70d5c0493e4b57a84b7",
+      "bytes": 16830,
+      "sha256": "68528D289ED62DBB6B41DA2E56E1D4FF623DFC1611687E0EC66DC1B0E3761F68"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/build_candidate.py",
+      "git_blob": "36d56e9854ca66bbc8bbc8d07b138388896ae7b6",
+      "bytes": 27393,
+      "sha256": "F0F5A5D078D1F18170B81545AA371514896C1CA5FB540EB9E9F2C4783FA3B2BD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/content/candidate-content.json",
+      "git_blob": "843dfb06060b2e2a737540ccb422132118da53ca",
+      "bytes": 184866,
+      "sha256": "5EBD9E5899E4EA87F6A1C16BE361BC91B5CA6E9DAC491D55F9D226D086E6E973"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/content/manual-source.md",
+      "git_blob": "0df26e329fd1735cdb76b47d41872f7ca3825962",
+      "bytes": 127958,
+      "sha256": "6BBF9B7379FB889658355A745C1ADB8B46571FFCA92B2D57D1FB1E9DE5F4F096"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/content/quick-start-source.md",
+      "git_blob": "27f47a5501fc541a8b306d5e12c88458f4562420",
+      "bytes": 7574,
+      "sha256": "76563C0AC641E025883661083639B2B78C7FEE6DC42B48536C6C698B050396F1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/evidence/quick-start-references.json",
+      "git_blob": "90b9b94df131ad49f94fc0cd7bbfc267566eb7da",
+      "bytes": 566,
+      "sha256": "9F27834BCBF992C8A3A55164DA825135FEE0EC8FC6A277FF61A9EB78D2D2E854"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/evidence/shift-captures-v6.json",
+      "git_blob": "82cb7ef03b7acd77ce1e3635cf0038609f22b2fa",
+      "bytes": 4265,
+      "sha256": "C7084197B6BFFCA754A96928CD03C33E289A21E99D4EB3F0DFEAF2487D426C2B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/evidence/transfer-capture-v6.json",
+      "git_blob": "5582a365f13449618ff7275f2947dfbd2b745750",
+      "bytes": 1089,
+      "sha256": "070CFA850B4E27180399FBB14CA74E587278A90960749F873319E2ACF7A34796"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/evidence/verify_v6_candidate.py",
+      "git_blob": "aed9dec3a419f52249c22e148bf864fa6e58f4b9",
+      "bytes": 20038,
+      "sha256": "53C42A3F57F4477D26DF664D048BD618E885A43440BCE54FA22AF0AAF96D31B5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/route-coverage.csv",
+      "git_blob": "72921036479e1ab7c911db431688b61162825ff2",
+      "bytes": 58212,
+      "sha256": "F81D64589B55DC77F83894B6125E62F7FE9079BAED19BFE0C4CA5B40D14398FD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots.csv",
+      "git_blob": "7c0bcfffa3dcc92e76825d35996f88a20ccf4cd0",
+      "bytes": 18444,
+      "sha256": "FFF4874C258475CDDB9EEF54429A2B087B06DB29D6D600B36B40262BC4FEB129"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/00-first-launch-splash.png",
+      "git_blob": "3513c6acc69a9872eb844ebcbc266a6ee1a7aafb",
+      "bytes": 47787,
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/01-bar-workspace-sell.png",
+      "git_blob": "d8300c298fb4b36b64b3bf0771afaf89fba94287",
+      "bytes": 274234,
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/02-products-catalogue.png",
+      "git_blob": "cd4067bba09befb697b7e87041636b666b8fb5e6",
+      "bytes": 566233,
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/03-service-stock.png",
+      "git_blob": "e9bba1be40f0b76e0b590b7fd2ecc4d0e1f09dc8",
+      "bytes": 541145,
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/04-cash-and-close.png",
+      "git_blob": "bffe85e491caf099e73615d60911a594837a1e8f",
+      "bytes": 489192,
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/05-open-tabs.png",
+      "git_blob": "3f7048809a08fe9f3ebb204edc9f7ba9de305f8d",
+      "bytes": 503352,
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/06-manage-workspace.png",
+      "git_blob": "18b9a004cc5749ae50f182af63df731e9e41535b",
+      "bytes": 671924,
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/07-opening-shift.png",
+      "git_blob": "fbf2e70a293d78e1738919e4e827323a81641291",
+      "bytes": 549207,
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/08-till-unlock.png",
+      "git_blob": "9536b77d3656538ed0ac278c4494013346b197fa",
+      "bytes": 214061,
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/09-payment-panel.png",
+      "git_blob": "fbb9f1936cccef70d91c11b36b2530ec8b6c3fa1",
+      "bytes": 293527,
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/10-sales-report.png",
+      "git_blob": "9ca1f409f360757c51fce950fd354e92a3df8af8",
+      "bytes": 517755,
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/11-customers-loyalty.png",
+      "git_blob": "daf5046c8f6a24518dc857535a3c555304f1d878",
+      "bytes": 506727,
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/12-expense-register.png",
+      "git_blob": "7a1f5889e102bdd63bc577054b10d3f2e8698e30",
+      "bytes": 548948,
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/13-split-dialog.png",
+      "git_blob": "5dcb14f591da11cb53f9ba0f5d1c2192917582ba",
+      "bytes": 21716,
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/14-transfer-waiter.png",
+      "git_blob": "f551b6364832b3f9ebacb227c49028cc88a03b81",
+      "bytes": 81672,
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/15-tab-recovery-inbox.png",
+      "git_blob": "7e8904a9e9b8ecc5c9e8242a7245c5436b01656d",
+      "bytes": 167583,
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/17-completed-receipt.png",
+      "git_blob": "50124a5e1d86b51d5bd14bb6a3931e3757ece338",
+      "bytes": 25809,
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/18-sale-detail-reprint.png",
+      "git_blob": "6005934c8128d57c3ed83bf73382a12fdb4d74da",
+      "bytes": 19963,
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/19-sale-correction-request.png",
+      "git_blob": "7ce2438c3af7ea84212b0ae35eee813b45cd2c43",
+      "bytes": 399587,
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/20-product-edit.png",
+      "git_blob": "4ce0f361abb87e88a1cb6373f34d4b73fc13ed1f",
+      "bytes": 493433,
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/21-stock-delivery.png",
+      "git_blob": "38fdd0b48fabd320f78f1eea5cd366737ac65fbf",
+      "bytes": 113894,
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/22-stock-count.png",
+      "git_blob": "96d27b938bddceb367a7f0f77798ab4c169f2a51",
+      "bytes": 49070,
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/23-operator-cashup.png",
+      "git_blob": "f64fb9e3347fb533fe93e79f7327ada1eb799298",
+      "bytes": 164132,
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/24-manager-cashup-review.png",
+      "git_blob": "0dd5c52da9702d6159e01d4555ef101667f1beb7",
+      "bytes": 489291,
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/25-manager-cashup-approval.png",
+      "git_blob": "9062495bd7d6744d81b58bce2fc353ec13e74e6e",
+      "bytes": 432087,
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/26-count-all.png",
+      "git_blob": "0c8518d43236857b2c3b55494e520b0f387fed08",
+      "bytes": 35977,
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/27-mesh-identity-warning.png",
+      "git_blob": "3287bab90f75a450d1b19f1042a99aac1515901c",
+      "bytes": 7151,
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/28-mesh-network-warning.png",
+      "git_blob": "0326be546e51ea86ef22e161f8269692889e1f3e",
+      "bytes": 6863,
+      "sha256": "FAC9904E0580011D1F1A63B24C22817FE9C56335AB0C76C76D845927D7A308A0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/29-sales-historical-receipt.png",
+      "git_blob": "6ce5899fc68ccb427d0af4853f2d8e0f11f34ca1",
+      "bytes": 23152,
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/00-first-launch-splash-annotated.png",
+      "git_blob": "fd691b23efcbc51388309f899d170f11327cc32f",
+      "bytes": 43353,
+      "sha256": "B39008DB46A316CEE29639AB123E899967FA0C29A4389FA16E8D99305AD9DFE1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/01-bar-workspace-sell-annotated.png",
+      "git_blob": "853eabadbc532c93a5efb2a0bd4077a1d020fa4e",
+      "bytes": 228676,
+      "sha256": "4EF9E7C513F8F0082A19C392A28C3C40E4FAE34631A006DBAE575670582D51D6"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/02-products-catalogue-annotated.png",
+      "git_blob": "fbf2eb76560d1d07a2142582091bb591130c10fc",
+      "bytes": 388012,
+      "sha256": "4ED9D1D13533C43D461A7B83E2135BCCFA7715CA34AA6E356D7B454F514E65B3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/03-service-stock-annotated.png",
+      "git_blob": "d90311447ef9c127e65aea0ee510495702065606",
+      "bytes": 393316,
+      "sha256": "9D9DA8E343EB2CBF0CFB83BE57B86D2E2807C435CC0D575F2705EA45A3756599"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/04-cash-and-close-annotated.png",
+      "git_blob": "55cb9f0e37add67efc231f7bb50491e1725b436a",
+      "bytes": 410566,
+      "sha256": "BCF594C878CC68F42935B091CEDAA7F48786AB64EE096F8F4F9D016A54E5B5D1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/05-open-tabs-annotated.png",
+      "git_blob": "630dd09197edf0fd173bfa782217a43a66496552",
+      "bytes": 411718,
+      "sha256": "48E23A6AAFC9DD74F0C68126C74A0C860AE6E2F51702EBF458BEA5DB81E48699"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/06-manage-workspace-annotated.png",
+      "git_blob": "5f016fc5ed3f7522f9079eebf0aab5026666e333",
+      "bytes": 569722,
+      "sha256": "2AEDEA41BA30469690693B0E6045243E772FA5BCC2827A6DF0341D253BE0AB1F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/07-opening-shift-annotated.png",
+      "git_blob": "39ab897dbf82edf1bbbc23ca8adc350d82db0edf",
+      "bytes": 447106,
+      "sha256": "DC3A7C441FEDD43C13B970E26094EF1595F5525EF8AF140FE55D38A706D62B68"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/08-till-unlock-annotated.png",
+      "git_blob": "64e7fdd92131e1705ca83d71c887e22a59663149",
+      "bytes": 187671,
+      "sha256": "CAF9317E2AF1E6F5495CFAC3F5883539C3A4A79D4A6E869C0230C82F33243FAF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/09-payment-panel-annotated.png",
+      "git_blob": "557b6de25302d23c7e0e5a443a1cc2631c5fcbab",
+      "bytes": 238622,
+      "sha256": "2311049562B49F453809F50685630C2B87AF64F477FF43313DEF18573CA6F770"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/10-sales-report-annotated.png",
+      "git_blob": "3a9e33f9b9b3f2acffba3a3a562f93cb0acf7dd6",
+      "bytes": 444561,
+      "sha256": "23E486622E383D617B4F6B2434CCA39AF429C0179E287CD436BE28D487F8F2CE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/11-customers-loyalty-annotated.png",
+      "git_blob": "7a33585fc419ef3b5f8d53db8f87b243c4f1d27e",
+      "bytes": 412523,
+      "sha256": "0D9547A67EE6B734757771628D5BDB5DDCF3CC5DEF03C3C4933973F7FEF21EF2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/12-expense-register-annotated.png",
+      "git_blob": "2526f6a4a257779765f8fe1555338911c35578db",
+      "bytes": 440875,
+      "sha256": "1A1D7C359CA5A47A1828833626BA2CBD73DCFFEBC97B3126D9A231B57A3110C0"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/13-split-dialog-annotated.png",
+      "git_blob": "faa80bbad092fb52298a74b663d3f7e9519683e0",
+      "bytes": 24813,
+      "sha256": "4472B0DDB5B1340C2CCF276E565A6289BB59867E3481E863918B8E93900E00F5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/14-transfer-waiter-annotated.png",
+      "git_blob": "ae9d5d8f2aac4ab497c904c18cf258938477d8a6",
+      "bytes": 48327,
+      "sha256": "A4B53BBBB6E06C70B37BF8A5942C6C5575C8DAE21CF4DFB67AF2906955D53724"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/15-tab-recovery-inbox-annotated.png",
+      "git_blob": "77c2f30ed760796973bcdb5deabc7346f7301cab",
+      "bytes": 154739,
+      "sha256": "D5DC6A6354AD8667FD7B111409B063E278A939E7ECC896FE1F785C7A52136AD5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/17-completed-receipt-annotated.png",
+      "git_blob": "7aa958e3513744b5590a14964db093600a9ecb07",
+      "bytes": 32681,
+      "sha256": "23B18CDE57FB52903C82E7B7FCBB859DCF7B4577B6DA87947F5022893077CAA8"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/18-sale-detail-reprint-annotated.png",
+      "git_blob": "173d89289601052583a109d8fe292a5d59696f90",
+      "bytes": 25553,
+      "sha256": "18319E3DF03A34C759707413CD7CB40688A7FD6739CF9DABF9D8B74A857FBCCC"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/19-sale-correction-request-annotated.png",
+      "git_blob": "4d621a7959bf5ce2f3be5286db5cbf03885f5c76",
+      "bytes": 318531,
+      "sha256": "92269BDA1689A8FE26151FA1305B81A27678D771FCE70F8421BA4AD57B185DD4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/20-product-edit-annotated.png",
+      "git_blob": "d8cfa0aa68987f36c7de820863eaab0d3ae81d7c",
+      "bytes": 356086,
+      "sha256": "D4944E3C1B3C8586E1F5B6D10D25C42B7919D4C6BE44A1981F657A5C972FE8BD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/21-stock-delivery-annotated.png",
+      "git_blob": "db4913f14b31102fd3aac8dc4aaad6fb5e3a9b72",
+      "bytes": 69825,
+      "sha256": "550617708B94D46DFE11D76DA6AD1A09AC24CBC3B356F1850176623B83A8CA17"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/22-stock-count-annotated.png",
+      "git_blob": "fdeac10a3623f366544a521975061e852ca5497b",
+      "bytes": 51926,
+      "sha256": "6C2FB6F36D068A951A68F0ADD8D387084851898B979CF3E28366D7F32011171E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/23-operator-cashup-annotated.png",
+      "git_blob": "14800117dbbcc1e1b794bcf3617ec369c4f9b0ef",
+      "bytes": 107614,
+      "sha256": "7EF8C4B5B62DA5EED3CB058763B36A8E0A46D85BA9EE0826DF8E73F7BFC595C1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/24-manager-cashup-review-annotated.png",
+      "git_blob": "bc8361a01c49855bf2a5de11e78bce1ddaf0f579",
+      "bytes": 412598,
+      "sha256": "130A57102E8F01E6ADC81195D898D9513184D56343B6776AEF9ABFB20497FCEF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/25-manager-cashup-approval-annotated.png",
+      "git_blob": "5e4298419b0fb61f6efa10e79c7d6e739799fe93",
+      "bytes": 376086,
+      "sha256": "461046E1982799E917571219485C520086B7F495EE766E1AD8099258B8A1CA43"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/26-count-all-annotated.png",
+      "git_blob": "bea450e2b62d58385eeebff7a18658b34a08a686",
+      "bytes": 42384,
+      "sha256": "A42659AADDB0AE31160068C30522341289E38BDE0790CE159DA7E6C8976C192E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/27-mesh-identity-warning-annotated.png",
+      "git_blob": "d4cbd2b54e904242c46d4c78d192f6227d053495",
+      "bytes": 6962,
+      "sha256": "88BF39D5F38112C9BB42967A00BD723B84D2460AFEF2723B62489C0FEF050EF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/29-sales-historical-receipt-annotated.png",
+      "git_blob": "7a70571d39e9ba42fb83baaaa51e1d1f4a1595bf",
+      "bytes": 29304,
+      "sha256": "0DABB27B6B9C19D9CE0432974F590FABB0A8AFA54BFBC7ADE35089868297CB20"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/29-sales-receipt-controls-and-total.png",
+      "git_blob": "aefb444742a03e782f99e8ce92d508c4205ff931",
+      "bytes": 22899,
+      "sha256": "ECD5726B555593D19DF153BCCC3DC280210DD9BDEDDC1AF335CEA05B3AD8779E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/37-cashier-profile-help-guides-annotated.png",
+      "git_blob": "a187e0edce673dc2c1bd40fc25c66df967871cde",
+      "bytes": 44734,
+      "sha256": "EBFBFD3CF276DE94C5DEA6137D6EDA6A846C8777DB29786401C7A69302E28945"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/38-cash-received-p85-p100-change-p15-annotated.png",
+      "git_blob": "0d957241fcfddcd2d188722b9639d0ca60587ed9",
+      "bytes": 20902,
+      "sha256": "EB073946EFB77F2D03406BC2D4B77DE91862779DA28155849C29496F69BD566A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/39-product-wizard-stock-units-annotated.png",
+      "git_blob": "d953207a71f2e8cd11ed6ea4abcf6c9a07e73152",
+      "bytes": 46051,
+      "sha256": "478795E094DB48CABEF6F6506C4F3F706DFD6DED83ADD962D426D6058D92C106"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/40-product-modifier-groups-annotated.png",
+      "git_blob": "1dffcabccef7a4922ee4944a670f18979161dbba",
+      "bytes": 58503,
+      "sha256": "8E92AF5760B7821D25BCDE47772BFC9B56BA4EA577037EE39FC67D6E4EAE29BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/41-pool-table-product-setup-annotated.png",
+      "git_blob": "48ccad471b2d62da16aa4e54b576904bccca3dca",
+      "bytes": 71611,
+      "sha256": "1F66C3724B5F81E691392C7CB841634A8192ED526EE3DBD1BDEC2746D56CEACA"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/42-shared-drawer-opening-annotated.png",
+      "git_blob": "73cd758e272c4e70be057813ffaa5ea35672404d",
+      "bytes": 54596,
+      "sha256": "D0ABE4A7B2DDD8F3C5D4364B4A25B1625F0A42C3B92C99D001FC4B0FBE22E544"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/43-shared-drawer-movement-entry-annotated.png",
+      "git_blob": "8e0a3908684ef290c808de5848d4aac2c772735e",
+      "bytes": 44591,
+      "sha256": "44D014C2A44EA7F142B90E21D9DD18017B111A7AD2D50470197D388AAB36AEA4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/44-shared-drawer-blind-close-annotated.png",
+      "git_blob": "a03d7846fd64a9f2afccd68d2ad7c9abb53c9cee",
+      "bytes": 79385,
+      "sha256": "21B1AD9DF59B2C19B67E51D55920AD621D4E37EC5840FC41894FE124BD6C3CFE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/45-product-pending-publication-annotated.png",
+      "git_blob": "872be3bf69488f88635d300549f49fb4d2deab25",
+      "bytes": 97093,
+      "sha256": "42DA030A182664A1D6491A04BFBECA610435E009B092DA580AE9C2CCEFA2DD1A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/46-product-no-stock-tracking-annotated.png",
+      "git_blob": "71f5d2e0839ef6b45384a4a94c44a89c347cf3e9",
+      "bytes": 84557,
+      "sha256": "7DABD77CC91FD30309FF29DE926F1745DF527E50C52C0DE2E0C4B485F50FB46D"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/47-product-pack-options-annotated.png",
+      "git_blob": "fd61635090dcf9dc2053ed3ff7325b17ba1b48f6",
+      "bytes": 75601,
+      "sha256": "82BA414D19C494946D09208A7F8B9947326E5E86AA60BF8068E7A873E80F948F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/48-product-stock-only-mode-annotated.png",
+      "git_blob": "7f0bc5889375d5fdb62ed114e4edda211ea31cd3",
+      "bytes": 99267,
+      "sha256": "B2ABC894939CB0D6976685EBC9DCBA4E5199A035A2579979A777E52E16076EDE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/annotated/52-transfer-waiter-dialog-annotated.png",
+      "git_blob": "37afb93e9e1428064ec45863e32c81d82fbda437",
+      "bytes": 38553,
+      "sha256": "0B0679DD4DBE37F820DE4AAB81896FC2287EE0FD27BB3B8C5B329355E513C3C2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/crops/28-mesh-network-note.png",
+      "git_blob": "eeca2480d7232876c0b1a244e94a5d1759b9787e",
+      "bytes": 6589,
+      "sha256": "0E25DEF71156B875E46DE8C39ECDDCA5832C73CDDD3C8D3E5C0EE42B7FC751AF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/crops/51-historical-receipt-controls-and-total.png",
+      "git_blob": "87c6f4250178644647c83682b0524fd26077f7a1",
+      "bytes": 27697,
+      "sha256": "340EA6FF07D98ED59E0A3BA62110D2FD9F30F05B1F81FD9420836762C1DD035C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/crops/52-transfer-waiter-authorization-context.png",
+      "git_blob": "e9951531f7b5e6b9785b6d8db6df1ac280d2c995",
+      "bytes": 20122,
+      "sha256": "8D978AA7167090538A5BCB0AF25B5DC0293B8043D5AF429D4D4213BD23C7A988"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/crops/52-transfer-waiter-authorization-only.png",
+      "git_blob": "9b5fe50f0d96836fc48ac66f724b481f0b77343f",
+      "bytes": 24198,
+      "sha256": "8590FD9B4B60054E4C2EF2B760E374CC685461339F32A12A3EDFCF5E6A3EBE79"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/crops/53-product-stock-only-panels.png",
+      "git_blob": "eee8262db57a2e6be204934ebbab70e602efde0c",
+      "bytes": 32103,
+      "sha256": "799E19C6629A578B0D62573E0BC2F09BEF45A553C170AC4EB25BF54CC82082B4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/crops/56-later-shared-drawer-outlet-context-v6.png",
+      "git_blob": "7293b143efebffe7bb33411b4797d373e2bab52a",
+      "bytes": 575322,
+      "sha256": "070006F6DB6DB2C9901D56DB499A3EAF3A754344B4E62B774699C78B0A8E1BE8"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/00-first-launch-splash.png",
+      "git_blob": "3513c6acc69a9872eb844ebcbc266a6ee1a7aafb",
+      "bytes": 47787,
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/01-bar-workspace-sell.png",
+      "git_blob": "d8300c298fb4b36b64b3bf0771afaf89fba94287",
+      "bytes": 274234,
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/02-products-catalogue.png",
+      "git_blob": "cd4067bba09befb697b7e87041636b666b8fb5e6",
+      "bytes": 566233,
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/03-service-stock.png",
+      "git_blob": "e9bba1be40f0b76e0b590b7fd2ecc4d0e1f09dc8",
+      "bytes": 541145,
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/04-cash-and-close.png",
+      "git_blob": "bffe85e491caf099e73615d60911a594837a1e8f",
+      "bytes": 489192,
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/05-open-tabs.png",
+      "git_blob": "3f7048809a08fe9f3ebb204edc9f7ba9de305f8d",
+      "bytes": 503352,
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/06-manage-workspace.png",
+      "git_blob": "18b9a004cc5749ae50f182af63df731e9e41535b",
+      "bytes": 671924,
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/07-opening-shift.png",
+      "git_blob": "fbf2e70a293d78e1738919e4e827323a81641291",
+      "bytes": 549207,
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/08-till-unlock.png",
+      "git_blob": "9536b77d3656538ed0ac278c4494013346b197fa",
+      "bytes": 214061,
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/09-payment-panel.png",
+      "git_blob": "fbb9f1936cccef70d91c11b36b2530ec8b6c3fa1",
+      "bytes": 293527,
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/10-sales-report.png",
+      "git_blob": "9ca1f409f360757c51fce950fd354e92a3df8af8",
+      "bytes": 517755,
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/11-customers-loyalty.png",
+      "git_blob": "daf5046c8f6a24518dc857535a3c555304f1d878",
+      "bytes": 506727,
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/12-expense-register.png",
+      "git_blob": "7a1f5889e102bdd63bc577054b10d3f2e8698e30",
+      "bytes": 548948,
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/13-split-dialog.png",
+      "git_blob": "5dcb14f591da11cb53f9ba0f5d1c2192917582ba",
+      "bytes": 21716,
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/14-transfer-waiter.png",
+      "git_blob": "f551b6364832b3f9ebacb227c49028cc88a03b81",
+      "bytes": 81672,
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/15-tab-recovery-inbox.png",
+      "git_blob": "7e8904a9e9b8ecc5c9e8242a7245c5436b01656d",
+      "bytes": 167583,
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/17-completed-receipt.png",
+      "git_blob": "50124a5e1d86b51d5bd14bb6a3931e3757ece338",
+      "bytes": 25809,
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/18-sale-detail-reprint.png",
+      "git_blob": "6005934c8128d57c3ed83bf73382a12fdb4d74da",
+      "bytes": 19963,
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/19-sale-correction-request.png",
+      "git_blob": "7ce2438c3af7ea84212b0ae35eee813b45cd2c43",
+      "bytes": 399587,
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/20-product-edit.png",
+      "git_blob": "4ce0f361abb87e88a1cb6373f34d4b73fc13ed1f",
+      "bytes": 493433,
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/21-stock-delivery.png",
+      "git_blob": "38fdd0b48fabd320f78f1eea5cd366737ac65fbf",
+      "bytes": 113894,
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/22-stock-count.png",
+      "git_blob": "96d27b938bddceb367a7f0f77798ab4c169f2a51",
+      "bytes": 49070,
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/23-operator-cashup.png",
+      "git_blob": "f64fb9e3347fb533fe93e79f7327ada1eb799298",
+      "bytes": 164132,
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/24-manager-cashup-review.png",
+      "git_blob": "0dd5c52da9702d6159e01d4555ef101667f1beb7",
+      "bytes": 489291,
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/25-manager-cashup-approval.png",
+      "git_blob": "9062495bd7d6744d81b58bce2fc353ec13e74e6e",
+      "bytes": 432087,
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/26-count-all.png",
+      "git_blob": "0c8518d43236857b2c3b55494e520b0f387fed08",
+      "bytes": 35977,
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/27-mesh-identity-warning.png",
+      "git_blob": "3287bab90f75a450d1b19f1042a99aac1515901c",
+      "bytes": 7151,
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/28-mesh-network-warning.png",
+      "git_blob": "c4dbea8691bac90fcf021ef44af515ffd9e051fa",
+      "bytes": 63911,
+      "sha256": "E388EA28D05B939C3F348F72EAD753570D17E500066F62FE036A7E11DC530244"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/29-sales-historical-receipt.png",
+      "git_blob": "6ce5899fc68ccb427d0af4853f2d8e0f11f34ca1",
+      "bytes": 23152,
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/30-current-sell-cashier.png",
+      "git_blob": "7ac4d5c478d214728a5ac23934be90492e2115b7",
+      "bytes": 221861,
+      "sha256": "87B47B7F7C93D4C01C402615DA894DE4E81B49521FAD8C8FE81A9D5253C6C83E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/31-current-cash-payment.png",
+      "git_blob": "28a53f10aae27b7ee2eb1821aba24ad3c541bcb2",
+      "bytes": 248162,
+      "sha256": "533C7FAB6B5169401208174A62AEC515C7FAE9419C3230C8C85CBA757865AB86"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/32-current-products-manager.png",
+      "git_blob": "1e1ae931c01f86742452aeced947a2c2068575a4",
+      "bytes": 489032,
+      "sha256": "A6BC4DB2022E748233398A2269E2E317E8B0C0BD464AD4EF15E3A49926400ACB"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/33-current-cash-personal.png",
+      "git_blob": "3e95f1d4a74d6df742cb849aa007113c51a00bb9",
+      "bytes": 456083,
+      "sha256": "98A287B1611558C353C2D41FC071F26BC4EC8DDBEF8B1E637645C46055578D6E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/34-current-sell-shared-drawer.png",
+      "git_blob": "fd468642d421e69eec449e010a3cacfe02c83f11",
+      "bytes": 223818,
+      "sha256": "FC26FE5CE12B9ECF2432E174879D88BB38F15E519833B650072A27C40C41FA5C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/35-current-manage-manager.png",
+      "git_blob": "6b6cc11f172dcecf0a8a0c7bdc391bbc2ac05b7e",
+      "bytes": 592319,
+      "sha256": "16AC1FCCA8CB4F7921E5941567A47DAF128925ED04D59EBDB34490019F84B747"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/36-current-sell-touch.png",
+      "git_blob": "9bba900ee9de9972288d07572b35cd5a4ee6e90b",
+      "bytes": 183837,
+      "sha256": "E00CA09E5EF065B3A8C4F0A3EF6C72C1A11AB0F8C11DC9BEC1CE6EC6D832D5C6"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/37-cashier-profile-help-guides.png",
+      "git_blob": "d991aeb47b659eeace7177b855815a76081c1c74",
+      "bytes": 244632,
+      "sha256": "FA1EDB120B2E4C9F6223F3F6FA5A544491958E3820BBA0CE41DCAA566C4B23A2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/38-cash-received-p85-p100-change-p15.png",
+      "git_blob": "8a2de17cb58fd1e1f199f861200f8b7f0fe24197",
+      "bytes": 250808,
+      "sha256": "286E557158788B4497FCFF1E51F588802E40427EBBC7AFAEBBEFC55FD75D7755"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/39-product-wizard-stock-units.png",
+      "git_blob": "d73490f469bcd65553436579b2e21d609f801089",
+      "bytes": 108765,
+      "sha256": "3F05A94DBF9ECCF46C81848164BDE68584A46B0AD5E831A79809601E52BAB18D"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/40-product-modifier-groups.png",
+      "git_blob": "86c532fd3585d211437d7642ad239e10d1bb3c50",
+      "bytes": 78925,
+      "sha256": "C5C9C8AAAFBF57393D9FA29776E1C51A2E7EB4A53ED11B70294E63522DE41D0E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/41-pool-table-product-setup.png",
+      "git_blob": "6ed64ff417ddb05d53b686ca96206a3bff70b39c",
+      "bytes": 131624,
+      "sha256": "77D6CDDD7C15BEAC352FB082D10EC6FA42B86387F81702616DF18ED252BDE99B"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/42-shared-drawer-opening.png",
+      "git_blob": "1593f52495092d7de6e5fd5d37331e04965019f7",
+      "bytes": 78955,
+      "sha256": "0D7D045905A9A2350AC4F92A33026F9007C3FE7CBCAD48982BEB8FE108B9404A"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/43-shared-drawer-movements-handover.png",
+      "git_blob": "583043ed1672611281956cf38007ccc5c8707910",
+      "bytes": 123462,
+      "sha256": "14B95217739AFA63E0B8651B9DEBE77C1988AA43C32CA962D55A4AF50031EF91"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/44-shared-drawer-blind-close.png",
+      "git_blob": "7753df494c6f72f10aeccf991db996088bd938a1",
+      "bytes": 107510,
+      "sha256": "CCD4ADA589062D19BBBB67F5C209857122DBF7231CAE3267B7D4853CB1F7ECA2"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/45-product-pending-publication.png",
+      "git_blob": "c21d5605c084738280290c3072ea15c116054836",
+      "bytes": 484510,
+      "sha256": "D593967BF06F881DC18B991D95859B55EACA6D9505B82550C96D7B66A8CE3C71"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/46-product-no-stock-tracking.png",
+      "git_blob": "788b4e53f4f474e480e9c421af3059c4b32386e9",
+      "bytes": 121323,
+      "sha256": "E40108FC330DF5CC930DAAB27F3E684AB84FE5133DA1312F16BFF030403116BA"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/47-product-pack-options.png",
+      "git_blob": "f20f5fd37a6f13eace962aa1794fe53998a5a9a8",
+      "bytes": 108854,
+      "sha256": "15B53E3F0920973F6B34FCA9D242D23C5AEFC5C216B5007828F0A0B438F0C668"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/48-product-stock-only-mode.png",
+      "git_blob": "9daf907b33ab4b18d6ae60e20676e927d08662a9",
+      "bytes": 146108,
+      "sha256": "3A8CBDE9906C34AE2BEC460D0D239513897A98828A721F704A5E5424FF77AD7C"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/49-manager-cash-close-review.png",
+      "git_blob": "b45811188009a973361b4e0f579c82d38c5949ce",
+      "bytes": 104532,
+      "sha256": "8E38361E0685C287D95A91143F4056DF9394C2C99852B8B7DDE25D75E73ADAF3"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/50-po-receive-location-dialog.png",
+      "git_blob": "a5966e4e42de89271e6d715eb95664241567fb05",
+      "bytes": 15731,
+      "sha256": "12792419AEFD85F035022815F008592B5193312EC8671497107DCF0CAAA6B94E"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/51-historical-receipt-overlay.png",
+      "git_blob": "82337456ef96c882fa824d053e450ab8f374a76d",
+      "bytes": 160821,
+      "sha256": "6F82635BFF7E89EB7251F11FA80808A62D0A4C35152D97CDC4301FC01AE949CD"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/52-transfer-waiter-dialog.png",
+      "git_blob": "39e0d2fbebe6be178de89938116b148f273c1471",
+      "bytes": 58821,
+      "sha256": "923D4CAE0D4FE93DC7ACCCF81D450BBC6BD8E3923C7AA986E9B27FF5E08C1826"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/53-product-stock-only-ingredient.png",
+      "git_blob": "9728894f581f76a2c6eee42a6f400bcf3a0e9697",
+      "bytes": 146561,
+      "sha256": "A5D07D3AD3DC8078E184CC800A9CB0DD1E5DC480185B36A53171D60B1519F757"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/53-transfer-waiter-context-v6.png",
+      "git_blob": "a354e2dd3e915281e8dabb7538568d4abd5894a3",
+      "bytes": 330573,
+      "sha256": "2188645DC0F257018BEEF797934A6DE1037AD1A73E41247502F1396173807FBC"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/54-personal-shift-start-v6.png",
+      "git_blob": "b4354934ef075a7235c9f3f548dd06d9f8dea772",
+      "bytes": 390620,
+      "sha256": "46E76419503002EC626F2712C9DCC051BC901E9C6F3911863E5B88FB61F9F2D5"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/55-shared-terminal-clock-in-v6.png",
+      "git_blob": "b944023633555ecf26f1b9aafcc8a03405440756",
+      "bytes": 405495,
+      "sha256": "3C0F6AA3EC94755782F27E8C431CB8C478BCC5C4C5C844859F71C9627D4F3106"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/screenshots/raw/56-later-shared-drawer-outlet-v6.png",
+      "git_blob": "72b9ffbf75c8fd5fccbaf9594fb48d273a16cc5f",
+      "bytes": 809039,
+      "sha256": "68D9D2155ACB20E5DC4427CE6DE07B9B5C8CFA35F9663A72023DB12D786CE2B4"
+    },
+    {
+      "file": "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/task-page-ranges.csv",
+      "git_blob": "1d4f0772fe7b2964a00ddc07eb4c1f2174c16152",
+      "bytes": 18072,
+      "sha256": "3261CDCD00EFBF2AB0DF1C8AC979721163336F011FF8B898F737A508F44B54D0"
+    }
+  ],
+  "skipped": [
+    "docs/audits/2026-10-09/bar-v10-continuation/draft-v11-sell-expanded/task-page-ranges.csv",
+    "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/pdf/Tsa-Bonno-Bar-Customer-Manual.pdf",
+    "docs/bar-manual/build/remediation-candidate-2026-10-08-v6/pdf/Tsa-Bonno-Bar-Quick-Start.pdf"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "source_commit": "7ad918195a199d69097272117e9580117455924b",
+  "files": [
+    {
+      "source": "src/renderer/src/components/hospitality-pos/HposProductWizard.jsx",
+      "fixture": "HposProductWizard.jsx.txt",
+      "historical_sha256": "700E3C9F6628E1A5CEBE224A9708A405FFA40286674A35D4098432C05390B018",
+      "current_lf_sha256": "B84927FB85D54F5BC685DD70ACB70133BA58ED25397647FB34D2794D47EFD353",
+      "git_blob": "f07be2f2e89457772b09077ddf336a05ef02ea9c",
+      "checkout": "raw"
+    },
+    {
+      "source": "src/renderer/src/components/hospitality-pos/HposStock.jsx",
+      "fixture": "HposStock.jsx.txt",
+      "historical_sha256": "FA2A59F76644DFB8C6B251F12A2F95EA96273E2A13AAF2D01C901CCE924BCB16",
+      "current_lf_sha256": "3CECCB3A53622FFD7D5A1E6CCB7793D9EB9715D21E098E65DC00CBC763C896F1",
+      "git_blob": "6999b52ea701b9396aedb96c137c46b0e7b86e0a",
+      "checkout": "crlf"
+    }
+  ],
+  "scope": "Inert historical source for the v11 raw control bindings. Current product and stock behavior is exercised by the existing rendered tests."
+}

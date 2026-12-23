@@ -696,7 +696,7 @@ export default function HposManageHub() {
               {(()=>{const p=briefing.value.grossProfit;return <>
                 <small>Revenue after returns, excluding tax and tips {amount(p.currentRevenue)} · Posted COGS {amount(p.currentCost)}</small>
                 <small>Four matching weekdays, average gross profit {amount(p.baselineProfit)}. Revenue change {amount(p.revenueDelta)} less cost change {amount(p.costDelta)} gives profit change {amount(p.profitDelta)}.</small>
-                <small>Each average is rounded to the nearest cent. Price and product mix contributions are unavailable.</small>
+                <small>Weekday totals are rounded to the nearest cent. Product breakdowns allocate rounding cents by largest remainder. Price and product mix contributions are unavailable.</small>
                 {p.productBreakdown ? <details>
                   <summary>Reconciled product changes</summary>
                   {p.productBreakdown.slice(0,10).map(row=><small key={row.id} className="block">

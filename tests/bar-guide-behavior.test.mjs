@@ -488,7 +488,11 @@ test('v5 source-derived PDF contract is red for exact v4 and green for scratch/f
 
   const verify = (label, pair, expectedPass) => {
     const args = [verifier, '--manual', pair.manual, '--quick', pair.quick, '--source-check']
-    const result = spawnSync('python', args, { encoding: 'utf8' })
+    // The frozen v5 document describes an earlier cloud-only receipt and
+    // proof viewer. Replay those two source bindings against pinned historical
+    // snapshots while still checking all other current source and PDF rules.
+    const bindings = path.join(root, 'tests', 'helpers', 'verify-bar-guide-v5-source-bindings.py')
+    const result = spawnSync('python', expectedPass ? [bindings, ...args] : args, { encoding: 'utf8' })
     assert.equal(result.status, expectedPass ? 0 : 1, label + ': ' + result.stdout + result.stderr)
     const report = JSON.parse(result.stdout)
     assert.equal(report.pass, expectedPass, label + ': ' + JSON.stringify(report.errors))

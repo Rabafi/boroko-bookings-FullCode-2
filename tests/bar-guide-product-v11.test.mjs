@@ -124,7 +124,8 @@ test('product semantics are red on exact v10 and green in scratch/current actual
  const isolatedProofScript=path.join(proofTemp,'verify_binding_evidence_v12_revalidation.py')
  fs.writeFileSync(isolatedProofScript,isolatedProofSource)
  let verify
- try{verify=spawnSync('python',[isolatedProofScript],{cwd:root,encoding:'utf8',timeout:120000,maxBuffer:2*1024*1024})}finally{fs.rmSync(proofTemp,{recursive:true,force:true})}
+ const historicalBindings=path.join(root,'tests/helpers/verify-bar-product-historical-bindings.py')
+ try{verify=spawnSync('python',[historicalBindings,isolatedProofScript],{cwd:root,encoding:'utf8',timeout:120000,maxBuffer:2*1024*1024})}finally{fs.rmSync(proofTemp,{recursive:true,force:true})}
  assert.equal(verify.error,undefined,verify.error?.message);assert.equal(verify.status,0,verify.stdout+'\n'+verify.stderr)
  const report=JSON.parse(verify.stdout);assert.equal(report.positive.independent_raw_ids,84);assert.equal(Object.keys(report.negative_fixtures).length,9)
  assert.ok(Object.values(report.negative_fixtures).every(r=>r.outcome==='EXPECTED_REJECTION'));results.push({case:'independent binding negative fixtures',report})

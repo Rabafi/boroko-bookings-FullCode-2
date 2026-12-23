@@ -1,0 +1,10 @@
+[
+  {
+    "exit": 1,
+    "task": "test:bar"
+  },
+  {
+    "exit": 0,
+    "task": "test:bar-local-ui"
+  }
+]

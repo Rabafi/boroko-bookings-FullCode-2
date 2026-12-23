@@ -6,12 +6,20 @@ const dateKey = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.te
   && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value
 const weekday = (value) => new Date(value + 'T00:00:00Z').getUTCDay()
 const safeSum = (values) => values.reduce((sum, n) => Number.isSafeInteger(sum + n) ? sum + n : NaN, 0)
+const addDays = (value, count) => {
+  const date = new Date(value + 'T00:00:00Z')
+  date.setUTCDate(date.getUTCDate() + count)
+  return date.toISOString().slice(0, 10)
+}
+const comparisonKey = (value) => typeof value === 'string' && value.length > 0 && value.length <= 200
 
 /**
  * Estimate demand from comparable complete service days. Business dates
  * are assigned by the trading calendar before this function is called.
+ * futureDays covers every service date starting at needDate for leadDays
+ * calendar days. Its comparison key identifies the verified schedule shape.
  */
-export function planStock({ needDate, balance, days, inbound, pack, safety, leadDays, minSamples = 3 }) {
+export function planStock({ needDate, balance, days, futureDays, inbound, pack, safety, leadDays, minSamples = 3 }) {
   const unavailable = (reason) => ({ available: false, reason })
   if (!dateKey(needDate) || !balance?.verified || !balance?.conversionVerified
     || !quantity(balance.onHand) || !Array.isArray(balance.unusable)
@@ -23,24 +31,48 @@ export function planStock({ needDate, balance, days, inbound, pack, safety, lead
   if (!quantity(unusable) || unusable > balance.onHand) return unavailable('Conflicting stock holds')
   const usable = balance.onHand - unusable
   if (!quantity(pack) || !pack || !quantity(safety) || !Number.isSafeInteger(leadDays)
-    || leadDays < 0 || leadDays > 365 || !Number.isSafeInteger(minSamples) || minSamples < 1
-    || !Array.isArray(days) || !Array.isArray(inbound)) return unavailable('Incomplete planning settings')
+    || leadDays < 1 || leadDays > 365 || !Number.isSafeInteger(minSamples) || minSamples < 1 || minSamples > 8
+    || !Array.isArray(days) || days.length > 366 || !Array.isArray(inbound) || inbound.length > 10000) return unavailable('Incomplete planning settings')
+  if (!Array.isArray(futureDays) || futureDays.length !== leadDays) return unavailable('Unverified future trading schedule')
+  const schedule = new Map()
+  for (const day of futureDays) {
+    if (!dateKey(day?.businessDate) || schedule.has(day.businessDate) || day.verified !== true
+      || typeof day.open !== 'boolean' || (day.open && !comparisonKey(day.comparisonKey))) return unavailable('Unverified future trading schedule')
+    schedule.set(day.businessDate, day)
+  }
+  const horizon = []
+  for (let i = 0; i < leadDays; i++) {
+    const date = addDays(needDate, i), day = schedule.get(date)
+    if (!day) return unavailable('Unverified future trading schedule')
+    if (day.open) horizon.push(day)
+  }
+  if (!horizon.length) return unavailable('No scheduled open trading days')
   const seen = new Set()
   const comparable = []
   for (const day of days) {
     if (!dateKey(day?.businessDate) || seen.has(day.businessDate)) return unavailable('Conflicting trading days')
     seen.add(day.businessDate)
-    if (day.businessDate >= needDate || weekday(day.businessDate) !== weekday(needDate)
-      || day.complete !== true || day.open !== true || day.stockout !== false) continue
-    if (day.verified !== true || !quantity(day.depletion)) return unavailable('Unverified usage')
+    if (day.businessDate >= needDate || day.complete !== true || day.open !== true || day.stockout !== false) continue
+    if (day.verified !== true || !quantity(day.depletion) || !comparisonKey(day.comparisonKey)) return unavailable('Unverified usage')
     comparable.push(day)
   }
   comparable.sort((a, b) => b.businessDate.localeCompare(a.businessDate))
-  const sample = comparable.slice(0, 8)
-  if (sample.length < minSamples) return unavailable('Insufficient history')
-  const total = safeSum(sample.map((day) => day.depletion))
-  if (!quantity(total)) return unavailable('Usage exceeds supported range')
-  if (!total) return unavailable('No recent sales')
+  // 840 is divisible by each possible sample count from one through eight.
+  // Keep the sum of daily means exact and round only once at the final target.
+  const scale = 840n, forecasts = [], sampleDates = new Set()
+  let demandScaled = 0n
+  for (const day of horizon) {
+    const sample = comparable.filter(row => weekday(row.businessDate) === weekday(day.businessDate)
+      && row.comparisonKey === day.comparisonKey).slice(0, 8)
+    if (sample.length < minSamples) return unavailable('Insufficient history')
+    const total = sample.reduce((sum, row) => sum + BigInt(row.depletion), 0n)
+    const scaled = total * (scale / BigInt(sample.length))
+    demandScaled += scaled
+    sample.forEach(row => sampleDates.add(row.businessDate))
+    forecasts.push({ businessDate: day.businessDate, sampleDates: sample.map(row => row.businessDate),
+      demandNumerator: total.toString(), demandDenominator: sample.length })
+  }
+  if (!demandScaled) return unavailable('No recent sales')
   const inboundIds = new Set()
   let eligible = 0
   for (const order of inbound) {
@@ -52,15 +84,15 @@ export function planStock({ needDate, balance, days, inbound, pack, safety, lead
       if (!quantity(eligible)) return unavailable('Inbound exceeds supported range')
     }
   }
-  // Round demand upward in integer arithmetic before rounding to order packs.
-  const rate = total / sample.length
-  const target = Number((BigInt(total) * BigInt(leadDays) + BigInt(sample.length - 1)) / BigInt(sample.length)) + safety
-  if (!quantity(target)) return unavailable('Recommendation exceeds supported range')
-  const gap = Math.max(0, target - usable - eligible)
-  const orderQuantity = Number(((BigInt(gap) + BigInt(pack) - 1n) / BigInt(pack)) * BigInt(pack))
-  if (!quantity(target) || !quantity(gap) || !quantity(orderQuantity)) return unavailable('Recommendation exceeds supported range')
+  const targetExact = (demandScaled + scale - 1n) / scale + BigInt(safety)
+  const gapExact = targetExact > BigInt(usable) + BigInt(eligible) ? targetExact - BigInt(usable) - BigInt(eligible) : 0n
+  const orderExact = ((gapExact + BigInt(pack) - 1n) / BigInt(pack)) * BigInt(pack)
+  if ([targetExact, gapExact, orderExact].some(n => n > BigInt(Number.MAX_SAFE_INTEGER))) return unavailable('Recommendation exceeds supported range')
+  const target = Number(targetExact), gap = Number(gapExact), orderQuantity = Number(orderExact)
+  // This display rate is the mean per scheduled open day over the horizon.
+  const rate = Number(demandScaled) / Number(scale) / horizon.length
   return { available: true, usable, eligibleInbound: eligible, dailyRate: rate, daysOfCover: usable / rate,
-    target, gap, orderQuantity, sampleDates: sample.map((day) => day.businessDate),
+    target, gap, orderQuantity, sampleDates: [...sampleDates].sort().reverse(), forecasts,
     coverage: 'Matching complete open service days without stockouts' }
 }
 

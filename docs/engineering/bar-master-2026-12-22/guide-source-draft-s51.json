@@ -1,0 +1,19 @@
+{
+  "status": "Unapproved source drafts only",
+  "files": [
+    {
+      "file": "Tsa-Bonno-Bar-Customer-Manual-DRAFT.pdf",
+      "pages": 19,
+      "sha256": "0e088b2f03133b34e98ebfcfb1e515f85c38cca1056e4a8405a68ebbbb0c3613",
+      "outline_entries": 53,
+      "all_pages_draft": true
+    },
+    {
+      "file": "Tsa-Bonno-Bar-Quick-Start-DRAFT.pdf",
+      "pages": 3,
+      "sha256": "5d877034658452aec70d0c8cf68c5676f161886463a97fa397476cc884bbed67",
+      "outline_entries": 15,
+      "all_pages_draft": true
+    }
+  ]
+}

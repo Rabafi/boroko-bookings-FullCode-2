@@ -3,45 +3,59 @@
   "files": [
     {
       "file": "src/renderer/src/components/hospitality-pos/bar-local/StockMovementReview.jsx",
-      "sha256": "4C212AB24F52C32CD21F240DE16C7CFFDC8A80FB4426094C3E2A510655A3D024",
       "behavior_test": "tests/bar-local/stock-movement-review.test.mjs",
       "jsx_controls": 1,
-      "review": "One scoped read-only review button. Busy and missing scope disable it. Errors and bounded evidence are visible."
+      "review": "One scoped read-only review button. Busy and missing scope disable it. Errors and bounded evidence are visible.",
+      "sha256_lf": "4C212AB24F52C32CD21F240DE16C7CFFDC8A80FB4426094C3E2A510655A3D024"
     },
     {
       "file": "src/renderer/src/components/hospitality-pos/bar-local/scannerKeyboardPolicy.js",
-      "sha256": "A7A00909C290EC7CD839F941E700C9BFFC37138AACF6D5FE415632104E5FB033",
       "behavior_test": "tests/bar-scanner-keyboard-policy.test.mjs",
       "jsx_controls": 0,
-      "review": "Pure keyboard routing policy. Focused controls retain shortcuts and terminators."
+      "review": "Pure keyboard routing policy. Focused controls retain shortcuts and terminators.",
+      "sha256_lf": "A7A00909C290EC7CD839F941E700C9BFFC37138AACF6D5FE415632104E5FB033"
     },
     {
       "file": "src/renderer/src/components/hospitality-pos/bar-local/stockMovementReview.js",
-      "sha256": "1DDE948DB0AD56D1075BEEC7BB4FCC3FCE310A816CD0339196FCC984ED996D1F",
       "behavior_test": "tests/bar-local/stock-movement-review.test.mjs",
       "jsx_controls": 0,
-      "review": "Scoped bounded movement evidence reads and conservative signal calculation."
+      "review": "Scoped bounded movement evidence reads and conservative signal calculation.",
+      "sha256_lf": "1DDE948DB0AD56D1075BEEC7BB4FCC3FCE310A816CD0339196FCC984ED996D1F"
     },
     {
       "file": "src/renderer/src/components/restaurant-accounting/accountDeactivationConfirmation.js",
-      "sha256": "B12CF0A406AD88220A3F7C8402EF004A0F5BC9A6D03219F4BC44740662137F73",
       "behavior_test": "tests/bar-local/account-deactivation-confirmation.test.mjs",
       "jsx_controls": 0,
-      "review": "Pure account deactivation confirmation checks identity, scope, active state and version."
+      "review": "Pure account deactivation confirmation checks identity, scope, active state and version.",
+      "sha256_lf": "B12CF0A406AD88220A3F7C8402EF004A0F5BC9A6D03219F4BC44740662137F73"
     },
     {
       "file": "src/renderer/src/components/restaurant-accounting/apConfirmedOperation.js",
-      "sha256": "4B3F63E5ACEC9FE9A86D3342C06C5265098837116C6B91D7C6C6C36893444CEF",
       "behavior_test": "tests/bar-local/ap-confirmed-operation.test.mjs",
       "jsx_controls": 0,
-      "review": "Local AP scope checks and stable operation retry handling."
+      "review": "Local AP scope checks and stable operation retry handling.",
+      "sha256_lf": "4B3F63E5ACEC9FE9A86D3342C06C5265098837116C6B91D7C6C6C36893444CEF"
     },
     {
       "file": "src/renderer/src/components/restaurant-accounting/apInvoiceComparison.js",
-      "sha256": "0990797F4628483905B7E8B4487215DB33B7EFB6247C5D523D9FC06489464DDF",
       "behavior_test": "tests/bar-local/ap-invoice-comparison.test.mjs",
       "jsx_controls": 0,
-      "review": "Pure duplicate and similar invoice comparison and pending-key lookup."
+      "review": "Pure duplicate and similar invoice comparison and pending-key lookup.",
+      "sha256_lf": "0990797F4628483905B7E8B4487215DB33B7EFB6247C5D523D9FC06489464DDF"
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/bar-local/LocalSlowMoverReview.jsx",
+      "behavior_test": "tests/bar-local/local-slow-mover-review.test.mjs",
+      "jsx_controls": 2,
+      "review": "Review window selection and refresh issue scoped read-only evidence requests. Results disclose direct-sale and stock coverage limits.",
+      "sha256_lf": "DBBC5CD49C7986714E02297508B5F55C090A17D40497221ADAA043ADDFBC67DB"
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/bar-local/localSlowMoverReview.js",
+      "behavior_test": "tests/bar-local/local-slow-mover-review.test.mjs",
+      "jsx_controls": 0,
+      "review": "Joins scoped stock and direct-sale evidence at one watermark. Incomplete or mismatched data fails closed.",
+      "sha256_lf": "D9A09982786D78AD225F13D9CF5E42FACF660C3C7D445578D98F43A1E6F2E75E"
     }
   ]
 }

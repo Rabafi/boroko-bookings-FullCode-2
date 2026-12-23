@@ -1583,3 +1583,31 @@ html[data-hpos-density="compact"] .hpos-primary-rail{width:76px}html[data-hpos-d
 }
 .hpos-product-margin-preview p { margin: 10px 0; }
 .hpos-product-margin-preview [role="status"] { font-weight: 700; }
+
+/* The card's full-size button sits inside a clipped surface. Keep its focus
+   indicator inside the card so keyboard users can see it. */
+html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card__select:focus-visible {
+  outline: 3px solid #542b47;
+  outline-offset: -5px;
+  box-shadow: none;
+}
+.hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos-terminal button:focus-visible,
+  html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos-terminal input:focus-visible,
+  html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos-terminal select:focus-visible,
+  html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos-terminal textarea:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+  html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card__select:focus-visible {
+    outline-offset: -5px;
+    outline-color: Highlight;
+  }
+  .hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card button svg { stroke: ButtonText; }
+  .hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card button[aria-pressed="true"] svg { fill: Highlight; }
+}

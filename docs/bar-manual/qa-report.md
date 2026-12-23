@@ -153,3 +153,17 @@ Superseding the earlier candidate v11 failure status: npm run test:bar-guide-beh
 Classification: mocked renderer/component plus generated scratch-PDF regression. Not real Electron, RPC, released binary, cashier usability or offline package evidence. V8R2-03, V10-SCOPE-01, V9-02, independent approval, official manifest/package parity and ordinary cashier offline Help & guides remain open.
 
 0293/0294 guide review remains open. Check the replenishment, product-profit and incompatible-server guidance against the installed build. Capture affected screens and inspect downstream pagination before approval. No manifest was promoted.
+
+22 December 2026: S48 and S49 raw and annotated captures were visually reviewed. Source-draft pages and pagination were reviewed locally. The approved manifest remains at 1.5.7. Approved 1.5.8 PDFs, packaged guide access and independent operator review remain pending.
+
+23 December 2026: S50 raw and annotated component captures were visually inspected at 700×331 and 1080×379 pixels. The candidate shows fictional scoped records and the numbered review controls. The focused isolated Chromium regression passed for review-window changes, stale and wrong-scope refusal, refresh and late replies. The draft PDF and downstream page review are recorded separately. Independent approval, installed guide access and packaged verification remain open. The approved PDFs and manifest remain unchanged.
+
+The unapproved S50 source draft in `.tmp/bar-guide-source-draft-2026-12-22/s50-20261223/` has 19 manual pages (SHA-256 `1098476F78F96B1B7E66B53B3F07137481EF9AF53AAAA02641568B327B31B43B`) and 3 Quick Start pages (SHA-256 `2CA513F43ABD3BDCD000E47BFCBEBF6ECBBEE9DFBDE54C878B9E422B42F35634`). The manual has 52 bookmarks and Quick Start has 15. Manual pages 10, 11, 18 and 19 and all three Quick Start pages were rendered and visually reviewed. The new procedure is on page 10 and S50 is on page 19, with matching bookmarks. Page 18 retains S48 and S49; page 19 has the S50 caption. The screenshot is best read at PDF zoom. The source-draft tests passed 2/2. This review is internal and does not approve or package either document.
+
+23 December 2026: S51 was captured from the real replacement wizard with a fictional unavailable escrow session. The raw 760×249 and annotated 1110×249 images were visually inspected. The warning, its preservation and support guidance, and the disabled import action are visible. The isolated browser fixture verified the action was disabled. Installed recovery and guide access remain unproved. The capture awaits approval.
+
+The unapproved S51 drafts in `.tmp/bar-guide-source-draft-2026-12-22/s51-20261223/` have 19 manual pages (SHA-256 `0E088B2F03133B34E98EBFCFB1E515F85C38CCA1056E4A8405A68EBBBB0C3613`) and 3 Quick Start pages (SHA-256 `5D877034658452AEC70D0C8CF68C5676F161886463A97FA397476CC884BBED67`). The manual has 53 bookmarks and Quick Start has 15. Manual pages 3, 4, 18 and 19 and all Quick Start pages were rendered and visually reviewed. The warning is on manual page 3 and Quick Start page 2. S51 and its matching bookmark are on manual page 19. The source-draft tests passed 2/2. These drafts remain unapproved and unpackaged.
+
+## S52 keyboard focus
+
+The raw and annotated fictional card captures were visually reviewed. Check the final PDF placement and text size during guide approval. The approved manifest and packaged guides remain unchanged.

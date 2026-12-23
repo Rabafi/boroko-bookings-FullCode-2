@@ -1,3 +1,11 @@
+## 2026-12-23 · Bar and Command Central qualification
+
+Current local source builds and typechecks passed. The isolated service matches migration 0294 and the 160-command, 107-query handshake. The full Bar gate remains open on approved guides, and the final recovery-guidance changes have focused regression evidence. All 38 steps and 157 cards remain mapped with all three gates open. See [current qualification](docs/engineering/bar-master-2026-12-22/qualification-current.md) for exact results, installer identity, disk headroom and installed or staged proof still required. The retained unsigned installer predates the final source changes. No production deployment or public release occurred.
+
+## 2026-12-22 - Current Bar and Command Central candidate
+
+The current unsigned Windows x64 1.5.8 diagnostic passed installer payload verification, isolated unpacked startup and 31 local UI checks. Isolated PostgreSQL gates passed 101/24/1 and the focused licence gate passed 6/6. See [current qualification](docs/engineering/bar-master-2026-12-22/qualification-current.md) for the artifact hash, evidence and open gates. All 38 steps and 157 source cards remain mapped, with all three phase gates open. No production deployment or public release occurred.
+
 ## 2026-12-22 — Bar and Command Central 0292 follow-up
 
 The follow-up source adds saved count-selection evidence, read-only movement review, active-account expense comparisons and local service-version guidance. The corrected 0292 migration and installer remain unqualified because the isolated test volume fell below its 3 GiB free-space floor. See [0292 qualification](docs/engineering/bar-master-2026-12-22/qualification-0292.md). The latest verified diagnostic installer remains the unsigned 0291 candidate.

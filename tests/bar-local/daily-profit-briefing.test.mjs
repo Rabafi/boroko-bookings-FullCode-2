@@ -96,3 +96,59 @@ test('product changes require per-journal posted evidence and reconcile to the t
   }
   assert.equal((await loadBriefingGrossProfit(query, briefing)).productBreakdown, null)
 })
+
+const money = cents => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`
+function productQuery(values, reverse = false) {
+  return async (name, filters) => {
+    const reply = await query(name, filters)
+    if (name === 'accounting.accounts.list') return reply
+    const products = values[dates.indexOf(filters.from)]
+    const revenue = products.reduce((n, p) => n + p[1], 0)
+    const cost = products.reduce((n, p) => n + p[2], 0)
+    if (name === 'reports.sales_controls') {
+      reply.data.net_recorded_sales = money(revenue)
+      return reply
+    }
+    const j = reply.data[0]
+    j.lines = [
+      { account_code: '1000', debit: money(revenue), credit: '0', description: 'Tender' },
+      { account_code: '4000', debit: '0', credit: money(revenue), description: 'Sales revenue' },
+      { account_code: '5000', debit: money(cost), credit: '0', description: 'Cost of goods sold' },
+      { account_code: '1200', debit: '0', credit: money(cost), description: 'Inventory relieved' }
+    ]
+    const rows = products.map(([idNumber, r, c]) => ({ product_id: id(idNumber), name: `Product ${idNumber}`, revenue: money(r), cost: money(c) }))
+    j.product_profit_evidence = { basis: 'posted_direct_sale_lot_cost_v1', rows: reverse ? rows.reverse() : rows }
+    return reply
+  }
+}
+
+test('fractional product averages allocate cents deterministically and reconcile', async () => {
+  const values = [
+    [[50,200,50],[51,200,50]], [[50,100,50],[51,100,50]],
+    [[50,100,50],[51,100,50]], [[50,1,1],[51,1,1]], [[50,1,1],[51,1,1]]
+  ]
+  const p = await loadBriefingGrossProfit(productQuery(values), briefing)
+  const reversed = await loadBriefingGrossProfit(productQuery(values, true), briefing)
+  assert.deepEqual(p.productBreakdown, reversed.productBreakdown)
+  assert.equal(p.productRounding, 'largest_remainder_cents')
+  const a = p.productBreakdown.find(row => row.id === id(50))
+  const b = p.productBreakdown.find(row => row.id === id(51))
+  assert.deepEqual([a.baselineRevenue, b.baselineRevenue], [51,50])
+  assert.deepEqual([a.baselineCost, b.baselineCost], [26,25])
+  assert.equal(p.productBreakdown.reduce((n, row) => n + row.change, 0), p.profitDelta)
+  assert.equal(p.productBreakdown.reduce((n, row) => n + row.revenueChange, 0), p.revenueDelta)
+  assert.equal(p.productBreakdown.reduce((n, row) => n + row.costChange, 0), p.costDelta)
+})
+
+test('largest remainders win before product ID and absent products contribute zero', async () => {
+  const values = [
+    [[50,200,50],[51,200,50]], [[50,100,50],[51,100,50]],
+    [[50,100,50],[51,100,50]], [[51,101,51]], [[50,1,1],[51,101,51]]
+  ]
+  const p = await loadBriefingGrossProfit(productQuery(values), briefing)
+  const a = p.productBreakdown.find(row => row.id === id(50))
+  const b = p.productBreakdown.find(row => row.id === id(51))
+  assert.deepEqual([a.baselineRevenue,b.baselineRevenue], [50,101])
+  assert.deepEqual([a.baselineCost,b.baselineCost], [25,51])
+  assert.equal(a.change + b.change, p.profitDelta)
+})

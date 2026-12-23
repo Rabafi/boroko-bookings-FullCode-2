@@ -143,6 +143,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
     if (!api?.serverSetupStatus) return null
     const current = await api.serverSetupStatus()
     setSetup(isRecord(current) ? current : null)
+    if (current?.replacement_escrow_session) setKeySource(current.replacement_escrow_session === 'available' ? 'vendor_escrow' : 'owner_bundle')
     if (current?.workflow === 'replacement_restore') setStep('local')
     return current
   }, [])
@@ -166,6 +167,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
       if (!active) return
       if (isRecord(currentSetup)) {
         setSetup(currentSetup)
+        if (currentSetup.replacement_escrow_session) setKeySource(currentSetup.replacement_escrow_session === 'available' ? 'vendor_escrow' : 'owner_bundle')
         if (currentSetup.workflow === 'replacement_restore') setStep('local')
       }
       if (isRecord(currentPrepared) && currentPrepared.prepared === true) setPrepared(currentPrepared)
@@ -300,6 +302,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
   }
 
   const importJournal = async () => run('journal', async () => {
+    if (setup?.replacement_escrow_session === 'unavailable') throw new Error('Preserve the saved candidate and contact support to continue recovery.')
     const result = await barApi().serverSetupImportReplacementJournal({ recovery_key: recoveryKey.trim() })
     setRecoveryKey('')
     if (result?.canceled || result?.cancelled) return
@@ -311,6 +314,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
   const replayOperation = async (event) => {
     event.preventDefault()
     await run('replay', async () => {
+      if (setup?.replacement_escrow_session === 'unavailable') throw new Error('Preserve the saved candidate and contact support to continue recovery.')
       const request = {
         operation_id: operationId.trim(),
         recovery_key: recoveryKey.trim(),
@@ -328,6 +332,7 @@ export default function BarReplacementRestoreWizard({ onClose }) {
   }
 
   const candidateAction = async (action) => run(action, async () => {
+    if (setup?.replacement_escrow_session === 'unavailable') throw new Error('Preserve the saved candidate and contact support to continue recovery.')
     if (!candidateId) throw new Error('Refresh the isolated candidate status before continuing.')
     if (action === 'activate' && !fenceConfirmed) throw new Error('Confirm that you have the signed old-host and storage fence proof and have reconciled the listed till work.')
     const result = action === 'prepare'
@@ -348,9 +353,10 @@ export default function BarReplacementRestoreWizard({ onClose }) {
     const passphrase = recoveryPassphrase
     setRecoveryPassphrase('')
     return run('freshness-challenge', async () => {
+      if (setup?.replacement_escrow_session === 'unavailable') throw new Error('Preserve the saved candidate and contact support to continue recovery.')
       if (!candidateId || !operationIdPattern.test(candidateId)) throw new Error('Refresh the isolated candidate status before requesting a till challenge.')
       if (!operationIdPattern.test(String(deviceId || ''))) throw new Error('The registered till identity is malformed. Refresh the verified device list.')
-      if (!passphrase) throw new Error('Enter the separate recovery-key passphrase before requesting a till challenge.')
+      if (!passphrase && keySource !== 'vendor_escrow') throw new Error('Enter the separate recovery-key passphrase before requesting a till challenge.')
       const api = barApi()
       if (typeof api?.serverSetupCreateTillFreshnessChallenge !== 'function') throw new Error('This app build does not expose the local till-freshness challenge route.')
       const result = await api.serverSetupCreateTillFreshnessChallenge({ candidate_id: candidateId, device_id: deviceId, passphrase })
@@ -410,29 +416,33 @@ export default function BarReplacementRestoreWizard({ onClose }) {
       {!setup?.available && <button type="button" disabled={Boolean(busy)} onClick={() => void beginReplacementSetup()} className="justify-self-start rounded border border-[#bd755c] bg-white px-4 py-2 font-semibold text-[#87351f] disabled:opacity-60">Preflight and install the isolated replacement service</button>}
       {setup?.workflow === 'replacement_restore' && ['prepared', 'installing', 'failed'].includes(setup.phase) && <button type="button" disabled={Boolean(busy)} onClick={() => void installService()} className="justify-self-start rounded bg-[#b94d32] px-4 py-2 font-semibold text-white disabled:opacity-60">{busy === 'install' ? 'Checking installer…' : setup.phase === 'installing' ? 'Refresh Windows installer status' : setup.phase === 'failed' ? 'Retry the saved installer step' : 'Start Windows service installation'}</button>}
       {setup?.workflow === 'replacement_restore' && setup.phase === 'installed' && <>
-        <button type="button" disabled={Boolean(busy)} onClick={() => void selectRecoveryKit()} className="justify-self-start rounded border border-[#bd755c] bg-white px-4 py-2 font-semibold text-[#87351f] disabled:opacity-60">Choose cloud package or off-computer kit</button>
+        {setup.replacement_escrow_session === 'unavailable' && <div role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          <p className="font-semibold">The saved escrow key is unavailable in this app session.</p>
+          <p>Preserve the candidate and saved request. Contact support to continue recovery. Do not start another restore.</p>
+        </div>}
+        <button type="button" disabled={Boolean(busy)} hidden={setup.replacement_escrow_session === 'unavailable'} onClick={() => void selectRecoveryKit()} className="justify-self-start rounded border border-[#bd755c] bg-white px-4 py-2 font-semibold text-[#87351f] disabled:opacity-60">Choose cloud package or off-computer kit</button>
         <form onSubmit={startImport} className="grid gap-3 rounded border border-slate-200 bg-white p-3">
           <label className="grid gap-1 font-medium">Restore time{!prepared?.target_time && <input type="datetime-local" required value={targetLocal} onChange={event => setTargetLocal(event.target.value)} className="rounded border border-slate-300 px-3 py-2" />}<span className="text-xs font-normal text-slate-600">{prepared?.target_time ? `Using the selected verified point: ${prepared.target_time}` : `Device time zone: ${deviceTimezone || 'Not confirmed'}. Choose a time explicitly. There is no default.`}</span></label>
-          {keySource === 'vendor_escrow'
+          {setup?.replacement_escrow_session === 'unavailable' ? null : keySource === 'vendor_escrow'
             ? <p className="text-sm">Your signed-in recovery account supplies the key for this import.</p>
             : <label className="grid gap-1 font-medium">Recovery-key passphrase<input type="password" required minLength={12} maxLength={1024} value={recoveryPassphrase} onChange={event => setRecoveryPassphrase(event.target.value)} autoComplete="new-password" className="rounded border border-slate-300 px-3 py-2" /></label>}
-          <button disabled={Boolean(busy) || !setup.replacement_recovery_kit_selected} className="justify-self-start rounded bg-[#b94d32] px-4 py-2 font-semibold text-white disabled:opacity-60">Start isolated import</button>
+          <button disabled={Boolean(busy) || !setup.replacement_recovery_kit_selected || setup.replacement_escrow_session === 'unavailable'} className="justify-self-start rounded bg-[#b94d32] px-4 py-2 font-semibold text-white disabled:opacity-60">Start isolated import</button>
         </form>
       </>}
       {setup?.replacement_import_started && <button type="button" disabled={Boolean(busy)} onClick={() => void run('status', refreshRecovery)} className="justify-self-start rounded border border-slate-300 bg-white px-4 py-2 font-semibold disabled:opacity-60">Refresh saved import status</button>}
       {restoreStatus && <div className="rounded border border-slate-300 bg-white p-3"><p className="font-semibold">Recovery status: {stateLabel(restoreStatus)}</p>{restoreStatus.message && <p className="mt-1">{restoreStatus.message}</p>}{candidateReady && <>
         <p className="mt-1">Candidate {candidateId} remains isolated. Promotion readiness: {String(restoreStatus.promotion_ready === true)}.</p>
-        {keySource === 'vendor_escrow'
+        {setup?.replacement_escrow_session === 'unavailable' ? null : keySource === 'vendor_escrow'
           ? <p className="mt-2 text-xs text-slate-600">Your signed-in recovery account supplies the key for the till challenge and reconciliation.</p>
           : <label className="mt-2 grid gap-1 font-medium">Separate recovery-key passphrase<input type="password" value={recoveryPassphrase} onChange={event => setRecoveryPassphrase(event.target.value)} autoComplete="new-password" className="rounded border border-slate-300 px-3 py-2" /><span className="text-xs font-normal text-slate-600">Used for the one-use till challenge and fenced reconciliation. It is not saved.</span></label>}
-        <CandidateEvidence status={restoreStatus} candidate={statusCandidate} onChooseOperation={setOperationId} onCreateTillChallenge={createTillFreshnessChallenge} canCreateTillChallenge={Boolean(!busy && statusCandidate?.state === 'fenced_reconciliation' && (keySource === 'vendor_escrow' || recoveryPassphrase))} />
+        <CandidateEvidence status={restoreStatus} candidate={statusCandidate} onChooseOperation={setOperationId} onCreateTillChallenge={createTillFreshnessChallenge} canCreateTillChallenge={Boolean(!busy && setup?.replacement_escrow_session !== 'unavailable' && statusCandidate?.state === 'fenced_reconciliation' && (keySource === 'vendor_escrow' || recoveryPassphrase))} />
         <p className="mt-1 text-xs text-slate-600">Inspect and reconcile files, final WAL position, till journals and every uncertain operation before activation. After the independent old-host fence, issue one challenge per registered till, then create each device-signed hold at that till.</p>
         <div className="mt-3 grid gap-3">
           <label className="grid gap-1 font-medium">Recovery key for signed till journal import<input type="password" value={recoveryKey} onChange={event => setRecoveryKey(event.target.value)} autoComplete="off" className="rounded border border-slate-300 px-3 py-2" /></label>
-          <button type="button" disabled={Boolean(busy)} onClick={() => void importJournal()} className="justify-self-start rounded border border-slate-300 px-3 py-2">Import signed till journal</button>
-          <form onSubmit={replayOperation} className="grid gap-2 rounded border border-slate-200 p-3"><p className="font-semibold">Replay one saved operation</p><label className="grid gap-1">Exact operation ID<input required value={operationId} onChange={event => setOperationId(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><label className="grid gap-1">Recovery key<input type="password" required value={recoveryKey} onChange={event => setRecoveryKey(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><label className="grid gap-1">Actor PIN<input type="password" inputMode="numeric" value={actorPin} onChange={event => setActorPin(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><span className="text-xs text-slate-600">Or authenticate the original actor with owner email and password below.</span><label className="grid gap-1">Owner email<input type="email" value={ownerEmail} onChange={event => setOwnerEmail(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><label className="grid gap-1">Owner password<input type="password" value={ownerPassword} onChange={event => setOwnerPassword(event.target.value)} autoComplete="current-password" className="rounded border border-slate-300 px-3 py-2" /></label><button disabled={Boolean(busy)} className="justify-self-start rounded bg-[#b94d32] px-3 py-2 font-semibold text-white">Replay exact operation</button></form>
+          <button type="button" disabled={Boolean(busy) || setup?.replacement_escrow_session === 'unavailable'} onClick={() => void importJournal()} className="justify-self-start rounded border border-slate-300 px-3 py-2">Import signed till journal</button>
+          <form onSubmit={replayOperation} className="grid gap-2 rounded border border-slate-200 p-3"><p className="font-semibold">Replay one saved operation</p><label className="grid gap-1">Exact operation ID<input required value={operationId} onChange={event => setOperationId(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><label className="grid gap-1">Recovery key<input type="password" required value={recoveryKey} onChange={event => setRecoveryKey(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><label className="grid gap-1">Actor PIN<input type="password" inputMode="numeric" value={actorPin} onChange={event => setActorPin(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><span className="text-xs text-slate-600">Or authenticate the original actor with owner email and password below.</span><label className="grid gap-1">Owner email<input type="email" value={ownerEmail} onChange={event => setOwnerEmail(event.target.value)} className="rounded border border-slate-300 px-3 py-2" /></label><label className="grid gap-1">Owner password<input type="password" value={ownerPassword} onChange={event => setOwnerPassword(event.target.value)} autoComplete="current-password" className="rounded border border-slate-300 px-3 py-2" /></label><button disabled={Boolean(busy) || setup?.replacement_escrow_session === 'unavailable'} className="justify-self-start rounded bg-[#b94d32] px-3 py-2 font-semibold text-white">Replay exact operation</button></form>
           <label className="flex items-start gap-2"><input type="checkbox" checked={fenceConfirmed} onChange={event => setFenceConfirmed(event.target.checked)} className="mt-1" /><span>I have the signed old-host and storage fence proof, and I have reconciled the final WAL position, external files, till journals and uncertain operations.</span></label>
-          <div className="flex flex-wrap gap-2"><button type="button" disabled={Boolean(busy) || !fenceConfirmed || !(keySource === 'vendor_escrow' || recoveryPassphrase)} onClick={() => void candidateAction('prepare')} className="rounded border border-[#bd755c] px-3 py-2 font-semibold text-[#87351f] disabled:opacity-50">Prepare fenced reconciliation</button><button type="button" disabled={Boolean(busy) || restoreStatus.promotion_ready !== true || !fenceConfirmed || !(keySource === 'vendor_escrow' || recoveryPassphrase)} onClick={() => void candidateAction('activate')} className="rounded bg-[#b94d32] px-3 py-2 font-semibold text-white disabled:opacity-50">Activate verified replacement</button></div>
+          <div className="flex flex-wrap gap-2"><button type="button" disabled={Boolean(busy) || setup?.replacement_escrow_session === 'unavailable' || !fenceConfirmed || !(keySource === 'vendor_escrow' || recoveryPassphrase)} onClick={() => void candidateAction('prepare')} className="rounded border border-[#bd755c] px-3 py-2 font-semibold text-[#87351f] disabled:opacity-50">Prepare fenced reconciliation</button><button type="button" disabled={Boolean(busy) || setup?.replacement_escrow_session === 'unavailable' || restoreStatus.promotion_ready !== true || !fenceConfirmed || !(keySource === 'vendor_escrow' || recoveryPassphrase)} onClick={() => void candidateAction('activate')} className="rounded bg-[#b94d32] px-3 py-2 font-semibold text-white disabled:opacity-50">Activate verified replacement</button></div>
           <p className="text-xs text-slate-600">The service independently verifies the selected signed proof and candidate. The activation action stays disabled until its status reports promotion-ready.</p>
         </div>
       </>}</div>}
