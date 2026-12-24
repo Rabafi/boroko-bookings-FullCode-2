@@ -1,0 +1,83 @@
+[
+  {
+    "task": "bar",
+    "exit": 1,
+    "seconds": 1175.4,
+    "free_before": 7624863744,
+    "free_after": 7580418048,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-bar.log",
+    "sha256": "FDA23BE1B4364BBE377543B9BF31F963D4CA668BCCAB881997F53761FBBF53EB"
+  },
+  {
+    "task": "bar-local-ui",
+    "exit": 1,
+    "seconds": 271.1,
+    "free_before": 7580418048,
+    "free_after": 7580364800,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-bar-local-ui.log",
+    "sha256": "B524102D66E84B6C396CD99B93EA7EF7CEA0C812E109165C05BDB5CD47BCDAC1"
+  },
+  {
+    "task": "command-central",
+    "exit": 0,
+    "seconds": 4.0,
+    "free_before": 7580360704,
+    "free_after": 7580332032,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-command-central.log",
+    "sha256": "4C22556DF712C0A782C425D242EC04E8BA0CEB93A91A424CEF0066464F9A53A8"
+  },
+  {
+    "task": "rendered-recovery",
+    "exit": 0,
+    "seconds": 94.5,
+    "free_before": 7580332032,
+    "free_after": 7577767936,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-rendered-recovery.log",
+    "sha256": "95BD9DAC4689FF681B9153DBDE5D471E72C2240B989EA03D64694F9D757F45CB"
+  },
+  {
+    "task": "guide-behavior",
+    "exit": 0,
+    "seconds": 529.1,
+    "free_before": 7577767936,
+    "free_after": 7572643840,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-guide-behavior.log",
+    "sha256": "07CA355CDB28757D0ADD7C40DD03E85AC3C30E0D4E2E46069E61A0490CB43C7E"
+  },
+  {
+    "task": "guides",
+    "exit": 1,
+    "seconds": 1.2,
+    "free_before": 7572643840,
+    "free_after": 7572639744,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-guides.log",
+    "sha256": "687D4C2F6A746A065A79B6490C00062FDBDE76785AB4729B3376EDFE2FDE8F89"
+  },
+  {
+    "task": "manager-lint",
+    "exit": 0,
+    "seconds": 24.3,
+    "free_before": 7572639744,
+    "free_after": 7572582400,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-manager-lint.log",
+    "sha256": "E7DD7BA87B3B4122A52B58A40942635F9F0A3B5172FC1ABDCE5DFDBA7FEB3194"
+  },
+  {
+    "task": "manager-build",
+    "exit": 0,
+    "seconds": 4.7,
+    "free_before": 7572582400,
+    "free_after": 7574573056,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-manager-build.log",
+    "sha256": "2C0407B49A43E4BE82D3AC5D244840326C406B11BAA0B414ED6756635B468288"
+  },
+  {
+    "task": "renderer-ipc",
+    "exit": 1,
+    "seconds": 142.9,
+    "free_before": 7574573056,
+    "free_after": 7571980288,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-renderer-ipc.log",
+    "sha256": "355F1A5AC68C8F1D777C84BC40570FD66A0859DE39A642068EDC4FE2B922FA42"
+  }
+]

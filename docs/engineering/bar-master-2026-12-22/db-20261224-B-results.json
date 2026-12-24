@@ -1,0 +1,44 @@
+[
+  {
+    "name": "initdb",
+    "code": 0,
+    "signal": null,
+    "seconds": 14.81,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T23-10-25-869Z-7ea733c8\\initdb.log"
+  },
+  {
+    "name": "start",
+    "code": 0,
+    "signal": null,
+    "seconds": 0.708,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T23-10-25-869Z-7ea733c8\\start.log"
+  },
+  {
+    "name": "bootstrap",
+    "code": 0,
+    "signal": null,
+    "seconds": 7.194,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T23-10-25-869Z-7ea733c8\\bootstrap.log"
+  },
+  {
+    "name": "service-build",
+    "code": 0,
+    "signal": null,
+    "seconds": 23.962,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T23-10-25-869Z-7ea733c8\\service-build.log"
+  },
+  {
+    "name": "service-tests",
+    "code": 0,
+    "signal": null,
+    "seconds": 258.405,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T23-10-25-869Z-7ea733c8\\service-tests.log"
+  },
+  {
+    "name": "stop",
+    "code": 0,
+    "signal": null,
+    "seconds": 0.275,
+    "log": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T23-10-25-869Z-7ea733c8\\stop.log"
+  }
+]

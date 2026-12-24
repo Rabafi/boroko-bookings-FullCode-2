@@ -1,0 +1,12 @@
+{
+  "installer": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-20261223-trading-resume\\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe",
+  "installer_sha256": "6461135f75da137036b487bba571e15122535857061e096b28368e76b29a869f",
+  "archive_integrity": "7-Zip t passed",
+  "bar_guides": {
+    "status": "unqualified",
+    "reason": "The approved Bar guide manifest does not cover this application version."
+  },
+  "service_files_sha256_and_archive_crc_checked": 2349,
+  "source_fingerprint": "53ee3a1b9ee100de2c649bb3eda368c1c1100c5f6e2e5bcc3c7edfd6623790cd",
+  "migrations": 287
+}

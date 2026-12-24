@@ -1,0 +1,47 @@
+{
+  "scope": "Original isolated synthetic SQL qualification, before deployable migration integration",
+  "fixture_sha256": "56352962b2e8caeb342c113872ec1623c59e2695b95a60f7abfe760fc9ae629a",
+  "sql_sha256": "d8fe5d0f3999fb360b8a1eafb9d717c9037f1c7f8f0bfd1e75fa7b71a10ee2a4",
+  "runner_sha256": "898ea7b0d204e310890347fbd1cef40515fd46a268afbb62a29a86bbb997fd7d",
+  "source_draft_sha256": "217015fc403648f383b6549edf1e21068e5a68378f298e2bc431f7c0a5e2f55d",
+  "first_run": {
+    "id": "2026-12-23T06-26-26-362Z-808abcc1",
+    "outcome": "failed 42P01 outer ev alias; stopped, data retained"
+  },
+  "second_run": {
+    "id": "2026-12-23T06-27-58-927Z-9a1d608f",
+    "outcome": "1/1 passed; stop verified; successful data retired",
+    "test_log_sha256": "85bf0e70254e4498f68165c1c49f8578913a594965626aa8d91d0af6e6be5b03",
+    "retirement_sha256": "eea160a093b1edc73887eb8f38c5277be94e9d0b38ba534e0c0ccad8eda8f457"
+  },
+  "exercised": [
+    "two product sale, direct return and remaining void",
+    "wrong outlet, runtime direct execute denial",
+    "accounting without reports, reports without accounting",
+    "corrupted return lot link rejected"
+  ],
+  "not_proved": [
+    "in-place upgrade and recovery through 0295/0296",
+    "multiple lots and repeated partial returns",
+    "fractional/discount rounding, waste, recipe and post-close cases",
+    "packaged runtime, performance and production deployment"
+  ],
+  "integrated_migration_sha256": "4016de72bd6da264e1265c9eb76779cac81815a3b569945602152eb2e1293d69",
+  "integrated_test_sha256": "6bade920e9ba3440f29a5f18635e2b3731b2fe7eefcd3752bfa1278bc0d29aa6",
+  "integration_note": "Normal migration-chain installation through 0296 and focused return/void fixture passed locally. No in-place upgrade or deployed qualification is implied.",
+  "integrated_proof": {
+    "run_id": "2026-12-23T06-39-59-406Z-448542fb",
+    "scope": "Local disposable PostgreSQL, normal migration chain through 0296",
+    "tests_passed": 1,
+    "tests_failed": 0,
+    "stop": "passed; no postgres or pg_ctl processes observed",
+    "successful_data": "retired",
+    "sha256": {
+      "test_log": "14832eb538a20007924f4f79c712805a42a039a50bb10b99f52f50d794a6d4e8",
+      "results": "a0ca9b36b08be4e415b925de2da199bf22acbf700c98658c13ffa72bee401579",
+      "identity": "d89886b3329040b6b846b4cdd8730151cfb1e3c72a24a27726e2903a54a0ad18",
+      "stop_log": "6ac5acb09a88c91a0d0aaf425a895bd89d0d726ac7b1ad98b9b9ff56db1c843e",
+      "retirement": "98ae7e2570597587858dd39e238d0a87f2b68cdbb9db354b0e1bbdd7ea421a5c"
+    }
+  }
+}

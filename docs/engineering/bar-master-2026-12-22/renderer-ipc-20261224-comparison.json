@@ -1,0 +1,24 @@
+{
+  "method": "Multiset comparison by path, TypeScript code and message; line shifts ignored.",
+  "baseline": {
+    "path": "docs/engineering/typescript-migration/evidence/L02-renderer-ipc-diagnostics-2026-12-23T08-52-41-268Z.jsonl",
+    "sha256": "6a55aed45d460c3e5db27adf5e8b6a42bf916b6e6e0ac281004e0c5271a6ebf3",
+    "count": 10414
+  },
+  "current": {
+    "path": "docs/engineering/typescript-migration/evidence/L02-renderer-ipc-diagnostics-2026-12-24T00-09-20-886Z.jsonl",
+    "sha256": "eb9fb8074cbd0648e5d59a645745bdf44773f290efbc516dbd6737ae244c8da1",
+    "count": 10413
+  },
+  "added": [],
+  "removed": [
+    {
+      "diagnostic": [
+        "src/shared/commandCentralIncidents.js",
+        2531,
+        "Object is possibly 'null'."
+      ],
+      "count": 1
+    }
+  ]
+}

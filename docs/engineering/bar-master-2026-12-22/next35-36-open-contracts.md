@@ -1,13 +1,13 @@
-# NEXT-35 and NEXT-36 open contracts
+# NEXT-35 and NEXT-36 evidence still needed
 
-## Trading calendar and stockouts
+## Trading calendar and stock availability
 
-Recorded sales dates and closed shifts cannot establish every scheduled and observed open interval. Current sellability flags and lot movements cannot establish continuous historical sellable availability. Forecasts must remain unavailable when those inputs are unknown.
+Migration 0296 records scoped, versioned planned outlet hours, exceptions and time-zone boundaries. The owner editor and isolated calendar tests cover the plan. Planned hours and current balances cannot establish actual opening or historical saleable availability.
 
-A reviewed local draft proposes an owner-authorized, versioned outlet calendar with weekly intervals and dated exceptions. Seven standalone checks passed. The draft has no owner screen or executed PostgreSQL proof. Before integration, qualify its scoped grants, idempotency, concurrent revisions, effective dates and safe migration reruns in the guarded isolated database. Separate observed-day and per-product stockout evidence must cover missing tills, unresolved work, unit revisions, holds, expiry and historical clock changes. Revalidate current purchase inputs before an order.
+The stock observation reducer and certified forecast calculator accept only complete scoped evidence. They keep missing tills, mixed revisions, missing boundaries and uncertain sellability unknown. The authoritative observation source, trusted opening and closing attestations, till catch-up proof, bounded API pagination, forecast policy and the mounted purchase-draft workflow still require integration and qualification. Manual targets remain available. Do not backfill observed history from schedules or sales.
 
 ## Return and void attribution
 
-A reviewed local draft proposes read-only attribution for direct returns with exact original line, movement, lot and posted journal evidence. Seven client checks passed. Its SQL and database fixture have not run. Post-close unlinked quarantine, recipes, waste, missing history, ambiguous links and unsupported rounding remain unattributed. A qualified migration must prove original allocation caps, signed totals, scope and permissions, repeated partial returns and multiple lots. Review query plans and run the full affected database gates before adding it to the automatic migration path.
+Migration 0295 exposes linked direct return and void evidence from posted records. The isolated partial-return calculator tests cumulative rounding and per-lot caps. Unlinked quarantine, recipes, waste, missing history and ambiguous links remain unattributed. The calculator alone does not establish transactional enforcement or complete product attribution.
 
-Both drafts propose migration 0295 and require a deliberate ordering review before integration. The drafts remain outside the deployable source while the 4 GiB isolated qualification preflight is unavailable.
+Verify multi-lot partial corrections and concurrent over-return against the authoritative transaction and reconcile posted journals, including corrections in a later period. Preserve original operation identities and retain unsupported amounts as unattributed. See the current qualification report for actual test results.

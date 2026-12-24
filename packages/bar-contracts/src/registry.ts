@@ -1,6 +1,7 @@
 import { BAR_LOCAL_ERROR_CODES, BarLocalError } from './errors.js'
 import { validateLocalLogoPngDataUrl } from './localLogo.js'
 import { validateCataloguePriceBatch, validateCataloguePricePreview, validateCataloguePriceReversal, validateCataloguePriceReversalPreview } from './cataloguePriceBatch.js'
+import { validateTradingCalendar, validateTradingCalendarQuery } from './tradingCalendar.js'
 import {
   array, boolean, dateString, enumeration, fail, integer, keys, longText, money, monthString,
   object, optionalBoolean, optionalInteger, optionalMoney, optionalString, optionalUuid,
@@ -2630,6 +2631,7 @@ const commandDefinitions = {
   'staff.update': { version: 1, capability: CAPABILITIES.STAFF_MANAGE, approval: CAPABILITIES.STAFF_MANAGE, validate: validateStaffUpdate, description: 'Edit a non-owner local staff profile with independent approval and an optional service-hashed PIN reset.' },
   'staff.pin.change_own': { version: 1, capability: CAPABILITIES.POS_VIEW, approval: null, validate: validateStaffChangeOwnPin, description: 'Change the signed-in local staff member’s own PIN after verifying the current PIN.' },
   'settings.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateSettingsUpdate, description: 'Update an allowlisted versioned local setting.' },
+  'settings.trading_calendar.set': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateTradingCalendar, description: 'Schedule an owner-authorized outlet trading calendar revision.' },
   'outlet.cash_model.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateOutletCashModelUpdate, description: 'Change the selected local outlet cash model with version and drawer-safety checks.' },
   'business.profile.update': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, approval: null, validate: validateBusinessProfileUpdate, description: 'Update the versioned local business identity and contact profile with a reason.' },
   'accounting.manual.submit': {version:1,capability:CAPABILITIES.ACCOUNTING_MANAGE,approval:null,validate:validateManualJournalSubmit,description:'Submit immutable evidence for independent journal approval.'},
@@ -2855,6 +2857,8 @@ const queryDefinitions = {
   'stock.daily_count_shortlist': { version: 1, capability: CAPABILITIES.INVENTORY_APPROVE, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
   'stock.daily_count_sheet': { version: 1, capability: CAPABILITIES.INVENTORY_MANAGE, validate: (payload) => validateQueryFilters(payload, ['outlet_id']) },
   'stock.replenishment': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'horizon_days', 'limit', 'cursor']) },
+  'settings.trading_calendar': { version: 1, capability: CAPABILITIES.SETTINGS_MANAGE, validate: (payload) => validateTradingCalendarQuery(payload, false) },
+  'stock.trading_calendar_day': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateTradingCalendarQuery(payload, true) },
   'suppliers.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['search', 'include_inactive', 'limit', 'cursor']) },
   'supplier_items.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'limit', 'cursor']) },
   'purchase_orders.list': { version: 1, capability: CAPABILITIES.INVENTORY_VIEW, validate: (payload) => validateQueryFilters(payload, ['outlet_id', 'supplier_id', 'status', 'from', 'to', 'limit', 'cursor']) },

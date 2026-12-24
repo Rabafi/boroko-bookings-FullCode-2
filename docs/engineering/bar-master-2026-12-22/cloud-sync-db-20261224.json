@@ -1,0 +1,13 @@
+{
+  "kind": "guarded isolated PostgreSQL Cloud Sync service",
+  "test_log": "cloud-sync-service-tests.log",
+  "command": "node services/bar-local/scripts/run-isolated-db.mjs --test-file cloud-sync.test.mjs --test-file api-cloud-sync.test.mjs",
+  "setup": "initdb pass; pg_ctl error 87; guarded direct-start fallback verified exact disposable identity",
+  "tests": 7,
+  "passed": 7,
+  "date": "2026-12-24",
+  "scope": "Synthetic local receiver contract, acknowledgements, retries, sequence identity and transport refusals. No hosted writes.",
+  "failed": 0,
+  "log": "cloud-sync-db-20261224.log",
+  "shutdown": "PASS; runner retired successful disposable data after positive stop check"
+}

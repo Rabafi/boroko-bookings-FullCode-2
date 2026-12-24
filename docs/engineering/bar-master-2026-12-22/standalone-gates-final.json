@@ -1,0 +1,18 @@
+[
+  {
+    "task": "test:bar-local-ui",
+    "exit": 0
+  },
+  {
+    "task": "command-central",
+    "exit": 0
+  },
+  {
+    "task": "bar-rendered-recovery",
+    "exit": 0
+  },
+  {
+    "task": "test:bar-guides",
+    "exit": 1
+  }
+]

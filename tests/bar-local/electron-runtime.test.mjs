@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import { BarLocalElectronRuntime, registerBarLocalIpc } from '../../src/main/bar-local/electronRuntime.js'
 
 function fakeSafeStorage() {
@@ -830,5 +831,51 @@ test('commissioning requests a fresh process and fences local and cloud IPC if r
     runtime.close()
     await new Promise((resolve) => service.close(resolve))
     rmSync(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('desktop Main imports no service database code, so pg stays out of the Electron bundle', async () => {
+  const runtimePath = fileURLToPath(new URL('../../src/main/bar-local/electronRuntime.js', import.meta.url))
+  const runtimeSource = readFileSync(runtimePath, 'utf8')
+  // entitlementGrants.js imports the service db pool (pg); bundling it into
+  // Main makes Vite emit an unconditional "Could not resolve pg-native"
+  // throw and the app dies on load. The feature list lives in a pure module.
+  assert.doesNotMatch(runtimeSource, /services\/bar-local\/dist\/operations\/entitlementGrants\.js/)
+  assert.match(runtimeSource, /services\/bar-local\/dist\/operations\/entitlementFeatures\.js/)
+
+  const { ENTITLEMENT_FEATURES } = await import('../../services/bar-local/dist/operations/entitlementFeatures.js')
+  assert.deepEqual([...ENTITLEMENT_FEATURES], [
+    'bar_stock_purchasing_pro',
+    'bar_accounting_workforce',
+    'bar_growth_multi_outlet'
+  ])
+  assert.equal(Object.isFrozen(ENTITLEMENT_FEATURES), true)
+  const grants = await import('../../services/bar-local/dist/operations/entitlementGrants.js')
+  assert.equal(grants.ENTITLEMENT_FEATURES, ENTITLEMENT_FEATURES, 'service re-export must be the same list the desktop digest binds')
+
+  // Walk every service-dist module reachable from Main's static imports and
+  // refuse any path into the pg-backed db layer.
+  const visited = new Set()
+  const queue = []
+  for (const match of runtimeSource.matchAll(/from\s+['"]([^'"]*services\/bar-local\/dist\/[^'"]+)['"]/g)) {
+    queue.push(resolve(dirname(runtimePath), match[1]))
+  }
+  assert.ok(queue.length > 0, 'expected at least one service-dist import from electronRuntime')
+  while (queue.length > 0) {
+    const file = queue.pop()
+    if (visited.has(file)) continue
+    visited.add(file)
+    const source = readFileSync(file, 'utf8')
+    for (const match of source.matchAll(/(?:from|import)\s+['"]([^'"]+)['"]/g)) {
+      const specifier = match[1]
+      assert.notEqual(specifier, 'pg', `${file} must not import pg into the Electron Main bundle`)
+      if (specifier.startsWith('.')) {
+        const next = resolve(dirname(file), specifier)
+        if (next.includes(`${join('services', 'bar-local', 'dist')}`) && existsSync(next)) queue.push(next)
+      }
+    }
+  }
+  for (const file of visited) {
+    assert.equal(file.endsWith(join('dist', 'db.js')), false, `${file} is the pg-backed service db layer and must stay out of Main`)
   }
 })

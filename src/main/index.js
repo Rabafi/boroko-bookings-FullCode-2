@@ -5173,7 +5173,8 @@ app.whenReady().then(async () => {
     // authority. Fence hosted transports until the cloud workspace is active.
     if (hostManagedWorkspaces) registerLocalBarModeDetector(() => !workspaceHost.isCloudActive())
     if (barLocalRuntime.training && barLocalRuntime.status().configured) {
-      await barLocalRuntime.trainingSupervisor?.start(barLocalRuntime)
+      if (!barLocalRuntime.trainingSupervisor) throw new Error('The isolated Practice supervisor is unavailable. Preserve the Practice profile and reopen Practice.')
+      await barLocalRuntime.trainingSupervisor.resumeConfigured(barLocalRuntime)
     }
   } catch (error) {
     barLocalStartupError = error

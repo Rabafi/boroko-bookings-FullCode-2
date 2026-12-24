@@ -1,0 +1,23 @@
+{
+  "scope": "Synthetic mounted Bar Till after a simulated lost payment response. No real payment or approval.",
+  "source_sha256_lf": {
+    "src/renderer/src/components/hospitality-pos/HposTerminal.jsx": "c06be623ea794bcc33f939458c5589001f80d173f6a4e1f56d273723758dcaac",
+    "src/renderer/src/styles/hospitality-pos.css": "d1342a3cee16b7f4fa1d81d01b640c0036561f38605ca82405567bff00a9a81d",
+    "tests/bar-terminal-payment-dismiss-rendered.test.mjs": "af048c2a3caddd29ba3303dd792ec6604e802118deb2a362a15fa6e517b14de0"
+  },
+  "results": [
+    {
+      "name": "58-payment-recovery-guard",
+      "raw": "raw/58-payment-recovery-guard.png",
+      "raw_sha256": "fc36480e93a17ce223d2348e461aa24616ff711c7566643fb3596685f16f2984",
+      "annotated": "annotated/58-payment-recovery-guard-annotated.png",
+      "annotated_sha256": "bd20ca570c6679b7ded238b0d30d9d08a404e646b5caac3994e76d1298d0e953",
+      "notes": [
+        "An earlier sale needs checking. Review Sales before retrying.",
+        "Retry uses the original operation. Re-check Sales can confirm the recorded result.",
+        "Back and Escape remain blocked until the original payment is resolved."
+      ]
+    }
+  ],
+  "limits": "Synthetic component evidence. Visual review was asserted for this copy. Guide approval and installed verification remain separate."
+}

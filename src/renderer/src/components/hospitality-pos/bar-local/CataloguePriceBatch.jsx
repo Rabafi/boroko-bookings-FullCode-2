@@ -8,7 +8,6 @@ export default function CataloguePriceBatch({ bridge, items, businessId, staffId
   const [search, setSearch] = useState('')
   const [method, setMethod] = useState('percent')
   const [amount, setAmount] = useState('')
-  const [date, setDate] = useState('')
   const [basis, setBasis] = useState('exclusive')
   const [preview, setPreview] = useState(/** @type {any} */ (null))
   const [request, setRequest] = useState(/** @type {any} */ (null))
@@ -42,10 +41,11 @@ export default function CataloguePriceBatch({ bridge, items, businessId, staffId
     if (!journal || journal.length || busy) return
     setBusy(true); invalidate()
     try {
-      const input = { ids: selected, method, amount: amount.trim(), effective_date: date || null, tax_basis: basis, rounding: 'half_up' }
+      const input = { ids: selected, method, amount: amount.trim(), effective_date: null, tax_basis: basis, rounding: 'half_up' }
       const result = await bridge.query('catalogue.price_preview', input)
       if (result?.complete !== true || result?.data?.scope !== 'business_wide' || !Array.isArray(result.data.rows)
         || result.data.rows.length !== selected.length || !Number.isSafeInteger(result.data.tax_version)
+        || typeof result.data.effective_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(result.data.effective_date)
         || result.scope?.actor_staff_id !== staffId || result.scope?.outlet_id !== outletId) throw new Error('The price preview could not be verified.')
       setPreview(result.data); setRequest({ ...input, effective_date: result.data.effective_date })
     } catch (error) { setMessage(error?.message || 'Price preview failed. Check the current tax basis and business date.') }
@@ -97,9 +97,8 @@ export default function CataloguePriceBatch({ bridge, items, businessId, staffId
       </label>)}</div>
       <label>Change <select value={method} onChange={(event) => { invalidate(); setMethod(event.target.value) }}><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></label>
       <label>Amount, positive or negative <input value={amount} onChange={(event) => { invalidate(); setAmount(event.target.value) }} /></label>
-      <label>Effective date <input type="date" value={date} onChange={(event) => { invalidate(); setDate(event.target.value) }} /></label>
       <label>Tax basis <select value={basis} onChange={(event) => { invalidate(); setBasis(event.target.value) }}><option value="exclusive">Tax exclusive</option><option value="inclusive">Tax inclusive</option></select></label>
-      <p>Prices round half up to two decimal places. Leave the date blank for the current business date.</p>
+      <p>Prices round half up to two decimal places. Changes take effect on the current business date shown in the preview. Future dates cannot be scheduled here.</p>
       <button type="button" disabled={!selected.length || !amount.trim()} onClick={() => void previewPrices()}>Preview selected prices</button>
       {preview && <div><h3>Review for {preview.effective_date}</h3>
         {preview.rows.map((row) => {

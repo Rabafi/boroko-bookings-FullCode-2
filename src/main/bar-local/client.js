@@ -457,6 +457,7 @@ export function createPublicBarRecoveryClient() {
 }
 
 export const ALLOWED_COMMANDS = Object.freeze(new Set([
+  'settings.trading_calendar.set',
   'sale.commit', 'sale.comp', 'terminal.reconcile_no_charge', 'terminal.intent_record', 'sale.return', 'sale.void', 'sale.correct_after_close', 'tab.open', 'tab.add', 'tab.settle', 'tab.transfer',
   'tab.split', 'tab.merge', 'shift.open', 'shift.close', 'drawer.movement', 'cashup.submit', 'cashup.proof.attach',
   'cashup.handover', 'cashup.delegated_handover', 'cashup.review', 'cashup.reopen', 'reports.close.approve', 'staff.pin.change_own', 'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.liquor_count', 'stock.unit_conversion.update', 'stock.case.receive', 'stock.lot.release',
@@ -499,6 +500,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
 ]))
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
+  'settings.trading_calendar', 'stock.trading_calendar_day',
   'accounting.records', 'accounting.manual_journal', 'accounting.manual_journal_drafts', 'accounting.journal_entries', 'accounting.period_close.checklist',
   'accounting.payroll.workspace', 'accounting.payroll.detail', 'accounting.payroll.roster', 'accounting.payroll.roster.snapshot',
   'drawer.open_shifts',
@@ -3172,8 +3174,8 @@ export class BarLocalClient {
   // exact registry command/query counts. An older service (no endpoint,
   // older schema, different registry) refuses readiness with one repair
   // instruction instead of failing mid-sale. Keep the constants in sync
-  // with packages/bar-contracts (153 commands / 98 queries) and the latest
-  // migration shipped in the staged service package.
+  // with packages/bar-contracts (161 commands / 109 queries at migration
+  // 0296) and the latest migration shipped in the staged service package.
   async #assertServiceCapabilities() {
     if (this._capabilitiesPromise) return this._capabilitiesPromise
     this._capabilitiesPromise = (async () => {
@@ -3187,8 +3189,8 @@ export class BarLocalClient {
         body = response.body
       } catch { throw updateRequired() }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0294'
-        || body.command_count !== 160 || body.query_count !== 107) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0296'
+        || body.command_count !== 161 || body.query_count !== 109) {
         throw updateRequired()
       }
       // R17/R18: cache the authoritative service network policy for Main

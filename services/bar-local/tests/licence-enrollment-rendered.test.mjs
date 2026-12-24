@@ -20,6 +20,7 @@ test('owner licence connection requires consent and retains the linked retry aft
         session:{business_id:id(1),authority_epoch:3,device_id:id(4),staff:{staff_id:id(window.owner),role:'owner'}}}),
       adminEntitlement:async()=>({ok:true,entitlement:{business_id:id(1),version:0}}),
       licenceEnrollmentStatus:async()=>({available:true}),
+      getEntitlementDeliveryStatus:async()=>null,
       enrollLicence:async input=>{window.calls.push(input);if(window.defer) return new Promise(resolve=>{window.finish=resolve});
         return {ok:true,licence_enrollment:{status:'verified'},refresh:{status:'pending'}}},
       refreshEntitlement:async()=>{window.calls.push('retry');throw Error('Refresh unavailable')}}};

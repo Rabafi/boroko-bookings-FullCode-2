@@ -1,0 +1,58 @@
+[
+  {
+    "counts": {
+      "todo": 0,
+      "cancelled": 0,
+      "tests": 31,
+      "skipped": 0,
+      "fail": 0,
+      "pass": 31
+    },
+    "local_log": "ui-gate-final.log",
+    "local_log_sha256": "7cee2d186b17edc80a2cc08dcd98bd0db692c79a5797d47599f0406bd1a3a217",
+    "task": "test:bar-local-ui",
+    "exit": 0
+  },
+  {
+    "counts": {
+      "todo": 0,
+      "cancelled": 0,
+      "tests": 267,
+      "skipped": 0,
+      "fail": 0,
+      "pass": 267
+    },
+    "local_log": "command-central-final.log",
+    "local_log_sha256": "90cd141cb18a3036bcffbfb8964e80ac002990cccf133b06085145cf1048d44e",
+    "task": "command-central",
+    "exit": 0
+  },
+  {
+    "counts": {
+      "todo": 0,
+      "cancelled": 0,
+      "tests": 1,
+      "skipped": 0,
+      "fail": 0,
+      "pass": 1
+    },
+    "local_log": "rendered-recovery-final.log",
+    "local_log_sha256": "8336fcddeca429d067fdd18f036a4329deb33ec5211cee7065f62eed37117c3c",
+    "task": "bar-rendered-recovery",
+    "exit": 0
+  },
+  {
+    "counts": {
+      "todo": 0,
+      "cancelled": 0,
+      "tests": 12,
+      "skipped": 1,
+      "fail": 1,
+      "pass": 10
+    },
+    "local_log": "guide-gate-final.log",
+    "local_log_sha256": "9fd94c6f4afd31fbaf4f48e0a25e7bb26cbf32b79e7c6b004d99f2f13d727ed2",
+    "task": "test:bar-guides",
+    "exit": 1
+  }
+]

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, realpathSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, realpathSync, readFileSync, readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,69 @@ import { loadCompleteBarList } from '../../../src/shared/barLocalPagination.js'
 import { openSqliteIntentJournal } from '../../../src/main/bar-local/sqliteIntents.js'
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..')
+
+test('real capabilities match both clients and incompatible responses fail closed without hiding recovery', {timeout:120000}, async(t)=>{
+ const h=await createApiHarness(t)
+ const {COMMANDS,QUERIES}=await import('@tsa-bonno/bar-contracts')
+ const migrations=readdirSync(path.join(root,'services/bar-local/db/migrations'))
+  .filter(name=>/^\d{4}_.+\.sql$/.test(name)).sort()
+ const setup=await h.request('/v1/setup/owner',{body:{setup_secret:TEST_SETUP_SECRET,business_name:'Capability Test Bar',outlet_name:'Main',owner_name:'Owner',pin:'1234',device_name:'Test till'}})
+ assert.equal(setup.status,201,JSON.stringify(setup.body))
+ const s={...setup.body,device_token:setup.stagedDeviceToken}
+ const actual=await h.request('/v1/capabilities',{method:'GET'})
+ assert.equal(actual.status,200)
+ assert.equal(actual.body.ok,true)
+ assert.equal(actual.body.service,'bar-local')
+ assert.equal(actual.body.migration_version,migrations.at(-1))
+ assert.equal(actual.body.migration_count,migrations.length)
+ assert.equal(actual.body.command_count,Object.keys(COMMANDS).length)
+ assert.equal(actual.body.query_count,Object.keys(QUERIES).length)
+ assert.ok(COMMANDS['settings.trading_calendar.set'] && QUERIES['settings.trading_calendar'] && QUERIES['stock.trading_calendar_day'])
+ const temp=mkdtempSync(path.join(os.tmpdir(),'bar-capabilities-'))
+ const authority={authority_mode:'bar_local',product:'hospitality-pos',business_id:s.business_id,outlet_ids:[s.outlet_id],active_outlet_id:s.outlet_id,authority_id:s.authority_id,authority_epoch:s.authority_epoch,commissioning_id:'isolated-capability-test',base_url:h.baseUrl}
+ const scope={authority_id:s.authority_id,authority_epoch:s.authority_epoch,business_id:s.business_id,outlet_id:s.outlet_id,device_id:s.device_id,deviceToken:s.device_token}
+ try {
+  for(const kind of ['modern','legacy']) {
+   const base=kind==='modern'?createHttpTransport({base_url:h.baseUrl}):createLegacyBarLocalTransport({baseUrl:h.baseUrl})
+   let override=null
+   const alter=response=>override ? {...response,body:{...response.body,...override}} : response
+   const transport=kind==='modern'
+    ? {...base,async get(url,options){const response=await base.get(url,options);return url==='/v1/capabilities'?alter(response):response}}
+    : {...base,async request(method,url,options){const response=await base.request(method,url,options);return url==='/v1/capabilities'?alter(response):response}}
+   const adapter=kind==='modern'?createModernBarLocalAdapter({authority_config:authority,
+    journal:openSqliteIntentJournal({filePath:path.join(temp,'modern.sqlite'),legacyFilePath:path.join(temp,'modern.jsonl')}),
+    device_credential:{device_id:s.device_id,device_token:s.device_token},transport}):null
+   const client=adapter?adapter.requireClient():new LegacyBarLocalClient({scope,journal:new IntentJournal({filePath:path.join(temp,'legacy.jsonl')}),transport})
+   try {
+    await client.login({email:'owner@example.test',password:'test owner password 123'})
+    for(const invalid of [
+     {command_count:actual.body.command_count-1},{command_count:actual.body.command_count+1},
+     {query_count:actual.body.query_count-1},{query_count:actual.body.query_count+1},
+     {migration_version:'0294_old.sql'},{service:'other-service'},{migration_version:null}
+    ]) {
+     override=invalid
+     await assert.rejects(client.healthReady(),{code:'LOCAL_SERVICE_UPDATE_REQUIRED'},`${kind}: ${JSON.stringify(invalid)}`)
+    }
+    override=null
+    const ready=await client.healthReady()
+    assert.equal(ready.authority_id,s.authority_id,`${kind} accepts the real matching response after refusal`)
+   } finally { adapter?.close();base.close?.() }
+  }
+  const login=await h.request('/v1/sessions',{deviceToken:s.device_token,body:{email:'owner@example.test',password:'test owner password 123'}})
+  assert.equal(login.status,201,JSON.stringify(login.body))
+  const auth={token:login.body.session_token,deviceId:s.device_id,method:'GET',headers:{connection:'close'}}
+  const backup=await h.request('/v1/admin/backup',auth)
+  assert.ok(backup.status===200&&Array.isArray(backup.body.packages)||backup.status===503&&backup.body.code==='SERVICE_UNAVAILABLE',JSON.stringify(backup.body))
+  const recovery=await h.request('/v1/admin/recovery',auth)
+  assert.equal(recovery.status,200,JSON.stringify(recovery.body))
+  assert.equal(recovery.body.ok,true)
+  assert.ok(Array.isArray(recovery.body.recovery.packages))
+ } finally {
+  const actualTemp=realpathSync(temp)
+  assert.ok(actualTemp.startsWith(realpathSync(os.tmpdir())+path.sep)&&path.basename(actualTemp).startsWith('bar-capabilities-'))
+  rmSync(actualTemp,{recursive:true,force:true})
+ }
+})
 
 test('production Modern and Legacy clients trade through HTTP and recover lost replies and a process crash using original journals',{timeout:120000},async(t)=>{
  const h=await createApiHarness(t)

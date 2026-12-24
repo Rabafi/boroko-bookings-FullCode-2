@@ -1,0 +1,12 @@
+{
+  "free_after": 4191997952,
+  "free_before": 3462123520,
+  "removed": true,
+  "debug_sha256": "06C8CD17FAE42A76A7E2E1AD5B87628737135AC9E51014A807E50978AEC312D1",
+  "inventory_bytes": 724873372,
+  "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-20261222-final\\win-unpacked",
+  "basis": "Completed verified diagnostic package and startup, redundant unpacked builder output only",
+  "observed_reclaimed": 729874432,
+  "retained_installer_sha256": "5348AB1027E49BB7143B5F8A276661AFE25B973199AB44C875F6F74D26820DAA",
+  "files": 2514
+}

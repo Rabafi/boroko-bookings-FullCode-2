@@ -19,6 +19,8 @@ After setup, the app reopens. Sign in with the owner email and password you chos
 
 ## Page 2 — saved receipt printing
 
+At **Who is taking this order?**, use Tab or Shift+Tab to select your name, type your private PIN and choose **Unlock Till**. Backspace removes the last digit. Escape closes the dialog when it is not checking the PIN.
+
 For a read-only product price, choose **Price check** on the Till card. Close the check to return to the same basket. Stock is not reserved.
 
 For several of the same item, choose **Scan quantity**, enter 1–99 and choose **Arm next scan**. Scan once within 15 seconds and check the basket. Use Cancel to disarm it.
@@ -28,6 +30,8 @@ Never collect payment again because paper did not print. Open My sales (cashier'
 ## Page 4 — urgent recovery
 
 Preserve the original attempt and check its named status before starting another transaction. For a timeout or missing receipt, never collect payment again. Open My sales (cashier's own history) or Manage > Sales (authorized manager/finance access), find the saved record and choose Print receipt. In the overlay, verify its saved receipt number and total, then choose Print receipt. If printing fails, check printer and paper and print that same saved receipt again. Ask a manager or support only if the record is missing, Print receipt is unavailable, or printing keeps failing. For a signed-till identity conflict, follow the separate Two tills disagree? steps on page 5.
+
+While payment is running or its outcome is uncertain, Back and Escape keep the payment view open. Check the original attempt using the recovery controls. Retry the saved original only when offered, and ask a manager to reconcile any unresolved result.
 
 ## Page 5 — identity conflict
 
@@ -45,6 +49,8 @@ When you switch business or sign in again while data is loading, an earlier load
 
 Open **Open tabs** and look for **Saved tab addition**. Choose **Check status / retry original**. The addition may already have committed. If it was refused, choose **Dismiss refused attempt** and review the tab before adding again.
 ### Local Bar · urgent recovery
+
+In **Ready to trade**, **Unknown** means unverified. Choose **Refresh**. For a blocked or unavailable local service, stop trading and ask the owner to review **Manage > System Health**. If the accounting chart is explicitly blocked, ask an authorised finance operator to review **Chart of accounts**, then refresh readiness.
 
 An owner can defer licence connection and continue within the access already installed. After local owner sign-in, open Ready to trade and resume the licence task. Review consent before connecting. Signed licence import remains available in Settings > Subscription & Access.
 
@@ -73,3 +79,9 @@ In Manage > Today, choose Publish owner summary and review the confirmation. Clo
 ### If first-owner setup was interrupted
 
 Resume saved owner setup with the original PIN and password. If they are unavailable, preserve the saved setup and contact authorised support.
+
+### Local Bar · planned outlet hours
+
+With Stock & Purchasing Pro, open **Manage > Outlet trading calendar** as owner. Set hours, exceptions, zone, boundary, date and reason. Choose **Preview calendar**, then **Save reviewed calendar**. Retry the saved request if uncertain. Hours are planned.
+
+In the separate Practice window, sign in with the practice owner ID and PIN. Use Reset practice and type RESET_TRAINING to reset Practice only. Choose Close practice window to return to live work.

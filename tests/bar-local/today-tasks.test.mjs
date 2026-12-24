@@ -81,6 +81,18 @@ test('checked-at label is human and local, never raw ISO', () => {
   assert.equal(formatTodayCheckedAt('', NOW), '')
 })
 
+test('report check labels use the verified business timezone across date and DST boundaries', () => {
+  const now = Date.parse('2026-03-09T07:30:00Z')
+  const checked = '2026-03-08T09:00:00Z'
+  assert.match(formatTodayCheckedAt(checked, now, 'America/Los_Angeles'), /^Yesterday at /)
+  assert.match(formatTodayCheckedAt(checked, now, 'Africa/Gaborone'), /^Yesterday at /)
+  const midnight = '2026-03-09T00:30:00Z'
+  assert.match(formatTodayCheckedAt(midnight, now, 'America/Los_Angeles'), /^Yesterday at /)
+  assert.match(formatTodayCheckedAt(midnight, now, 'Africa/Gaborone'), /^Today at /)
+  assert.equal(formatTodayCheckedAt(checked, now, 'Invalid/Timezone'), '')
+  assert.equal(formatTodayCheckedAt('2026-03-10T00:00:00Z', now, 'Africa/Gaborone'), '')
+})
+
 test('task reason text is operator-readable, never the raw reasonCode', () => {
   assert.equal(todayTaskReasonText({ kind: 'due-bills', reasonCode: 'bills-due-today' }), 'Due today')
   assert.equal(todayTaskReasonText({ kind: 'open-tabs', reasonCode: 'open-tabs-remain' }), 'Settle or close before cash-up completes')

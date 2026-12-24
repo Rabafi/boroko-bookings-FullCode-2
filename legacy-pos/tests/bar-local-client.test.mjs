@@ -250,12 +250,12 @@ test('Legacy client allowlist covers required workflows and matches the central 
     suppliers.list support.reports.list tab.get tabs.list vouchers.list workforce.attendance.current
     workforce.attendance.list workforce.roster workforce.tip_payouts
   `.trim().split(/\s+/);
-  // Reviewed 2026-12-18 (F28): the Legacy allowlist mirrors the full central
-  // registry exactly (160 commands / 107 queries, handshake-pinned in both
-  // clients). The lists above pin the workflows the Legacy UI itself
+  // Reviewed 2026-12-23 (F28/0296): the Legacy allowlist mirrors the full
+  // central registry exactly (161 commands / 109 queries, handshake-pinned in
+  // both clients). The lists above pin the workflows the Legacy UI itself
   // requires; registry/allowlist additions must be reviewed together.
-  assert.equal(ALLOWED_COMMANDS.size, 160);
-  assert.equal(ALLOWED_QUERIES.size, 107);
+  assert.equal(ALLOWED_COMMANDS.size, 161);
+  assert.equal(ALLOWED_QUERIES.size, 109);
   for (const command of commands) assert.equal(ALLOWED_COMMANDS.has(command), true, command);
   for (const query of queries) assert.equal(ALLOWED_QUERIES.has(query), true, query);
   const registryCommands = Object.keys(COMMANDS);

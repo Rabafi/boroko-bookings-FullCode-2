@@ -1,0 +1,11 @@
+{
+  "scope": "Actual guarded product packaging preflight",
+  "result": "blocked",
+  "error": "Build requires 4 GiB free. Available 2807394304 bytes.",
+  "free_before_bytes": 2807394304,
+  "free_after_bytes": 2807394304,
+  "required_floor_bytes": 4294967296,
+  "shortfall_bytes": 1487572992,
+  "wrapper": "product-app hospitality-pos dist; publish never",
+  "installer_created": false
+}

@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-24",
+  "installer_sha256": "0D9C6A4F519588C77220E93C173B931C23965C97B4C479D69C69111A774C0B1C",
+  "install_exit": 0,
+  "uninstaller_exit": 0,
+  "uninstaller_arguments": "/S /KEEP_APP_DATA _?=<exact install path>",
+  "app_launched": false,
+  "processes_before": [],
+  "processes_after": [],
+  "residual_count": 0,
+  "residual_items": [],
+  "install_path": "C:\\Users\\Botswapelo Studios\\AppData\\Local\\Temp\\TsaBonno-Bar-NSIS-correct-uninstall-20261224-54603e08be02430797de3e7853eabcf5",
+  "free_before_bytes": 6191976448,
+  "residual_count_immediately_after_uninstall": 2697,
+  "post_wait_path_exists": true,
+  "exact_temp_cleanup": false,
+  "payload_removal_proven": false,
+  "cleanup_note": "The uninstaller returned 0 with 2,697 entries still observed immediately afterward. Guarded cleanup then attempted removal and failed on the locked root. A later check found the root empty. Payload removal cannot be attributed to the uninstaller.",
+  "free_after_bytes": 6177083392,
+  "rechecked_at": "2026-12-24T04:22:15.1581505Z"
+}

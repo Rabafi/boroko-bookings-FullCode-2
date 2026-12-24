@@ -1,0 +1,20 @@
+[
+  {
+    "task": "bar-local-ui",
+    "exit": 0,
+    "seconds": 265.5,
+    "free_before": 6574243840,
+    "free_after": 6575779840,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-retry-bar-local-ui.log",
+    "sha256": "C97B4561B15224F43FC85FAE928D7301A334E6759356DF21F2240025D13261BE"
+  },
+  {
+    "task": "bar",
+    "exit": 1,
+    "seconds": 1.4,
+    "free_before": 6575779840,
+    "free_after": 6575779840,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\app-20261224-retry-bar.log",
+    "sha256": "5517F32C6D5E5FDFB8D778DE8BA83991EBE6B216873DE8D7912D3A394A2A8305"
+  }
+]

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { buildBarGuideProgressScratch } from './helpers/build-bar-guide-progress-sell.mjs'
+import { cleanupOwnedTestDirectory } from './helpers/owned-test-directory.mjs'
 import { buildBarTenderBreakdown } from '../src/shared/barTenderAllocation.js'
 import { computeCashTender } from '../src/shared/tillBasketRecovery.js'
 
@@ -62,7 +63,7 @@ test('retained corrected manual draft PDF passes current Sell wording checks',(t
 
 test('new unapproved scratch with sibling screenshots passes current Sell wording checks',(t)=>{
   const scratch=buildBarGuideProgressScratch(draft)
-  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}))
+  t.after(()=>cleanupOwnedTestDirectory(scratch))
   const report=path.join(scratch,'sell-current-verification.json')
   const pdf=path.join(scratch,'pdf',manualName)
   const result=run(scratch,pdf,'green',report)

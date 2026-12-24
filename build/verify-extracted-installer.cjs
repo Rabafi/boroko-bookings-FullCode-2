@@ -1,0 +1,9 @@
+const fs=require('fs'), path=require('path'), crypto=require('crypto');
+const root='build/installer-inspection-1.5.8/payload/resources', stage='build/bar-local-server';
+const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+const m=JSON.parse(fs.readFileSync(path.join(root,'bar-local-server/manifest.json')));
+let bad=[];for(const [name,expected] of Object.entries(m.files)){try{if(hash(path.join(root,'bar-local-server',name))!==expected)bad.push(name)}catch{bad.push(name)}}
+const files=['app.asar','product.json','bar-local-server/manifest.json','bar-desktop-update-trust/trust.json','bar-guides/document-manifest.json'];
+const compare=files.map(name=>{try{return {name,extracted:hash(path.join(root,name)),unpacked:hash(path.join('dist/hospitality-pos/win-unpacked/resources',name))}}catch(e){return {name,error:e.message}}});
+const r={installer_sha256:hash('dist/hospitality-pos/Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe'),service_files_checked:Object.keys(m.files).length,service_mismatches:bad,stage_manifest_equal:hash(path.join(root,'bar-local-server/manifest.json'))===hash(path.join(stage,'manifest.json')),compare,guide_files:fs.readdirSync(path.join(root,'bar-guides')),trust:JSON.parse(fs.readFileSync(path.join(root,'bar-desktop-update-trust/trust.json'))),source_fingerprint:m.source_fingerprint};
+fs.writeFileSync('docs/engineering/bar-master-2026-12-22/installer-extraction-verification.json',JSON.stringify(r,null,2)+'\n');console.log(JSON.stringify(r,null,2));if(bad.length||!r.stage_manifest_equal||compare.some(x=>x.error||x.extracted!==x.unpacked))process.exitCode=1;

@@ -1,0 +1,83 @@
+{
+  "scope": "Fictional isolated component captures; no live services or approvals.",
+  "source_sha256_lf": {
+    "src/renderer/src/components/hospitality-pos/HposTillOperatorDialog.jsx": "46ad4a6436cff388b727e944a10b394363e88808efb55f2faa213c259443a390",
+    "src/renderer/src/components/hospitality-pos/useBarDialogKeyboard.js": "37982c3de616f8497dc81dea5c93f40f90bb9acdd94310f6c3bd1b95388cc696",
+    "src/renderer/src/components/hospitality-pos/HposSetupReadiness.jsx": "10abf2c47ce5e6da2b7022f4f919bc878fd58cd50da9f5af0c10297526224f9f",
+    "src/renderer/src/components/hospitality-pos/bar-local/hposSetupReadiness.js": "7095314128aab7cd62c2ed821d9adb0342e4d55ab82b26085902dccecd675ba5",
+    "src/renderer/src/styles/hospitality-pos.css": "d1342a3cee16b7f4fa1d81d01b640c0036561f38605ca82405567bff00a9a81d"
+  },
+  "results": [
+    {
+      "name": "53-shared-till-keyboard",
+      "raw": "raw/53-shared-till-keyboard.png",
+      "raw_sha256": "abef365d220bced9c6f39c55e1ac5d7bcb6dae40b3cd5ea299a1dba7d381aa8f",
+      "annotated": "annotated/53-shared-till-keyboard-annotated.png",
+      "annotated_sha256": "10b374c47716153d581ac864c62ee7c5690f1de0c2eff805e8ad110fe5caeeaa",
+      "raw_bounds": {
+        "x": 48,
+        "y": 24,
+        "width": 720,
+        "height": 695.78125
+      },
+      "frame_bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 792,
+        "height": 743.78125
+      },
+      "notes": [
+        "Select a clocked-in staff member.",
+        "Use Tab and Shift+Tab to move within the dialog. Type the private PIN or use the keypad.",
+        "Unlock Till confirms the selected staff member."
+      ]
+    },
+    {
+      "name": "54-ready-to-trade-unknown",
+      "raw": "raw/54-ready-to-trade-unknown.png",
+      "raw_sha256": "1802fb0b390726b0bb00f0023b1f2e719d3e8a49cad5e09db6be2878e50b88f9",
+      "annotated": "annotated/54-ready-to-trade-unknown-annotated.png",
+      "annotated_sha256": "9c6ee2c9ae0246abb261c994cb73151e9abd8919f9fac39ecbf1d126aa9e7dc0",
+      "raw_bounds": {
+        "x": 97,
+        "y": 90.421875,
+        "width": 622,
+        "height": 939.5
+      },
+      "frame_bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 792,
+        "height": 1102.921875
+      },
+      "notes": [
+        "Unknown means the local service has not confirmed the gate.",
+        "Review service health, then refresh the readiness page."
+      ]
+    },
+    {
+      "name": "55-ready-to-trade-blocked",
+      "raw": "raw/55-ready-to-trade-blocked.png",
+      "raw_sha256": "1409fe02b3b594ceab92e4264dc8cb2d2aa655056df17c7e5f24d61d5f666abb",
+      "annotated": "annotated/55-ready-to-trade-blocked-annotated.png",
+      "annotated_sha256": "147243675f4b7d717497447dc100e7757ac0fda5227dbc965b7b5604e8930bb2",
+      "raw_bounds": {
+        "x": 97,
+        "y": 90.421875,
+        "width": 622,
+        "height": 847.15625
+      },
+      "frame_bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 792,
+        "height": 1010.578125
+      },
+      "notes": [
+        "A confirmed blocker keeps trading gated.",
+        "Add your first product, then refresh readiness."
+      ]
+    }
+  ],
+  "limits": "Component fixtures only. Guide approval, installed verification and physical accessibility testing remain open."
+}

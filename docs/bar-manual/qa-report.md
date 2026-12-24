@@ -167,3 +167,66 @@ The unapproved S51 drafts in `.tmp/bar-guide-source-draft-2026-12-22/s51-2026122
 ## S52 keyboard focus
 
 The raw and annotated fictional card captures were visually reviewed. Check the final PDF placement and text size during guide approval. The approved manifest and packaged guides remain unchanged.
+
+## S53–S55 Shared Till and Ready to trade
+
+The raw and numbered annotated captures were visually reviewed. S53 shows the actual Bar dialog with masked fictional PIN entry and keyboard focus. S54 shows unknown local readiness after a simulated service failure. S55 shows a confirmed empty-catalogue blocker and its first-product action. No live service or customer records were used. Source and image hashes are recorded in `assets/screenshots/shared-till-readiness-capture-20261223.json`.
+
+Check PDF placement, legibility, human accessibility and installed offline guide access during qualification. The captures remain candidates. Approved PDFs and the manifest are unchanged.
+
+## Today report time zone draft review
+
+The local report checked-time label now uses the verified business time zone. The S31 screenshot still shows the same label and zone location. Focused Today tests passed 8/8 and renderer typecheck passed. Review the draft page for wording and pagination. Approved PDFs and the manifest remain unchanged.
+
+## Outlet trading calendar draft
+
+S56 was visually inspected in isolated Chromium. Check the calendar page,
+caption, downstream pagination and quick-start legibility before approval.
+The capture is a component fixture and does not establish installed access.
+Approved PDFs and the manifest remain unchanged.
+
+The unapproved review in
+`.tmp/bar-guide-source-draft-2026-12-22/calendar-20261223-review3/`
+has 24 manual pages and three Quick Start pages. The manual SHA-256 is
+`99eb9ab5ae9cddcd9cf16b1ef25b27154ab8b79ae972ad6657b631cb66f914e4`.
+The Quick Start SHA-256 is
+`a70227e4faf42f27136de6c6c495fe96a0875f86ef6127437b890891d25ff3f8`.
+Manual pages 10, 11 and 24 and Quick Start page 3 were visually reviewed.
+The calendar guidance continues on page 11 and S56 appears on page 24.
+Both PDFs have outlines and every page is marked unapproved. Focused draft
+tests passed. Independent approval and installed guide review remain pending.
+## Shared Till keyboard and licence delivery review
+
+The v2 S53-S55 images replace the candidate catalogue entries and include the
+current keyboard helper in their source fingerprints. S57 shows a fictional
+prior verified licence and a failed renewal. Raw and annotated images were
+visually inspected. Their manifests record source and image hashes. The
+fixtures use no live service and do not prove a staged licence receipt.
+
+The unapproved status-20261223-reviewed-v2 draft has 26 manual pages and three
+Quick Start pages. Manual SHA-256 is
+c581ce81900ae7a0ab84745030d63b3868c639bd9eb350b812bbd7c9db272c8c.
+Quick Start SHA-256 is
+a70227e4faf42f27136de6c6c495fe96a0875f86ef6127437b890891d25ff3f8.
+Manual pages 3, 11 and 22-26 and all three Quick Start pages were rendered and
+visually reviewed. The owner status guidance is on page 11 and S57 on page 26.
+The screenshots need PDF zoom for small text. The draft has outlines and every
+page is marked unapproved. Focused draft and capture tests passed. Independent
+operator review, approval, packaging and installed offline access remain open.
+The approved manifest was unchanged and canonical PDFs were absent.
+
+S58 uses the mounted synthetic Till after a lost response. The raw and
+annotated captures were visually reviewed. Payment recovery remains pending
+independent guide approval and installed verification.
+
+The unapproved payment-review-20261223-v4 draft has 27 manual pages and three
+Quick Start pages. The manual SHA-256 is
+`0861169e5341b6b677823c38ed6eef3d6298819eefa48324fa2d396b0f6acb76`.
+The Quick Start SHA-256 is
+`255925bc68836417bfa58bc30fdb4ab7933f44d7322eb4d0b7e333b34b15aab0`.
+Manual page 27 and all Quick Start pages were rendered and visually reviewed.
+The screenshot requires zoom for small text. Both drafts have outlines and
+every page is marked unapproved. Independent approval and installed review
+remain open. The approved manifest and canonical PDF locations were unchanged.
+
+S59 records the visually reviewed synthetic Practice setup with product styles. Source and image hashes are in `assets/screenshots/practice-controls-capture-20261223-v1.json`. The visible banner and reset controls are covered by a rendered regression. Independent guide approval and installed verification remain open.

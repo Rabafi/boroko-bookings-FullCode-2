@@ -102,6 +102,8 @@ For an editorial review copy, run `python docs/bar-manual/build/build_source_dra
 
 Run `python -m unittest discover -s tests -p test_bar_guide_source_draft.py` to verify draft metadata and output restrictions.
 
+For the Shared Till and Ready to trade review, run `python docs/bar-manual/build/build_till_readiness_draft_2026_12_23.py --output-dir .tmp/bar-guide-source-draft-2026-12-22/<new-review-name>`. The builder checks the promoted fictional captures and their source hashes, refuses an existing output directory, and writes unapproved PDFs with a QA summary. Run `python -m unittest discover -s tests -p test_bar_guide_till_readiness_draft.py` for the focused checks. Review rendered pages and captions before any separate approval process.
+
 The Bar builder packages the approved PDFs from `output/pdf/` into the external resource directory `resources/bar-guides/`, together with the manifest. `HposLayout.jsx` renders `HposNav.jsx`; its Bar-only top-right profile menu opens the Help & guides panel. The renderer requests only `bar-manual` or `bar-quick-start`; preload forwards the fixed identifier; the main process resolves the allowlisted packaged resource and performs the native open or Save dialog operation.
 
 Before release:
@@ -116,6 +118,22 @@ Before release:
 8. Record repository implementation, packaged-app testing, and release publication separately in the QA and release evidence.
 
 An app update must replace the bundled guides with the approved pair for that app release. Customer-saved copies are never modified.
+
+## Outlet calendar draft review
+
+For the outlet calendar, reproduce S56 with
+`node docs/bar-manual/build/capture_trading_calendar.mjs .tmp/bar-trading-calendar-capture-<new-name>`.
+Run the draft-only builder with
+`python docs/bar-manual/build/build_trading_calendar_draft_2026_12_23.py --output-dir .tmp/bar-guide-source-draft-2026-12-22/<new-review-name>`.
+Verify it with `python -m unittest discover -s tests -p test_bar_guide_trading_calendar_draft.py`.
+Review the rendered calendar and quick-start pages before approval.
+
+The current draft also includes the reviewed Shared Till keyboard, readiness and
+licence status captures. Reproduce them in new named scratch directories with
+`capture_shared_till_readiness_v2.mjs` and `capture_licence_delivery_status.mjs`.
+Inspect the raw and annotated images before running the guarded promotion script.
+The draft builder checks their source and image hashes. Promotion creates new
+candidate evidence only and leaves approved documents and their manifest unchanged.
 
 ## Safety boundaries
 

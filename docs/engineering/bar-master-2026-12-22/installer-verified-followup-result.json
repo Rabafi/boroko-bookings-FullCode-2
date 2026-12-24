@@ -1,0 +1,12 @@
+{
+  "path": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-20261222-verified\\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe",
+  "version": "1.5.8",
+  "architecture": "x64",
+  "sha256": "C6F024DFBB3A1D97444D1FDAC9CB6B6B8C8F02CF0B1E7C247D0D1D0CE17A0C93",
+  "signing": "NotSigned",
+  "desktopFingerprint": "b4f73d763b51c15cb92a03db71eb7f3cacb0551028e33485930a13e06a794084",
+  "payload": "verified",
+  "packagedOfflineStartup": "passed",
+  "installedUpgrade": "unproved",
+  "publicRelease": "not published"
+}

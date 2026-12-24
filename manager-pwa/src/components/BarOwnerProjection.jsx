@@ -1,8 +1,7 @@
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, BarChart3, Check, ChevronDown, Clock3, Copy, Link2, LogOut, RefreshCw, ShoppingBag, TrendingUp } from 'lucide-react'
 import {
   approveBarOwnerLink,
-  barOwnerProjectionStorageKey,
   classifyRestoredProjection,
   clearBarOwnerProjectionsForLink,
   clearBarOwnerSession,
@@ -15,7 +14,6 @@ import {
   loadBarOwnerProjection,
   loadLatestBarOwnerProjections,
   loginBarOwner,
-  projectionScopeKey,
   projectionVerifiedAt,
   registerBarOwner,
   revokeBarOwnerLink,
@@ -26,7 +24,8 @@ import { OWNER_VAULT_KEY, createOwnerVault, createProjectionMemory, projectionMe
 import { initialOwnerDate as businessDate, formatOwnerAmount as formatMoney } from '../lib/ownerReportFormat'
 import { activateInstalledShell, hasCompleteOfflineShell } from '../lib/offlineShellClient'
 import { serviceWorkerUrl } from '../lib/buildInfo'
-import { formatBriefingCents } from '../lib/publishedBriefing'
+import { selectPublishedBriefing } from '../lib/publishedBriefing'
+import PublishedBriefingSummary from './PublishedBriefingSummary'
 
 /** @param {import('../lib/barOwner').BarOwnerTransaction['event_type']} type */
 function eventLabel(type) {
@@ -112,6 +111,10 @@ function SalesChart({ days }) {
 
 export default function BarOwnerProjection() {
   const reportRequest = useRef(/** @type {AbortController|null} */ (null))
+  const briefingRequest = useRef(/** @type {AbortController|null} */ (null))
+  const [briefingRefresh, setBriefingRefresh] = useState(0)
+  const [briefingLoading, setBriefingLoading] = useState(false)
+  const [briefingNotice, setBriefingNotice] = useState('')
   // Opening the page never authenticates against a public service. An owner
   // explicitly signs in online or unlocks the protected device snapshot.
   const [session, setSession] = useState(/** @type {{token:string,email:unknown}|null} */ (null))
@@ -155,19 +158,24 @@ export default function BarOwnerProjection() {
   // encrypted device vault. Restored records are always labelled stale.
   const projectionAccountRef = useRef(session?.email || '')
   const retainedMeta = useRef(/** @type {{sales: import('../lib/barOwner').BarOwnerStoredProjection|null, operations: import('../lib/barOwner').BarOwnerStoredProjection|null}} */ ({ sales: null, operations: null }))
+  const [retainedView, setRetainedView] = useState(/** @type {typeof retainedMeta.current} */ ({ sales: null, operations: null }))
+  const updateRetainedMeta = useCallback((/** @type {typeof retainedMeta.current} */ value) => {
+    retainedMeta.current = value
+    setRetainedView(value)
+  }, [])
   // Synthetic link restored from storage only when the Bar list itself
   // cannot be fetched (offline cold start). Cleared as soon as a real Bar
   // list is authoritative; a revoked/inactive entry there purges storage.
   const [restoredBar, setRestoredBar] = useState(/** @type {import('../lib/barOwner').BarOwnerLink|null} */ (null))
   const clearProjection = useCallback(() => {
     retainedProjection.current = null
-    retainedMeta.current = { sales: null, operations: null }
+    updateRetainedMeta({ sales: null, operations: null })
     setSales(null)
     setOperations(null)
     setBriefingView(null)
     setOperationsError('')
     setStaleKinds({ sales: false, operations: false })
-  }, [])
+  }, [updateRetainedMeta])
 
   const persistVault = useCallback(async () => {
     const vault = vaultRef.current
@@ -190,6 +198,7 @@ export default function BarOwnerProjection() {
     projectionStore.current.clear()
     projectionAccountRef.current = ''
     reportRequest.current?.abort()
+    briefingRequest.current?.abort()
     clearBarOwnerSession()
     if (erase) { try { localStorage.removeItem(OWNER_VAULT_KEY) } catch { /* storage unavailable */ } }
     setSession(null); setBars([]); setBarsLoaded(false); setSelectedKey(''); setRestoredBar(null)
@@ -210,16 +219,16 @@ export default function BarOwnerProjection() {
     return () => { window.clearTimeout(timer); window.removeEventListener('focus', check) }
   }, [vaultExpiresAt, lockOwner])
 
-  /** @type {(token: string) => Promise<void>} */
-  const refreshBars = useCallback(async (token) => {
+  /** @type {(token: string, signal?: AbortSignal) => Promise<void>} */
+  const refreshBars = useCallback(async (token, signal) => {
     const epoch = ownerEpoch.current
     let next
-    try { next = await getBarOwnerBars(token) }
+    try { next = await getBarOwnerBars(token, signal) }
     catch (reason) {
       if (epoch === ownerEpoch.current && [401, 403].includes(/** @type {{status?:number}} */ (reason)?.status || 0)) lockOwner(true)
       throw reason
     }
-    if (epoch !== ownerEpoch.current) throw new DOMException('Owner session changed.', 'AbortError')
+    if (signal?.aborted || epoch !== ownerEpoch.current) throw new DOMException('Owner session changed.', 'AbortError')
     const vault = vaultRef.current
     if (vault) {
       const active = next.filter(bar => bar.active && !bar.revoked)
@@ -265,36 +274,52 @@ export default function BarOwnerProjection() {
     return () => { cancelled = true; controller.abort() }
   }, [session?.token, lockOwner])
 
-  const selectedBar = bars.find((bar) => bar.key_id === selectedKey && bar.active && !bar.revoked) || restoredBar || null
+  const selectedBar = bars.find((bar) => bar.key_id === selectedKey && bar.active && !bar.revoked) || (!barsLoaded ? restoredBar : null)
   const briefingScope = JSON.stringify([session?.email, selectedBar?.key_id, selectedBar?.authority_id, selectedBar?.business_id, to])
   useEffect(() => {
+    briefingRequest.current?.abort()
+    setBriefingLoading(false)
+    setBriefingNotice('')
     setBriefingView(null)
     if (!selectedBar || !session || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return
     const controller = new AbortController()
+    briefingRequest.current = controller
+    const epoch = ownerEpoch.current
     const scope = { key_id: selectedBar.key_id, authority_id: selectedBar.authority_id, business_id: selectedBar.business_id,
       outlet_id: null, business_name: selectedBar.business_name, from: to, to }
     const accountEmail = projectionAccountRef.current
     const saved = loadBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'briefing', scope })
     if (saved && 'snapshot' in saved.projection) setBriefingView({ scope: briefingScope, projection: saved.projection, stale: true })
-    if (session.token) {
+    if (session.token && navigator.onLine) {
+      setBriefingLoading(true)
       void getBarOwnerBriefing(session.token, scope.key_id, to, controller.signal).then(projection => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || epoch !== ownerEpoch.current) return
         if (!projection) {
-          projectionStore.current.removeItem(barOwnerProjectionStorageKey({ accountEmail, purpose: 'briefing', scopeKey: projectionScopeKey(scope) }))
-          setBriefingView(null); void persistVault(); return
+          // An empty response cannot supersede a previously verified publication.
+          setBriefingNotice('No newer briefing was available. Any saved copy remains visible.')
+          return
         }
         if (projection.bar.business_id !== scope.business_id || projection.snapshot.authority_id !== scope.authority_id) {
-          setBriefingView(null); return
+          setBriefingNotice('The received briefing could not be verified for this Bar. Any saved copy remains visible.'); return
         }
-        saveBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'briefing', scope, projection })
-        setBriefingView({ scope: briefingScope, projection, stale: false }); void persistVault()
+        const chosen = selectPublishedBriefing(saved && 'snapshot' in saved.projection ? saved.projection : null, projection)
+        if (chosen !== projection) {
+          setBriefingNotice('An older or conflicting briefing was ignored. Any saved copy remains visible.'); return
+        }
+        saveBarOwnerProjection(projectionStore.current, { accountEmail, purpose: 'briefing', scope, projection: chosen })
+        setBriefingView({ scope: briefingScope, projection: chosen, stale: false }); void persistVault()
       }).catch((/** @type {{status?:number}} */ failure) => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || epoch !== ownerEpoch.current) return
         if ([401, 403].includes(failure?.status || 0)) { lockOwner(true); setError('Owner access was denied. Sign in online again.') }
+        else setBriefingNotice('The briefing could not be refreshed. Any saved copy remains visible.')
+      }).finally(() => {
+        if (!controller.signal.aborted && epoch === ownerEpoch.current) setBriefingLoading(false)
       })
+    } else if (session.token) {
+      setBriefingNotice('Offline. Any saved copy remains visible.')
     }
     return () => controller.abort()
-  }, [selectedBar?.key_id, selectedBar?.authority_id, selectedBar?.business_id, selectedBar?.business_name, session?.token, session?.email, to, briefingScope, persistVault, lockOwner])
+  }, [selectedBar, session, to, briefingScope, persistVault, lockOwner, briefingRefresh])
 
   // A fetched Bar list is authoritative: the synthetic restored link is
   // dropped, and if the saved link is now revoked/inactive its stored
@@ -319,7 +344,10 @@ export default function BarOwnerProjection() {
     const requestKey = selectedBar.key_id
     const requestFrom = from
     const requestTo = to
-    const requestScopeKey = projectionScopeKey({ key_id: requestKey, from: requestFrom, to: requestTo })
+    // A reused link key must never carry figures from a previous authority,
+    // business or account, even when the date range remains unchanged.
+    const requestScopeKey = JSON.stringify([session.email, requestKey, selectedBar.business_id,
+      selectedBar.authority_id, requestFrom, requestTo])
     // Retain the last verified projection only for this exact scope. A scope
     // change makes the previously verified figures inaccessible at once.
     let retained = retainedProjection.current && sameProjectionScope(retainedProjection.current.scopeKey, requestScopeKey)
@@ -336,7 +364,7 @@ export default function BarOwnerProjection() {
       if (savedSales || savedOperations) {
         retained = { scopeKey: requestScopeKey, sales: savedSales?.projection ?? null, operations: savedOperations?.projection ?? null }
         retainedProjection.current = retained
-        retainedMeta.current = { sales: savedSales, operations: savedOperations }
+        updateRetainedMeta({ sales: savedSales, operations: savedOperations })
       }
     }
     setLoading(true)
@@ -349,9 +377,10 @@ export default function BarOwnerProjection() {
       if (retained.operations) setOperations(retained.operations)
       setStaleKinds({ sales: Boolean(retained.sales), operations: Boolean(retained.operations) })
     }
+    if (retained) setStaleKinds({ sales: Boolean(retained.sales), operations: Boolean(retained.operations) })
     setOperationsError('')
     // Offline unlock uses only the authenticated, encrypted device copy.
-    if (!session.token) {
+    if (!session.token || !navigator.onLine) {
       reportRequest.current = null
       setLoading(false)
       setOperationsError(retained?.operations ? 'Offline snapshot, last received from the owner service.' : 'No verified stock or cash-up snapshot is saved for this period.')
@@ -397,7 +426,7 @@ export default function BarOwnerProjection() {
           projection: salesResult.value
         })
         void persistVault()
-        retainedMeta.current = { ...retainedMeta.current, sales: null }
+        updateRetainedMeta({ ...retainedMeta.current, sales: null })
         retainedProjection.current = { scopeKey: requestScopeKey, sales: salesResult.value, operations: retainedProjection.current?.operations ?? null }
         setStaleKinds((current) => ({ ...current, sales: false }))
       } else {
@@ -428,7 +457,7 @@ export default function BarOwnerProjection() {
           projection: operationsResult.value
         })
         void persistVault()
-        retainedMeta.current = { ...retainedMeta.current, operations: null }
+        updateRetainedMeta({ ...retainedMeta.current, operations: null })
         retainedProjection.current = { scopeKey: requestScopeKey, sales: retainedProjection.current?.sales ?? null, operations: operationsResult.value }
         setStaleKinds((current) => ({ ...current, operations: false }))
       } else {
@@ -461,19 +490,49 @@ export default function BarOwnerProjection() {
       if (!retained?.operations) setOperations(null)
       setError(failure.message || 'Bar sales could not be loaded.')
     } finally { if (reportRequest.current === controller) { reportRequest.current = null; setLoading(false) } }
-  }, [clearProjection, from, selectedBar, session, to, persistVault, lockOwner])
+  }, [clearProjection, from, selectedBar, session, to, persistVault, lockOwner, updateRetainedMeta])
 
   // Any session change (sign-in as another owner, expiry, sign-out) makes the
   // previously verified projection inaccessible; it is never carried across.
-  useEffect(() => { clearProjection() }, [session?.token, clearProjection])
+  useLayoutEffect(() => { clearProjection() }, [session?.token, clearProjection])
 
-  useEffect(() => {
+  // Clear or replace the previous scope before the browser paints it under
+  // a newly selected Bar or date.
+  useLayoutEffect(() => {
     if (selectedBar) void loadSales()
     else { reportRequest.current?.abort(); reportRequest.current = null; clearProjection(); setLoading(false) }
     return () => { reportRequest.current?.abort() }
   }, [clearProjection, loadSales, selectedBar])
 
   useEffect(() => () => { reportRequest.current?.abort() }, [])
+
+  useEffect(() => {
+    if (!session?.token) return
+    let reconnect = /** @type {AbortController|null} */ (null)
+    const offline = () => {
+      reconnect?.abort()
+      reportRequest.current?.abort(); reportRequest.current = null
+      briefingRequest.current?.abort()
+      setLoading(false); setBriefingLoading(false)
+      setStaleKinds({ sales: Boolean(retainedProjection.current?.sales), operations: Boolean(retainedProjection.current?.operations) })
+      if (retainedProjection.current?.operations) setOperationsError('Connection lost. Refresh when online.')
+      setBriefingView(current => current ? { ...current, stale: true } : null)
+      setBriefingNotice('Offline. Any saved copy remains visible.')
+    }
+    const online = () => {
+      // Re-read the authorized link list first. Its replacement triggers the
+      // scoped report reads and removes links that were revoked while offline.
+      reconnect?.abort()
+      const controller = new AbortController()
+      reconnect = controller
+      void refreshBars(session.token, controller.signal).catch(() => {
+        if (!controller.signal.aborted) setBriefingNotice('The connection could not be verified. Any saved copy remains visible.')
+      })
+    }
+    window.addEventListener('offline', offline)
+    window.addEventListener('online', online)
+    return () => { reconnect?.abort(); window.removeEventListener('offline', offline); window.removeEventListener('online', online) }
+  }, [session?.token, refreshBars])
 
   /** @param {import('react').FormEvent<HTMLFormElement>} event */
   const submitOwnerAccess = async (event) => {
@@ -713,27 +772,21 @@ export default function BarOwnerProjection() {
       {selectedBar ? <>
         <p className="text-xs text-slate-600">Date defaults use UTC. The receiver does not yet provide the business timezone or currency. Received business dates and amounts are shown as supplied.</p>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="published-briefing-title">
-          <h2 id="published-briefing-title" className="font-bold text-slate-900">Published sales briefing · {to}</h2>
-          {briefingView?.scope === briefingScope ? (() => {
-            const s = briefingView.projection.snapshot
-            const amount = (/** @type {number} */ cents) => `${s.currency} ${formatBriefingCents(cents)}`
-            return <div className="mt-2 space-y-1 text-sm text-slate-700">
-              <p>{amount(s.amounts.net_recorded_sales)} net recorded sales · {s.count} completed sales</p>
-              <p>Returns {amount(s.amounts.returns)} · Tax {amount(s.amounts.tax)} · Tips {amount(s.amounts.tips)}</p>
-              <p>Average completed sale {s.average_cents === null ? 'Unavailable' : amount(s.average_cents)}</p>
-              {s.comparison && <p>Four comparable weekdays · Median {amount(s.comparison.medianCents)} · Change {amount(s.comparison.deltaCents)}</p>}
-              <p className="text-xs">Revision {s.revision} · {s.timezone} · Published {new Date(s.published_at).toLocaleString()}</p>
-              <p className={briefingView.stale ? 'text-xs text-amber-900' : 'text-xs text-slate-500'}>{briefingView.stale ? 'Saved copy · Last received' : 'Received'} {new Date(briefingView.projection.received_at).toLocaleString()}</p>
-              <p className="text-xs text-slate-500">Expenses and profit are excluded. Comparison requires verified closed-shift coverage.</p>
-            </div>
-          })() : <p className="mt-2 text-sm text-slate-500">No verified published briefing is available for this date on this device.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="published-briefing-title" className="font-bold text-slate-900">Published sales briefing · {to}</h2>
+            {session.token && <button type="button" disabled={briefingLoading} onClick={() => setBriefingRefresh(value => value + 1)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-800 disabled:opacity-60"><RefreshCw size={14} className={briefingLoading ? 'animate-spin' : ''} />Refresh briefing</button>}
+          </div>
+          {briefingNotice && <p role="status" className="mt-2 text-xs text-amber-900">{briefingNotice}</p>}
+          {briefingView?.scope === briefingScope
+            ? <PublishedBriefingSummary projection={briefingView.projection} stale={briefingView.stale} />
+            : <p className="mt-2 text-sm text-slate-500">No verified published briefing is available for this date on this device.</p>}
           <p className="mt-2 text-xs text-slate-500">Change the To date below to select a briefing date.</p>
         </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-bold text-slate-900">Sales dashboard</h2><p className="mt-1 text-xs text-slate-500">Values are from batches acknowledged as ingested by the receiver.</p></div><form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void loadSales() }}><label className="text-[11px] font-semibold text-slate-500">From<input type="date" className="mt-1 block rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900" value={from} onChange={(event) => setFrom(event.target.value)} /></label><label className="text-[11px] font-semibold text-slate-500">To<input type="date" className="mt-1 block rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900" value={to} onChange={(event) => setTo(event.target.value)} /></label><button disabled={loading} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-60"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></form></div>
         </section>
         {sales && chartTotals && <>
-          {staleKinds.sales && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{retainedMeta.current.sales && classifyRestoredProjection(retainedMeta.current.sales).label === 'unknown' ? <>Showing the last verified sales report saved on this device{retainedMeta.current.sales.saved_at ? ` on ${new Date(retainedMeta.current.sales.saved_at).toLocaleString()}` : ''}. Its receiver update time is unknown, and the latest refresh could not be completed, so these figures are not a live update.</> : <>Showing the last verified sales report{projectionVerifiedAt(sales) ? ` received at ${new Date(projectionVerifiedAt(sales)).toLocaleString()}` : ''}. The latest refresh failed, so these figures are not a live update.</>}</p>}
+          {staleKinds.sales && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{retainedView.sales && classifyRestoredProjection(retainedView.sales).label === 'unknown' ? <>Showing the last verified sales report saved on this device{retainedView.sales.saved_at ? ` on ${new Date(retainedView.sales.saved_at).toLocaleString()}` : ''}. Its receiver update time is unknown, and the latest refresh could not be completed, so these figures are not a live update.</> : <>Showing the last verified sales report{projectionVerifiedAt(sales) ? ` received at ${new Date(projectionVerifiedAt(sales)).toLocaleString()}` : ''}. The latest refresh failed, so these figures are not a live update.</>}</p>}
           <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric label="Gross receipts" value={formatMoney(chartTotals.gross_sales)} detail="Committed sale receipts before signed adjustments" tone="border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50 text-emerald-950" icon={ArrowUpRight} />
             <Metric label="Returns" value={formatMoney(chartTotals.returns)} detail="Returned receipt value, shown as a positive amount" tone="border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 text-amber-950" icon={ArrowDownRight} />
@@ -747,7 +800,7 @@ export default function BarOwnerProjection() {
           <p className="text-[11px] leading-5 text-slate-500">Receipt totals include tax and tips as recorded by the local Bar service. Net receipts equal the sum of received signed sale and adjustment receipts for this business-date range. No profit, cash balance, stock, or unsynced local estimate is included.</p>
         </>}
         {operationsError && (staleKinds.operations && operations
-          ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{retainedMeta.current.operations && classifyRestoredProjection(retainedMeta.current.operations).label === 'unknown' ? <>Showing the last verified stock and cash-up report saved on this device{retainedMeta.current.operations.saved_at ? ` on ${new Date(retainedMeta.current.operations.saved_at).toLocaleString()}` : ''}. Its receiver update time is unknown, and the latest refresh could not be completed ({operationsError}), so these figures are not a live update.</> : <>Showing the last verified stock and cash-up report{projectionVerifiedAt(operations) ? ` received at ${new Date(projectionVerifiedAt(operations)).toLocaleString()}` : ''}. The latest refresh failed ({operationsError}), so these figures are not a live update.</>}</p>
+          ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{retainedView.operations && classifyRestoredProjection(retainedView.operations).label === 'unknown' ? <>Showing the last verified stock and cash-up report saved on this device{retainedView.operations.saved_at ? ` on ${new Date(retainedView.operations.saved_at).toLocaleString()}` : ''}. Its receiver update time is unknown, and the latest refresh could not be completed ({operationsError}), so these figures are not a live update.</> : <>Showing the last verified stock and cash-up report{projectionVerifiedAt(operations) ? ` received at ${new Date(projectionVerifiedAt(operations)).toLocaleString()}` : ''}. The latest refresh failed ({operationsError}), so these figures are not a live update.</>}</p>
           : <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Stock and cash-up report unavailable: {operationsError}</p>)}
         {operations && <section className="space-y-3" aria-labelledby="bar-operations-report-title">
           <div><h2 id="bar-operations-report-title" className="text-lg font-bold text-slate-900">Stock and cash-up reports</h2><p className="mt-1 text-xs text-slate-500">Committed records received for {from} to {to}.</p></div>

@@ -1,13 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { createOwnedTestDirectory, cleanupOwnedTestDirectory } from './owned-test-directory.mjs'
 
 // Rebuild only a disposable copy of the unapproved source draft. The historical
 // directory has no retained PDF, so this result is explicitly a new scratch.
 export function buildBarGuideProgressScratch(source) {
   const base = path.join(process.cwd(), 'tmp')
   fs.mkdirSync(base, { recursive: true })
-  const scratch = fs.mkdtempSync(path.join(base, 'bar-sell-guide-scratch-'))
+  const scratch = createOwnedTestDirectory(base, 'bar-sell-guide-scratch-')
   for (const file of ['content', 'screenshots', 'build_candidate.py', 'task-page-ranges.csv']) {
     fs.cpSync(path.join(source, file), path.join(scratch, file), { recursive: true })
   }
@@ -27,7 +28,7 @@ m.HERE=p;m.CONTENT=p/'content/candidate-content.json';m.PDFDIR=p/'pdf'
 m.build(json.loads(m.CONTENT.read_text(encoding='utf-8')),m.PDFDIR)`
   const result = spawnSync('python', ['-c', code, scratch], { encoding: 'utf8', timeout: 240000 })
   if (result.error || result.status !== 0) {
-    fs.rmSync(scratch, { recursive: true, force: true })
+    cleanupOwnedTestDirectory(scratch)
     throw new Error('Sell scratch build failed: ' + (result.error?.message || result.stderr))
   }
   return scratch

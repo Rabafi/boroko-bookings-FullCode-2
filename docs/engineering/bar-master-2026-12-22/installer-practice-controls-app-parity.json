@@ -1,0 +1,14 @@
+{
+  "archive_integrity": "7-Zip t passed",
+  "files_size_and_crc_checked": 2529,
+  "directories_checked": 166,
+  "key_archive_and_directory_sha256": {
+    "resources/app.asar": "44f01338fb888263c009f022a698d8d9cac01d011557ee9e952074f2708b6d63",
+    "resources/product.json": "b4ad2cbde0fd16e8832a6b8b93f44e824b021f9a0e2518eb9e93b07a9bf2c73b",
+    "resources/bar-local-server/manifest.json": "f239fee05d130e525c23edf08b72512b874075e732d6c75a9aa83ca71ace3efe",
+    "resources/bar-local-server/server/dist/server.js": "d972f07c57e5f5c2b45214fc8058fde48856f5f7e0c1f339d6b00ff73b263402",
+    "resources/bar-desktop-update-trust/trust.json": "07b73175f88391e70eca237200abe8d34dfcb2e9c6d7ea7bc9204cce24d83ca7",
+    "resources/bar-guides/document-manifest.json": "1bd37b47c5f884d6c2cc0931195acf447d1f0c28fe5ae5c2efe35465ab4e15e8",
+    "Tsa Bonno Restaurant & Bar POS.exe": "74a72b26e8217afc2d6fe055ed382337bd014ef26f85c7885a9d6662ecd2569b"
+  }
+}

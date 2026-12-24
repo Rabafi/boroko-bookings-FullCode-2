@@ -18,11 +18,19 @@ test('newly reachable sources retain their reviewed control and listener boundar
     assert.ok(fs.existsSync(entry.behavior_test), `Missing behavior coverage ${entry.behavior_test}`)
     const ast = parse(source.toString('utf8'), { sourceType: 'module', plugins: ['jsx', 'typescript'] })
     let controls = 0
+    const listeners = []
     traverse(ast, {
       JSXOpeningElement({ node }) {
         const tag = node.name.name
         const events = node.attributes.filter(a => a.type === 'JSXAttribute' && /^on[A-Z]/.test(a.name.name))
-        if (['button', 'input', 'select', 'textarea', 'a', 'form'].includes(tag) || events.length) controls++
+        const isTillDialog = entry.file.endsWith('/HposTillOperatorDialog.jsx')
+        const isDialogSection = isTillDialog && tag === 'section' && node.attributes.some(a =>
+          a.type === 'JSXAttribute' && a.name.name === 'role' && a.value?.value === 'dialog')
+        if (['button', 'input', 'select', 'textarea', 'a', 'form'].includes(tag) || events.length || isDialogSection) controls++
+        if (isDialogSection) {
+          assert.ok(node.attributes.some(a => a.type === 'JSXAttribute' && a.name.name === 'tabIndex' &&
+            source.toString('utf8').slice(a.start, a.end) === 'tabIndex={-1}'))
+        }
         if (entry.file.endsWith('/LocalSlowMoverReview.jsx') && tag === 'select') {
           assert.ok(events.some(a => a.name.name === 'onChange' &&
             /setDays\(Number\(event\.target\.value\)\)/.test(source.toString('utf8').slice(a.start, a.end))))
@@ -32,6 +40,11 @@ test('newly reachable sources retain their reviewed control and listener boundar
             /setRefresh\(value => value \+ 1\)/.test(source.toString('utf8').slice(a.start, a.end))))
           assert.ok(node.attributes.some(a => a.type === 'JSXAttribute' && a.name.name === 'disabled' &&
             source.toString('utf8').slice(a.start, a.end) === 'disabled={loading}'))
+        } else if (entry.file.endsWith('/CataloguePriceBatch.jsx') && tag === 'button') {
+          assert.ok(events.some(a => a.name.name === 'onClick'), 'Price review actions need an explicit handler')
+        } else if (isTillDialog && tag === 'button') {
+          assert.ok(events.some(a => a.name.name === 'onClick' &&
+            /onClose|onStaff|append|onPin|onConfirm/.test(source.toString('utf8').slice(a.start, a.end))))
         } else if (tag === 'button') {
           assert.equal(entry.file.endsWith('/StockMovementReview.jsx'), true)
           assert.ok(events.some(a => a.name.name === 'onClick' &&
@@ -43,11 +56,29 @@ test('newly reachable sources retain their reviewed control and listener boundar
       CallExpression({ node }) {
         const callee = node.callee
         if (callee.type === 'MemberExpression' && callee.property.type === 'Identifier') {
-          assert.ok(!['addEventListener', 'removeEventListener'].includes(callee.property.name),
-            `New listener in ${entry.file} requires review`)
+          if (['addEventListener', 'removeEventListener'].includes(callee.property.name)) {
+            assert.ok(entry.file.endsWith('/useBarDialogKeyboard.js'), `New listener in ${entry.file} requires review`)
+            assert.equal(callee.object.type, 'Identifier')
+            assert.equal(callee.object.name, 'document')
+            assert.deepEqual(node.arguments.map(arg => arg.type === 'StringLiteral' ? arg.value :
+              arg.type === 'Identifier' ? arg.name : arg.type === 'BooleanLiteral' ? arg.value : arg.type),
+            ['keydown', 'handleKey', true])
+            listeners.push(callee.property.name)
+          }
         }
       }
     })
     assert.equal(controls, entry.jsx_controls, entry.file)
+    if (entry.file.endsWith('/CataloguePriceBatch.jsx')) {
+      assert.doesNotMatch(normalized, /<input[^>]*type=["']date["']/)
+      assert.match(normalized, /effective_date: null/)
+      assert.match(normalized, /effective_date: result\.data\.effective_date/)
+      assert.match(normalized, /Future dates cannot be scheduled here/)
+    }
+    if (entry.file.endsWith('/useBarDialogKeyboard.js')) {
+      assert.deepEqual(listeners, ['addEventListener', 'removeEventListener'])
+      assert.ok(normalized.includes(`.closest('.hpos-app-shell[data-bar-only="true"]')`))
+      assert.ok(normalized.includes('if (!latest.current.busy) latest.current.onClose?.()'))
+    }
   }
 })

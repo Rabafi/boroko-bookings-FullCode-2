@@ -88,6 +88,7 @@ export const COMMAND_FUNCTIONS: Readonly<Record<string, string>> = Object.freeze
   'staff.update': 'bar_local.cmd_staff_update',
   'staff.pin.change_own': 'bar_local.cmd_staff_pin_change_own',
   'settings.update': 'bar_local.cmd_settings_update',
+  'settings.trading_calendar.set': 'bar_local.cmd_trading_calendar_set',
   'outlet.cash_model.update': 'bar_local.cmd_outlet_cash_model_update',
   'business.profile.update': 'bar_local.cmd_business_profile_update',
   'accounting.manual.submit':'bar_local.cmd_manual_journal_action',

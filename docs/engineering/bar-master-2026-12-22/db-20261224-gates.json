@@ -1,0 +1,29 @@
+[
+  {
+    "selection": "A",
+    "exit": 0,
+    "seconds": 1389.0,
+    "free_before": 7907241984,
+    "free_after": 7537061888,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\db-20261224-A-driver.log",
+    "sha256": "9D1FFD236508E29E53620D0800F841B35259A31109BE906F461842DD0BDDAB06"
+  },
+  {
+    "selection": "B",
+    "exit": 0,
+    "seconds": 306.5,
+    "free_before": 7537061888,
+    "free_after": 7551275008,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\db-20261224-B-driver.log",
+    "sha256": "0774738DEF5DAEACE8DF92BF57D0D5AC62DD8A4B30CE35F8BE8EA6BC563BB7BE"
+  },
+  {
+    "selection": "Physical",
+    "exit": 0,
+    "seconds": 171.4,
+    "free_before": 7551270912,
+    "free_after": 7967285248,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\db-20261224-Physical-driver.log",
+    "sha256": "DA8CE2975D0EF3D6803FD1466C6D0F96A6932753F69F4900F222CA2322862893"
+  }
+]

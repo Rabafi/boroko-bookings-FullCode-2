@@ -22,7 +22,11 @@ test('accounting.manual_journal_drafts is registered at accounting.read and coun
   const definition = getQuery('accounting.manual_journal_drafts')
   assert.equal(definition.version, 1)
   assert.equal(definition.capability, 'accounting.read')
-  assert.equal(Object.keys(QUERIES).length, 107, 'price reversal extends the query registry')
+  assert.equal(Object.keys(QUERIES).length, 109, 'trading calendar extends the query registry')
+  for (const query of ['settings.trading_calendar', 'stock.trading_calendar_day']) {
+    assert.ok(modernQueries.has(query), `modern client must offer ${query}`)
+    assert.ok(legacyQueries.has(query), `legacy client must offer ${query}`)
+  }
   assert.ok(modernQueries.has('accounting.manual_journal_drafts'), 'modern client allowlist must offer the query')
   assert.ok(legacyQueries.has('accounting.manual_journal_drafts'), 'legacy client allowlist must offer the query')
 })

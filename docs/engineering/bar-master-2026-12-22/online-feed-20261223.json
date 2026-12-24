@@ -1,0 +1,12 @@
+{
+  "checked_at": "2026-12-23T08:39:28.594Z",
+  "channel": "Rabafi/boroko-hospitality-pos-releases",
+  "result": {
+    "success": false,
+    "updateAvailable": false,
+    "local": true,
+    "code": "UPDATE_MANIFEST_REQUIRED",
+    "error": "This release has no signed desktop update manifest. Use an approved offline package."
+  },
+  "installed": false
+}

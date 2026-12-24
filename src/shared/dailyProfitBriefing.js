@@ -10,6 +10,14 @@ function cents(value) {
   const n = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
   return n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : null
 }
+function signedCents(value) {
+  const text = String(value ?? '')
+  if (text.startsWith('-')) {
+    const magnitude = cents(text.slice(1))
+    return magnitude === null ? null : -magnitude
+  }
+  return cents(text)
+}
 function average(values) {
   const sum = values.reduce((n, v) => n + BigInt(v), 0n), count = BigInt(values.length)
   const magnitude = ((sum < 0n ? -sum : sum) + count / 2n) / count
@@ -19,13 +27,15 @@ function average(values) {
 // A journal may have complete total COGS while lacking product attribution.
 // Accept product rows only when they reconcile to that same posted journal.
 function addProductEvidence(target, evidence, revenue, cost) {
-  if (evidence?.basis !== 'posted_direct_sale_lot_cost_v1' || !Array.isArray(evidence.rows) || !evidence.rows.length) return false
+  const basis = revenue < 0 ? 'posted_direct_return_lot_cost_v1' : 'posted_direct_sale_lot_cost_v1'
+  if (evidence?.basis !== basis || !Array.isArray(evidence.rows) || !evidence.rows.length) return false
   const seen = new Set(), pending = []
   let totalRevenue = 0, totalCost = 0
   for (const row of evidence.rows) {
-    const r = cents(row?.revenue), c = cents(row?.cost)
+    const r = signedCents(row?.revenue), c = signedCents(row?.cost)
     if (!uuid.test(String(row?.product_id)) || seen.has(row.product_id) || typeof row.name !== 'string'
       || !row.name.length || row.name.length > 300 || r === null || c === null
+      || (revenue < 0 ? r > 0 || c > 0 : r < 0 || c < 0)
       || safe(totalRevenue += r) === null || safe(totalCost += c) === null) return false
     seen.add(row.product_id)
     pending.push({ id: row.product_id, name: row.name, revenue: r, cost: c })
@@ -49,16 +59,16 @@ function allocateProductAverage(identities, days, field, target) {
     let sum = 0n
     for (const day of days.slice(1)) {
       const value = day.products.get(id)?.[field] ?? 0
-      if (!Number.isSafeInteger(value) || value < 0) return null
+      if (!Number.isSafeInteger(value)) return null
       sum += BigInt(value)
     }
-    const floor = sum / divisor, remainder = sum % divisor
-    if (floor > BigInt(Number.MAX_SAFE_INTEGER)) return null
+    const remainder = ((sum % divisor) + divisor) % divisor, floor = (sum - remainder) / divisor
+    if (floor > BigInt(Number.MAX_SAFE_INTEGER) || floor < BigInt(Number.MIN_SAFE_INTEGER)) return null
     allocations.set(id, Number(floor)); remainders.push({ id, remainder })
     rawTotal += sum; floors += floor
   }
   const expectedRaw = days.slice(1).reduce((sum, day) => sum + BigInt(day[field]), 0n)
-  if (rawTotal !== expectedRaw || (rawTotal + divisor / 2n) / divisor !== BigInt(target)) return null
+  if (rawTotal !== expectedRaw || average(days.slice(1).map(day => day[field])) !== target) return null
   const extra = BigInt(target) - floors
   if (extra < 0n || extra > BigInt(remainders.filter(row => row.remainder > 0n).length)) return null
   remainders.sort((a, b) => a.remainder === b.remainder ? a.id.localeCompare(b.id) : a.remainder > b.remainder ? -1 : 1)
@@ -111,13 +121,16 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
   const pages = async (name, filters) => {
     const rows = [], cursors = new Set()
     let cursor
-    for (let i = 0; i < 3; i++) {
+    // Each page is independently checked against the same scope and committed
+    // watermark. Account and journal identities are also checked by the
+    // consumers below, including across page boundaries.
+    for (let i = 0; i < 32; i++) {
       const r = await read(name, { ...filters, limit: 200, ...(cursor ? { cursor } : {}) })
-      if (!Array.isArray(r.data) || typeof r.pagination?.has_more !== 'boolean') throw Error('Incomplete profit evidence.')
+      if (!Array.isArray(r.data) || r.data.length > 200 || typeof r.pagination?.has_more !== 'boolean') throw Error('Incomplete profit evidence.')
       rows.push(...r.data)
       if (!r.pagination.has_more) return rows
       cursor = r.pagination.next_cursor
-      if (!cursor || cursors.has(cursor) || !r.data.length) break
+      if (typeof cursor !== 'string' || !cursor.length || cursor.length > 256 || cursors.has(cursor) || !r.data.length) break
       cursors.add(cursor)
     }
     throw Error('Profit evidence exceeds the safe page limit.')
@@ -134,8 +147,7 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
     const d = control.data
     if (control.pagination?.has_more !== false || d?.dataset_complete !== true || d.from !== date || d.to !== date
       || !['completed_sale_count','return_count','void_count'].every(k => /^\d+$/.test(String(d[k])) && Number.isSafeInteger(Number(d[k])))) throw Error('Invalid sales controls.')
-    const signed = v => String(v).startsWith('-') ? (cents(String(v).slice(1)) === null ? null : -cents(String(v).slice(1))) : cents(v)
-    const net = signed(d.net_recorded_sales), tax = signed(d.tax), tips = signed(d.tips)
+    const net = signedCents(d.net_recorded_sales), tax = signedCents(d.tax), tips = signedCents(d.tips)
     if ([net,tax,tips].some(v => v === null) || safe(net-tax-tips) === null) throw Error('Invalid sales amounts.')
     let revenue = 0, cost = 0, saleCount = 0, correctionCount = 0
     const journals = [], products = new Map()
@@ -170,7 +182,7 @@ export async function loadBriefingGrossProfit(query, briefing, isCurrent = () =>
       const sign = j.source_type === 'sale' ? 1 : -1
       if (balance || !revenueLines || costLines !== 1 || inventoryLines !== 1 || cogs !== inventory
         || rev * sign <= 0 || cogs * sign <= 0 || safe(revenue += rev) === null || safe(cost += cogs) === null) throw Error('Missing or unreconciled cost coverage.')
-      if (j.source_type !== 'sale' || !addProductEvidence(products, j.product_profit_evidence, rev, cogs)) productCoverage = false
+      if (!addProductEvidence(products, j.product_profit_evidence, rev, cogs)) productCoverage = false
       if (sign === 1) saleCount++; else correctionCount++
       journals.push({ id: j.id, date, account: revenueAccount })
     }

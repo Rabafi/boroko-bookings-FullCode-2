@@ -71,6 +71,7 @@ export default function BarCloudSyncSetupTask({
 }) {
   const [identity, setIdentity] = useState(null)
   const [recorded, setRecorded] = useState(false)
+  const [delivery, setDelivery] = useState(null)
   const generation = useRef(0)
   const externalScope = JSON.stringify([businessId, ownerAuthorized, ownerId])
   const externalScopeRef = useRef(externalScope)
@@ -96,7 +97,7 @@ export default function BarCloudSyncSetupTask({
   useEffect(() => {
     let active = true
     const request = ++generation.current
-    setIdentity(null); setRecorded(false); setAvailable(false); setFormOpen(false)
+    setIdentity(null); setRecorded(false); setDelivery(null); setAvailable(false); setFormOpen(false)
     setEmail(''); setPassword(''); setToken(''); setConsent(false); setLinked(false)
     setBusy(false); setNotice(''); setAction('sign_in')
     const current = () => active && request === generation.current
@@ -108,12 +109,14 @@ export default function BarCloudSyncSetupTask({
           || (ownerAuthorized && ownerId && ownerId !== next.ownerId)) return
         setIdentity(next)
         if (!ownerAuthorized) return
-        const [availability, entitlement] = await Promise.allSettled([
-          window.api.barLocal.licenceEnrollmentStatus(), window.api.barLocal.adminEntitlement()
+        const [availability, entitlement, deliveryStatus] = await Promise.allSettled([
+          window.api.barLocal.licenceEnrollmentStatus(), window.api.barLocal.adminEntitlement(),
+          window.api.barLocal.getEntitlementDeliveryStatus()
         ])
         if (!current()) return
         setAvailable(availability.status === 'fulfilled' && availability.value?.available === true)
         setRecorded(entitlement.status === 'fulfilled' && hasRecordedSignedLicence(entitlement.value, next))
+        setDelivery(deliveryStatus.status === 'fulfilled' ? deliveryStatus.value : null)
       } catch { /* Unverified identity and licence remain unavailable. */ }
     })()
     return () => { active = false; generation.current += 1 }
@@ -225,8 +228,16 @@ export default function BarCloudSyncSetupTask({
       const confirmed = hasRecordedSignedLicence(entitlement, identity)
       setRecorded(confirmed); advance('licence'); setNotice(confirmed ? 'Signed licence recorded on this Bar.' : 'Delivery completed. The local signed grant could not be confirmed.')
     } catch (error) { if (request === generation.current) setNotice(error?.message || 'Licence refresh failed. The verified account link remains saved.') }
-    finally { if (request === generation.current) setBusy(false) }
+    finally {
+      if (request === generation.current) {
+        const status = await window.api.barLocal.getEntitlementDeliveryStatus().catch(() => null)
+        if (request === generation.current) { setDelivery(status); setBusy(false) }
+      }
+    }
   }
+
+  const deliveryInfo = delivery && typeof delivery === 'object' ? /** @type {Record<string, unknown>} */ (delivery) : null
+  const displayTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : null
 
   return <section className="rounded-xl border border-[#ead7c7] bg-[#fffaf5] p-4" aria-labelledby="bar-cloud-sync-task-title">
     <h2 id="bar-cloud-sync-task-title" className="font-bold">Set up your licence and purchased add-ons</h2>
@@ -266,6 +277,12 @@ export default function BarCloudSyncSetupTask({
       {typeof saved.lastAttemptAt === 'string' ? ` · ${new Date(saved.lastAttemptAt).toLocaleString()}` : ''}
     </p>}
     {notice && <p role="status" className="mt-2 text-sm text-slate-700">{notice}</p>}
+    {ownerAuthorized && identity && deliveryInfo && <div className="mt-2 text-sm text-slate-700" aria-label="Licence delivery status">
+      <p>Last verified installation · {displayTime(deliveryInfo.last_verified_success_at) || 'None recorded'}</p>
+      <p>Last attempt · {displayTime(deliveryInfo.last_attempt_at) || 'Unknown'} · {typeof deliveryInfo.last_outcome === 'string' ? deliveryInfo.last_outcome : 'Unknown'}</p>
+      {displayTime(deliveryInfo.next_eligible_attempt_at) && <p>Next scheduled check eligible after · {displayTime(deliveryInfo.next_eligible_attempt_at)}</p>}
+      {deliveryInfo.last_outcome === 'failed' && <p>Review the licence connection and retry when online. Your existing local access remains subject to its validity.</p>}
+    </div>}
 
     <div className="mt-3 flex flex-wrap gap-2">
       {deferred

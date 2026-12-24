@@ -1,0 +1,19 @@
+{
+  "scope": "Synthetic mounted Practice setup with actual product CSS and stubbed IPC. No live data or approval.",
+  "source_sha256_lf": {
+    "src/renderer/src/components/hospitality-pos/BarTraining.jsx": "506af2c6b271d7831c3b7efbe9ff9d159e3f13847ebe83017a90d12a9f069792",
+    "src/renderer/src/styles/hospitality-pos.css": "d1342a3cee16b7f4fa1d81d01b640c0036561f38605ca82405567bff00a9a81d",
+    "tests/bar-local/training-controls-rendered.test.mjs": "812473d39b8c1a7f063fa6270e0711c62781d6d168b9ca1fd2cc2c3d5caa5f55",
+    "tests/helpers/capture-bar-practice-controls.mjs": "d031117721d2e0da5831f3738f2e4d935f2fada7f8d83114cae671ad001614f5"
+  },
+  "results": [
+    {
+      "name": "59-practice-controls",
+      "raw": "raw/59-practice-controls.png",
+      "annotated": "annotated/59-practice-controls-annotated.png",
+      "raw_sha256": "3818ff61473352a0591665cecfb25ec57d7277b6dec0343549df1ccf8aa665aa",
+      "annotated_sha256": "b8e6510c8658117fe234705c274e73cbecc9426695346b8648858c9df8aaa941"
+    }
+  ],
+  "limits": "Visually reviewed synthetic component evidence. Installed verification and independent guide approval remain open."
+}

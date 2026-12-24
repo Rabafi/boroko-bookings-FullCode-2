@@ -8,7 +8,7 @@ import { verifyServerPayload } from './serverSetup.js'
 type SecureStorage = { isEncryptionAvailable(): boolean; encryptString(value: string): Buffer; decryptString(value: Buffer): string }
 type State = { version: 1; id: string; dbPort: number; httpPort: number; password: string; runtimePassword: string; setupSecret: string; backupKey: string }
 type Runner = (binary: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal) => Promise<void>
-type Runtime = { setupOwner(request: Record<string, unknown>): Promise<unknown>; status(): { configured: boolean }; assertTrainingEndpoint(url: string): void }
+type Runtime = { training: boolean; setupOwner(request: Record<string, unknown>): Promise<unknown>; status(): { configured: boolean }; assertTrainingEndpoint(url: string): void }
 
 export function trainingWorkspace(base: string): string {
   return path.join(path.resolve(base), 'bar-training', 'workspace')
@@ -75,20 +75,22 @@ const run: Runner = (binary, args, env, cwd, signal) => new Promise((resolve, re
 
 /** A completely separate cluster, credentials, service and client profile; no live clone. */
 export class TrainingSupervisor {
-  private readonly options: { userDataPath: string; payloadDir: string; safeStorage: SecureStorage; run?: Runner; availableBytes?: () => bigint }
+  private readonly options: { userDataPath: string; payloadDir: string; safeStorage: SecureStorage; run?: Runner; availableBytes?: () => bigint; spawnService?: () => ReturnType<typeof spawn> }
   readonly root: string
   readonly data: string
   private state: State | null = null
   private service: ReturnType<typeof spawn> | null = null
+  private ownsCluster = false
   private busy = false
   private started = false
   private pgBin = ''
   private env: NodeJS.ProcessEnv = {}
   private cancellation: AbortController | null = null
   private preparation: Promise<unknown> | null = null
+  private stopping: Promise<void> | null = null
   constructor(options: {
     userDataPath: string; payloadDir: string; safeStorage: SecureStorage;
-    run?: Runner; availableBytes?: () => bigint
+    run?: Runner; availableBytes?: () => bigint; spawnService?: () => ReturnType<typeof spawn>
   }) {
     this.options = options
     if (path.basename(options.userDataPath) !== 'workspace' || path.basename(path.dirname(options.userDataPath)) !== 'bar-training') {
@@ -121,30 +123,57 @@ export class TrainingSupervisor {
     const pid = readFileSync(path.join(this.data, 'postmaster.pid'), 'utf8').trim().split(/\r?\n/)
     if (path.resolve(pid[1] ?? '').toLowerCase() !== path.resolve(this.data).toLowerCase() || Number(pid[3]) !== this.state.dbPort || realpathSync(this.data).toLowerCase() !== path.resolve(this.data).toLowerCase()) throw new Error('Practice cluster identity mismatch. No database was stopped or changed.')
   }
-  async start(runtime: Runtime, pin?: string) {
+  async start(runtime: Runtime, pin?: string, resumeOnly = false) {
+    if (runtime.training !== true) throw new Error('Practice startup is unavailable to a live workspace.')
+    if (runtime.status().configured && !resumeOnly) throw new Error('Use the protected Practice resume path for an existing workspace.')
+    if (this.stopping) throw new Error('Practice is stopping. Reopen the practice window to continue.')
+    if (this.started) throw new Error('Practice is already running.')
     if (this.preparation) throw new Error('Practice setup is already running.')
     this.cancellation = new AbortController()
-    this.preparation = this.prepare(runtime, pin)
+    this.preparation = this.prepare(runtime, pin, resumeOnly).catch(async error => {
+      await this.stopResources()
+      throw error
+    })
     try { return await this.preparation }
     finally { this.preparation = null }
   }
-  private async prepare(runtime: Runtime, pin?: string) {
+  /** Resume only an already commissioned, protected Practice identity. No PIN
+   * is synthesized and this path can never create a new owner or cluster. */
+  async resumeConfigured(runtime: Runtime) {
+    if (runtime.training !== true || !runtime.status().configured) {
+      throw new Error('A configured Practice workspace is required to resume.')
+    }
+    if (this.stopping) throw new Error('Practice is stopping. Reopen the practice window to continue.')
+    if (this.preparation) await this.preparation
+    else if (!this.started) await this.start(runtime, undefined, true)
+    if (this.stopping || !this.started || !this.state) throw new Error('Practice could not be resumed.')
+    runtime.assertTrainingEndpoint(`http://127.0.0.1:${this.state.httpPort}`)
+    return this.status()
+  }
+  private assertPreparing() {
+    if (this.cancellation?.signal.aborted) throw new Error('Practice setup was cancelled.')
+  }
+  private async prepare(runtime: Runtime, pin?: string, resumeOnly = false) {
     if (this.busy) throw new Error('Practice setup is already running.')
     this.busy = true
     try {
       await verifyServerPayload({ payloadDir: this.options.payloadDir })
+      this.assertPreparing()
       this.state = this.read()
       if (!this.state) {
+        if (resumeOnly) throw new Error('The protected Practice identity is missing. Preserve the profile and use the Practice setup recovery path.')
         if (!pin || !/^\d{4,12}$/.test(pin)) throw new Error('Enter a separate 4–12 digit practice owner PIN.')
         mkdirSync(this.root, { recursive: true })
         const free = this.options.availableBytes?.() ?? (() => { const volume = statfsSync(this.root, { bigint: true }); return volume.bavail * volume.bsize })()
         if (free < 4n * 1024n ** 3n) throw new Error('Practice mode needs at least 4 GiB free for its separate database. Live data was not changed.')
         this.state = { version: 1, id: randomUUID(), dbPort: await port(), httpPort: await port(), password: randomBytes(32).toString('hex'), runtimePassword: randomBytes(32).toString('hex'), setupSecret: randomBytes(32).toString('hex'), backupKey: randomBytes(32).toString('hex') }
+        this.assertPreparing()
         if (this.state.dbPort === this.state.httpPort) throw new Error('Practice ports collided. Retry setup.')
         this.save(this.state)
       }
       const state = this.state
       const url = `http://127.0.0.1:${state.httpPort}`
+      this.assertPreparing()
       if (runtime.status().configured) runtime.assertTrainingEndpoint(url)
       const serviceRoot = path.join(this.options.payloadDir, 'server')
       this.pgBin = path.join(this.options.payloadDir, 'postgres', 'bin')
@@ -155,12 +184,31 @@ export class TrainingSupervisor {
         // finish before shutdown, so cancellation cannot orphan the cluster.
         const startingDatabase = /pg_ctl(?:\.exe)?$/i.test(binary) && args.includes('start')
         await (this.options.run ?? run)(binary, args, env, cwd, startingDatabase ? undefined : this.cancellation?.signal)
+        if (startingDatabase) {
+          this.assertOwnedCluster()
+          this.ownsCluster = true
+        }
         if (this.cancellation?.signal.aborted) throw new Error('Practice setup was cancelled.')
+      }
+      const healthy = async () => {
+        try {
+          const response = await fetch(`${url}/v1/health/live`, { signal: AbortSignal.timeout(1500) })
+          const body = await response.json() as { training_instance_id?: string }
+          return response.ok && body.training_instance_id === state.id
+        } catch { return false }
+      }
+      // A surviving child from an earlier process has no verifiable child
+      // handle here. Never adopt or stop it using its self-reported identity.
+      if (await healthy() || existsSync(path.join(this.data, 'postmaster.pid'))) {
+        throw new Error('An existing Practice process needs authorised recovery. Preserve the Practice profile; no existing process was stopped.')
       }
       const binary = (name: string) => path.join(this.pgBin, `${name}${process.platform === 'win32' ? '.exe' : ''}`)
       const node = path.join(this.options.payloadDir, 'node', 'node.exe')
       if (!existsSync(path.join(this.data, 'PG_VERSION'))) {
+        if (resumeOnly) throw new Error('The existing Practice database is missing. Preserve the profile and use the Practice setup recovery path.')
         if (existsSync(this.data)) throw new Error('Incomplete practice database exists. Use the explicit practice reset; live data is never overwritten.')
+        const free = this.options.availableBytes?.() ?? (() => { const volume = statfsSync(this.root, { bigint: true }); return volume.bavail * volume.bsize })()
+        if (free < 4n * 1024n ** 3n) throw new Error('Practice mode needs at least 4 GiB free for its separate database. Live data was not changed.')
         const passwordFile = path.join(this.root, 'init-password.txt')
         writeFileSync(passwordFile, state.password, { flag: 'wx', mode: 0o600 })
         try {
@@ -169,35 +217,29 @@ export class TrainingSupervisor {
           writeFileSync(conf, `\nlisten_addresses='127.0.0.1'\nport=${state.dbPort}\nfsync=on\nfull_page_writes=on\nsynchronous_commit=on\n`, { flag: 'a' })
         } finally { rmSync(passwordFile, { force: true }) }
       }
-      if (existsSync(path.join(this.data, 'postmaster.pid'))) this.assertOwnedCluster()
-      else await exec(binary('pg_ctl'), ['-D', this.data, '-l', path.join(this.root, 'postgres.log'), '-w', 'start'], this.env, this.root)
+      await exec(binary('pg_ctl'), ['-D', this.data, '-l', path.join(this.root, 'postgres.log'), '-w', 'start'], this.env, this.root)
       this.assertOwnedCluster()
       await exec(node, [path.join(serviceRoot, 'scripts', 'provision-local.mjs')], this.env, serviceRoot)
-      const healthy = async () => {
-        try {
-          const response = await fetch(`${url}/v1/health/live`, { signal: AbortSignal.timeout(1500) })
-          const body = await response.json() as { training_instance_id?: string }
-          return response.ok && body.training_instance_id === state.id
-        } catch { return false }
-      }
-      if (!await healthy()) {
+      if (await healthy()) throw new Error('An unowned Practice service is already running. Preserve the profile and contact authorised support.')
+      this.assertPreparing()
+      this.service = this.options.spawnService?.() ?? spawn(node, [path.join(serviceRoot, 'dist', 'server.js')], { cwd: serviceRoot, env: this.env, stdio: 'ignore', windowsHide: true })
+      let startError = false
+      this.service.once('error', () => { startError = true })
+      let ready = false
+      for (let attempt = 0; attempt < 40; attempt++) {
         if (this.cancellation?.signal.aborted) throw new Error('Practice setup was cancelled.')
-        this.service = spawn(node, [path.join(serviceRoot, 'dist', 'server.js')], { cwd: serviceRoot, env: this.env, stdio: 'ignore', windowsHide: true })
-        let startError = false
-        this.service.once('error', () => { startError = true })
-        let ready = false
-        for (let attempt = 0; attempt < 40; attempt++) {
-          if (this.cancellation?.signal.aborted) throw new Error('Practice setup was cancelled.')
-          if (startError || this.service.exitCode !== null) break
-          if (await healthy()) { ready = true; break }
-          await new Promise(resolve => setTimeout(resolve, 250))
-        }
-        if (!ready) throw new Error('The isolated practice service did not become ready. Live trading is unaffected.')
+        if (startError || this.service.exitCode !== null) break
+        if (await healthy()) { ready = true; break }
+        await new Promise(resolve => setTimeout(resolve, 250))
       }
+      if (!ready) throw new Error('The isolated practice service did not become ready. Live trading is unaffected.')
+      this.assertPreparing()
       this.started = true
       if (!runtime.status().configured) {
+        if (resumeOnly) throw new Error('The configured Practice authority changed during startup. Reopen the Practice window.')
         if (!pin || !/^\d{4,12}$/.test(pin)) throw new Error('Enter the same practice PIN to resume owner creation.')
         await runtime.setupOwner({ base_url: url, setup_secret: state.setupSecret, business_name: 'TRAINING — Practice Bar', outlet_name: 'Practice counter', owner_name: 'Practice owner', owner_email: 'practice-owner@bar.invalid', owner_password: `Practice-${state.setupSecret}`, device_name: 'Practice till', currency: 'BWP', timezone: 'Africa/Gaborone', pin })
+        this.assertPreparing()
       }
       return this.status()
     } finally { this.busy = false }
@@ -214,16 +256,30 @@ export class TrainingSupervisor {
     writeFileSync(path.join(this.root, 'sample-menu.ready'), 'Practice catalogue confirmed\n', { mode: 0o600 })
   }
   async stop() {
-    this.cancellation?.abort()
-    await this.preparation?.catch(() => {})
+    if (!this.stopping) {
+      this.cancellation?.abort()
+      this.stopping = (async () => {
+        await this.preparation?.catch(() => {})
+        await this.stopResources()
+      })()
+    }
+    await this.stopping
+  }
+  private async stopResources() {
     if (this.service !== null) {
       const child = this.service
-      if (child.exitCode === null && child.pid) await new Promise<void>(resolve => { child.once('exit', () => resolve()); child.kill() })
+      if (child.exitCode === null && child.pid) await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('The owned Practice service did not stop. Preserve the Practice profile.')), 10000)
+        child.once('exit', () => { clearTimeout(timer); resolve() })
+        if (!child.kill()) { clearTimeout(timer); reject(new Error('The owned Practice service could not be stopped.')) }
+      })
       this.service = null
     }
-    if (this.state && existsSync(path.join(this.data, 'postmaster.pid'))) {
+    if (this.ownsCluster) {
+      if (!this.pgBin) throw new Error('Practice PostgreSQL identity cannot be stopped before its runtime is verified.')
       this.assertOwnedCluster()
       await (this.options.run ?? run)(path.join(this.pgBin, `pg_ctl${process.platform === 'win32' ? '.exe' : ''}`), ['-D', this.data, '-m', 'fast', '-w', 'stop'], this.env, this.root)
+      this.ownsCluster = false
     }
     this.started = false
   }

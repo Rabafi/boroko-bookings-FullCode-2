@@ -1,0 +1,22 @@
+{
+  "run": "2026-12-23T08-56-41-372Z-46222499",
+  "data": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T08-56-41-372Z-46222499\\pg-data",
+  "database": "bar_local_test_51a7bc024f89da35",
+  "tree_sha256": "abe5b142fd7cd321ccb6fbde65713b8513e3124906b6acf76dce085f0e94428f",
+  "evidence_sha256": {
+    "bootstrap.log": "5020375d158c2650af37c9e0ce7384483b4416caeefd31ae4db47554dfa96dc3",
+    "disk-preflight.json": "d060499a67e322d18fb3cf7464962b3c53d7ea130e42c0bede424f8ce75fe8d3",
+    "identity.json": "cab048bd0089e852e851c95cbf0577093f5ed29d68392e6d27f9cbcf483699f3",
+    "initdb.log": "3fcd4dc7f5c7e7e6874652730312df835245e631d74fab4f6f7a34ce523d067f",
+    "results.json": "f479c8b25e8721cdc5afb47bba6c602bc9089510f9d76092e2d71571b55d9188",
+    "service-build.log": "161dfa60735d309c1d34b4f318c910cac1d9b67965d9ed255c032a5aed7520f7",
+    "service-tests.log": "e0c689485a12a6e0baef8477b06eb197ac4cc9f276b837af07900580be2784e9",
+    "start-direct.log": "9b10db87269aa2781ecf774cecef81602710f5f6acfdad5a287da027aa3199f9",
+    "start.log": "ec8d6bc94dcbefe83ae6de3f0d5113de005642889d0b4931c918ea476c811a86",
+    "stop.log": "7d3968610fbb6a2effc338aad3cda11506c13038234f580688bcdd485f932512",
+    "target.json": "e1900fa29cd987f95fe7fa4e64d9ed7d0c44c8e34178de8b766245169188c803"
+  },
+  "reason": "Completed isolated failed test; logs retained",
+  "requested_at": "2026-12-23T09:01:44.072Z",
+  "retired_at": "2026-12-23T09:01:44.503Z"
+}

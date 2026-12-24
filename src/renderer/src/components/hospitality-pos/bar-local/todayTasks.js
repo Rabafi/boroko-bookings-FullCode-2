@@ -145,22 +145,37 @@ export function classifyTodaySectionError(error) {
  * Human "checked at" label for the Today footer (never raw ISO/UTC).
  * @param {string} asOfIso
  * @param {number} nowMs
+ * @param {string} [timeZone] Verified business timezone when displaying a business report.
  */
-export function formatTodayCheckedAt(asOfIso, nowMs) {
+export function formatTodayCheckedAt(asOfIso, nowMs, timeZone) {
   const t = Date.parse(String(asOfIso || ''))
   if (!Number.isFinite(t)) return ''
   const now = Number(nowMs || 0)
-  const diff = Number.isFinite(now) && now > 0 ? Math.max(0, now - t) : -1
+  if (Number.isFinite(now) && now > 0 && t > now) return ''
+  let dateParts, clock, shortDate
+  try {
+    dateParts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    clock = new Intl.DateTimeFormat(undefined, { timeZone, hour: '2-digit', minute: '2-digit' })
+    shortDate = new Intl.DateTimeFormat(undefined, { timeZone, day: 'numeric', month: 'short' })
+  } catch { return '' }
+  const dateKey = (/** @type {number} */ value) => {
+    const parts = Object.fromEntries(dateParts.formatToParts(value).map(part => [part.type, part.value]))
+    return `${parts.year}-${parts.month}-${parts.day}`
+  }
+  const diff = Number.isFinite(now) && now > 0 ? now - t : -1
   if (diff >= 0 && diff < 45_000) return 'just now'
   if (diff >= 60_000 && diff < 60 * 60_000) return `${Math.round(diff / 60000)} min ago`
-  const d = new Date(t)
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = clock.format(t)
   if (Number.isFinite(now) && now > 0) {
-    if (d.toDateString() === new Date(now).toDateString()) return `Today at ${time}`
-    const y = new Date(now); y.setDate(y.getDate() - 1)
-    if (d.toDateString() === y.toDateString()) return `Yesterday at ${time}`
+    const today = dateKey(now)
+    if (dateKey(t) === today) return `Today at ${time}`
+    // Subtract a calendar day in UTC after resolving the business-local date.
+    // This also works across daylight-saving changes.
+    const yesterday = new Date(`${today}T00:00:00Z`)
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1)
+    if (dateKey(t) === yesterday.toISOString().slice(0, 10)) return `Yesterday at ${time}`
   }
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${time}`
+  return `${shortDate.format(t)} at ${time}`
 }
 
 const TODAY_REASON_TEXT = Object.freeze({

@@ -1,0 +1,23 @@
+{
+  "scope": "Unapproved local source-review drafts only",
+  "builder": "docs/bar-manual/build/build_till_readiness_draft_2026_12_23.py",
+  "manualImpact": "Today sales briefing checked time and calendar labels use the verified business time zone. Quick-start procedures are unchanged.",
+  "documents": {
+    "manual": {
+      "pages": 23,
+      "sha256": "9334708a0a47b7d17f88192faeb5ed06da84da66f5a5a3b77a0bcb0bcd78107b",
+      "reviewedPage": 4
+    },
+    "quickStart": {
+      "pages": 3,
+      "sha256": "650eda4c6a830ba08f2d11e1cba7155eb34dd95b6b7fa2ddfad33032add1f490"
+    }
+  },
+  "verification": [
+    "Today task tests passed 8 of 8, including cross-zone dates, daylight saving, invalid zones and future timestamps.",
+    "Draft builder tests passed 3 of 3. All pages marked DRAFT and UNAPPROVED with outlines present.",
+    "Rendered and visually inspected the changed manual page 4. S31 still shows the checked-time and zone location.",
+    "Approved manifest unchanged. Canonical PDFs absent at checked local paths."
+  ],
+  "limits": "Local draft and focused source tests only. Human editorial, installed guide and physical-site time-zone qualification remain outstanding."
+}

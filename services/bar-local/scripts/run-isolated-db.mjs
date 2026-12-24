@@ -16,6 +16,8 @@ if (process.env.NODE_TEST_CONTEXT) throw new Error('The isolated database runner
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const pgIndex = process.argv.indexOf('--pg-bin')
 const testFiles=[]
+const qualifyNext35Calendar = process.argv.includes('--qualification-next35-calendar')
+const qualifyNext36Returns = process.argv.includes('--qualification-next36-returns')
 for(let i=2;i<process.argv.length;i++){
  if(process.argv[i]!=='--test-file')continue
  const file=process.argv[++i]
@@ -24,6 +26,11 @@ for(let i=2;i<process.argv.length;i++){
  }
  testFiles.push(file)
 }
+if ((qualifyNext35Calendar && qualifyNext36Returns) || ((qualifyNext35Calendar || qualifyNext36Returns) && testFiles.length)) {
+  throw new Error('Select only one qualification or a list of --test-file entries.')
+}
+const calendarQualification = path.join(root, 'services/bar-local/qualification/next35-trading-calendar/qualify.mjs')
+const returnQualification = path.join(root, 'services/bar-local/tests/db-qualification-next36-partial-returns.test.mjs')
 const pgBin = path.resolve(pgIndex >= 0 ? process.argv[pgIndex + 1] ?? '' : process.env.BAR_LOCAL_PG_BIN ?? path.join(root, 'services/bar-local/.local/pg17runtime/pgsql/bin'))
 const suffix = process.platform === 'win32' ? '.exe' : ''
 const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}`
@@ -107,7 +114,7 @@ try {
   await run('initdb', path.join(pgBin, 'initdb' + suffix), ['-D', data, '-U', 'postgres', '-A', 'trust', '--encoding=UTF8', '--no-locale'])
   // Archive mode needs a server restart. Start the physical fixture with it
   // enabled so the test never replaces the runner-owned PostgreSQL process.
-  const physicalArchive = testFiles.length === 0 || testFiles.includes('db-physical-recovery.test.mjs')
+  const physicalArchive = !qualifyNext35Calendar && !qualifyNext36Returns && (testFiles.length === 0 || testFiles.includes('db-physical-recovery.test.mjs'))
   await appendFile(path.join(data, 'postgresql.conf'), `\nlisten_addresses='127.0.0.1'\nport=${port}\nfsync=on\nfull_page_writes=on\nsynchronous_commit=on\n${physicalArchive ? 'archive_mode=on\n' : ''}`)
   try {
     await run('start', path.join(pgBin, 'pg_ctl' + suffix), ['-D', data, '-l', path.join(work, 'postgres.log'), '-w', 'start'], 60_000)
@@ -149,7 +156,14 @@ try {
   started = true
   await assertIdentity()
   await run('bootstrap', process.execPath, ['services/bar-local/scripts/bootstrap-local.mjs'])
-  if (testFiles.length>0) {
+  if (qualifyNext35Calendar) {
+    await stat(calendarQualification)
+    await run('service-build', process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : 'npm', process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run bar-local:build'] : ['run', 'bar-local:build'])
+    await run('next35-calendar-qualification', process.execPath, ['--test', '--test-force-exit', '--test-concurrency=1', calendarQualification])
+  } else if (qualifyNext36Returns) {
+    await stat(returnQualification)
+    await run('next36-return-qualification', process.execPath, ['--test', '--test-force-exit', '--test-concurrency=1', returnQualification])
+  } else if (testFiles.length>0) {
     for(const testFile of testFiles)await stat(path.join(root, 'services/bar-local/tests', testFile))
     await run('service-build', process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : 'npm', process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run bar-local:build'] : ['run', 'bar-local:build'])
     await run('service-tests', process.execPath, ['--test', '--test-force-exit', '--test-concurrency=1', ...testFiles.map(file=>path.join(root,'services/bar-local/tests',file))], 3_600_000)

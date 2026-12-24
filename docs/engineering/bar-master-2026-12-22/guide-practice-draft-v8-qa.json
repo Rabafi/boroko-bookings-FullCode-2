@@ -1,0 +1,59 @@
+{
+  "scope": "Unapproved draft-only source review",
+  "captureManifestSha256": "e482d38b2cb293d0c797dfa292b0c7d908c3f3f6bbc809f97f30cc58b196e0ff",
+  "captures": [
+    {
+      "id": "S53",
+      "sha256": "10b374c47716153d581ac864c62ee7c5690f1de0c2eff805e8ad110fe5caeeaa"
+    },
+    {
+      "id": "S54",
+      "sha256": "9c6ee2c9ae0246abb261c994cb73151e9abd8919f9fac39ecbf1d126aa9e7dc0"
+    },
+    {
+      "id": "S55",
+      "sha256": "147243675f4b7d717497447dc100e7757ac0fda5227dbc965b7b5604e8930bb2"
+    },
+    {
+      "id": "S56",
+      "sha256": "e6ae54ad405e397c58e64876606437017a161242900c1cad84b69be9e282f1a4"
+    },
+    {
+      "id": "S57",
+      "sha256": "af3e60aa4d63986ce0a978c8dd55d2607b88f0e3d6082f9fa973f498a00817ae"
+    },
+    {
+      "id": "S58",
+      "sha256": "bd20ca570c6679b7ded238b0d30d9d08a404e646b5caac3994e76d1298d0e953"
+    },
+    {
+      "id": "S59",
+      "sha256": "b8e6510c8658117fe234705c274e73cbecc9426695346b8648858c9df8aaa941"
+    }
+  ],
+  "documents": {
+    "manual": {
+      "file": "Tsa-Bonno-Bar-Customer-Manual-DRAFT.pdf",
+      "sha256": "6569aa87fa903c977df598e64574a32ec98f6891e69ad6aa7586317ae600d451",
+      "pages": 29,
+      "allPagesMarkedUnapproved": true,
+      "outlinePresent": true
+    },
+    "quick": {
+      "file": "Tsa-Bonno-Bar-Quick-Start-DRAFT.pdf",
+      "sha256": "6abf514b4f6187408b11db0782ac3d90547f0c08fa49063f61f25d7734febe24",
+      "pages": 3,
+      "allPagesMarkedUnapproved": true,
+      "outlinePresent": true
+    }
+  },
+  "approvedArtifactsUnchanged": true,
+  "approvedArtifactHashes": {
+    "docs\\bar-manual\\document-manifest.json": "1bd37b47c5f884d6c2cc0931195acf447d1f0c28fe5ae5c2efe35465ab4e15e8",
+    "output\\pdf\\Tsa-Bonno-Bar-Customer-Manual.pdf": null,
+    "docs\\bar-manual\\output\\pdf\\Tsa-Bonno-Bar-Customer-Manual.pdf": null,
+    "output\\pdf\\Tsa-Bonno-Bar-Quick-Start.pdf": null,
+    "docs\\bar-manual\\output\\pdf\\Tsa-Bonno-Bar-Quick-Start.pdf": null
+  },
+  "limits": "Text and metadata checks only. Visual pagination and editorial approval remain pending."
+}

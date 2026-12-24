@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-24",
+  "installer_sha256": "0D9C6A4F519588C77220E93C173B931C23965C97B4C479D69C69111A774C0B1C",
+  "installer_signing": "NotSigned",
+  "install_mode": "per-user NSIS /S into unique direct child of LocalAppData Temp",
+  "install_exit_code": 0,
+  "installed_exe_sha256": "64A30EF12DE7C1BE356D92ECC4F3508BC4654B9F2F6A24024D53FC76A63CEE0E",
+  "installed_app_asar_sha256": "F10011832E08E4468A1F6BAFA8F586AB55700DBF96432F9B5C5DB233270E2D7F",
+  "installed_package_version": "1.5.8 verified from package.json inside installed app.asar",
+  "installed_ui_started": true,
+  "practice_setup": "failed before sign-in on initdb restricted-token error 87",
+  "practice_test": "installer-final-practice-installed-rerun.log",
+  "synthetic_user_data": "retained separately by the test harness",
+  "uninstaller_exit_code": 0,
+  "uninstaller_removed_payload": false,
+  "target_cleanup": "Removed only the exact generated app installation after rejecting all links and confirming no process remained",
+  "install_path": "C:\\Users\\Botswapelo Studios\\AppData\\Local\\Temp\\TsaBonno-Bar-NSIS-20261224-6977596ec8234752a148412d62a5ea37",
+  "install_path_cleanup": "Removed after positive identity, link and shutdown checks",
+  "final_c_free_bytes": 6196166656
+}

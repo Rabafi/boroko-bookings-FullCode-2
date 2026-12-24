@@ -300,7 +300,7 @@ export function createEntitlementDeliveryCoordinator(deps) {
         return { status: 'skipped', reason: 'not_due', delivery_id: deliveryId, scope }
       }
       const lastAttempt = typeof prior.last_attempt_at === 'string' ? Date.parse(prior.last_attempt_at) : NaN
-      if (!Number.isFinite(lastSuccess) && Number.isFinite(lastAttempt) && at - lastAttempt < ENTITLEMENT_DELIVERY_RETRY_MS) {
+      if (prior.last_outcome !== 'installed' && Number.isFinite(lastAttempt) && at - lastAttempt < ENTITLEMENT_DELIVERY_RETRY_MS) {
         return { status: 'skipped', reason: 'backoff', delivery_id: deliveryId, scope }
       }
     }
@@ -321,7 +321,7 @@ export function createEntitlementDeliveryCoordinator(deps) {
         && typeof /** @type {Record<string, unknown>} */ (result).request_digest === 'string'
         ? /** @type {Record<string, unknown>} */ (result).request_digest.toLowerCase() : null
       if (echoedId !== deliveryId || echoedDigest !== requestDigest) {
-        throw new BarLocalAdapterError('ENTITLEMENT_DELIVERY_CONFLICT', 'The licence service did not bind this delivery to the exact requested identity and digest. No new licence was assumed installed; the last verified grant is unchanged.')
+        throw new BarLocalAdapterError('ENTITLEMENT_DELIVERY_CONFLICT', 'The licence service did not confirm this delivery identity and digest. Retry the saved delivery to reconcile the local installation.')
       }
       record(scope, resolved, 'installed', null)
       // G1 subscription: notify Main so the renderer shell can re-resolve
@@ -332,7 +332,7 @@ export function createEntitlementDeliveryCoordinator(deps) {
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && error.code
         ? error.code.slice(0, 80) : 'DELIVERY_FAILED'
       record(scope, resolved, 'failed', code)
-      deps.logger?.warn?.('[BarLocal] Licence delivery attempt failed; the last verified grant is unchanged.', { code })
+      deps.logger?.warn?.('[BarLocal] Licence delivery was not confirmed; retry the saved delivery to reconcile.', { code })
       return { status: 'failed', delivery_id: deliveryId, request_digest: requestDigest, scope, error }
     }
   }
@@ -369,7 +369,19 @@ export function createEntitlementDeliveryCoordinator(deps) {
     status() {
       const scope = validScope(deps.getScope())
       if (!scope) return null
-      return resolveAttempt(scope).prior
+      const resolved = resolveAttempt(scope)
+      const prior = resolved.prior
+      if (!prior) return null
+      const state = loadState()
+      const successes = Object.values(state.deliveries).filter(value => value && typeof value === 'object'
+        && (value.base_delivery_id === resolved.baseId || value.delivery_id === resolved.baseId)
+        && value.last_outcome === 'installed' && typeof value.last_success_at === 'string'
+        && Number.isFinite(Date.parse(value.last_success_at)))
+      const lastVerified = successes.map(value => String(value.last_success_at)).sort().at(-1) ?? null
+      const last = typeof prior.last_attempt_at === 'string' ? Date.parse(prior.last_attempt_at) : NaN
+      const success = typeof prior.last_success_at === 'string' ? Date.parse(prior.last_success_at) : NaN
+      const due = prior.last_outcome === 'installed' ? success + ENTITLEMENT_DELIVERY_DAY_MS : last + ENTITLEMENT_DELIVERY_RETRY_MS
+      return { ...prior, last_verified_success_at: lastVerified, next_eligible_attempt_at: Number.isFinite(due) ? new Date(due).toISOString() : null }
     }
   }
 }

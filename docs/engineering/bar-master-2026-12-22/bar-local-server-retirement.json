@@ -1,0 +1,15 @@
+{
+  "free_before": 4245106688,
+  "installer_sha256": "C6F024DFBB3A1D97444D1FDAC9CB6B6B8C8F02CF0B1E7C247D0D1D0CE17A0C93",
+  "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\bar-local-server",
+  "removed": true,
+  "inventory_bytes": 237474226,
+  "inventory": {
+    "files": 2333,
+    "source_fingerprint": "0eeea2bf24708646e938d758ec7e1d288a11de3ee0305b89dda85197e4799dc0",
+    "manifest_sha256": "face6376671462e989db68a06f01d16a7364fe42271fe14f5e01afaee438123a"
+  },
+  "reason": "Redundant generated stage verified against retained installer and manifest",
+  "observed_reclaimed": 241012736,
+  "free_after": 4486119424
+}

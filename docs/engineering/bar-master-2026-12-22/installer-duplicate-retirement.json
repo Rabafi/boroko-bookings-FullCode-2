@@ -1,0 +1,10 @@
+{
+  "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\installer-history\\0291-c1dfca55\\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe",
+  "removed": true,
+  "retained_original": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos\\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe",
+  "free_before": 4264771584,
+  "sha256": "C1DFCA55BB79EA54B3FABFEB2494DB7CFE7A9400347E96907B616D85DEE6FF5B",
+  "observed_reclaimed": 174858240,
+  "bytes": 174854893,
+  "free_after": 4439629824
+}

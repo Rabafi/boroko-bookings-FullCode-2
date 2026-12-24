@@ -32,7 +32,10 @@ export async function loadBriefingExpenseComparison(query, briefing, isCurrent =
   const pages = async (name, filters) => {
     const rows = [], cursors = new Set()
     let cursor
-    for (let page = 0; page < 3; page++) {
+    // Continue only while every page carries the same authorized scope and
+    // committed watermark. The cursor and identity checks below fail closed
+    // on a changing or incomplete result. Bound work away from trading.
+    for (let page = 0; page < 32; page++) {
       if (!isCurrent()) throw new Error('Briefing session changed.')
       const result = await verifiedPage(name, { ...filters, limit: 200, ...(cursor ? { cursor } : {}) })
       if (!Array.isArray(result.data) || typeof result.pagination?.has_more !== 'boolean') {
@@ -66,7 +69,11 @@ export async function loadBriefingExpenseComparison(query, briefing, isCurrent =
         const d = cents(line?.debit), c = cents(line?.credit)
         if (!line || !CODE.test(String(line.account_code)) || d === null || c === null
           || safe(debit += d) === null || safe(credit += c) === null) throw new Error('Invalid journal amounts.')
-        if (accounts.has(line.account_code)) byAccount.set(line.account_code, (byAccount.get(line.account_code) || 0) + d - c)
+        if (accounts.has(line.account_code)) {
+          const amount = safe((byAccount.get(line.account_code) || 0) + d - c)
+          if (amount === null) throw new Error('Expense amount exceeds safe limits.')
+          byAccount.set(line.account_code, amount)
+        }
       }
       if (debit !== credit) throw new Error('An unbalanced journal prevents comparison.')
       if (!['expense', 'expense.void'].includes(entry.source_type)) continue
@@ -85,18 +92,21 @@ export async function loadBriefingExpenseComparison(query, briefing, isCurrent =
     }
   }
   const sources = [...accounts.values()].flatMap(account => account.sources.map(source => ({ ...source, code: account.code })))
-  if (sources.length > 30) throw new Error('Expense source verification exceeds the safe limit.')
+  if (sources.length > 6400) throw new Error('Expense source verification exceeds the safe limit.')
   const documents = new Map()
-  for (const source of sources) {
-    let doc = documents.get(source.expenseId)
-    if (!doc) {
-      const result = await verifiedPage('expense.get', { expense_id: source.expenseId })
-      if (result.pagination?.has_more !== false || !result.data || result.data.expense_id !== source.expenseId) {
-        throw new Error('The expense document could not be verified.')
-      }
-      doc = result.data
-      documents.set(source.expenseId, doc)
+  // Bound concurrent service reads and reuse the original document for a
+  // posting and its reversal. Every response is still independently scoped.
+  let nextSource = 0, verificationFailed = false
+  async function verifySource(source) {
+    if (!documents.has(source.expenseId)) {
+      documents.set(source.expenseId, verifiedPage('expense.get', { expense_id: source.expenseId }).then(result => {
+        if (result.pagination?.has_more !== false || !result.data || result.data.expense_id !== source.expenseId) {
+          throw new Error('The expense document could not be verified.')
+        }
+        return result.data
+      }))
     }
+    const doc = await documents.get(source.expenseId)
     const amount = cents(doc.amount)
     if (doc.expense_account_code !== source.code || amount === null || amount !== Math.abs(source.amountCents)
       || (source.amountCents > 0 && doc.expense_date !== source.date)
@@ -105,23 +115,36 @@ export async function loadBriefingExpenseComparison(query, briefing, isCurrent =
       throw new Error('The expense document does not reconcile to its posted journal.')
     }
   }
+  await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
+    while (!verificationFailed && nextSource < sources.length) {
+      try {
+        if (!isCurrent()) throw new Error('Briefing session changed.')
+        const source = sources[nextSource++]
+        await verifySource(source)
+      } catch (error) {
+        verificationFailed = true
+        throw error
+      }
+    }
+  }))
   const changes = []
   for (const account of accounts.values()) {
-    // Inactive accounts still participate in source verification above, but
-    // cannot be presented as an active account explanation.
-    if (!account.active) continue
+    // A deactivated account remains part of the historical ledger.
     const current = account.amounts.get(dates[0]) || 0
-    const prior = dates.slice(1).map(date => account.amounts.get(date) || 0).sort((a, b) => a - b)
-    const sum = BigInt(prior[1]) + BigInt(prior[2])
-    // Round half a cent away from zero.
-    const median = Number(sum < 0n ? -((-sum + 1n) / 2n) : (sum + 1n) / 2n)
-    const delta = safe(current - median)
-    if (safe(median) === null || median <= 0 || delta === null || delta === 0) continue
-    const numerator = BigInt(delta) * 10000n, denominator = BigInt(median)
-    const magnitude = numerator < 0n ? -numerator : numerator
-    const rounded = (magnitude + denominator / 2n) / denominator
-    const percentBps = safe(Number(numerator < 0n ? -rounded : rounded))
-    changes.push({ code: account.code, name: account.name, currentCents: current, medianCents: median,
+    const sum = dates.slice(1).reduce((total, date) => total + BigInt(account.amounts.get(date) || 0), 0n)
+    // Round the mean of the four complete comparable totals half away from zero.
+    const magnitude = sum < 0n ? -sum : sum
+    const mean = safe(Number((sum < 0n ? -1n : 1n) * ((magnitude + 2n) / 4n)))
+    const delta = mean === null ? null : safe(current - mean)
+    if (mean === null || delta === null || delta === 0) continue
+    let percentBps = null
+    if (mean > 0) {
+      const numerator = BigInt(delta) * 10000n, denominator = BigInt(mean)
+      const magnitude = numerator < 0n ? -numerator : numerator
+      const rounded = (magnitude + denominator / 2n) / denominator
+      percentBps = safe(Number(numerator < 0n ? -rounded : rounded))
+    }
+    changes.push({ code: account.code, name: account.name, active: account.active, currentCents: current, meanCents: mean,
       deltaCents: delta, percentBps, dates, sources: account.sources })
   }
   return changes.sort((a, b) => Math.abs(b.deltaCents) - Math.abs(a.deltaCents) || a.code.localeCompare(b.code)).slice(0, 3)

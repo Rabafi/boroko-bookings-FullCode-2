@@ -1,0 +1,25 @@
+{
+  "reason": "Stopped generated v9 test copies, exact source and unique bytes preserved",
+  "retained_manifest_sha256": "7C5EEA272DDC59299A1D88FCC08ABF79808B9C761D4AD95ACF48FC54448D7E49",
+  "copies": [
+    {
+      "free_after": 4000993280,
+      "free_before": 3782131712,
+      "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\tmp\\bar-guide-v9-regressions-vYgZsn",
+      "observed_reclaimed": 218861568,
+      "removed": true,
+      "files": 839,
+      "inventory_bytes": 217008081
+    },
+    {
+      "free_after": 4216750080,
+      "free_before": 4001189888,
+      "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\tmp\\bar-guide-v9-regressions-OOlAML",
+      "observed_reclaimed": 215560192,
+      "removed": true,
+      "files": 836,
+      "inventory_bytes": 213389223
+    }
+  ],
+  "retained_manifest": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\retained-v9-test-copies-20261223\\manifest.json"
+}

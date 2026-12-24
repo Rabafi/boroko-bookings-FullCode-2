@@ -203,3 +203,70 @@ The 0293 and 0294 source changes add replenishment paging and optional reconcile
 ## Bar product card keyboard focus
 
 S52 records the scoped Bar card with fictional long text. Chromium checks cover keyboard activation, focus and wrapping in normal and forced colors, with Restaurant mode unchanged. Physical accessibility and editorial approval remain open.
+
+## 23 December 2026 — Shared Till keyboard and readiness guidance
+
+The Shared Till dialog was exercised with fictional staff in isolated Chromium. Bar focus stays inside the dialog, keyboard PIN entry and deletion work, and Escape respects the busy state and restores focus. Restaurant behavior is unchanged in the fixture. S53 shows the current dialog with masked fictional PIN entry. Physical screen-reader review remains outstanding.
+
+Ready to trade guidance distinguishes unknown evidence from a confirmed blocker and directs an explicitly blocked accounting chart to an authorised finance operator. Refresh after reviewing the local service or chart. S54 shows a failed local readiness read and S55 shows a confirmed empty catalogue. These are isolated fictional component captures. Their source and output hashes are in `assets/screenshots/shared-till-readiness-capture-20261223.json`. Reproduce with `node docs/bar-manual/build/capture_shared_till_readiness.mjs` and an installed Chromium. The script writes only to a new named directory under `.tmp`. PDF pagination, visual approval and packaged guide checks remain outstanding.
+
+## 23 December 2026 — Today report time zone review
+
+The local Today briefing displays the checked time and calendar labels in the verified business time zone. Focused tests cover different local dates, daylight-saving boundaries, invalid zones and future timestamps. S31 shows the checked-time location and displayed zone. A new physical-site time-zone check remains part of qualification.
+
+## Till suggestion device scope
+
+Suggestions now require the current device to match the scoped local evidence. Missing or mismatched evidence hides suggestions. S32 still represents the available-alternatives dialog. Focused tests passed 6/6. See `remediation-impact-2026-12-23-till-suggestion-scope.md`.
+
+## Outlet trading calendar draft review
+
+S56 shows the actual local owner editor and preview with fictional hours. Raw
+and numbered annotated captures were visually reviewed. Image and source hashes
+are in `assets/screenshots/trading-calendar-capture-20261223.json`.
+Reproduce with `node docs/bar-manual/build/capture_trading_calendar.mjs
+.tmp/bar-trading-calendar-capture-<new-name>`. The fixture makes no writes or
+live requests. The draft distinguishes planned hours from observed opening and
+stock availability. Installed review and independent guide approval remain open.
+## Shared Till keyboard and licence delivery review
+
+The v2 S53-S55 images replace the candidate catalogue entries and include the
+current keyboard helper in their source fingerprints. S57 shows a fictional
+prior verified licence and a failed renewal. Raw and annotated images were
+visually inspected. Their manifests record source and image hashes. The
+fixtures use no live service and do not prove a staged licence receipt.
+
+The unapproved status-20261223-reviewed-v2 draft has 26 manual pages and three
+Quick Start pages. Manual SHA-256 is
+c581ce81900ae7a0ab84745030d63b3868c639bd9eb350b812bbd7c9db272c8c.
+Quick Start SHA-256 is
+a70227e4faf42f27136de6c6c495fe96a0875f86ef6127437b890891d25ff3f8.
+Manual pages 3, 11 and 22-26 and all three Quick Start pages were rendered and
+visually reviewed. The owner status guidance is on page 11 and S57 on page 26.
+The screenshots need PDF zoom for small text. The draft has outlines and every
+page is marked unapproved. Focused draft and capture tests passed. Independent
+operator review, approval, packaging and installed offline access remain open.
+The approved manifest was unchanged and canonical PDFs were absent.
+
+S58 records the visually reviewed synthetic payment recovery guard. Its source
+and image hashes are in `assets/screenshots/payment-recovery-capture-20261223-v1.json`.
+The mounted fixture covers a lost response and the original operation identity.
+Independent approval and installed verification remain open.
+
+The unapproved payment-review-20261223-v4 drafts contain 27 manual pages and
+three Quick Start pages. Their SHA-256 values are recorded in the QA report.
+The payment capture and all Quick Start pages were visually reviewed. The
+drafts remain outside the approved document locations and require independent
+review before packaging or installed guide qualification.
+
+S59 records the visually reviewed synthetic Practice setup with product styles. Source and image hashes are in `assets/screenshots/practice-controls-capture-20261223-v1.json`. The visible banner and reset controls are covered by a rendered regression. Independent guide approval and installed verification remain open.
+
+The 24 December profit-evidence pagination change preserves the existing Today
+controls and the guidance for unavailable evidence. Focused tests cover complete
+large result sets and rejected changed or duplicate pages. No screenshot or
+quick-start wording change is required for this internal retrieval change.
+
+The Manager PWA can validate and display a proposed v2 accounting snapshot.
+The current producer still publishes v1, so no customer workflow has changed.
+When v2 is enabled after receiver and consent qualification, update the phone
+reporting guidance and approved guides to explain covered and unavailable
+expense, profit and product figures. Independent review remains required.

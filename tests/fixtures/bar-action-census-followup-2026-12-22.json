@@ -56,6 +56,27 @@
       "jsx_controls": 0,
       "review": "Joins scoped stock and direct-sale evidence at one watermark. Incomplete or mismatched data fails closed.",
       "sha256_lf": "D9A09982786D78AD225F13D9CF5E42FACF660C3C7D445578D98F43A1E6F2E75E"
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/useBarDialogKeyboard.js",
+      "behavior_test": "tests/bar-till-dialog-keyboard.test.mjs",
+      "jsx_controls": 0,
+      "review": "Bar-only dialog capture contains focus and delegates unmodified keys to the current caller. Composition and repeated action keys cannot trigger duplicate actions. Escape closes only when not busy. Cleanup removes the same capture listener and restores focus. Caller-specific effects remain unverified in the action census.",
+      "sha256_lf": "0BDB8AF368037C5E04C7284C611C29FE874B04D3F067ECD6E96D26C0C36B7D8D"
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/bar-local/CataloguePriceBatch.jsx",
+      "behavior_test": "tests/bar-local/stock-count-evidence-contract.test.mjs",
+      "jsx_controls": 13,
+      "review": "The date input was removed because the service accepts only the current business date. Preview requests the authoritative date and the reviewed batch retains that returned date. No future scheduling is offered.",
+      "sha256_lf": "98DD91770D03643043853A5B0112C6C8260E58BAB004DB8E31313C8E9A2D6359"
+    },
+    {
+      "file": "src/renderer/src/components/hospitality-pos/HposTillOperatorDialog.jsx",
+      "behavior_test": "tests/bar-till-dialog-keyboard.test.mjs",
+      "jsx_controls": 8,
+      "review": "Dialog, close, staff selection, keypad and unlock controls retain caller authorization. Bar-only keyboard behavior is tested separately; caller-specific effects remain unverified.",
+      "sha256_lf": "46AD4A6436CFF388B727E944A10B394363E88808EFB55F2FAA213C259443A390"
     }
   ]
 }

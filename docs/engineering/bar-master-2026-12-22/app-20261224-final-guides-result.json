@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-24",
+  "command": "npm.cmd run test:bar-guides",
+  "exit_code": 1,
+  "passed": 10,
+  "failed": 1,
+  "skipped": 1,
+  "failure": "Approved manifest appVersion 1.5.7 does not match product 1.5.8. Canonical approved PDF pair is absent. No manifest or approval was changed.",
+  "log": "app-20261224-final-guides.log"
+}

@@ -1,0 +1,22 @@
+{
+  "scope": "Fictional isolated owner editor. No live service, writes or approval.",
+  "source_sha256_lf": {
+    "src/renderer/src/components/hospitality-pos/bar-local/TradingCalendarSettings.jsx": "12884ef11ebae4e5af85e693a08bde4cf45fc603646f186a9c67403066b980d2",
+    "src/renderer/src/components/hospitality-pos/bar-local/tradingCalendarEditor.js": "42b3679a5ae907aaa4917233824fff29e1250ec4d211e3369a5d7058cf8d911f",
+    "src/renderer/src/components/hospitality-pos/bar-local/publishedBriefing.js": "da817c8e28b5d466c92b9d4c13ed8996123779510f733869cf5342562736716b"
+  },
+  "results": [
+    {
+      "name": "56-trading-calendar",
+      "raw": "raw/56-trading-calendar.png",
+      "raw_sha256": "29fdb8b1343731ab240b0e2ffde3527d7249d19ec96c7d6274dae14ab816b93e",
+      "annotated": "annotated/56-trading-calendar-annotated.png",
+      "annotated_sha256": "e6ae54ad405e397c58e64876606437017a161242900c1cad84b69be9e282f1a4",
+      "notes": [
+        "Choose the effective date, time zone and service-day boundary.",
+        "Enter planned weekly hours and dated exceptions.",
+        "Review the preview and reason before saving."
+      ]
+    }
+  ]
+}

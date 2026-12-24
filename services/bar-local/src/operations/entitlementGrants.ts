@@ -20,14 +20,9 @@ import type { Pool } from '../pg.js'
 import { callFunction } from '../db.js'
 import { BAR_LOCAL_ERROR_CODES, BarLocalError } from '@tsa-bonno/bar-contracts'
 import type { BarLocalErrorCode } from '@tsa-bonno/bar-contracts'
+import { ENTITLEMENT_FEATURES } from './entitlementFeatures.js'
 
-/** The add-on features this authority understands. Unknown names are refused
- *  rather than stored, so a malformed grant cannot invent a capability gate. */
-export const ENTITLEMENT_FEATURES = Object.freeze([
-  'bar_stock_purchasing_pro',
-  'bar_accounting_workforce',
-  'bar_growth_multi_outlet'
-] as const)
+export { ENTITLEMENT_FEATURES }
 
 export interface EntitlementTrustDescription {
   readonly configured: boolean

@@ -1,0 +1,26 @@
+{
+  "scope": "Unapproved local source-review drafts only",
+  "builder": "docs/bar-manual/build/build_till_readiness_draft_2026_12_23.py",
+  "test": "python -B -m unittest discover -s tests -p test_bar_guide_till_readiness_draft.py",
+  "testResult": { "passed": 3, "failed": 0 },
+  "captureManifest": "docs/bar-manual/assets/screenshots/shared-till-readiness-capture-20261223.json",
+  "captureManifestSha256": "0944be75f6341582d596b6571f2cd5cd627f40c807768fdaececd970f301e358",
+  "documents": {
+    "manual": {
+      "pages": 23,
+      "sha256": "68ec2914091065d4231e23493b36391cd11c45260530ce7b878e7111e7270019",
+      "reviewPages": { "sharedTillGuidance": 3, "S53": 21, "S54": 22, "S55": 23 }
+    },
+    "quickStart": {
+      "pages": 3,
+      "sha256": "650eda4c6a830ba08f2d11e1cba7155eb34dd95b6b7fa2ddfad33032add1f490",
+      "reviewPages": { "sharedTillAndReadinessGuidance": 2 }
+    }
+  },
+  "verification": [
+    "Generated with the tracked builder and checked all pages for DRAFT and UNAPPROVED markings, outlines, expected guidance and capture hashes.",
+    "Rendered all 26 pages and reviewed contact sheets. Inspected the changed guidance and screenshot pages at readable size.",
+    "The approved manifest remained unchanged. Canonical PDFs were absent at the checked local output paths."
+  ],
+  "limits": "Synthetic component captures and local draft QA only. Editorial approval, approved PDF generation, packaging and physical accessibility qualification remain outstanding."
+}

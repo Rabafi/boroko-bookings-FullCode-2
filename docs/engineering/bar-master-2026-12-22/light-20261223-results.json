@@ -1,0 +1,82 @@
+[
+  {
+    "task": "typecheck:bar-contracts",
+    "exit": 0,
+    "seconds": 5.6,
+    "free_before": 4027285504,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-bar-contracts.log",
+    "sha256": "DCCBFBDA1E9DBC6C830E6DA6319C35201D72EBA02B63969616285BA82F3E040F"
+  },
+  {
+    "task": "typecheck:bar-local-service",
+    "exit": 0,
+    "seconds": 18.0,
+    "free_before": 4027248640,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-bar-local-service.log",
+    "sha256": "BEA109A272BF001F9F6E2D3EA00EF88C32867CAD1EE5410CC813E77019B82CF6"
+  },
+  {
+    "task": "typecheck:bar-local-finance",
+    "exit": 0,
+    "seconds": 5.2,
+    "free_before": 4027293696,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-bar-local-finance.log",
+    "sha256": "0A4B520EC4F6BF40DEA7D8F6D1FBEA3072F43F5F5FB48D0D248CBF11592B265F"
+  },
+  {
+    "task": "typecheck:bar-local-storage",
+    "exit": 0,
+    "seconds": 4.0,
+    "free_before": 4027228160,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-bar-local-storage.log",
+    "sha256": "D78569193E3A508565616F96140E1D9D99BB7D1D2FFE980F91FCA23F8D339CD7"
+  },
+  {
+    "task": "typecheck:main",
+    "exit": 0,
+    "seconds": 3.5,
+    "free_before": 4027215872,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-main.log",
+    "sha256": "E0BDBC8B914155A486D10C6D68B8D81351CAC5E8879C92F86193485A86D118F4"
+  },
+  {
+    "task": "typecheck:renderer",
+    "exit": 0,
+    "seconds": 3.8,
+    "free_before": 4027215872,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-renderer.log",
+    "sha256": "8B5EADAA075FCF3D42CED8D598B674E9692A26472353E76D307FC4C2DCBD28F7"
+  },
+  {
+    "task": "typecheck:manager",
+    "exit": 0,
+    "seconds": 3.9,
+    "free_before": 4027211776,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-typecheck-manager.log",
+    "sha256": "3B0A90094408FE9BFBE503B97AC3E04E9688F956D694E9593D81453BFE4B7A5A"
+  },
+  {
+    "task": "test:bar-local-contracts",
+    "exit": 0,
+    "seconds": 8.5,
+    "free_before": 4026998784,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-test-bar-local-contracts.log",
+    "sha256": "7719B7A522CE0C55B1BAC7E2BD230F23543C5B3761E0CE98EDF676F7606FF425"
+  },
+  {
+    "task": "test:bar-guide-behavior",
+    "exit": 1,
+    "seconds": 8.9,
+    "free_before": 4026925056,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-test-bar-guide-behavior.log",
+    "sha256": "C674DAB698946FB4F20B94A049BA0A6FA3A0B10BAE42D07A7114A38EFE5A0A5C"
+  },
+  {
+    "task": "test:bar-guides",
+    "exit": 1,
+    "seconds": 1.4,
+    "free_before": 3810881536,
+    "log": "docs\\engineering\\bar-master-2026-12-22\\light-20261223-test-bar-guides.log",
+    "sha256": "7F1D17E5A6A6825258DA834F8EB5D71CB2A8AE2E0861092F5DB4AAAB5629F4AA"
+  }
+]

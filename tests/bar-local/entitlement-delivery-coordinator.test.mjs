@@ -101,6 +101,28 @@ test('policy off makes zero refresh calls (scheduled skips, manual refuses NETWO
   assert.equal(h.state.current, null)
 })
 
+test('a failed renewal retains the last verified receipt and backs off scheduled retries', async () => {
+  let calls = 0
+  const h = makeCoordinator({ refresh: async identity => {
+    calls += 1
+    if (calls > 1) throw Object.assign(new Error('offline'), { code: 'SERVICE_UNAVAILABLE' })
+    return { ok: true, delivery_id: identity.delivery_id, request_digest: identity.request_digest }
+  } })
+  await h.coordinator.runManual()
+  const first = h.coordinator.status().last_verified_success_at
+  h.advance(86_400_001)
+  await assert.rejects(h.coordinator.runManual(), { code: 'SERVICE_UNAVAILABLE' })
+  const status = h.coordinator.status()
+  assert.equal(status.last_verified_success_at, first)
+  assert.equal(status.last_outcome, 'failed')
+  assert.equal(Date.parse(status.next_eligible_attempt_at) - Date.parse(status.last_attempt_at), 3_600_000)
+  assert.equal((await h.coordinator.runScheduled()).reason, 'backoff')
+  assert.equal(calls, 2)
+  h.advance(3_600_001)
+  assert.equal((await h.coordinator.runScheduled()).status, 'failed')
+  assert.equal(calls, 3)
+})
+
 test('non-owner-eligible scope makes zero refresh calls', async () => {
   const h = makeCoordinator({ scope: { ...SCOPE, owner_eligible: false } })
   const scheduled = await h.coordinator.runScheduled()

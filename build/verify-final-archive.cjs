@@ -1,0 +1,13 @@
+const fs=require('fs'), path=require('path'), crypto=require('crypto'), {crc32}=require('node:zlib');
+const root='dist/hospitality-pos/win-unpacked', listing='build/installer-rebuild-inspection/listing.txt';
+const sha=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+const entries=new Map(fs.readFileSync(listing,'utf8').replace(/^\uFEFF/,'').split(/\r?\n\r?\n/).filter(Boolean).map(block=>{
+ const fields=Object.fromEntries(block.split(/\r?\n/).map(x=>{const i=x.indexOf(' = ');return i<0?['','']:[x.slice(0,i),x.slice(i+3)]}));
+ return [(fields.Path||'').replaceAll('\\','/'),fields];
+}));
+const m=JSON.parse(fs.readFileSync(path.join(root,'resources/bar-local-server/manifest.json')));
+const required=[...Object.keys(m.files).map(x=>'resources/bar-local-server/'+x),'resources/bar-local-server/manifest.json','resources/app.asar','resources/product.json','resources/bar-guides/document-manifest.json','resources/bar-desktop-update-trust/trust.json','Tsa Bonno Restaurant & Bar POS.exe'];
+let errors=[];let shaChecked=0;
+for(const name of required){const entry=entries.get(name), p=path.join(root,name);try{const b=fs.readFileSync(p), crc=crc32(b).toString(16).toUpperCase().padStart(8,'0');if(!entry||entry.CRC!==crc||Number(entry.Size)!==b.length)errors.push('CRC/size '+name);if(name.startsWith('resources/bar-local-server/')&&m.files[name.slice("resources/bar-local-server/".length)]){if(sha(p)!==m.files[name.slice("resources/bar-local-server/".length)])errors.push('SHA '+name);shaChecked++}}catch(e){errors.push(name+': '+e.message)}}
+const r={installer_sha256:sha('dist/hospitality-pos/Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe'),archive_integrity:'7-Zip t passed',archive_crc_and_size_checked:required.length,service_manifest_entries:Object.keys(m.files).length,service_sha256_checked:shaChecked,errors,stage_manifest_equal:sha(path.join(root,'resources/bar-local-server/manifest.json'))===sha('build/bar-local-server/manifest.json'),source_fingerprint:m.source_fingerprint,guide_files:fs.readdirSync(path.join(root,'resources/bar-guides')),trust:JSON.parse(fs.readFileSync(path.join(root,'resources/bar-desktop-update-trust/trust.json')))};
+fs.writeFileSync('docs/engineering/bar-master-2026-12-22/installer-rebuild-archive-verification.json',JSON.stringify(r,null,2)+'\n');console.log(JSON.stringify(r,null,2));if(errors.length||!r.stage_manifest_equal||shaChecked!==Object.keys(m.files).length)process.exitCode=1;

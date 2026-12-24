@@ -1,0 +1,24 @@
+{
+  "run": "2026-12-23T07-54-36-449Z-3b18fc89",
+  "data": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\bar-isolated-tests\\2026-12-23T07-54-36-449Z-3b18fc89\\pg-data",
+  "database": "bar_local_test_bd3c5ecc274bc153",
+  "tree_sha256": "b63f172055fb88ca90b05deb62d9d41040c6519f568407eb87178f009ee5e071",
+  "evidence_sha256": {
+    "bootstrap.log": "9ca930397641a9a9b7b6cff5a5141333862d0adf8d2fa6a195ae91c34f9f7368",
+    "disk-preflight.json": "d0f46a07cc32ac9b92bb19e812233d45063653ca9013e073d60c1ba07fb05adc",
+    "identity.json": "742c66ef3b64dfd3d3ce4b18683d72fa2d6c2d82d816df9d0b7d731c573ebd99",
+    "initdb.log": "2f2d6897bfe6562da95d5a7166cb197736bb583ef5c1ee69fbf21d3e89138d92",
+    "postgres.log": "94f8783b3981a07e49bee07e09de56b66a68eef5e9ab4f22209ea844e6388968",
+    "results.json": "1b55963fb5e7c28bb91a583c191a5575011f52ed636e61a542796b85becd0059",
+    "service-build.log": "161dfa60735d309c1d34b4f318c910cac1d9b67965d9ed255c032a5aed7520f7",
+    "service-tests.log": "9a3ef7d2951a7ff2feec440949391fa7292b56e5c2e2c5191bd9acd9e28163f0",
+    "start.log": "b77ad30cda1127c22f69f2343ff74539e64e6f803226cb19b05aad5bb2ab23bc",
+    "stop.log": "c9e295e5be414a942acc803b49f30da73a4f31471fae8834cf3c85bd95fc924c",
+    "target.json": "7dc280a8f3e74d8e0b968f8f68a3f4252989811078b78d778802381fa54f770d"
+  },
+  "pg_ctl_sha256": "4343536036689feb178461c559cc71c1003d11d9a7b9191ddd13e1fb835481f4",
+  "free_before": "4032471040",
+  "reason": "Completed failed synthetic test; exact identity and positive shutdown verified. Logs retained.",
+  "free_after": "4330483712",
+  "retired_at": "2026-12-23T10:14:22.104Z"
+}

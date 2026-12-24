@@ -1,0 +1,11 @@
+{
+  "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-20261224-requalified\\win-unpacked",
+  "manifest_sha256": "E5522A96F43A8AA9AC2EB62305591D2F01EFEFBE21AA5F6297D390D13F0CEA47",
+  "removed": true,
+  "files": 2529,
+  "bytes": 724863555.0,
+  "installer_sha256": "6E392001386BEBE4383044786D78000F58AFDA084658D4447F9BB039BF4F9F7B",
+  "free_after_bytes": 5667713024,
+  "reason": "Verified reproducible unpacked copy of the retained installer, no active process or links",
+  "free_before_bytes": 4938338304
+}

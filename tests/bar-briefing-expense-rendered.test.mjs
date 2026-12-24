@@ -20,7 +20,7 @@ test('posted expense explanations show the scoped baseline and open the source j
     window.api={barLocal:{dailyBriefing:async()=>({scope,businessDate:'2025-12-31',currency:'BWP',timezone:'Africa/Gaborone',
       count:2,averageCents:14000,amounts:{net_recorded_sales:28000,returns:0,tax:0,tips:0},
       comparison:{medianCents:40000,deltaCents:-12000,percentBps:-3000,days:['2025-12-24','2025-12-17','2025-12-10','2025-12-03'].map(date=>({date,netCents:40000}))},
-      expenses:[{code:'6100',name:'Utilities',currentCents:28000,medianCents:40000,deltaCents:-12000,percentBps:-3000,
+      expenses:[{code:'6100',name:'Utilities',active:false,currentCents:28000,meanCents:40000,deltaCents:-12000,percentBps:-3000,
         sources:[{date:'2025-12-31',journalId:'11111111-1111-4111-8111-111111111111',amountCents:28000}]}],grossProfit:null}),
       query:async()=>({complete:false}),getStatus:async()=>null,getOpenIntents:async()=>[]}};
     function Probe(){const l=useLocation();return <output data-testid="route">{l.pathname+l.search}</output>}
@@ -43,7 +43,8 @@ test('posted expense explanations show the scoped baseline and open the source j
   await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
   await page.goto(origin)
   await page.getByText('Posted expense documents · Largest account changes').click()
-  await page.getByText(/Weekday median BWP 400.00 · Change BWP -120.00/).waitFor()
+  await page.getByText(/Four-day mean BWP 400.00 · Change BWP -120.00/).waitFor()
+  await page.getByText('6100 · Utilities · Inactive account').waitFor()
   await page.getByText(/−30.00%/).waitFor()
   if (process.env.BAR_EXPENSE_BRIEFING_CAPTURE) {
     await page.locator('details').filter({ hasText: 'Posted expense documents · Largest account changes' })

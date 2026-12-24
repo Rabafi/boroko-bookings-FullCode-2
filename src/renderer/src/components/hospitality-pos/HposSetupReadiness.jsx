@@ -6,7 +6,7 @@ import { HposButton, HposNotice, HposPageHero, HposStatusBadge } from './HposUi'
 import { useAccess, useAuth, useSettings } from '../../app-context';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import { canAccessCapability } from '../../../../shared/accessControl';
-import { buildReadyToTradeRows, parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
+import { buildReadyToTradeRows, countVerifiedSellableProducts, parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
 import { consumeCloudSyncIntent } from '../../../../shared/cloudSyncIntent.js';
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx';
 
@@ -371,7 +371,7 @@ async function readLocalBarStageEvidence(expectedScope) {
   // Sellable count reuses the verified catalogue read above: an active
   // product with a valid positive price. When that read did not prove its
   // scope (menu is null) the count stays unknown (null), never zero/pass.
-  return { rows: stageRows, sellableProductCount: menu !== null ? pricedProducts.length : null };
+  return { rows: stageRows, sellableProductCount: countVerifiedSellableProducts(menu) };
 }
 
 export default function HposSetupReadiness() {

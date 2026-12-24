@@ -4,6 +4,9 @@ import { Search, Building2, Home, Receipt, LifeBuoy, Users, Server, X } from 'lu
 import { ErrorNotice } from './shared/ErrorNotice'
 import { ADMIN_READ_SPECS, decodeAdminResult } from '../utils/adminApi'
 import { useScopedRead } from '../utils/useScopedRead'
+import { useAuth } from '../app-context'
+import { commandCentralOperatorScope } from './command-central/operatorScope'
+import { commandCentralSearchErrorMessage, commandCentralSearchRequestKey } from './command-central/searchScope'
 import { adaptSearchResults, groupSearchResults, initialHighlightIndex, moveHighlight } from './command-central/searchAdapter.js'
 
 /** @typedef {Record<string, unknown>} AdminCompanyReadView */
@@ -38,6 +41,16 @@ const SEARCH_LIMIT = 20
  * @param {{onOpenResult?: (result: ReturnType<typeof adaptSearchResults>['results'][number]) => void, onEscape?: () => void, placeholder?: string, inputId?: string, autoFocus?: boolean}} props
  */
 export function SearchPanel({ onOpenResult, onEscape, placeholder = 'Search companies, invoices, tickets, leads, devices...', inputId = 'cc-global-search', autoFocus = false }) {
+  const { user, authRuntimeStatus } = useAuth()
+  const operatorScope = authRuntimeStatus ? commandCentralOperatorScope(user, authRuntimeStatus) : null
+  return operatorScope
+    ? <ScopedSearchPanel key={operatorScope} operatorScope={operatorScope} onOpenResult={onOpenResult}
+        onEscape={onEscape} placeholder={placeholder} inputId={inputId} autoFocus={autoFocus} />
+    : <p className="text-xs text-gray-400" role="status">Search is unavailable until the Command Central session is verified.</p>
+}
+
+/** @param {{operatorScope:string,onOpenResult?: (result: ReturnType<typeof adaptSearchResults>['results'][number]) => void, onEscape?: () => void, placeholder:string, inputId:string, autoFocus:boolean}} props */
+function ScopedSearchPanel({ operatorScope, onOpenResult, onEscape, placeholder, inputId, autoFocus }) {
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [highlighted, setHighlighted] = useState(-1)
@@ -54,11 +67,11 @@ export function SearchPanel({ onOpenResult, onEscape, placeholder = 'Search comp
   // A new query clears obsolete highlights synchronously.
   useEffect(() => { setHighlighted(-1) }, [query])
 
-  const scopeKey = debouncedQuery ? `global-search:${debouncedQuery}` : null
+  const scopeKey = commandCentralSearchRequestKey(operatorScope, query, debouncedQuery)
   const { data, error, loading } = useScopedRead(
     scopeKey,
     async (key) => {
-      const q = key.slice('global-search:'.length)
+      const [, q] = JSON.parse(key)
       try {
         const api = /** @type {{admin?: {globalSearch?: (query: string, limit?: number) => Promise<unknown>}}} */ (window.api)
         if (!api?.admin?.globalSearch) return { ok: false, error: { message: 'Search is unavailable in this session.' } }
@@ -68,8 +81,7 @@ export function SearchPanel({ onOpenResult, onEscape, placeholder = 'Search comp
         const responseView = /** @type {{results?: unknown} | null | undefined} */ (res)
         return { ok: true, value: adaptSearchResults(responseView?.results, q) }
       } catch (e) {
-        const errorView = /** @type {{message?: unknown} | null | undefined} */ (e)
-        return { ok: false, error: { message: typeof errorView?.message === 'string' ? errorView.message : 'Search failed' } }
+        return { ok: false, error: { message: commandCentralSearchErrorMessage(e) } }
       }
     },
     { enabled: scopeKey !== null }
@@ -149,11 +161,11 @@ export function SearchPanel({ onOpenResult, onEscape, placeholder = 'Search comp
         <ErrorNotice className="bg-red-950/30 border border-red-900/40 rounded-xl p-3 text-red-300 text-xs">{error}</ErrorNotice>
       )}
 
-      {loading && debouncedQuery && (
+      {loading && scopeKey && (
         <p className="text-xs text-gray-500" role="status">Searching for “{debouncedQuery}”…</p>
       )}
 
-      {!loading && debouncedQuery && !error && results.length === 0 && (
+      {!loading && scopeKey && !error && results.length === 0 && (
         <div className="bg-gray-800 rounded-xl p-6 text-center text-gray-500">
           <Search size={28} className="mx-auto mb-2 opacity-40" aria-hidden="true" />
           <p className="text-sm">No results for “{debouncedQuery}”</p>
@@ -199,13 +211,13 @@ export function SearchPanel({ onOpenResult, onEscape, placeholder = 'Search comp
           {results.length >= SEARCH_LIMIT && (
             <p className="text-[11px] text-gray-500">Results may be truncated to the first {SEARCH_LIMIT} per type — refine the search to narrow them.</p>
           )}
-          {dropped > 0 && (
-            <p className="text-[11px] text-gray-500">{dropped} result(s) could not be opened because they had no stable ID.</p>
-          )}
           {results.length > 1 && highlighted < 0 && (
             <p className="text-[11px] text-gray-400">More than one match — use ↑ ↓ or click to choose, then press Enter.</p>
           )}
         </div>
+      )}
+      {scopeKey && dropped > 0 && (
+        <p className="text-[11px] text-gray-500">{dropped} result(s) could not be opened because their type or ID was unavailable.</p>
       )}
     </div>
   )

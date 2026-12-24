@@ -64,7 +64,14 @@ $selections = @{
     'db-catalogue-price-reversal.test.mjs',
     'db-sales-suggestions.test.mjs',
     'db-published-daily-briefing.test.mjs'
-    'db-posted-product-profit.test.mjs'
+    'db-posted-product-profit.test.mjs',
+    'db-return-product-profit.test.mjs',
+    'db-trading-calendar.test.mjs',
+    'trading-calendar-contract.test.mjs',
+    'stock-observation-projection.test.mjs',
+    'stock-observation-collector.test.mjs',
+    'capability-handshake-pins.test.mjs',
+    'api-capability-handshake.test.mjs'
   )
   B = @(
     'cloud-sync.test.mjs',

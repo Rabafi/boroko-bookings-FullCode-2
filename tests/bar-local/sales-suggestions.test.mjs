@@ -64,11 +64,13 @@ test('authority projection requires matching complete scope, watermark and live 
   const result = { complete: true, scope, snapshot_watermark: 7, unavailable: [], pagination: { has_more: false },
     data: { available: true, catalogue_version: '3', bucket: '1', valid_until: '2026-12-22T12:00:00Z',
       candidates: { [product]: [other] }, period_favourites: [product] } }
-  const expected = { businessId: 'business', outletId: 'outlet', staffId: 'staff' }
+  const expected = { businessId: 'business', outletId: 'outlet', staffId: 'staff', deviceId: 'device' }
   const now = Date.parse('2026-12-22T10:00:00Z')
   assert.deepEqual(decodeSalesSuggestions(result, snapshot, expected, now).candidates.get(product), [other])
   assert.equal(decodeSalesSuggestions(result, { ...snapshot, snapshot_watermark: 8 }, expected, now), null)
   assert.equal(decodeSalesSuggestions(result, snapshot, { ...expected, staffId: 'other' }, now), null)
+  assert.equal(decodeSalesSuggestions(result, snapshot, { ...expected, deviceId: 'other-device' }, now), null)
+  assert.equal(decodeSalesSuggestions(result, snapshot, { ...expected, deviceId: undefined }, now), null)
   assert.equal(decodeSalesSuggestions(result, snapshot, expected, now + 7200000), null)
   assert.equal(decodeSalesSuggestions({ ...result, data: { ...result.data, candidates: { [product]: ['bad'] } } }, snapshot, expected, now), null)
 })

@@ -259,10 +259,16 @@ test('PWA component wiring: persist on verify, seed on load, offline restore, re
   assert.match(component, /loadBarOwnerProjection\(projectionStore\.current, \{ accountEmail, purpose: 'sales', scope: seedScope \}\)/)
   assert.match(component, /loadLatestBarOwnerProjections\(projectionStore\.current, vault\.accountEmail\)/)
   assert.match(component, /unlockOwnerVault\(localStorage\.getItem\(OWNER_VAULT_KEY\)/)
-  assert.match(component, /bars\.find\(\(bar\) => bar\.key_id === selectedKey && bar\.active && !bar\.revoked\) \|\| restoredBar \|\| null/)
+  // A restored link is usable only before a successful authoritative list.
+  // An empty/revoked server list must never fall back to the saved link.
+  assert.match(component, /bars\.find\(\(bar\) => bar\.key_id === selectedKey && bar\.active && !bar\.revoked\) \|\| \(!barsLoaded \? restoredBar : null\)/)
+  assert.match(component, /if \(!barsLoaded \|\| !restoredBar\) return[\s\S]*?if \(!bars\.some\(\(bar\) => bar\.key_id === restoredBar\.key_id && bar\.active && !bar\.revoked\)\)[\s\S]*?clearBarOwnerProjectionsForLink/)
   // Logout removes the encrypted envelope and invalidates outstanding writes.
   const clearRegion = component.slice(component.indexOf('const lockOwner'), component.indexOf('// F17:'))
   assert.match(clearRegion, /vaultGeneration\.current\+\+/)
+  assert.match(clearRegion, /ownerEpoch\.current\+\+/)
+  assert.match(clearRegion, /reportRequest\.current\?\.abort\(\)/)
+  assert.match(clearRegion, /briefingRequest\.current\?\.abort\(\)/)
   assert.match(clearRegion, /localStorage\.removeItem\(OWNER_VAULT_KEY\)/)
   assert.match(clearRegion, /projectionStore\.current\.clear\(\)/)
   // Revocation: stored records for the link are purged before the Bar-list

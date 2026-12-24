@@ -41,6 +41,7 @@ import { loadCompleteBarList } from '../../../../shared/barLocalPagination.js';
 import { buildTodayTasks, classifyTodaySectionError, formatTodayCheckedAt, groupTodayTasks, todayTaskReasonText } from './bar-local/todayTasks.js';
 import { loadDailySalesBriefing, loadBriefingWeekdayComparison, loadReviewedBriefingCashDifference } from './bar-local/dailyBriefing.js';
 import { createBriefingPublisher, verifiedBriefingAuthority } from './bar-local/publishedBriefing.js';
+import TradingCalendarSettings from './bar-local/TradingCalendarSettings.jsx';
 import { loadTodayAccountingChecks } from './bar-local/todayAccountingChecks.js';
 import { centsToMoney } from './bar-local/tenderMath.js';
 import { buildProtectionSnapshot } from './barRecoveryProtection.js';
@@ -676,13 +677,13 @@ export default function HposManageHub() {
                 onClick={()=>navigate(`/hpos/reports?briefingDate=${encodeURIComponent(day.date)}`)}>{day.date} · {amount(day.netCents)}</button>)}
             </details>:<small>Weekday comparison unavailable without four verified comparable days and an unchanged reporting setup.</small>}
             {canReadExpenseBriefing&&Array.isArray(briefing.value.expenses)&&briefing.value.expenses.length===0&&
-              <small>No active expense account has a change with a positive comparable weekday baseline.</small>}
+              <small>No posted expense account changes were found across the comparable weekdays.</small>}
             {canReadExpenseBriefing&&briefing.value.expenses?.length>0&&<details className="text-sm">
               <summary>Posted expense documents · Largest account changes</summary>
               <small className="block">Compares posting dates with the four matching weekdays. Payroll, COGS and manual journals are excluded.</small>
               {briefing.value.expenses.map(account=><div key={account.code} className="mt-2">
-                <strong className="block">{account.code} · {account.name}</strong>
-                <small className="block">Posted {amount(account.currentCents)} · Weekday median {amount(account.medianCents)} · Change {amount(account.deltaCents)}
+                <strong className="block">{account.code} · {account.name}{!account.active && ' · Inactive account'}</strong>
+                <small className="block">Posted {amount(account.currentCents)} · Four-day mean {amount(account.meanCents)} · Change {amount(account.deltaCents)}
                   {account.percentBps!==null&&` (${account.percentBps<0?'−':'+'}${(Math.abs(account.percentBps)/100).toFixed(2)}%)`}</small>
                 {account.sources.slice(0,6).map(source=><button key={source.journalId} type="button" className="block underline"
                   onClick={()=>navigate(`/restaurant/general-ledger?briefingDate=${encodeURIComponent(source.date)}&account=${encodeURIComponent(account.code)}&journal=${encodeURIComponent(source.journalId)}`)}>
@@ -711,7 +712,7 @@ export default function HposManageHub() {
                 </div>)}
               </>})()}
             </details>:<small>Posted POS gross profit unavailable without complete reconciled revenue and cost postings.</small>)}
-            <small>Local report checked {formatTodayCheckedAt(b.asOf,Date.now())||'at the last refresh'} · {b.timezone}</small>
+            <small>Local report checked {formatTodayCheckedAt(b.asOf,Date.now(),b.timezone)||'at the last refresh'} · {b.timezone}</small>
             {publishedBriefing?.scope===briefingScope&&<details className="text-sm">
               <summary>Published owner summary · Revision {publishedBriefing.snapshot.revision}</summary>
               {(()=>{const s=publishedBriefing.snapshot;const money=c=>`${s.currency} ${centsToMoney(c)}`;return <>
@@ -733,7 +734,7 @@ export default function HposManageHub() {
           const stages=['before-opening','during-shift','before-close'];
           const notesByStage=Object.fromEntries(stages.map((s)=>[s,todaySectionNotes(s)]));
           const visibleStages=stages.filter((s)=>ordinaryTodayTasks.some((t)=>t.stage===s)||notesByStage[s].denied.length>0||notesByStage[s].failed.length>0);
-          const footer=<p className="text-xs text-slate-500">Checked {formatTodayCheckedAt(todaySnapshot.asOf,Date.now())||'just now'} · <button type="button" className="font-bold underline" onClick={()=>{void loadToday();void loadBriefing()}}>Refresh</button></p>;
+          const footer=<p className="text-xs text-slate-500">Checked {formatTodayCheckedAt(todaySnapshot.asOf,Date.now())||'time unavailable'} · <button type="button" className="font-bold underline" onClick={()=>{void loadToday();void loadBriefing()}}>Refresh</button></p>;
           if(visibleStages.length===0)return <>{criticalTodayTasks.length===0&&<p className="text-sm text-slate-600 flex items-center gap-2"><CheckCircle2 size={16} /> Today’s checks are clear — nothing needs attention right now.</p>}{footer}</>;
           return <>{visibleStages.map((stage)=>(
             <div key={stage}>
@@ -753,6 +754,11 @@ export default function HposManageHub() {
         })()}
       </section>}
 
+      {localBarAuthority && user?.role === 'owner' && canAccessCapability(access, 'settings.manage')
+        && (settings?.lodge_id || settings?.id) && settings?.outlet_id && user?.id && (
+          <TradingCalendarSettings key={JSON.stringify([settings.lodge_id || settings.id, settings.outlet_id, user.id])}
+            businessId={String(settings.lodge_id || settings.id)} outletId={String(settings.outlet_id)} staffId={String(user.id)} />
+        )}
       {groups.map((group) => (
         <section key={group.id} className="hpos-manage-group">
           <h2>{barOnly ? ({ run: 'Bar setup', oversight: 'Money & sales', accounting: 'Accounting & payroll', controls: 'Bar standards', admin: 'Devices & administration' }[group.id] || group.label) : group.label}</h2>

@@ -1,0 +1,54 @@
+$ErrorActionPreference='Stop'
+$workspace=(Resolve-Path -LiteralPath '.').Path
+if($workspace -ne 'C:\Users\Botswapelo Studios\Documents\Work\Tsa Bonno HospitalityOS'){throw 'Unexpected workspace'}
+$roots=@()
+$bundles=@(
+ 'tmp/bar-guide-behavior.bundle.js','tmp/bar-guide-behavior.bundle.css',
+ 'tmp/bar-guide-receipt-behavior.bundle.js','tmp/bar-guide-receipt-behavior.bundle.css',
+ 'tmp/bar-guide-settled-record-behavior.bundle.js','tmp/bar-guide-settled-record-behavior.bundle.css'
+)
+foreach($d in Get-ChildItem -LiteralPath tmp -Directory -Filter 'bar-guide-product-v11-*'){
+ foreach($n in @('harness.js','harness.css')){ $p=Join-Path $d.FullName $n; if(Test-Path -LiteralPath $p){$bundles+= $p.Substring($workspace.Length+1)} }
+}
+foreach($d in Get-ChildItem -LiteralPath tmp -Directory -Filter 'bar-guide-v8-regressions-*'){
+ $p=Join-Path $d.FullName 'finance-guide.js'; if(Test-Path -LiteralPath $p){$bundles+= $p.Substring($workspace.Length+1)}
+}
+$processes=Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'python.exe' OR Name = 'chrome.exe' OR Name = 'electron.exe'" -ErrorAction Stop
+foreach($p in $processes){if(-not $p.CommandLine -or $p.CommandLine -match 'bar-guide|bar-sell-guide'){throw 'Potential active build or test'}}
+$files=[Collections.Generic.List[string]]::new()
+foreach($r in $roots){
+ $root=(Resolve-Path -LiteralPath $r).Path
+ if($root -ne [IO.Path]::GetFullPath((Join-Path $workspace $r)) -or @(git ls-files -- $r).Count){throw 'Unexpected or tracked output'}
+ if((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked output'}
+ $stack=[Collections.Generic.Stack[string]]::new();$stack.Push($root)
+ while($stack.Count){
+  foreach($i in Get-ChildItem -LiteralPath $stack.Pop() -Force){
+   if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $i.LinkType){throw 'Linked output entry'}
+   if($i.PSIsContainer){$stack.Push($i.FullName);continue}
+   if($i.Extension -notin @('.js','.mjs','.css','.html','.svg','.png','.jpg','.jpeg','.webp','.woff','.woff2','.ttf','.json','.ico','.map')){throw "Unexpected generated extension $($i.FullName)"}
+   $files.Add($i.FullName)
+  }
+ }
+}
+foreach($b in $bundles){
+ $p=(Resolve-Path -LiteralPath $b).Path
+ if(-not $p.StartsWith((Join-Path $workspace 'tmp')+'\',[StringComparison]::OrdinalIgnoreCase) -or @(git ls-files -- $b).Count){throw 'Unexpected bundle'}
+ $i=Get-Item -LiteralPath $p -Force
+ if($i.PSIsContainer -or $i.LinkType -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Linked bundle'}
+ $files.Add($p)
+}
+$entries=@(foreach($p in $files){$i=Get-Item -LiteralPath $p; [pscustomobject]@{path=$p;bytes=$i.Length;sha256=(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash}})
+$receipt='docs/engineering/bar-master-2026-12-22/generated-guide-bundles-retirement.json'
+if(Test-Path -LiteralPath $receipt){throw 'Receipt exists'}
+$drive=[IO.DriveInfo]::new('C');$before=$drive.AvailableFreeSpace
+$record=[ordered]@{status='verified_pending_retirement';free_before=$before;basis='Inactive ignored generated product output and test bundles. Source, installers, evidence and dependencies retained.';files=$entries}
+$record | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receipt -Encoding utf8
+foreach($entry in $entries){
+ $i=Get-Item -LiteralPath $entry.path -Force
+ if($i.PSIsContainer -or $i.LinkType -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $entry.path -Algorithm SHA256).Hash -ne $entry.sha256){throw 'Generated file changed'}
+ Remove-Item -LiteralPath $entry.path -Force
+}
+$record.status='retired_generated_files';$record.free_after=$drive.AvailableFreeSpace;$record.observed_reclaimed=$record.free_after-$before
+$record | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receipt -Encoding utf8
+"Retired $($entries.Count) generated files; reclaimed $($record.observed_reclaimed) bytes."
+

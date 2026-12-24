@@ -29,7 +29,7 @@ const TYPE_MAP = Object.freeze({
 
 /** @param {unknown} value */
 function nonEmptyString(value) {
-  const text = value === null || value === undefined ? '' : String(value).trim()
+  const text = typeof value === 'string' ? value.trim() : ''
   return text ? text : null
 }
 
@@ -47,8 +47,10 @@ export function adaptSearchResults(rows, query = '') {
     const rawType = nonEmptyString(r.type || r.entity_type || r.entityType)?.toLowerCase() || ''
     const entityId = nonEmptyString(r.id || r.entity_id || r.entityId)
     if (!entityId || !rawType) { dropped += 1; return null }
-    const meta = TYPE_MAP[rawType] || null
-    const entityType = meta ? meta.entityType : rawType
+    // Unknown and inherited object keys cannot identify a routable record.
+    if (!Object.hasOwn(TYPE_MAP, rawType)) { dropped += 1; return null }
+    const meta = TYPE_MAP[rawType]
+    const entityType = meta.entityType
     // Company identity comes from structured fields only — never title/subtitle.
     const explicitCompanyId = nonEmptyString(r.lodge_id || r.company_id || r.companyId)
     const companyId = entityType === 'company' ? entityId : explicitCompanyId
@@ -65,17 +67,17 @@ export function adaptSearchResults(rows, query = '') {
       productId,
       title,
       subtitle,
-      label: meta ? meta.label : rawType,
+      label: meta.label,
       exactMatch,
-      destinationSection: meta ? meta.section : 'companies',
-      routeAction: meta ? {
+      destinationSection: meta.section,
+      routeAction: {
         type: 'OPEN_RECORD',
         recordType: meta.recordType,
         recordId: entityId,
         companyId,
         area: meta.area,
         view: meta.view
-      } : null
+      }
     }
     return result
   }).filter(Boolean)

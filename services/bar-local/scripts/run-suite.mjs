@@ -5,7 +5,16 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
-const discovered=readdirSync(path.join(root,'tests')).filter(name=>name.endsWith('.test.mjs')).sort()
+// Uninstalled SQL candidates have their own explicit guarded qualification
+// selections. They must never change the schema used by the installed suite.
+const qualificationOnly = new Set([
+ 'db-qualification-next35-stock-observations.test.mjs',
+ 'db-qualification-next35-observation-authority.test.mjs',
+ 'db-qualification-next36-partial-returns.test.mjs',
+ 'db-qualification-next36-allocation-ledger.test.mjs',
+ 'db-qualification-next36-briefing-v2.test.mjs'
+])
+const discovered=readdirSync(path.join(root,'tests')).filter(name=>name.endsWith('.test.mjs')&&!qualificationOnly.has(name)).sort()
 // These integration cases alter or stop their source PostgreSQL cluster. Run
 // them in a final child process; Node sorts test paths, so list ordering in one
 // invocation cannot prevent a promotion from fencing later DB contracts.

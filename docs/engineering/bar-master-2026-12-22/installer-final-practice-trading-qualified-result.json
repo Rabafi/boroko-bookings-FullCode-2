@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-24",
+  "artifact": "hospitality-pos 1.5.8 x64 unpacked application from final diagnostic installer",
+  "installer": "installer-final-result.json",
+  "installer_sha256": "0D9C6A4F519588C77220E93C173B931C23965C97B4C479D69C69111A774C0B1C",
+  "prior_practice_login": "passed in installer-final-practice-login.log",
+  "extended_practice_setup_trading": "failed three times before sign-in or trading, including once from a real per-user NSIS install",
+  "failure": "Bundled PostgreSQL initdb reported could not create restricted token and could not re-execute with restricted token, Windows error 87, while preparing a new disposable Practice database.",
+  "fixtures_retained": [
+    "C:\\Users\\Botswapelo Studios\\AppData\\Local\\Temp\\bar-packaged-practice-owned-xzWCJ9",
+    "C:\\Users\\Botswapelo Studios\\AppData\\Local\\Temp\\bar-packaged-practice-owned-pJRkWo",
+    "C:\\Users\\Botswapelo Studios\\AppData\\Local\\Temp\\bar-packaged-practice-owned-6eQz1Q"
+  ],
+  "logs": [
+    "installer-final-practice-trading-full-rerun.log",
+    "installer-final-practice-trading-second-rerun.log",
+    "installer-final-practice-installed-rerun.log"
+  ],
+  "result": "NSIS installation and payload identity passed in a disposable per-user target. Practice database setup failed before sign-in, so no product sale, handover, predecessor upgrade, or recovery outcome was proved.",
+  "disk_free_bytes_after": 6225829888,
+  "nsis_install_evidence": "installer-final-nsis-install-test.json"
+}

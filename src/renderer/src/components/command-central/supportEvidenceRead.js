@@ -4,8 +4,11 @@
  * @param {ReturnType<typeof import('./readFence.js').createCcReadFence>} fence
  * @param {((businessId:string)=>Promise<any>)|undefined} read
  * @param {string} businessId
+ * @param {string} [scope] The operator, session and company scope captured by the caller.
  */
-export async function readSupportEvidence(fence, read, businessId) {
+export async function readSupportEvidence(fence, read, businessId, scope = businessId) {
+  // A callback retained from a previous scope must not supersede a current read.
+  if (!scope || !fence.hasScope(scope)) return { status: /** @type {const} */ ('superseded') }
   const ticket = fence.begin()
   try {
     if (!businessId || typeof read !== 'function') throw new Error('Support evidence is unavailable.')

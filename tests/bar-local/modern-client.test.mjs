@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { approvalHashForEnvelope } from '../../src/main/bar-local/intents.js'
 import http from 'node:http'
 import https from 'node:https'
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -1850,11 +1850,34 @@ test('identity mapping fails closed for unmapped outlets and staff', () => {
 })
 
 
+test('F28: both clients pin exactly the freshly built registry counts and latest migration', async () => {
+  // The built registry is the expected value; the service reports its own
+  // counts from the same registry, so a stale client pin refuses a correct
+  // Main Server with LOCAL_SERVICE_UPDATE_REQUIRED (the 0296 incident:
+  // clients pinned 160/107 while the registry shipped 161/109).
+  const { COMMANDS, QUERIES } = await import('../../packages/bar-contracts/dist/registry.js')
+  const commands = Object.keys(COMMANDS).length
+  const queries = Object.keys(QUERIES).length
+  const migrations = readdirSync(new URL('../../services/bar-local/db/migrations', import.meta.url))
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort()
+  const latest = migrations.at(-1).slice(0, 4)
+  for (const clientPath of ['../../src/main/bar-local/client.js', '../../legacy-pos/src/main/bar-local/client.js']) {
+    const source = readFileSync(new URL(clientPath, import.meta.url), 'utf8')
+    const migrationPin = source.match(/body\.migration_version\s*<\s*'(\d{4})'/)
+    const commandPin = source.match(/body\.command_count\s*!==\s*(\d+)/)
+    const queryPin = source.match(/body\.query_count\s*!==\s*(\d+)/)
+    assert.ok(migrationPin && commandPin && queryPin, `${clientPath} must pin migration floor and both counts`)
+    assert.equal(migrationPin[1], latest, `${clientPath} migration floor must equal latest migration ${latest}`)
+    assert.equal(Number(commandPin[1]), commands, `${clientPath} command pin must equal built registry (${commands})`)
+    assert.equal(Number(queryPin[1]), queries, `${clientPath} query pin must equal built registry (${queries})`)
+  }
+})
+
 test('F28: capability permutations refuse stale/mismatched services and cache failure clears for retry', async () => {
   const validCapabilities = {
     ok: true, service: 'bar-local', version: '0.1.0',
-    migration_version: '0294_posted_direct_product_profit_evidence.sql',
-    command_count: 160, query_count: 107, network_policy: 'full'
+    migration_version: '0296_trading_calendar.sql',
+    command_count: 161, query_count: 109, network_policy: 'full'
   }
   const runCase = async (capabilitiesRoute) => {
     const server = await createFakeService()

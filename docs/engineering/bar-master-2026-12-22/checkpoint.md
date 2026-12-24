@@ -1,3 +1,32 @@
+# 23 December continuation checkpoint
+
+The master remains open across all three phase gates. The current candidate adds
+scoped planned trading calendars (0296), linked direct return/void profit evidence
+(0295), owner calendar review and authority-bound retry, and incident deduplication.
+The isolated 0295 and 0296 focused runs passed and stopped their synthetic clusters.
+Planned hours do not establish observed opening or stock availability.
+
+The full guarded database selections are running serially at 4 GiB minimum using
+`.tmp/run-integrated-db-gates.ps1`. The final affected application gates are running
+using `.tmp/run-0296-app-gates.ps1`. Their result files are
+`.tmp/integrated-db-results.json` and `.tmp/0296-app-results.json`. Do not repeat a
+completed run before checking those files and the active processes. Build the
+current unsigned diagnostic with `.tmp/run-installer-0296.ps1` after the gates and
+documentation freeze. Recheck free space and stage verification first.
+
+The earlier [diagnostic](installer-candidate-final-result.json) passed payload,
+archive parity and isolated startup. Its redundant unpacked output was retired
+after verification, reclaiming 743,481,344 bytes. It predates 0295/0296 and is no
+longer the current candidate. The [retirement receipt](installer-candidate-final-unpacked-retirement.json)
+retains the installer identity. The updated guide helper retired all new screenshot
+copies in two real repeated runs and the guide-behavior run. Existing runs and
+approved artifacts remain untouched.
+
+Next verify the 0296 installer payload and isolated packaged Practice setup, then
+record final gate results and push only reviewed project changes. Signed newer
+release, approved guides, installed Windows upgrade, staged Sync and independent
+physical acceptance remain unproved. No deployment or publication is authorized.
+
 # 22 December implementation checkpoint
 
 Candidate base 7b3d801ed2b4d2b1748c248f3c5e5b3bd3bf5aee. Shared working tree contains pre-existing tracked and untracked work. No reset or discard was performed. Database exercises use identity-checked disposable local PostgreSQL. The user authorized a source push and public release-feed checks for the hospitality POS updater. No production changes, deployment, signing or public release are authorized.
@@ -193,3 +222,64 @@ The 14-shard regression run completed with 1,476 passed, one failed and eight sk
 The latest unsigned diagnostic installer predates the final profit and recovery changes. The guarded installer build needs 4 GiB free. See [current qualification](qualification-current.md) for the artifact identity, verified cleanup, local evidence and remaining installed or staged work. The S51 guide drafts remain unapproved. All 38 steps and 157 cards remain mapped, with all three gates open.
 
 The final local source also adds Bar-only keyboard focus and long-label wrapping, with five focused Chromium checks and an S52 draft capture. The goal service reports `usageLimited` and cannot resume it through the available goal tools. Work continued directly as requested. The proposed calendar and return-attribution migrations remain outside the automatic release path pending guarded database qualification. See [open contracts](next35-36-open-contracts.md).
+
+## 24 December continuation
+
+The [current qualification](qualification-current.md) distinguishes the 0296
+local service, diagnostic installer, prospective contracts and remaining
+qualification. A coherent 161-command/109-query handshake was checked for both
+clients. The 0296 A retry passed 114/114, the earlier B 24/24 and Physical 1/1.
+These runs predate later source edits. Do not treat them as final-source gates.
+
+The Practice-controls unsigned 1.5.8 x64 diagnostic passed payload and app
+archive parity. The isolated unpacked sign-in exposed the reset control, required
+confirmation and allowed cancellation. The build predates the subsequent
+catalogue-date and Manager briefing display changes. It does not establish
+installed NSIS upgrade, rollback or signed update. See
+[installer identity](installer-practice-controls-result.json).
+
+The prospective NEXT-35 and NEXT-36 database runs passed 1/1 and 2/2 for their
+then-current candidate SQL. Later candidate changes require fresh qualification.
+The NEXT-35 authority candidate remains uninstalled and lacks the trusted live
+till protocol, enforced transition locks and installed forecast/draft wiring.
+NEXT-36 still needs per-product cap, historical and post-close policy and
+complete attribution qualification. The local price editor now describes and
+uses the server's current business date. Future scheduling remains open.
+Manager briefing comparison dates and percentage are visible in the local
+renderer. Staged receipts and full parity remain open.
+
+A light-check run passed seven typechecks and the 25 local contract checks.
+Guide behavior initially failed on the changed keyboard listener review pin.
+The pin and cleanup now have focused tests; rerun the full guide and Bar gates
+against the final source. Strict guide approval still fails because the
+approved manifest is for 1.5.7. The [unapproved S59 draft QA](guide-practice-draft-v8-qa.json)
+records 29 manual pages and three quick-start pages. Independent approval and
+packaged ordinary-user offline access remain open.
+
+Scoped retirement receipts preserve hashes and originals for generated
+installer output, isolated synthetic data, and copied guide scratch. The
+[generated guide bundle receipt](generated-guide-bundles-retirement.json)
+records the exact generated files. The [historical database receipt](db-physical-historical-retirement.json)
+records positive shutdown and retained test evidence. Continue to enforce the
+4 GiB preflight and preserve the running developer application and user data.
+
+All 38 steps, 157 cards and three phase gates remain open for their outstanding
+criteria. No production changes, release, signing or customer operations were
+performed.
+
+The [generated guide bundle record](generated-guide-bundles-retirement.json)
+is a recovered incomplete receipt. The interrupted command left its initial
+receipt unreadable. The fixed script and current absence of its 24 named
+generated outputs are recorded. Original per-file hashes and the final
+free-space measurement were lost, so exact reclaimed bytes cannot be claimed.
+The product output directories were left intact.
+
+## 24 December final qualification follow-through
+
+The current isolated service gates passed A 117/117, B 24/24 and Physical 1/1 through migration 0296 with the 161-command, 109-query registry. The full `test:bar` run still has the guide-manifest version failure. The focused guide contract result is 10 passed, one failed and one skipped because the approved manifest is 1.5.7 and the approved 1.5.8 PDFs are absent. The disposable screenshot cleanup regression passed 3/3, including failure, junction and content-change cases.
+
+The final 1.5.8 x64 installer is recorded in `installer-final-result.json`. It is `NotSigned`, publish-never, and its SHA-256 is `0D9C6A4F519588C77220E93C173B931C23965C97B4C479D69C69111A774C0B1C`. Packaged Practice login passed in the earlier run. Three extended Practice setup attempts stopped before sign-in or trading because bundled PostgreSQL `initdb` returned restricted-token error 87. All synthetic fixtures and logs remain preserved. The per-user NSIS installation and app archive hash checks passed. Silent uninstall returned 0 with 2,697 entries present at the immediate check. Guarded cleanup was attempted and the later empty root remained locked. Payload removal by NSIS remains unproved. Full Practice setup, predecessor upgrade and rollback remain unproved.
+
+The desktop update regression suite passed 27/27. The designated GitHub channel currently reports `v1.5.6`, below the local 1.5.8 build, with no signed desktop manifest. The packaged trust bundle has no approved public key. A real signed online upgrade remains open. All three gates remain open, with 154 source cards Partial and three Blocked. Growth, W13, F34 loyalty and Growth-specific W14 remain deferred. At the last disk reading C: had 6,196,166,656 bytes free. The 4 GiB safeguard remains in force.
+
+Local Cloud Sync units passed 27/27, the synthetic owner-receiver and existing-PWA contract passed 1/1, service queue/acknowledgement tests passed 7/7, and the rendered PWA selection passed 12/12. These establish local contracts only. The approved hosted transport remains disabled. Published owner summary versions still report expense and profit coverage as unavailable. See the four `cloud-sync-*-20261224.json` records and logs.

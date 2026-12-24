@@ -1667,6 +1667,20 @@ export default function HposTerminal() {
   // choice is frozen — switching to manual must never detach an approval.
   const storedTerminalIntentNow = ['sent', 'approved'].includes(readStoredTerminalIntent()?.state);
   const terminalChoiceFrozen = terminalUnresolved || storedTerminalIntentNow;
+  // A Bar payment can be dismissed normally until a financial attempt is in
+  // flight or needs reconciliation. Keep the original envelope and the
+  // recovery controls reachable while its outcome is uncertain.
+  const paymentDismissBlocked = barOnly && (submitting || terminalSending || Boolean(recoveredAttempt)
+    || submitEnvelopeRef.current?.status === 'pending'
+    || (terminalChoiceFrozen && (paymentMethod === 'card' || (paymentMethod === 'split' && splitRemainderMethod === 'card'))));
+  const requestPaymentDismiss = useCallback(() => {
+    if (barOnly && (submitting || terminalSending || recoveredAttempt || submitEnvelopeRef.current?.status === 'pending'
+      || (terminalChoiceFrozen && (paymentMethod === 'card' || (paymentMethod === 'split' && splitRemainderMethod === 'card'))))) {
+      setSubmitNotice('Keep this payment open until the original attempt is confirmed or reconciled. Use the available recovery controls.');
+      return;
+    }
+    setShowPayment(false);
+  }, [barOnly, submitting, terminalSending, recoveredAttempt, terminalChoiceFrozen, paymentMethod, splitRemainderMethod]);
   const clearTerminalIntent = () => {
     terminalRequestRef.current = { key: null, fingerprint: '' };
     terminalResolvedRef.current = true;
@@ -3577,10 +3591,11 @@ export default function HposTerminal() {
     if (!enabled) setSuggestionData(null);
   };
   const suggestionActor = verifiedOperator?.id || user?.id || "";
-  const suggestionScope = `${suggestionKey}:${suggestionActor}`;
+  const suggestionDevice = String(settings?.device_id || "");
+  const suggestionScope = JSON.stringify([suggestionKey, suggestionActor, suggestionDevice]);
   const emptyBasket = cart.length === 0;
   useEffect(() => {
-    if (!suggestionsEnabled || !suggestionActor || !window.api?.barLocal) {
+    if (!suggestionsEnabled || !suggestionActor || !suggestionDevice || !window.api?.barLocal) {
       setSuggestionData(null);
       return;
     }
@@ -3592,7 +3607,7 @@ export default function HposTerminal() {
         const result = await bridge.query("sales.suggestions", {});
         const refreshResult = await bridge.getCatalogueSnapshot({ force: true });
         const aggregate = decodeSalesSuggestions(result, refreshResult.snapshot, {
-          businessId: lodgeId, outletId: selectedOutlet?.id, staffId: suggestionActor
+          businessId: lodgeId, outletId: selectedOutlet?.id, staffId: suggestionActor, deviceId: suggestionDevice
         });
         if (active) setSuggestionData(aggregate ? { key: suggestionScope, menu: tillMenuItems, aggregate } : null);
       } catch { if (active) setSuggestionData(null); }
@@ -3600,7 +3615,7 @@ export default function HposTerminal() {
     const timer = window.setTimeout(() => void refresh(), 1500);
     const interval = window.setInterval(() => void refresh(), 300000);
     return () => { active = false; window.clearTimeout(timer); window.clearInterval(interval); };
-  }, [suggestionsEnabled, suggestionActor, suggestionScope, lodgeId, selectedOutlet?.id, emptyBasket, tillMenuItems]);
+  }, [suggestionsEnabled, suggestionActor, suggestionDevice, suggestionScope, lodgeId, selectedOutlet?.id, emptyBasket, tillMenuItems]);
   const suggestionAggregate = suggestionData?.key === suggestionScope && suggestionData.menu === tillMenuItems && suggestionsEnabled
     && suggestionData.aggregate && suggestionData.aggregate.validUntil > Date.now() ? suggestionData.aggregate : null;
   // Capture once when the basket starts. If evidence is unavailable at that
@@ -5076,7 +5091,7 @@ export default function HposTerminal() {
         // The operator-unlock dialog stays in charge of its own dismissal.
         if (showOperatorUnlock) return;
         if (showPayment) {
-          setShowPayment(false);
+          requestPaymentDismiss();
           return;
         }
         // Close the on-screen search keyboard before touching the field value.
@@ -5133,6 +5148,7 @@ export default function HposTerminal() {
     completedReceipt,
     alternativeItem,
     scanQuantityOpen,
+    requestPaymentDismiss,
   ]);
 
   // The on-screen keyboard never outlives a blocking overlay (payment,
@@ -5700,6 +5716,10 @@ export default function HposTerminal() {
         await posApi.createOrder(orderPayload, operatorPin)
       );
       if (!result?.success) {
+        if (barOnly && (result?.outcome === 'unknown' || result?.code === 'UNKNOWN_OUTCOME'
+          || result?.code === 'OPERATION_OUTCOME_UNKNOWN')) {
+          throw new Error('The sale outcome is unknown. Check Sales or retry the original saved operation before taking another payment.');
+        }
         if (result?.code === "catalog_refresh_required" || /immutable catalog snapshot/i.test(result?.error || "")) {
           // The menu changed under this basket: a new or edited product is
           // not in the published Till catalog yet. The server rejects before
@@ -5917,6 +5937,11 @@ export default function HposTerminal() {
       // reports errors loudly.
       refreshReadiness({ silent: true }).catch(() => {});
     } catch (error) {
+      const pending = submitEnvelopeRef.current;
+      if (barOnly && pending?.status === 'pending') {
+        setRecoveredAttempt({ status: 'pending', submitIntentId: pending.submitIntentId,
+          orderId: pending.orderId, createdAtClient: pending.createdAtClient, payload: pending.payload, pendingCount: 1 });
+      }
       setSubmitError(
         error?.message || "Could not complete this order. Nothing was cleared.",
       );
@@ -8762,7 +8787,9 @@ export default function HposTerminal() {
                           : "Take payment"}
                   </button>
                   <button
-                    onClick={() => setShowPayment(false)}
+                    onClick={requestPaymentDismiss}
+                    disabled={paymentDismissBlocked}
+                    aria-disabled={paymentDismissBlocked}
                     style={{
                       width: "100%",
                       padding: "6px",
@@ -8778,6 +8805,10 @@ export default function HposTerminal() {
                   >
                     Back
                   </button>
+                  {paymentDismissBlocked && <p role="status" style={{ fontSize: '12px', fontWeight: 700 }}>
+                    {submitting || terminalSending ? 'Payment is in progress. Please wait.'
+                      : 'Confirm or reconcile the original payment before leaving this view.'}
+                  </p>}
                 </div>
               )}
             </div>

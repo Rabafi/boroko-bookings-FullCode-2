@@ -1,0 +1,18 @@
+﻿{
+    "free_before":  3338838016,
+    "inventory_bytes":  724895209,
+    "observed_reclaimed":  729370624,
+    "files_exclusively_opened":  2514,
+    "free_after":  4068208640,
+    "target":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-20261223-final\\win-unpacked",
+    "removed":  true,
+    "reason":  "Redundant generated unpacked output, retained installer parity verified",
+    "proof":  {
+                  "installer_sha256":  "909FAEC99BA3A35274DAC35199781ECD22092CEE00423E45823A6507CC467464",
+                  "files_size_crc_verified":  2514,
+                  "archive_integrity":  "passed",
+                  "key_hashes":  "matched previous archive verification",
+                  "debug_sha256":  "06c8cd17fae42a76a7e2e1ad5b87628737135ac9e51014a807e50978aec312d1",
+                  "startup_log_sha256":  "f8a3efd16dae6e7325e110726b24f0527686b81bd0e433987fb2ae494bdd093d"
+              }
+}

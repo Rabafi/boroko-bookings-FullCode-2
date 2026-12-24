@@ -38,7 +38,7 @@ test('real practice cluster provisions, trades, restarts and resets without acce
   runtime = new BarLocalElectronRuntime({ userDataPath: workspace, safeStorage: secure, buildProductId: 'hospitality-pos' })
   runtime.training = true
   runtime.trainingSupervisor = supervisor
-  await supervisor.start(runtime)
+  await supervisor.resumeConfigured(runtime)
   await runtime.login({ staff_id: ownerId, pin: '456789' })
   const catalogue = await runtime.query('menu.list', {})
   assert.equal(catalogue.data.filter(row => row.sku.startsWith('PRACTICE-')).length, 2)

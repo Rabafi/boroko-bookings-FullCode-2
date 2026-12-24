@@ -1,13 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { appendSupportReviewNote, refreshSupportSnapshotFreshness, supportDraftForSnapshot, supportReviewGuidance } from '../../../../shared/commandCentralIncidents.js'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAuth } from '../../app-context'
+import { appendSupportReviewNote, localSupportFollowups, refreshSupportSnapshotFreshness, supportDiagnosticInstructions, supportDraftForSnapshot, supportReviewGuidance } from '../../../../shared/commandCentralIncidents.js'
 import { ErrorNotice } from '../shared/ErrorNotice'
 import { createCcReadFence } from './readFence'
 import { readSupportEvidence } from './supportEvidenceRead'
+import { client360Scope } from './client360Scope'
 
 // Mounted with the company/operator scope. The main process verifies the
 // company and local authority before returning this redacted projection.
 /** @param {{businessId:string,openCases:number|null}} props */
 export default function SupportEvidencePanel({ businessId, openCases }) {
+  const { user, authRuntimeStatus } = useAuth()
+  const scope = authRuntimeStatus ? client360Scope(businessId, user, authRuntimeStatus) : null
+  return scope
+    ? <ScopedSupportEvidencePanel key={scope} scope={scope} businessId={businessId} openCases={openCases} />
+    : <p className="text-xs text-gray-400">Support evidence is unavailable until the Command Central session is verified.</p>
+}
+
+/** @param {{scope:string,businessId:string,openCases:number|null}} props */
+function ScopedSupportEvidencePanel({ scope, businessId, openCases }) {
   const [snapshot, setSnapshot] = useState(/** @type {ReturnType<typeof import('../../../../shared/commandCentralIncidents.js').projectSupportSnapshot>} */ (null))
   const [draft, setDraft] = useState(/** @type {string|null} */ (null))
   const [draftOpen, setDraftOpen] = useState(false)
@@ -18,7 +29,7 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
   const [clock, setClock] = useState(Date.now)
   const generation = useRef(0)
   const readFence = useRef(createCcReadFence())
-  readFence.current.setScope(businessId)
+  readFence.current.setScope(scope)
   useEffect(() => {
     const timer = setInterval(() => setClock(Date.now()), 60000)
     return () => clearInterval(timer)
@@ -27,13 +38,13 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
   const [loading, setLoading] = useState(true)
   const loadEvidence = useCallback(async () => {
     setSnapshot(null); setFailed(false); setLoading(true)
-    const result = await readSupportEvidence(readFence.current, window.api?.admin?.getLocalCompanySupportEvidence, businessId)
+    const result = await readSupportEvidence(readFence.current, window.api?.admin?.getLocalCompanySupportEvidence, businessId, scope)
     if (result.status === 'superseded') return
-    if (result.status === 'ready') setSnapshot(result.value)
+    if (result.status === 'ready') { setClock(Date.now()); setSnapshot(result.value) }
     if (result.status === 'failed') setFailed(true)
     setLoading(false)
-  }, [businessId])
-  useEffect(() => {
+  }, [businessId, scope])
+  useLayoutEffect(() => {
     generation.current++
     setDraft(null); setDraftOpen(false); setDraftRevision(0); setSavedText(null); setDraftError(''); setDraftBusy(false)
     void loadEvidence()
@@ -72,6 +83,9 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
     <button type="button" className="text-xs text-purple-300 underline" onClick={() => void loadEvidence()}>Retry local evidence</button>
   </div>
   const guidance = supportReviewGuidance(currentSnapshot)
+  // This snapshot establishes current scoped follow-ups only. It cannot
+  // establish recurrence, resolved incidents or a fleet-wide denominator.
+  const followups = localSupportFollowups(currentSnapshot, clock)
   const recordReview = (id) => {
     try {
       setDraft(appendSupportReviewNote(draft || '', id, currentSnapshot))
@@ -79,6 +93,16 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
       setClock(Date.now())
     } catch (error) { setDraftError(error?.message || 'The review could not be added.') }
   }
+  const addLocalInstruction = (id) => {
+    const instruction = supportDiagnosticInstructions(id)
+    if (typeof instruction !== 'string' || typeof draft !== 'string') return
+    const note = `Local review instruction · ${instruction}`
+    if (draft.includes(note)) return
+    const next = `${draft.trimEnd()}\n${note}`
+    if (next.length > 12000) { setDraftError('The local draft is too long to add this instruction.'); return }
+    setDraft(next); setDraftError('')
+  }
+  const instructions = supportDiagnosticInstructions()
   return <section className="bg-gray-800 rounded-xl p-4 space-y-2" aria-label="Retained support evidence">
     <h3 className="text-sm font-semibold text-white">Support evidence</h3>
     <p className="text-xs text-gray-300">{currentSnapshot.freshness} · observed {snapshot.observedAt} · revision {snapshot.revision}</p>
@@ -89,6 +113,13 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
     <p className="text-xs text-gray-300">Last reporting receipt · {snapshot.lastReportingReceipt || 'Unknown'} · Last Sync attempt · Unknown</p>
     <p className="text-xs text-gray-300">Last recovery package evidence · {snapshot.lastRecoveryEvidence || 'Unknown'}</p>
     <p className="text-xs text-gray-400">Incident history and protection coverage · Unknown</p>
+    <div className="space-y-1" aria-label="Current local follow-ups">
+      <h4 className="text-xs font-semibold text-gray-300">Current local follow-ups</h4>
+      {followups.length ? <ul className="space-y-1">{followups.map(item => <li key={item.id} className="rounded border border-gray-700 p-2 text-xs text-gray-300">
+        <p>{item.reason}</p><p className={item.severity === 'high' ? 'text-amber-300' : 'text-gray-400'}>{item.nextStep}</p>
+      </li>)}</ul> : <p className="text-xs text-gray-400">No follow-up is established by this snapshot.</p>}
+      <p className="text-xs text-gray-400">Each item describes one current finding for this Bar. Recurrence and fleet impact are unknown.</p>
+    </div>
     <p className="text-xs text-amber-300">Next action · {guidance.nextAction}</p>
     {draftError && <ErrorNotice className="text-xs text-red-300">{draftError}</ErrorNotice>}
     {!draftOpen ? <button type="button" disabled={draftBusy} className="text-xs text-purple-300 underline" onClick={() => void openDraft()}>
@@ -101,6 +132,13 @@ export default function SupportEvidencePanel({ businessId, openCases }) {
           {guidance.checks.map(check => <button key={check.id} type="button" disabled={draftBusy}
             className="block text-xs text-purple-300 underline" onClick={() => recordReview(check.id)}>
             Record reviewed · {check.label}
+          </button>)}
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs text-gray-400">Reviewed local instructions can be added to this draft. Nothing is dispatched.</p>
+          {Array.isArray(instructions) && instructions.map(step => <button key={step.id} type="button" disabled={draftBusy}
+            className="block text-xs text-purple-300 underline" onClick={() => addLocalInstruction(step.id)}>
+            Add instruction · {step.label}
           </button>)}
         </div>
         <button type="button" disabled={draftBusy || draft === savedText} className="text-xs text-purple-300 underline" onClick={() => void saveDraft()}>Save protected local draft</button>{' '}

@@ -1,0 +1,22 @@
+{
+  "scope": "Fictional isolated licence status. No live dispatch or approval.",
+  "source_sha256_lf": {
+    "src/renderer/src/components/hospitality-pos/BarCloudSyncSetupTask.jsx": "dd230f4ac50ed52c25402f729b0b55291c947f68bc6197d3beb7aef5af6bff89",
+    "src/shared/cloudSyncIntent.js": "c624a49b1d30d104dcc374580ec227fbdc13572dd1a398bfcf8ade6ee26dc2e3"
+  },
+  "results": [
+    {
+      "name": "57-licence-delivery-status-v1",
+      "raw": "raw/57-licence-delivery-status-v1.png",
+      "raw_sha256": "67f82644891589cc18ac2e807e5eb58b11fb264bc02f97c55e02a73149ed1184",
+      "annotated": "annotated/57-licence-delivery-status-v1-annotated.png",
+      "annotated_sha256": "af3e60aa4d63986ce0a978c8dd55d2607b88f0e3d6082f9fa973f498a00817ae",
+      "notes": [
+        "Last verified installation and the latest attempt are separate.",
+        "Review the connection after a failed attempt. Existing access remains subject to validity.",
+        "Refresh the existing link when ready."
+      ]
+    }
+  ],
+  "limits": "Synthetic component evidence. Visual review was asserted for this copy. Guide approval and installed verification remain separate."
+}

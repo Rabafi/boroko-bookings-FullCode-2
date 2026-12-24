@@ -1,0 +1,4181 @@
+{
+  "status": "retired_identical_copies",
+  "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\tmp\\bar-guide-v9-regressions-rAGGig\\frozen-v9-copy",
+  "original": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\docs\\bar-manual\\build\\remediation-candidate-2026-10-09-v9",
+  "free_before": 3797798912,
+  "preserved_differences": [
+    "evidence\\build_action_inventory_v9.py",
+    "evidence\\build_global_event_census_v9.cjs",
+    "evidence\\build_ui_control_census_v9.cjs"
+  ],
+  "files": [
+    {
+      "relative": "ACCEPTANCE_CHECKLIST.md",
+      "sha256": "5AF5A12577676C3E60EB431E6D02EC254B2E2E836703AD34245277D8E7DAF6E4",
+      "bytes": 1508
+    },
+    {
+      "relative": "action-navigation.csv",
+      "sha256": "AD348A55DEC0D9FFE51701EFF7D1D3076113A93BAE5B68905F6611DBCCBA71C2",
+      "bytes": 125954
+    },
+    {
+      "relative": "APPROVAL_PACKET.md",
+      "sha256": "A540C63D64957F99D9A36C3624D02CE63EF273A11146CBEC1D26E39AA5D04045",
+      "bytes": 1241
+    },
+    {
+      "relative": "build_candidate.py",
+      "sha256": "AE3622B910124E9656BACCAAF7FE4A07AF1B93FD991CEEACEFFA5B270317C091",
+      "bytes": 31166
+    },
+    {
+      "relative": "candidate-manifest.json",
+      "sha256": "F25AD4370311368872BFCDE43F41735AAC816397D8BF8C99BEF8AD8D4B7B1966",
+      "bytes": 81549
+    },
+    {
+      "relative": "coverage.csv",
+      "sha256": "805ED22126F8C69FEEDE9530A9993192EC0FFC7ED4BD78743AB7F9E7A0376AD2",
+      "bytes": 145424
+    },
+    {
+      "relative": "customer-action-inventory.csv",
+      "sha256": "BC6B5BBAF0837DC17B54BA077AB34BFDABB44D1A5F42D77A1958839BF7455D78",
+      "bytes": 6182987
+    },
+    {
+      "relative": "DEPLOYMENT_CHECKLIST.md",
+      "sha256": "CFDC018D1647569AAB6DBBD05690B74D5DD71A3864902601C032012AA81D7875",
+      "bytes": 2185
+    },
+    {
+      "relative": "evidence.md",
+      "sha256": "F5D1B68187522E60CE0E2086A191BDF6CED575D4BC83227316D939FC469FC0EF",
+      "bytes": 3069
+    },
+    {
+      "relative": "finance-control-coverage.csv",
+      "sha256": "97AA0046350030C4A79C09CB606C099681E76683953BB6DB0D7E2DF9CBD19219",
+      "bytes": 12278
+    },
+    {
+      "relative": "finding-closure.csv",
+      "sha256": "20A5DBD0906504A8AA267D2F98E5DF1683EF77B5D736D12A85D87DA0671D58E0",
+      "bytes": 4509
+    },
+    {
+      "relative": "global-event-census-v9.csv",
+      "sha256": "201C689FC696C4BA3E16AF98BE60E352DA9AE2FDDAB8BCC284A5F4AAC5F82024",
+      "bytes": 45849
+    },
+    {
+      "relative": "route-coverage.csv",
+      "sha256": "DB2B6150A17C0778B0201B27E834CC5720753EBB5A6869F708A7279CA379B967",
+      "bytes": 58360
+    },
+    {
+      "relative": "screenshots.csv",
+      "sha256": "AC2C9F6A3ADA95AFD88C20CE14C95E741435614410E6FB7692DE5031509DA901",
+      "bytes": 27208
+    },
+    {
+      "relative": "SELF_REVIEW.md",
+      "sha256": "0CA6373FDC681CAD4F8230BED15EAE6562F2E319C28D5D89634A8C7E653B781E",
+      "bytes": 7222
+    },
+    {
+      "relative": "STATUS.md",
+      "sha256": "B52DC0960D3CB538F983178708F35D5030BBF54DCCFECA5FC3BCBF5201C3F8E5",
+      "bytes": 5538
+    },
+    {
+      "relative": "task-page-ranges.csv",
+      "sha256": "3B1FF148E19311384CA0E8AAE13003FFD4358B42A758C1E0210B6358CC4755FE",
+      "bytes": 18951
+    },
+    {
+      "relative": "TEST_RESULTS.md",
+      "sha256": "FC19EFF57EC06B962848DD02073DA7647CA53F9A000B8E8657FD84CAA134AD5A",
+      "bytes": 6196
+    },
+    {
+      "relative": "ui-control-census-v9.csv",
+      "sha256": "C7D2396BB49355721E1DACFC815CBB9B52B70ACC3C4C9F428EDC05B08B637790",
+      "bytes": 4294728
+    },
+    {
+      "relative": "VISUAL_QA.md",
+      "sha256": "E864E22BD350354CC39A04B3DDEF506A0BD8D6575C103B877EA364DD5EA2B23E",
+      "bytes": 3096
+    },
+    {
+      "relative": "screenshots\\00-first-launch-splash.png",
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F",
+      "bytes": 47787
+    },
+    {
+      "relative": "screenshots\\01-bar-workspace-sell.png",
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B",
+      "bytes": 274234
+    },
+    {
+      "relative": "screenshots\\02-products-catalogue.png",
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3",
+      "bytes": 566233
+    },
+    {
+      "relative": "screenshots\\03-service-stock.png",
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF",
+      "bytes": 541145
+    },
+    {
+      "relative": "screenshots\\04-cash-and-close.png",
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65",
+      "bytes": 489192
+    },
+    {
+      "relative": "screenshots\\05-open-tabs.png",
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557",
+      "bytes": 503352
+    },
+    {
+      "relative": "screenshots\\06-manage-workspace.png",
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE",
+      "bytes": 671924
+    },
+    {
+      "relative": "screenshots\\07-opening-shift.png",
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1",
+      "bytes": 549207
+    },
+    {
+      "relative": "screenshots\\08-till-unlock.png",
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240",
+      "bytes": 214061
+    },
+    {
+      "relative": "screenshots\\09-payment-panel.png",
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3",
+      "bytes": 293527
+    },
+    {
+      "relative": "screenshots\\10-sales-report.png",
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB",
+      "bytes": 517755
+    },
+    {
+      "relative": "screenshots\\11-customers-loyalty.png",
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4",
+      "bytes": 506727
+    },
+    {
+      "relative": "screenshots\\12-expense-register.png",
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223",
+      "bytes": 548948
+    },
+    {
+      "relative": "screenshots\\13-split-dialog.png",
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317",
+      "bytes": 21716
+    },
+    {
+      "relative": "screenshots\\14-transfer-waiter.png",
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B",
+      "bytes": 81672
+    },
+    {
+      "relative": "screenshots\\15-tab-recovery-inbox.png",
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5",
+      "bytes": 167583
+    },
+    {
+      "relative": "screenshots\\17-completed-receipt.png",
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F",
+      "bytes": 25809
+    },
+    {
+      "relative": "screenshots\\18-sale-detail-reprint.png",
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54",
+      "bytes": 19963
+    },
+    {
+      "relative": "screenshots\\19-sale-correction-request.png",
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C",
+      "bytes": 399587
+    },
+    {
+      "relative": "screenshots\\20-product-edit.png",
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300",
+      "bytes": 493433
+    },
+    {
+      "relative": "screenshots\\21-stock-delivery.png",
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018",
+      "bytes": 113894
+    },
+    {
+      "relative": "screenshots\\22-stock-count.png",
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5",
+      "bytes": 49070
+    },
+    {
+      "relative": "screenshots\\23-operator-cashup.png",
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB",
+      "bytes": 164132
+    },
+    {
+      "relative": "screenshots\\24-manager-cashup-review.png",
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822",
+      "bytes": 489291
+    },
+    {
+      "relative": "screenshots\\25-manager-cashup-approval.png",
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A",
+      "bytes": 432087
+    },
+    {
+      "relative": "screenshots\\26-count-all.png",
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55",
+      "bytes": 35977
+    },
+    {
+      "relative": "screenshots\\27-mesh-identity-warning.png",
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1",
+      "bytes": 7151
+    },
+    {
+      "relative": "screenshots\\28-mesh-network-warning.png",
+      "sha256": "FAC9904E0580011D1F1A63B24C22817FE9C56335AB0C76C76D845927D7A308A0",
+      "bytes": 6863
+    },
+    {
+      "relative": "screenshots\\29-sales-historical-receipt.png",
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077",
+      "bytes": 23152
+    },
+    {
+      "relative": "screenshots\\raw\\00-first-launch-splash.png",
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F",
+      "bytes": 47787
+    },
+    {
+      "relative": "screenshots\\raw\\01-bar-workspace-sell.png",
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B",
+      "bytes": 274234
+    },
+    {
+      "relative": "screenshots\\raw\\02-products-catalogue.png",
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3",
+      "bytes": 566233
+    },
+    {
+      "relative": "screenshots\\raw\\03-service-stock.png",
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF",
+      "bytes": 541145
+    },
+    {
+      "relative": "screenshots\\raw\\04-cash-and-close.png",
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65",
+      "bytes": 489192
+    },
+    {
+      "relative": "screenshots\\raw\\05-open-tabs.png",
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557",
+      "bytes": 503352
+    },
+    {
+      "relative": "screenshots\\raw\\06-manage-workspace.png",
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE",
+      "bytes": 671924
+    },
+    {
+      "relative": "screenshots\\raw\\07-opening-shift.png",
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1",
+      "bytes": 549207
+    },
+    {
+      "relative": "screenshots\\raw\\08-till-unlock.png",
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240",
+      "bytes": 214061
+    },
+    {
+      "relative": "screenshots\\raw\\09-payment-panel.png",
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3",
+      "bytes": 293527
+    },
+    {
+      "relative": "screenshots\\raw\\10-sales-report.png",
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB",
+      "bytes": 517755
+    },
+    {
+      "relative": "screenshots\\raw\\11-customers-loyalty.png",
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4",
+      "bytes": 506727
+    },
+    {
+      "relative": "screenshots\\raw\\12-expense-register.png",
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223",
+      "bytes": 548948
+    },
+    {
+      "relative": "screenshots\\raw\\13-split-dialog.png",
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317",
+      "bytes": 21716
+    },
+    {
+      "relative": "screenshots\\raw\\14-transfer-waiter.png",
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B",
+      "bytes": 81672
+    },
+    {
+      "relative": "screenshots\\raw\\15-tab-recovery-inbox.png",
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5",
+      "bytes": 167583
+    },
+    {
+      "relative": "screenshots\\raw\\17-completed-receipt.png",
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F",
+      "bytes": 25809
+    },
+    {
+      "relative": "screenshots\\raw\\18-sale-detail-reprint.png",
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54",
+      "bytes": 19963
+    },
+    {
+      "relative": "screenshots\\raw\\19-sale-correction-request.png",
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C",
+      "bytes": 399587
+    },
+    {
+      "relative": "screenshots\\raw\\20-product-edit.png",
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300",
+      "bytes": 493433
+    },
+    {
+      "relative": "screenshots\\raw\\21-stock-delivery.png",
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018",
+      "bytes": 113894
+    },
+    {
+      "relative": "screenshots\\raw\\22-stock-count.png",
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5",
+      "bytes": 49070
+    },
+    {
+      "relative": "screenshots\\raw\\23-operator-cashup.png",
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB",
+      "bytes": 164132
+    },
+    {
+      "relative": "screenshots\\raw\\24-manager-cashup-review.png",
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822",
+      "bytes": 489291
+    },
+    {
+      "relative": "screenshots\\raw\\25-manager-cashup-approval.png",
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A",
+      "bytes": 432087
+    },
+    {
+      "relative": "screenshots\\raw\\26-count-all.png",
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55",
+      "bytes": 35977
+    },
+    {
+      "relative": "screenshots\\raw\\27-mesh-identity-warning.png",
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1",
+      "bytes": 7151
+    },
+    {
+      "relative": "screenshots\\raw\\28-mesh-network-warning.png",
+      "sha256": "E388EA28D05B939C3F348F72EAD753570D17E500066F62FE036A7E11DC530244",
+      "bytes": 63911
+    },
+    {
+      "relative": "screenshots\\raw\\29-sales-historical-receipt.png",
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077",
+      "bytes": 23152
+    },
+    {
+      "relative": "screenshots\\raw\\30-current-sell-cashier.png",
+      "sha256": "87B47B7F7C93D4C01C402615DA894DE4E81B49521FAD8C8FE81A9D5253C6C83E",
+      "bytes": 221861
+    },
+    {
+      "relative": "screenshots\\raw\\31-current-cash-payment.png",
+      "sha256": "533C7FAB6B5169401208174A62AEC515C7FAE9419C3230C8C85CBA757865AB86",
+      "bytes": 248162
+    },
+    {
+      "relative": "screenshots\\raw\\32-current-products-manager.png",
+      "sha256": "A6BC4DB2022E748233398A2269E2E317E8B0C0BD464AD4EF15E3A49926400ACB",
+      "bytes": 489032
+    },
+    {
+      "relative": "screenshots\\raw\\33-current-cash-personal.png",
+      "sha256": "98A287B1611558C353C2D41FC071F26BC4EC8DDBEF8B1E637645C46055578D6E",
+      "bytes": 456083
+    },
+    {
+      "relative": "screenshots\\raw\\34-current-sell-shared-drawer.png",
+      "sha256": "FC26FE5CE12B9ECF2432E174879D88BB38F15E519833B650072A27C40C41FA5C",
+      "bytes": 223818
+    },
+    {
+      "relative": "screenshots\\raw\\35-current-manage-manager.png",
+      "sha256": "16AC1FCCA8CB4F7921E5941567A47DAF128925ED04D59EBDB34490019F84B747",
+      "bytes": 592319
+    },
+    {
+      "relative": "screenshots\\raw\\36-current-sell-touch.png",
+      "sha256": "E00CA09E5EF065B3A8C4F0A3EF6C72C1A11AB0F8C11DC9BEC1CE6EC6D832D5C6",
+      "bytes": 183837
+    },
+    {
+      "relative": "screenshots\\raw\\37-cashier-profile-help-guides.png",
+      "sha256": "FA1EDB120B2E4C9F6223F3F6FA5A544491958E3820BBA0CE41DCAA566C4B23A2",
+      "bytes": 244632
+    },
+    {
+      "relative": "screenshots\\raw\\38-cash-received-p85-p100-change-p15.png",
+      "sha256": "286E557158788B4497FCFF1E51F588802E40427EBBC7AFAEBBEFC55FD75D7755",
+      "bytes": 250808
+    },
+    {
+      "relative": "screenshots\\raw\\39-product-wizard-stock-units.png",
+      "sha256": "3F05A94DBF9ECCF46C81848164BDE68584A46B0AD5E831A79809601E52BAB18D",
+      "bytes": 108765
+    },
+    {
+      "relative": "screenshots\\raw\\40-product-modifier-groups.png",
+      "sha256": "C5C9C8AAAFBF57393D9FA29776E1C51A2E7EB4A53ED11B70294E63522DE41D0E",
+      "bytes": 78925
+    },
+    {
+      "relative": "screenshots\\raw\\41-pool-table-product-setup.png",
+      "sha256": "77D6CDDD7C15BEAC352FB082D10EC6FA42B86387F81702616DF18ED252BDE99B",
+      "bytes": 131624
+    },
+    {
+      "relative": "screenshots\\raw\\42-shared-drawer-opening.png",
+      "sha256": "0D7D045905A9A2350AC4F92A33026F9007C3FE7CBCAD48982BEB8FE108B9404A",
+      "bytes": 78955
+    },
+    {
+      "relative": "screenshots\\raw\\43-shared-drawer-movements-handover.png",
+      "sha256": "14B95217739AFA63E0B8651B9DEBE77C1988AA43C32CA962D55A4AF50031EF91",
+      "bytes": 123462
+    },
+    {
+      "relative": "screenshots\\raw\\44-shared-drawer-blind-close.png",
+      "sha256": "CCD4ADA589062D19BBBB67F5C209857122DBF7231CAE3267B7D4853CB1F7ECA2",
+      "bytes": 107510
+    },
+    {
+      "relative": "screenshots\\raw\\45-product-pending-publication.png",
+      "sha256": "D593967BF06F881DC18B991D95859B55EACA6D9505B82550C96D7B66A8CE3C71",
+      "bytes": 484510
+    },
+    {
+      "relative": "screenshots\\raw\\46-product-no-stock-tracking.png",
+      "sha256": "E40108FC330DF5CC930DAAB27F3E684AB84FE5133DA1312F16BFF030403116BA",
+      "bytes": 121323
+    },
+    {
+      "relative": "screenshots\\raw\\47-product-pack-options.png",
+      "sha256": "15B53E3F0920973F6B34FCA9D242D23C5AEFC5C216B5007828F0A0B438F0C668",
+      "bytes": 108854
+    },
+    {
+      "relative": "screenshots\\raw\\48-product-stock-only-mode.png",
+      "sha256": "3A8CBDE9906C34AE2BEC460D0D239513897A98828A721F704A5E5424FF77AD7C",
+      "bytes": 146108
+    },
+    {
+      "relative": "screenshots\\raw\\49-manager-cash-close-review.png",
+      "sha256": "8E38361E0685C287D95A91143F4056DF9394C2C99852B8B7DDE25D75E73ADAF3",
+      "bytes": 104532
+    },
+    {
+      "relative": "screenshots\\raw\\50-po-receive-location-dialog.png",
+      "sha256": "12792419AEFD85F035022815F008592B5193312EC8671497107DCF0CAAA6B94E",
+      "bytes": 15731
+    },
+    {
+      "relative": "screenshots\\raw\\51-historical-receipt-overlay.png",
+      "sha256": "6F82635BFF7E89EB7251F11FA80808A62D0A4C35152D97CDC4301FC01AE949CD",
+      "bytes": 160821
+    },
+    {
+      "relative": "screenshots\\raw\\52-transfer-waiter-dialog.png",
+      "sha256": "923D4CAE0D4FE93DC7ACCCF81D450BBC6BD8E3923C7AA986E9B27FF5E08C1826",
+      "bytes": 58821
+    },
+    {
+      "relative": "screenshots\\raw\\53-product-stock-only-ingredient.png",
+      "sha256": "A5D07D3AD3DC8078E184CC800A9CB0DD1E5DC480185B36A53171D60B1519F757",
+      "bytes": 146561
+    },
+    {
+      "relative": "screenshots\\raw\\53-transfer-waiter-context-v6.png",
+      "sha256": "2188645DC0F257018BEEF797934A6DE1037AD1A73E41247502F1396173807FBC",
+      "bytes": 330573
+    },
+    {
+      "relative": "screenshots\\raw\\54-personal-shift-start-v6.png",
+      "sha256": "46E76419503002EC626F2712C9DCC051BC901E9C6F3911863E5B88FB61F9F2D5",
+      "bytes": 390620
+    },
+    {
+      "relative": "screenshots\\raw\\55-shared-terminal-clock-in-v6.png",
+      "sha256": "3C0F6AA3EC94755782F27E8C431CB8C478BCC5C4C5C844859F71C9627D4F3106",
+      "bytes": 405495
+    },
+    {
+      "relative": "screenshots\\raw\\56-later-shared-drawer-outlet-v6.png",
+      "sha256": "68D9D2155ACB20E5DC4427CE6DE07B9B5C8CFA35F9663A72023DB12D786CE2B4",
+      "bytes": 809039
+    },
+    {
+      "relative": "screenshots\\raw\\57-shared-till-activation-v7.png",
+      "sha256": "778BFA038E4049792456D0EF099B8D411A21C0CBB458E610305301CA334A8906",
+      "bytes": 162451
+    },
+    {
+      "relative": "screenshots\\raw\\58-supplier-statement-current-controls-v7.png",
+      "sha256": "C16124DC899D52A38CBE9D72192CC7B1807BAF5A38684B497D36328837807A11",
+      "bytes": 108511
+    },
+    {
+      "relative": "screenshots\\raw\\59-journal-recovery-v8.png",
+      "sha256": "56AE94A96004EE2242A997BF5575F13CECB9A373EA6882697FE4DB2D2774A9BE",
+      "bytes": 25855
+    },
+    {
+      "relative": "screenshots\\raw\\60-bank-completed-packet-export-v8.png",
+      "sha256": "FCB24593627ACF5AFE8DD2334B940BD42FBB8549409B0DD02BF8F57E90F79141",
+      "bytes": 160976
+    },
+    {
+      "relative": "screenshots\\raw\\61-tax-approved-return-export-v8.png",
+      "sha256": "88B330E939FA614F209276FD5CE0FDC3E5FCAF0E869D8322F817C991A89F579F",
+      "bytes": 162384
+    },
+    {
+      "relative": "screenshots\\raw\\62-pos-gl-mapping-v8.png",
+      "sha256": "23D95106F77DD511DA445F86D9B8810A8AD7BAEF44B81C4F6B6962E005B87A0F",
+      "bytes": 26417
+    },
+    {
+      "relative": "screenshots\\raw\\70-recorded-sale-void-v9.png",
+      "sha256": "A43DDAC04E91BD3578047E5BA44DC03823B3D84023A3CD02A4BF8483BC8B99CB",
+      "bytes": 26385
+    },
+    {
+      "relative": "screenshots\\raw\\71-void-record-recovery-v9.png",
+      "sha256": "B51166D4F4EF3A5E5024205DB22A7E0C472109866EF93B688948A786570D760E",
+      "bytes": 11103
+    },
+    {
+      "relative": "screenshots\\raw\\71-void-recovery-composite-v9.png",
+      "sha256": "2180C2ECA7501CB9D603A262CAA6D6A53E13D8C6BD8426A92FBE75708969489A",
+      "bytes": 18360
+    },
+    {
+      "relative": "screenshots\\raw\\71a-failed-operations-v9.png",
+      "sha256": "BC4ACFD4C9439B96C45CF3774F317BA6DF188253095CB5CD6246839CFC227539",
+      "bytes": 11417
+    },
+    {
+      "relative": "screenshots\\raw\\71b-void-records-v9.png",
+      "sha256": "E84026FAFDDEC38D8E1CF7BE97E656940894BFE483ED31F859B753E7549F2FC9",
+      "bytes": 11162
+    },
+    {
+      "relative": "screenshots\\raw\\72-bar-board-v9.png",
+      "sha256": "857EDB6746BC31519C111EE640DA317430E9308FF9407943ABCE618B49BACC10",
+      "bytes": 50924
+    },
+    {
+      "relative": "screenshots\\raw\\73-bar-board-v9.png",
+      "sha256": "CC2769848CB7067D5941398C0CBDCBBDA61A0659C2D0DD37A01ACA02B357B7B3",
+      "bytes": 51010
+    },
+    {
+      "relative": "screenshots\\raw\\76-bar-board-v9.png",
+      "sha256": "374ECDC49F46DAFD23AEB9D70BAF1E2D990EB9FA4090DA14CFFDA98DF09EA13D",
+      "bytes": 51063
+    },
+    {
+      "relative": "screenshots\\raw\\77-bar-board-v9.png",
+      "sha256": "1A6A04F2167611229841F1E726A751A4D3B3589412C2A3D25EC6BD1785BA7062",
+      "bytes": 50929
+    },
+    {
+      "relative": "screenshots\\crops\\28-mesh-network-note.png",
+      "sha256": "0E25DEF71156B875E46DE8C39ECDDCA5832C73CDDD3C8D3E5C0EE42B7FC751AF",
+      "bytes": 6589
+    },
+    {
+      "relative": "screenshots\\crops\\51-historical-receipt-controls-and-total.png",
+      "sha256": "340EA6FF07D98ED59E0A3BA62110D2FD9F30F05B1F81FD9420836762C1DD035C",
+      "bytes": 27697
+    },
+    {
+      "relative": "screenshots\\crops\\52-transfer-waiter-authorization-context.png",
+      "sha256": "8D978AA7167090538A5BCB0AF25B5DC0293B8043D5AF429D4D4213BD23C7A988",
+      "bytes": 20122
+    },
+    {
+      "relative": "screenshots\\crops\\52-transfer-waiter-authorization-only.png",
+      "sha256": "8590FD9B4B60054E4C2EF2B760E374CC685461339F32A12A3EDFCF5E6A3EBE79",
+      "bytes": 24198
+    },
+    {
+      "relative": "screenshots\\crops\\53-product-stock-only-panels.png",
+      "sha256": "799E19C6629A578B0D62573E0BC2F09BEF45A553C170AC4EB25BF54CC82082B4",
+      "bytes": 32103
+    },
+    {
+      "relative": "screenshots\\crops\\56-later-shared-drawer-outlet-context-v6.png",
+      "sha256": "070006F6DB6DB2C9901D56DB499A3EAF3A754344B4E62B774699C78B0A8E1BE8",
+      "bytes": 575322
+    },
+    {
+      "relative": "screenshots\\crops\\60-bank-export-controls-v8.png",
+      "sha256": "717C936DF625AF5124A5808B49DDFD149519EC4E837AE428B09612DB295EA67F",
+      "bytes": 49219
+    },
+    {
+      "relative": "screenshots\\crops\\61-tax-export-controls-v8.png",
+      "sha256": "C758EC8AA86060840604D1DED74AB8AEC99BD65B77E6170A6A670F88A4EA4F81",
+      "bytes": 49246
+    },
+    {
+      "relative": "screenshots\\annotated\\00-first-launch-splash-annotated.png",
+      "sha256": "B39008DB46A316CEE29639AB123E899967FA0C29A4389FA16E8D99305AD9DFE1",
+      "bytes": 43353
+    },
+    {
+      "relative": "screenshots\\annotated\\01-bar-workspace-sell-annotated.png",
+      "sha256": "4EF9E7C513F8F0082A19C392A28C3C40E4FAE34631A006DBAE575670582D51D6",
+      "bytes": 228676
+    },
+    {
+      "relative": "screenshots\\annotated\\02-products-catalogue-annotated.png",
+      "sha256": "4ED9D1D13533C43D461A7B83E2135BCCFA7715CA34AA6E356D7B454F514E65B3",
+      "bytes": 388012
+    },
+    {
+      "relative": "screenshots\\annotated\\03-service-stock-annotated.png",
+      "sha256": "9D9DA8E343EB2CBF0CFB83BE57B86D2E2807C435CC0D575F2705EA45A3756599",
+      "bytes": 393316
+    },
+    {
+      "relative": "screenshots\\annotated\\04-cash-and-close-annotated.png",
+      "sha256": "BCF594C878CC68F42935B091CEDAA7F48786AB64EE096F8F4F9D016A54E5B5D1",
+      "bytes": 410566
+    },
+    {
+      "relative": "screenshots\\annotated\\05-open-tabs-annotated.png",
+      "sha256": "48E23A6AAFC9DD74F0C68126C74A0C860AE6E2F51702EBF458BEA5DB81E48699",
+      "bytes": 411718
+    },
+    {
+      "relative": "screenshots\\annotated\\06-manage-workspace-annotated.png",
+      "sha256": "2AEDEA41BA30469690693B0E6045243E772FA5BCC2827A6DF0341D253BE0AB1F",
+      "bytes": 569722
+    },
+    {
+      "relative": "screenshots\\annotated\\07-opening-shift-annotated.png",
+      "sha256": "DC3A7C441FEDD43C13B970E26094EF1595F5525EF8AF140FE55D38A706D62B68",
+      "bytes": 447106
+    },
+    {
+      "relative": "screenshots\\annotated\\08-till-unlock-annotated.png",
+      "sha256": "CAF9317E2AF1E6F5495CFAC3F5883539C3A4A79D4A6E869C0230C82F33243FAF",
+      "bytes": 187671
+    },
+    {
+      "relative": "screenshots\\annotated\\09-payment-panel-annotated.png",
+      "sha256": "2311049562B49F453809F50685630C2B87AF64F477FF43313DEF18573CA6F770",
+      "bytes": 238622
+    },
+    {
+      "relative": "screenshots\\annotated\\10-sales-report-annotated.png",
+      "sha256": "23E486622E383D617B4F6B2434CCA39AF429C0179E287CD436BE28D487F8F2CE",
+      "bytes": 444561
+    },
+    {
+      "relative": "screenshots\\annotated\\11-customers-loyalty-annotated.png",
+      "sha256": "0D9547A67EE6B734757771628D5BDB5DDCF3CC5DEF03C3C4933973F7FEF21EF2",
+      "bytes": 412523
+    },
+    {
+      "relative": "screenshots\\annotated\\12-expense-register-annotated.png",
+      "sha256": "1A1D7C359CA5A47A1828833626BA2CBD73DCFFEBC97B3126D9A231B57A3110C0",
+      "bytes": 440875
+    },
+    {
+      "relative": "screenshots\\annotated\\13-split-dialog-annotated.png",
+      "sha256": "4472B0DDB5B1340C2CCF276E565A6289BB59867E3481E863918B8E93900E00F5",
+      "bytes": 24813
+    },
+    {
+      "relative": "screenshots\\annotated\\14-transfer-waiter-annotated.png",
+      "sha256": "A4B53BBBB6E06C70B37BF8A5942C6C5575C8DAE21CF4DFB67AF2906955D53724",
+      "bytes": 48327
+    },
+    {
+      "relative": "screenshots\\annotated\\15-tab-recovery-inbox-annotated.png",
+      "sha256": "D5DC6A6354AD8667FD7B111409B063E278A939E7ECC896FE1F785C7A52136AD5",
+      "bytes": 154739
+    },
+    {
+      "relative": "screenshots\\annotated\\17-completed-receipt-annotated.png",
+      "sha256": "23B18CDE57FB52903C82E7B7FCBB859DCF7B4577B6DA87947F5022893077CAA8",
+      "bytes": 32681
+    },
+    {
+      "relative": "screenshots\\annotated\\18-sale-detail-reprint-annotated.png",
+      "sha256": "18319E3DF03A34C759707413CD7CB40688A7FD6739CF9DABF9D8B74A857FBCCC",
+      "bytes": 25553
+    },
+    {
+      "relative": "screenshots\\annotated\\19-sale-correction-request-annotated.png",
+      "sha256": "92269BDA1689A8FE26151FA1305B81A27678D771FCE70F8421BA4AD57B185DD4",
+      "bytes": 318531
+    },
+    {
+      "relative": "screenshots\\annotated\\20-product-edit-annotated.png",
+      "sha256": "D4944E3C1B3C8586E1F5B6D10D25C42B7919D4C6BE44A1981F657A5C972FE8BD",
+      "bytes": 356086
+    },
+    {
+      "relative": "screenshots\\annotated\\21-stock-delivery-annotated.png",
+      "sha256": "550617708B94D46DFE11D76DA6AD1A09AC24CBC3B356F1850176623B83A8CA17",
+      "bytes": 69825
+    },
+    {
+      "relative": "screenshots\\annotated\\22-stock-count-annotated.png",
+      "sha256": "6C2FB6F36D068A951A68F0ADD8D387084851898B979CF3E28366D7F32011171E",
+      "bytes": 51926
+    },
+    {
+      "relative": "screenshots\\annotated\\23-operator-cashup-annotated.png",
+      "sha256": "7EF8C4B5B62DA5EED3CB058763B36A8E0A46D85BA9EE0826DF8E73F7BFC595C1",
+      "bytes": 107614
+    },
+    {
+      "relative": "screenshots\\annotated\\24-manager-cashup-review-annotated.png",
+      "sha256": "130A57102E8F01E6ADC81195D898D9513184D56343B6776AEF9ABFB20497FCEF",
+      "bytes": 412598
+    },
+    {
+      "relative": "screenshots\\annotated\\25-manager-cashup-approval-annotated.png",
+      "sha256": "461046E1982799E917571219485C520086B7F495EE766E1AD8099258B8A1CA43",
+      "bytes": 376086
+    },
+    {
+      "relative": "screenshots\\annotated\\26-count-all-annotated.png",
+      "sha256": "A42659AADDB0AE31160068C30522341289E38BDE0790CE159DA7E6C8976C192E",
+      "bytes": 42384
+    },
+    {
+      "relative": "screenshots\\annotated\\27-mesh-identity-warning-annotated.png",
+      "sha256": "88BF39D5F38112C9BB42967A00BD723B84D2460AFEF2723B62489C0FEF050EF3",
+      "bytes": 6962
+    },
+    {
+      "relative": "screenshots\\annotated\\29-sales-historical-receipt-annotated.png",
+      "sha256": "0DABB27B6B9C19D9CE0432974F590FABB0A8AFA54BFBC7ADE35089868297CB20",
+      "bytes": 29304
+    },
+    {
+      "relative": "screenshots\\annotated\\29-sales-receipt-controls-and-total.png",
+      "sha256": "ECD5726B555593D19DF153BCCC3DC280210DD9BDEDDC1AF335CEA05B3AD8779E",
+      "bytes": 22899
+    },
+    {
+      "relative": "screenshots\\annotated\\37-cashier-profile-help-guides-annotated.png",
+      "sha256": "EBFBFD3CF276DE94C5DEA6137D6EDA6A846C8777DB29786401C7A69302E28945",
+      "bytes": 44734
+    },
+    {
+      "relative": "screenshots\\annotated\\38-cash-received-p85-p100-change-p15-annotated.png",
+      "sha256": "EB073946EFB77F2D03406BC2D4B77DE91862779DA28155849C29496F69BD566A",
+      "bytes": 20902
+    },
+    {
+      "relative": "screenshots\\annotated\\39-product-wizard-stock-units-annotated.png",
+      "sha256": "478795E094DB48CABEF6F6506C4F3F706DFD6DED83ADD962D426D6058D92C106",
+      "bytes": 46051
+    },
+    {
+      "relative": "screenshots\\annotated\\40-product-modifier-groups-annotated.png",
+      "sha256": "8E92AF5760B7821D25BCDE47772BFC9B56BA4EA577037EE39FC67D6E4EAE29BE",
+      "bytes": 58503
+    },
+    {
+      "relative": "screenshots\\annotated\\41-pool-table-product-setup-annotated.png",
+      "sha256": "1F66C3724B5F81E691392C7CB841634A8192ED526EE3DBD1BDEC2746D56CEACA",
+      "bytes": 71611
+    },
+    {
+      "relative": "screenshots\\annotated\\42-shared-drawer-opening-annotated.png",
+      "sha256": "D0ABE4A7B2DDD8F3C5D4364B4A25B1625F0A42C3B92C99D001FC4B0FBE22E544",
+      "bytes": 54596
+    },
+    {
+      "relative": "screenshots\\annotated\\43-shared-drawer-movement-entry-annotated.png",
+      "sha256": "44D014C2A44EA7F142B90E21D9DD18017B111A7AD2D50470197D388AAB36AEA4",
+      "bytes": 44591
+    },
+    {
+      "relative": "screenshots\\annotated\\44-shared-drawer-blind-close-annotated.png",
+      "sha256": "21B1AD9DF59B2C19B67E51D55920AD621D4E37EC5840FC41894FE124BD6C3CFE",
+      "bytes": 79385
+    },
+    {
+      "relative": "screenshots\\annotated\\45-product-pending-publication-annotated.png",
+      "sha256": "42DA030A182664A1D6491A04BFBECA610435E009B092DA580AE9C2CCEFA2DD1A",
+      "bytes": 97093
+    },
+    {
+      "relative": "screenshots\\annotated\\46-product-no-stock-tracking-annotated.png",
+      "sha256": "7DABD77CC91FD30309FF29DE926F1745DF527E50C52C0DE2E0C4B485F50FB46D",
+      "bytes": 84557
+    },
+    {
+      "relative": "screenshots\\annotated\\47-product-pack-options-annotated.png",
+      "sha256": "82BA414D19C494946D09208A7F8B9947326E5E86AA60BF8068E7A873E80F948F",
+      "bytes": 75601
+    },
+    {
+      "relative": "screenshots\\annotated\\48-product-stock-only-mode-annotated.png",
+      "sha256": "B2ABC894939CB0D6976685EBC9DCBA4E5199A035A2579979A777E52E16076EDE",
+      "bytes": 99267
+    },
+    {
+      "relative": "screenshots\\annotated\\52-transfer-waiter-dialog-annotated.png",
+      "sha256": "0B0679DD4DBE37F820DE4AAB81896FC2287EE0FD27BB3B8C5B329355E513C3C2",
+      "bytes": 38553
+    },
+    {
+      "relative": "screenshots\\annotated\\57-shared-till-activation-v7-annotated.png",
+      "sha256": "530A72B07F6AD43ACC9471E2DBCEC246C2FFB73BCE5755507C691763C2040E22",
+      "bytes": 151575
+    },
+    {
+      "relative": "screenshots\\annotated\\58-supplier-statement-current-controls-v7-annotated.png",
+      "sha256": "490EF652A844DAD10BEB844E48861C2EAF9918DAF40F3DF983365DF3E31C9700",
+      "bytes": 70329
+    },
+    {
+      "relative": "screenshots\\annotated\\70-recorded-sale-void-v9.png",
+      "sha256": "4B8EE57CFFD34EDFDB752248E93E020F0E3DC49D16084B845191B37B18D00176",
+      "bytes": 26792
+    },
+    {
+      "relative": "screenshots\\annotated\\71-void-record-recovery-v9.png",
+      "sha256": "E43FE132DBABFE6FAA4D71B59E87A928966FBBA64209C5599F47D2F2D06CB311",
+      "bytes": 21651
+    },
+    {
+      "relative": "screenshots\\annotated\\73-bar-board-v9.png",
+      "sha256": "2E560112F51F94AD9B4647FD686D794FB2D620B957861E30298330E98A33229F",
+      "bytes": 79864
+    },
+    {
+      "relative": "screenshots\\annotated\\74-bar-board-v9.png",
+      "sha256": "F5CBBAE37886AFE6B150F20E6B4CC3655F444A52AC20EE02AC7DA79D2EFF1ADE",
+      "bytes": 76427
+    },
+    {
+      "relative": "screenshots\\annotated\\76-bar-board-v9.png",
+      "sha256": "CFECA0083E918D008538578F4B61E2CA674944C14C0CF205F08591D94D4A4680",
+      "bytes": 77634
+    },
+    {
+      "relative": "screenshots\\annotated\\77-bar-board-v9.png",
+      "sha256": "73268FAC73092AE47E0ABC48F3D9A4AB4F6C450E3B7E52EE6DFBDBA5E5F359E9",
+      "bytes": 77597
+    },
+    {
+      "relative": "pdf\\Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "sha256": "E157C3D36718488F11935165ECE1464DAC1A75025D66DD491BE8EAE6A5F5620C",
+      "bytes": 3760042
+    },
+    {
+      "relative": "pdf\\Tsa-Bonno-Bar-Quick-Start.pdf",
+      "sha256": "7E114A829EE998BE39503C25210FD0F34ABD300F46EEB993B7382E6B2FC00E2F",
+      "bytes": 86939
+    },
+    {
+      "relative": "evidence\\action-inventory-summary-v9.json",
+      "sha256": "871B6FBFB4620BDBFDB54B79BF1BE038DC9AC11FACEE2B903102C69727133E56",
+      "bytes": 75013
+    },
+    {
+      "relative": "evidence\\adversarial_final_check.py",
+      "sha256": "8A8795D940E6EECEC3D879224E53A1E8FC1A2493AF94A1C6F62075F204CD895D",
+      "bytes": 6495
+    },
+    {
+      "relative": "evidence\\adversarial_review_v9_final.py",
+      "sha256": "EFFDC22137E7D4AB96F5FC5AB25688DDCAE96DBDD35A97FF94B276807E41A425",
+      "bytes": 12631
+    },
+    {
+      "relative": "evidence\\adversarial_review_v9.py",
+      "sha256": "C852F18704977B52B5889B7AC67940FA8F27828B0C9A76B405267606DF6128CC",
+      "bytes": 8792
+    },
+    {
+      "relative": "evidence\\adversarial-final-check.json",
+      "sha256": "203E23898CE4518392B07F4D47D1766C62C042BD5953C1AAAA16F7D93FFE4EE2",
+      "bytes": 2222
+    },
+    {
+      "relative": "evidence\\adversarial-review-v9-final.json",
+      "sha256": "017EC798FFD5C9FD7BD0D1211D47D3931FD83A8B7F9DA65B74DA8D78038C733D",
+      "bytes": 3389
+    },
+    {
+      "relative": "evidence\\adversarial-review-v9.json",
+      "sha256": "6D824AE7702DF3365AC4DCC94F5949522FAACC606D726D95388989810F5B216C",
+      "bytes": 2760
+    },
+    {
+      "relative": "evidence\\annotate_bar_board_v9.mjs",
+      "sha256": "90C0DD4A8F0A7D64CD32A6001094308AA46A0BF90AC8E0EEBAB12204BDD262BF",
+      "bytes": 4159
+    },
+    {
+      "relative": "evidence\\bar-board-component-harness-v9.jsx",
+      "sha256": "7605722C51EA027D5CA904E379F89DC41985F5C240CFA348A8599E90A6582153",
+      "bytes": 2199
+    },
+    {
+      "relative": "evidence\\build_finance_guide_bundle.mjs",
+      "sha256": "AFDA18A4CB4FAE24F1E6A05757F173298223BFC0E753F16FD00454AA9A616600",
+      "bytes": 847
+    },
+    {
+      "relative": "evidence\\build_source_snapshot_v8.py",
+      "sha256": "75DFB83C789FB915FD4E8E608DC995CD6EFF611A8941AC3E11A6D530C20BF63D",
+      "bytes": 6177
+    },
+    {
+      "relative": "evidence\\capture_bar_board_v9.mjs",
+      "sha256": "33D4931F0E65B381E8452A7DF3948CA71F4B65582B38BE20386D6AB192B8D02D",
+      "bytes": 7997
+    },
+    {
+      "relative": "evidence\\capture_finance_v8.mjs",
+      "sha256": "F01C1D86B37BF1D272DA5F5634D405FF1637DAE90C6904FF2A9BE4A664F63A4F",
+      "bytes": 10976
+    },
+    {
+      "relative": "evidence\\capture_guide_actions_v9.mjs",
+      "sha256": "0B2A41BA69E4DC12F1C14D5227B56564E82CC40C785FB9EE0D4686B982A4226D",
+      "bytes": 12918
+    },
+    {
+      "relative": "evidence\\capture-bar-board-v9-error.txt",
+      "sha256": "E0ACBD701DF243CE0B745B287726D2C9306C0869F66241F205BD63A909B740B5",
+      "bytes": 839
+    },
+    {
+      "relative": "evidence\\capture-provenance-v8.json",
+      "sha256": "779E0A492FAA2E4C9E6C130748779DDE0FA69153E03769A6FB01622381A2BAE9",
+      "bytes": 5916
+    },
+    {
+      "relative": "evidence\\capture-provenance-v9.json",
+      "sha256": "634C789758BA75602B2084FEE5CF942AC6BD1B14E5B0339CB0E45A5EFE3614D3",
+      "bytes": 7898
+    },
+    {
+      "relative": "evidence\\check_preservation.py",
+      "sha256": "205DFA50A28D0736261838DF4A8B190457B3FCE614F12F8E65B7123011785567",
+      "bytes": 1438
+    },
+    {
+      "relative": "evidence\\diagnostic-adversarial-review-v9-checker-assertion.json",
+      "sha256": "E545EBBC0EC6568D75751BE95857A6E547F64778EFF8A8D94A0F020007ACDCEE",
+      "bytes": 2620
+    },
+    {
+      "relative": "evidence\\diagnostic-adversarial-v9-initial-phrasing-check.json",
+      "sha256": "009D9F7D9ADC482748AC07D3E68DFB25A333D3F11DEE7215CF4159883291B0FB",
+      "bytes": 2824
+    },
+    {
+      "relative": "evidence\\diagnostic-adversarial-v9-second-phrasing-check.json",
+      "sha256": "009D9F7D9ADC482748AC07D3E68DFB25A333D3F11DEE7215CF4159883291B0FB",
+      "bytes": 2824
+    },
+    {
+      "relative": "evidence\\exact-v7-red-evidence.json",
+      "sha256": "6FE364522EDBDC6EC42178103EE3A053ABA7E4BE476C0BDC73011376860F6EB6",
+      "bytes": 725
+    },
+    {
+      "relative": "evidence\\exact-v8-red-before-v9.json",
+      "sha256": "54C11F2396003253484D4E3A8D4269BC70B848CC5A6B737F50077D2BBAE38413",
+      "bytes": 2102
+    },
+    {
+      "relative": "evidence\\final-v8-green-evidence.json",
+      "sha256": "8BFA61CBD915D040C5E4541050E4CD3209E9ECB975A124B699FD83FBDBF14BD8",
+      "bytes": 17500
+    },
+    {
+      "relative": "evidence\\final-v9-green.json",
+      "sha256": "5DAEDFFECE5D19F8212DE8E527DE24D6C9F41DEF5903B9BE6C2C64FF4D6E956A",
+      "bytes": 9707
+    },
+    {
+      "relative": "evidence\\final-v9-post-report-refresh-check.json",
+      "sha256": "BE83038423BCC5DD3243565DC3D1E9B3BA0DC0C933EE6437D266F05ADF1583BD",
+      "bytes": 9707
+    },
+    {
+      "relative": "evidence\\final-v9-post-visual-verify.json",
+      "sha256": "EC072DE49C23E9BDE37F984B2087C6B33CBC5A56B10892F6BC15BFBABBAF8330",
+      "bytes": 10289
+    },
+    {
+      "relative": "evidence\\final-v9-pretest-check.json",
+      "sha256": "86334DDA7A1FA18BF7815E3B01376C0CE145DEF4064BFE18F5494D424A6C29F3",
+      "bytes": 9708
+    },
+    {
+      "relative": "evidence\\final-v9-settled-guard-check.json",
+      "sha256": "F439C74B2DE40C4581EC149F3BAE7C6793472ED4AAEDCE2912E8B4C74882132D",
+      "bytes": 9707
+    },
+    {
+      "relative": "evidence\\finalize_candidate_metadata.py",
+      "sha256": "217BA3F0B04EE20E2D970235B16D6A8D54A7B54B59021D4893D69FA54EA02140",
+      "bytes": 4401
+    },
+    {
+      "relative": "evidence\\finalize_candidate_v9.py",
+      "sha256": "ED26D9C3C4C028D933D039AA58BD6AD2036C82AE8241694F33F1734CBB580E3E",
+      "bytes": 9807
+    },
+    {
+      "relative": "evidence\\finance-control-coverage-final.json",
+      "sha256": "7BD21FC85DFDAFCB0FDADE4E3CA540D24E891C28A2ED15A265A692016EF7BE57",
+      "bytes": 12817
+    },
+    {
+      "relative": "evidence\\finance-guide-app-context.jsx",
+      "sha256": "39AB0CE4AA4015751726F0C35A41C57DF06A0424E2176199E0425A1AC612777B",
+      "bytes": 1213
+    },
+    {
+      "relative": "evidence\\finance-guide-fixture.jsx",
+      "sha256": "4F41B7EC14025E389B37D57499292A1D375B24D1B6D76554AFC65F57635B7A91",
+      "bytes": 5343
+    },
+    {
+      "relative": "evidence\\guide-component-harness.jsx",
+      "sha256": "1A072A5E77D583DF1A39EC44F562BDF7A7F3BCEC339661BB962999A3D26988AB",
+      "bytes": 7815
+    },
+    {
+      "relative": "evidence\\preservation-after.json",
+      "sha256": "A56CB0C5C396A3037BE7A1ACEFBF0DC7D15BF699B99A6C2F9E1732938534EC14",
+      "bytes": 2754
+    },
+    {
+      "relative": "evidence\\preservation-before.json",
+      "sha256": "2AF54DB40110AED6376AD735288736266CB7DD1E57A9DDB8856B81821DD15AFB",
+      "bytes": 266190
+    },
+    {
+      "relative": "evidence\\preservation-v9.json",
+      "sha256": "E20BA112014F74FD0BFCCAB05104A031BC29C7AF4FF5382C038CBC065AE324FE",
+      "bytes": 7729
+    },
+    {
+      "relative": "evidence\\prior-candidate-tree-preservation-check-v9.json",
+      "sha256": "55808605ABDDC522018C7BAF341741F886B4B0CAFEAEEC159CB94728A25E36EB",
+      "bytes": 3931
+    },
+    {
+      "relative": "evidence\\quick-start-references.json",
+      "sha256": "F909F3A5D2757B5EA2E3A5ECBF3FC4EBF56EA63B4125B1C085A927E49FF4EA57",
+      "bytes": 595
+    },
+    {
+      "relative": "evidence\\red-green-summary.json",
+      "sha256": "03D2D0FD09E9643433E7A501F16A61F2D22577412A9873DC8B8DB5C7F7F14763",
+      "bytes": 999
+    },
+    {
+      "relative": "evidence\\scratch-v8-green-evidence.json",
+      "sha256": "4F90761F69CAF9452828E00BD5F12E342979574027E8B491C2161829043E9894",
+      "bytes": 17562
+    },
+    {
+      "relative": "evidence\\source-snapshot-check-v9.json",
+      "sha256": "AE0A016582C76D9D07554CC21C3BC51A2C7370A512F7D5A6A12787B51C7C7799",
+      "bytes": 167
+    },
+    {
+      "relative": "evidence\\source-snapshot-check.json",
+      "sha256": "308A8B6DBAA81238845F6FF7D3904B9096A259FD65BB4F3C8B7F61573DD1C02A",
+      "bytes": 8092
+    },
+    {
+      "relative": "evidence\\source-snapshot-v8.json",
+      "sha256": "C362871720EA25688D967FD5F4D2A6BFEC843564DC7227CB38DA478C61EE0CA1",
+      "bytes": 26063
+    },
+    {
+      "relative": "evidence\\source-snapshot-v9.json",
+      "sha256": "B6E88D3FE10B92C0F807C17F01A32CBCB29951E68A524AF1D28ABA59E952D934",
+      "bytes": 14683
+    },
+    {
+      "relative": "evidence\\sync_v8_candidate.py",
+      "sha256": "DE31DD84FC9CC1A2D6DC98FC03C2E71AC09B85ADAB0F59461843FB544720B6E2",
+      "bytes": 8214
+    },
+    {
+      "relative": "evidence\\test-source-action-census-v9.json",
+      "sha256": "A5D7399BCB9D202C9C9141F31DBACDAF59EC6B6E9C20B13168A2FA2D10FEB8B7",
+      "bytes": 404
+    },
+    {
+      "relative": "evidence\\verify_finance_control_coverage.py",
+      "sha256": "16D8617979F479B7104531FDFEF114BD3FCF53630EC9B090B0A757EB35365D44",
+      "bytes": 2686
+    },
+    {
+      "relative": "evidence\\verify_v8_candidate.py",
+      "sha256": "91D1AA42D4FCC1D52E799F9FED090DE22FDD528A250F2B1FA9C9AF933F0805DC",
+      "bytes": 10627
+    },
+    {
+      "relative": "evidence\\verify_v9_candidate.py",
+      "sha256": "DEFFF58A91EB4FA4F5E114158EBF05AFE54B4D27F407977DB6B06B8B181690AC",
+      "bytes": 13395
+    },
+    {
+      "relative": "evidence\\verify-current-v9.json",
+      "sha256": "6DB32C38FF470933BF0430BBDC5C7B8B7A510CA1DDAC086CCC1C13A15A66F66C",
+      "bytes": 10289
+    },
+    {
+      "relative": "evidence\\write_closeout_reports.py",
+      "sha256": "6FF70B86F62D72D5A002344BD24E8E79538E48FAD72483314DF81AC1CEECBB7F",
+      "bytes": 19888
+    },
+    {
+      "relative": "evidence\\test-red-green\\diagnostic-v9-register-on-v8-red-attempt.json",
+      "sha256": "10BA584C3868C61B718CFD32B4D3DE9550381D637C5E2F7D7C2CC99E81D4A4D3",
+      "bytes": 1118
+    },
+    {
+      "relative": "evidence\\test-red-green\\exact-v8-review2-red.json",
+      "sha256": "54C11F2396003253484D4E3A8D4269BC70B848CC5A6B737F50077D2BBAE38413",
+      "bytes": 2102
+    },
+    {
+      "relative": "evidence\\test-red-green\\final-v9-green.json",
+      "sha256": "5DE5D7C0FB7DAE44FE5C310BCABB8B1DE00FF2DFF0E650A3C031E7F38C67BA19",
+      "bytes": 10435
+    },
+    {
+      "relative": "evidence\\test-red-green\\red-green-summary.json",
+      "sha256": "C561F865F245ABE36B127E8359EF5417825EB4891985B7A3A63949808919D38E",
+      "bytes": 1001
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9-green.json",
+      "sha256": "FA6C6FE306E4C6662C841ED94A57654E81687ED2740C08EBE21D5A0EF1D687EA",
+      "bytes": 10511
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\task-page-ranges.csv",
+      "sha256": "3B1FF148E19311384CA0E8AAE13003FFD4358B42A758C1E0210B6358CC4755FE",
+      "bytes": 18951
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\00-first-launch-splash.png",
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F",
+      "bytes": 47787
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\01-bar-workspace-sell.png",
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B",
+      "bytes": 274234
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\02-products-catalogue.png",
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3",
+      "bytes": 566233
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\03-service-stock.png",
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF",
+      "bytes": 541145
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\04-cash-and-close.png",
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65",
+      "bytes": 489192
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\05-open-tabs.png",
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557",
+      "bytes": 503352
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\06-manage-workspace.png",
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE",
+      "bytes": 671924
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\07-opening-shift.png",
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1",
+      "bytes": 549207
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\08-till-unlock.png",
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240",
+      "bytes": 214061
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\09-payment-panel.png",
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3",
+      "bytes": 293527
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\10-sales-report.png",
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB",
+      "bytes": 517755
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\11-customers-loyalty.png",
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4",
+      "bytes": 506727
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\12-expense-register.png",
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223",
+      "bytes": 548948
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\13-split-dialog.png",
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317",
+      "bytes": 21716
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\14-transfer-waiter.png",
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B",
+      "bytes": 81672
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\15-tab-recovery-inbox.png",
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5",
+      "bytes": 167583
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\17-completed-receipt.png",
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F",
+      "bytes": 25809
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\18-sale-detail-reprint.png",
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54",
+      "bytes": 19963
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\19-sale-correction-request.png",
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C",
+      "bytes": 399587
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\20-product-edit.png",
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300",
+      "bytes": 493433
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\21-stock-delivery.png",
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018",
+      "bytes": 113894
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\22-stock-count.png",
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5",
+      "bytes": 49070
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\23-operator-cashup.png",
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB",
+      "bytes": 164132
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\24-manager-cashup-review.png",
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822",
+      "bytes": 489291
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\25-manager-cashup-approval.png",
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A",
+      "bytes": 432087
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\26-count-all.png",
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55",
+      "bytes": 35977
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\27-mesh-identity-warning.png",
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1",
+      "bytes": 7151
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\28-mesh-network-warning.png",
+      "sha256": "FAC9904E0580011D1F1A63B24C22817FE9C56335AB0C76C76D845927D7A308A0",
+      "bytes": 6863
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\29-sales-historical-receipt.png",
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077",
+      "bytes": 23152
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\00-first-launch-splash.png",
+      "sha256": "08B09DE935963A9E5C880AB5EC74C54609903D6ABEC2074C79DDD26656EE932F",
+      "bytes": 47787
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\01-bar-workspace-sell.png",
+      "sha256": "6BCE829B4C480C52F121564B474BF0193D4AD640699AB1774FC00124E5567D4B",
+      "bytes": 274234
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\02-products-catalogue.png",
+      "sha256": "6124D2E2B820F13517D0D574CF76C80EAB789C2D7F5E17D49B72D1EA6BD000C3",
+      "bytes": 566233
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\03-service-stock.png",
+      "sha256": "BFDF1E9F32DF8A8BA30BB43C9FAE0E33A870CED02118BD178FDFB3504729B1FF",
+      "bytes": 541145
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\04-cash-and-close.png",
+      "sha256": "A351F63E10BF1B3D3F2E1F0DB05C2E19F4F01FE8D039D69D4B76447C9D2F6F65",
+      "bytes": 489192
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\05-open-tabs.png",
+      "sha256": "65CC13B34B437480A0D7E085B68DC271A68B0757E8163CCA7E4F1EA9D788A557",
+      "bytes": 503352
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\06-manage-workspace.png",
+      "sha256": "3974159B8B808599C2F1C1F5EC838C19D8093CEC78A9973354D29721549F74BE",
+      "bytes": 671924
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\07-opening-shift.png",
+      "sha256": "744C7B43B99AC91D587B86E64244C94C83C8FC989ACA5D1A95FE6BF82862ABA1",
+      "bytes": 549207
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\08-till-unlock.png",
+      "sha256": "3A09209C5385A60C373F6BBC02C09B027698CD0026ACD59DEF1197600372A240",
+      "bytes": 214061
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\09-payment-panel.png",
+      "sha256": "01AD488C8EEC25E12B0DDE4887EE4D638271FCF351F14359CC07616004B1FFF3",
+      "bytes": 293527
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\10-sales-report.png",
+      "sha256": "8159C88C527C161CABC9993D7E4C5A63673A9036D86AEB5EC745D220EFE904FB",
+      "bytes": 517755
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\11-customers-loyalty.png",
+      "sha256": "96BC4EF93184FBDBFFBB49287679FBD2373CC078247BB0DAE62B2AE6687502A4",
+      "bytes": 506727
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\12-expense-register.png",
+      "sha256": "83DF170830D8AB7C3AA331F873654825A3945BE9999F1476CABBD8958A4CB223",
+      "bytes": 548948
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\13-split-dialog.png",
+      "sha256": "0AC0A07241891068F51F2E003C353E0643B4BC72372D7A0334F2D6EF45E1C317",
+      "bytes": 21716
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\14-transfer-waiter.png",
+      "sha256": "4068D25F8639E132BED06A5249C9A3D8C46196409AE70A83D79AB2213E7AD25B",
+      "bytes": 81672
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\15-tab-recovery-inbox.png",
+      "sha256": "7D59447E1EEFFDB61929A8F666ACE38B98D979F1D8CBB14F631D0DC507C706D5",
+      "bytes": 167583
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\17-completed-receipt.png",
+      "sha256": "B68DFC43A242F8554A3D7EBD66A117508F4522D6324A05F8DDA2D78DEB2C162F",
+      "bytes": 25809
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\18-sale-detail-reprint.png",
+      "sha256": "C6446D3176C55A9BF58F0E3DA8DF3E606BE1F283FEAAF7405CA1F4389A889E54",
+      "bytes": 19963
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\19-sale-correction-request.png",
+      "sha256": "0056535DEBEE72E9C717D6AD25D912EC2597BCA8D15F74063E22E2A1F74C013C",
+      "bytes": 399587
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\20-product-edit.png",
+      "sha256": "8532D6556E8496CA4D70EE40467D6BD2939F189067B7DB50F5904C830ECB1300",
+      "bytes": 493433
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\21-stock-delivery.png",
+      "sha256": "3B93E7D24531095B7763449994377DBAEC17AB02DA554EFE4C0E8D50163A1018",
+      "bytes": 113894
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\22-stock-count.png",
+      "sha256": "4623507373C37CC221F7BA7FE77A5F2DC0A48A3EF3DAD4038251A59CA31E22E5",
+      "bytes": 49070
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\23-operator-cashup.png",
+      "sha256": "FEF4288A26C357492CD9024FA1D019F83AD5A4D430B3C97692C3573766CCA3EB",
+      "bytes": 164132
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\24-manager-cashup-review.png",
+      "sha256": "E2597F882E52A360B08C395F9FF0F77E9E636432BCCDEDC95E23B44FA578A822",
+      "bytes": 489291
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\25-manager-cashup-approval.png",
+      "sha256": "8A5349D74EC19024D253EC724795C8D40DC173242FC3C262E6D7C485D3A8F63A",
+      "bytes": 432087
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\26-count-all.png",
+      "sha256": "BC1E0F586D4A77B2B5687F8CBD66C2D4E7417245D3F4163F4E5F718B51EAFE55",
+      "bytes": 35977
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\27-mesh-identity-warning.png",
+      "sha256": "58C9EB7799B55A3904AAFD727FEAF0FD71A2147496771C5D90FDFBC2828A0DF1",
+      "bytes": 7151
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\28-mesh-network-warning.png",
+      "sha256": "E388EA28D05B939C3F348F72EAD753570D17E500066F62FE036A7E11DC530244",
+      "bytes": 63911
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\29-sales-historical-receipt.png",
+      "sha256": "33147C2EDD75EE81371CD7920D0A9F7A21C5D7795EA8BC887DEECBCB33831077",
+      "bytes": 23152
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\30-current-sell-cashier.png",
+      "sha256": "87B47B7F7C93D4C01C402615DA894DE4E81B49521FAD8C8FE81A9D5253C6C83E",
+      "bytes": 221861
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\31-current-cash-payment.png",
+      "sha256": "533C7FAB6B5169401208174A62AEC515C7FAE9419C3230C8C85CBA757865AB86",
+      "bytes": 248162
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\32-current-products-manager.png",
+      "sha256": "A6BC4DB2022E748233398A2269E2E317E8B0C0BD464AD4EF15E3A49926400ACB",
+      "bytes": 489032
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\33-current-cash-personal.png",
+      "sha256": "98A287B1611558C353C2D41FC071F26BC4EC8DDBEF8B1E637645C46055578D6E",
+      "bytes": 456083
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\34-current-sell-shared-drawer.png",
+      "sha256": "FC26FE5CE12B9ECF2432E174879D88BB38F15E519833B650072A27C40C41FA5C",
+      "bytes": 223818
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\35-current-manage-manager.png",
+      "sha256": "16AC1FCCA8CB4F7921E5941567A47DAF128925ED04D59EBDB34490019F84B747",
+      "bytes": 592319
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\36-current-sell-touch.png",
+      "sha256": "E00CA09E5EF065B3A8C4F0A3EF6C72C1A11AB0F8C11DC9BEC1CE6EC6D832D5C6",
+      "bytes": 183837
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\37-cashier-profile-help-guides.png",
+      "sha256": "FA1EDB120B2E4C9F6223F3F6FA5A544491958E3820BBA0CE41DCAA566C4B23A2",
+      "bytes": 244632
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\38-cash-received-p85-p100-change-p15.png",
+      "sha256": "286E557158788B4497FCFF1E51F588802E40427EBBC7AFAEBBEFC55FD75D7755",
+      "bytes": 250808
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\39-product-wizard-stock-units.png",
+      "sha256": "3F05A94DBF9ECCF46C81848164BDE68584A46B0AD5E831A79809601E52BAB18D",
+      "bytes": 108765
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\40-product-modifier-groups.png",
+      "sha256": "C5C9C8AAAFBF57393D9FA29776E1C51A2E7EB4A53ED11B70294E63522DE41D0E",
+      "bytes": 78925
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\41-pool-table-product-setup.png",
+      "sha256": "77D6CDDD7C15BEAC352FB082D10EC6FA42B86387F81702616DF18ED252BDE99B",
+      "bytes": 131624
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\42-shared-drawer-opening.png",
+      "sha256": "0D7D045905A9A2350AC4F92A33026F9007C3FE7CBCAD48982BEB8FE108B9404A",
+      "bytes": 78955
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\43-shared-drawer-movements-handover.png",
+      "sha256": "14B95217739AFA63E0B8651B9DEBE77C1988AA43C32CA962D55A4AF50031EF91",
+      "bytes": 123462
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\44-shared-drawer-blind-close.png",
+      "sha256": "CCD4ADA589062D19BBBB67F5C209857122DBF7231CAE3267B7D4853CB1F7ECA2",
+      "bytes": 107510
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\45-product-pending-publication.png",
+      "sha256": "D593967BF06F881DC18B991D95859B55EACA6D9505B82550C96D7B66A8CE3C71",
+      "bytes": 484510
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\46-product-no-stock-tracking.png",
+      "sha256": "E40108FC330DF5CC930DAAB27F3E684AB84FE5133DA1312F16BFF030403116BA",
+      "bytes": 121323
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\47-product-pack-options.png",
+      "sha256": "15B53E3F0920973F6B34FCA9D242D23C5AEFC5C216B5007828F0A0B438F0C668",
+      "bytes": 108854
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\48-product-stock-only-mode.png",
+      "sha256": "3A8CBDE9906C34AE2BEC460D0D239513897A98828A721F704A5E5424FF77AD7C",
+      "bytes": 146108
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\49-manager-cash-close-review.png",
+      "sha256": "8E38361E0685C287D95A91143F4056DF9394C2C99852B8B7DDE25D75E73ADAF3",
+      "bytes": 104532
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\50-po-receive-location-dialog.png",
+      "sha256": "12792419AEFD85F035022815F008592B5193312EC8671497107DCF0CAAA6B94E",
+      "bytes": 15731
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\51-historical-receipt-overlay.png",
+      "sha256": "6F82635BFF7E89EB7251F11FA80808A62D0A4C35152D97CDC4301FC01AE949CD",
+      "bytes": 160821
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\52-transfer-waiter-dialog.png",
+      "sha256": "923D4CAE0D4FE93DC7ACCCF81D450BBC6BD8E3923C7AA986E9B27FF5E08C1826",
+      "bytes": 58821
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\53-product-stock-only-ingredient.png",
+      "sha256": "A5D07D3AD3DC8078E184CC800A9CB0DD1E5DC480185B36A53171D60B1519F757",
+      "bytes": 146561
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\53-transfer-waiter-context-v6.png",
+      "sha256": "2188645DC0F257018BEEF797934A6DE1037AD1A73E41247502F1396173807FBC",
+      "bytes": 330573
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\54-personal-shift-start-v6.png",
+      "sha256": "46E76419503002EC626F2712C9DCC051BC901E9C6F3911863E5B88FB61F9F2D5",
+      "bytes": 390620
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\55-shared-terminal-clock-in-v6.png",
+      "sha256": "3C0F6AA3EC94755782F27E8C431CB8C478BCC5C4C5C844859F71C9627D4F3106",
+      "bytes": 405495
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\56-later-shared-drawer-outlet-v6.png",
+      "sha256": "68D9D2155ACB20E5DC4427CE6DE07B9B5C8CFA35F9663A72023DB12D786CE2B4",
+      "bytes": 809039
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\57-shared-till-activation-v7.png",
+      "sha256": "778BFA038E4049792456D0EF099B8D411A21C0CBB458E610305301CA334A8906",
+      "bytes": 162451
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\58-supplier-statement-current-controls-v7.png",
+      "sha256": "C16124DC899D52A38CBE9D72192CC7B1807BAF5A38684B497D36328837807A11",
+      "bytes": 108511
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\59-journal-recovery-v8.png",
+      "sha256": "56AE94A96004EE2242A997BF5575F13CECB9A373EA6882697FE4DB2D2774A9BE",
+      "bytes": 25855
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\60-bank-completed-packet-export-v8.png",
+      "sha256": "FCB24593627ACF5AFE8DD2334B940BD42FBB8549409B0DD02BF8F57E90F79141",
+      "bytes": 160976
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\61-tax-approved-return-export-v8.png",
+      "sha256": "88B330E939FA614F209276FD5CE0FDC3E5FCAF0E869D8322F817C991A89F579F",
+      "bytes": 162384
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\62-pos-gl-mapping-v8.png",
+      "sha256": "23D95106F77DD511DA445F86D9B8810A8AD7BAEF44B81C4F6B6962E005B87A0F",
+      "bytes": 26417
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\70-recorded-sale-void-v9.png",
+      "sha256": "A43DDAC04E91BD3578047E5BA44DC03823B3D84023A3CD02A4BF8483BC8B99CB",
+      "bytes": 26385
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\71-void-record-recovery-v9.png",
+      "sha256": "B51166D4F4EF3A5E5024205DB22A7E0C472109866EF93B688948A786570D760E",
+      "bytes": 11103
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\71-void-recovery-composite-v9.png",
+      "sha256": "2180C2ECA7501CB9D603A262CAA6D6A53E13D8C6BD8426A92FBE75708969489A",
+      "bytes": 18360
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\71a-failed-operations-v9.png",
+      "sha256": "BC4ACFD4C9439B96C45CF3774F317BA6DF188253095CB5CD6246839CFC227539",
+      "bytes": 11417
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\71b-void-records-v9.png",
+      "sha256": "E84026FAFDDEC38D8E1CF7BE97E656940894BFE483ED31F859B753E7549F2FC9",
+      "bytes": 11162
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\72-bar-board-v9.png",
+      "sha256": "857EDB6746BC31519C111EE640DA317430E9308FF9407943ABCE618B49BACC10",
+      "bytes": 50924
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\73-bar-board-v9.png",
+      "sha256": "CC2769848CB7067D5941398C0CBDCBBDA61A0659C2D0DD37A01ACA02B357B7B3",
+      "bytes": 51010
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\76-bar-board-v9.png",
+      "sha256": "374ECDC49F46DAFD23AEB9D70BAF1E2D990EB9FA4090DA14CFFDA98DF09EA13D",
+      "bytes": 51063
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\raw\\77-bar-board-v9.png",
+      "sha256": "1A6A04F2167611229841F1E726A751A4D3B3589412C2A3D25EC6BD1785BA7062",
+      "bytes": 50929
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\28-mesh-network-note.png",
+      "sha256": "0E25DEF71156B875E46DE8C39ECDDCA5832C73CDDD3C8D3E5C0EE42B7FC751AF",
+      "bytes": 6589
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\51-historical-receipt-controls-and-total.png",
+      "sha256": "340EA6FF07D98ED59E0A3BA62110D2FD9F30F05B1F81FD9420836762C1DD035C",
+      "bytes": 27697
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\52-transfer-waiter-authorization-context.png",
+      "sha256": "8D978AA7167090538A5BCB0AF25B5DC0293B8043D5AF429D4D4213BD23C7A988",
+      "bytes": 20122
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\52-transfer-waiter-authorization-only.png",
+      "sha256": "8590FD9B4B60054E4C2EF2B760E374CC685461339F32A12A3EDFCF5E6A3EBE79",
+      "bytes": 24198
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\53-product-stock-only-panels.png",
+      "sha256": "799E19C6629A578B0D62573E0BC2F09BEF45A553C170AC4EB25BF54CC82082B4",
+      "bytes": 32103
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\56-later-shared-drawer-outlet-context-v6.png",
+      "sha256": "070006F6DB6DB2C9901D56DB499A3EAF3A754344B4E62B774699C78B0A8E1BE8",
+      "bytes": 575322
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\60-bank-export-controls-v8.png",
+      "sha256": "717C936DF625AF5124A5808B49DDFD149519EC4E837AE428B09612DB295EA67F",
+      "bytes": 49219
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\crops\\61-tax-export-controls-v8.png",
+      "sha256": "C758EC8AA86060840604D1DED74AB8AEC99BD65B77E6170A6A670F88A4EA4F81",
+      "bytes": 49246
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\00-first-launch-splash-annotated.png",
+      "sha256": "B39008DB46A316CEE29639AB123E899967FA0C29A4389FA16E8D99305AD9DFE1",
+      "bytes": 43353
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\01-bar-workspace-sell-annotated.png",
+      "sha256": "4EF9E7C513F8F0082A19C392A28C3C40E4FAE34631A006DBAE575670582D51D6",
+      "bytes": 228676
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\02-products-catalogue-annotated.png",
+      "sha256": "4ED9D1D13533C43D461A7B83E2135BCCFA7715CA34AA6E356D7B454F514E65B3",
+      "bytes": 388012
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\03-service-stock-annotated.png",
+      "sha256": "9D9DA8E343EB2CBF0CFB83BE57B86D2E2807C435CC0D575F2705EA45A3756599",
+      "bytes": 393316
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\04-cash-and-close-annotated.png",
+      "sha256": "BCF594C878CC68F42935B091CEDAA7F48786AB64EE096F8F4F9D016A54E5B5D1",
+      "bytes": 410566
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\05-open-tabs-annotated.png",
+      "sha256": "48E23A6AAFC9DD74F0C68126C74A0C860AE6E2F51702EBF458BEA5DB81E48699",
+      "bytes": 411718
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\06-manage-workspace-annotated.png",
+      "sha256": "2AEDEA41BA30469690693B0E6045243E772FA5BCC2827A6DF0341D253BE0AB1F",
+      "bytes": 569722
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\07-opening-shift-annotated.png",
+      "sha256": "DC3A7C441FEDD43C13B970E26094EF1595F5525EF8AF140FE55D38A706D62B68",
+      "bytes": 447106
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\08-till-unlock-annotated.png",
+      "sha256": "CAF9317E2AF1E6F5495CFAC3F5883539C3A4A79D4A6E869C0230C82F33243FAF",
+      "bytes": 187671
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\09-payment-panel-annotated.png",
+      "sha256": "2311049562B49F453809F50685630C2B87AF64F477FF43313DEF18573CA6F770",
+      "bytes": 238622
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\10-sales-report-annotated.png",
+      "sha256": "23E486622E383D617B4F6B2434CCA39AF429C0179E287CD436BE28D487F8F2CE",
+      "bytes": 444561
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\11-customers-loyalty-annotated.png",
+      "sha256": "0D9547A67EE6B734757771628D5BDB5DDCF3CC5DEF03C3C4933973F7FEF21EF2",
+      "bytes": 412523
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\12-expense-register-annotated.png",
+      "sha256": "1A1D7C359CA5A47A1828833626BA2CBD73DCFFEBC97B3126D9A231B57A3110C0",
+      "bytes": 440875
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\13-split-dialog-annotated.png",
+      "sha256": "4472B0DDB5B1340C2CCF276E565A6289BB59867E3481E863918B8E93900E00F5",
+      "bytes": 24813
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\14-transfer-waiter-annotated.png",
+      "sha256": "A4B53BBBB6E06C70B37BF8A5942C6C5575C8DAE21CF4DFB67AF2906955D53724",
+      "bytes": 48327
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\15-tab-recovery-inbox-annotated.png",
+      "sha256": "D5DC6A6354AD8667FD7B111409B063E278A939E7ECC896FE1F785C7A52136AD5",
+      "bytes": 154739
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\17-completed-receipt-annotated.png",
+      "sha256": "23B18CDE57FB52903C82E7B7FCBB859DCF7B4577B6DA87947F5022893077CAA8",
+      "bytes": 32681
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\18-sale-detail-reprint-annotated.png",
+      "sha256": "18319E3DF03A34C759707413CD7CB40688A7FD6739CF9DABF9D8B74A857FBCCC",
+      "bytes": 25553
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\19-sale-correction-request-annotated.png",
+      "sha256": "92269BDA1689A8FE26151FA1305B81A27678D771FCE70F8421BA4AD57B185DD4",
+      "bytes": 318531
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\20-product-edit-annotated.png",
+      "sha256": "D4944E3C1B3C8586E1F5B6D10D25C42B7919D4C6BE44A1981F657A5C972FE8BD",
+      "bytes": 356086
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\21-stock-delivery-annotated.png",
+      "sha256": "550617708B94D46DFE11D76DA6AD1A09AC24CBC3B356F1850176623B83A8CA17",
+      "bytes": 69825
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\22-stock-count-annotated.png",
+      "sha256": "6C2FB6F36D068A951A68F0ADD8D387084851898B979CF3E28366D7F32011171E",
+      "bytes": 51926
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\23-operator-cashup-annotated.png",
+      "sha256": "7EF8C4B5B62DA5EED3CB058763B36A8E0A46D85BA9EE0826DF8E73F7BFC595C1",
+      "bytes": 107614
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\24-manager-cashup-review-annotated.png",
+      "sha256": "130A57102E8F01E6ADC81195D898D9513184D56343B6776AEF9ABFB20497FCEF",
+      "bytes": 412598
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\25-manager-cashup-approval-annotated.png",
+      "sha256": "461046E1982799E917571219485C520086B7F495EE766E1AD8099258B8A1CA43",
+      "bytes": 376086
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\26-count-all-annotated.png",
+      "sha256": "A42659AADDB0AE31160068C30522341289E38BDE0790CE159DA7E6C8976C192E",
+      "bytes": 42384
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\27-mesh-identity-warning-annotated.png",
+      "sha256": "88BF39D5F38112C9BB42967A00BD723B84D2460AFEF2723B62489C0FEF050EF3",
+      "bytes": 6962
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\29-sales-historical-receipt-annotated.png",
+      "sha256": "0DABB27B6B9C19D9CE0432974F590FABB0A8AFA54BFBC7ADE35089868297CB20",
+      "bytes": 29304
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\29-sales-receipt-controls-and-total.png",
+      "sha256": "ECD5726B555593D19DF153BCCC3DC280210DD9BDEDDC1AF335CEA05B3AD8779E",
+      "bytes": 22899
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\37-cashier-profile-help-guides-annotated.png",
+      "sha256": "EBFBFD3CF276DE94C5DEA6137D6EDA6A846C8777DB29786401C7A69302E28945",
+      "bytes": 44734
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\38-cash-received-p85-p100-change-p15-annotated.png",
+      "sha256": "EB073946EFB77F2D03406BC2D4B77DE91862779DA28155849C29496F69BD566A",
+      "bytes": 20902
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\39-product-wizard-stock-units-annotated.png",
+      "sha256": "478795E094DB48CABEF6F6506C4F3F706DFD6DED83ADD962D426D6058D92C106",
+      "bytes": 46051
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\40-product-modifier-groups-annotated.png",
+      "sha256": "8E92AF5760B7821D25BCDE47772BFC9B56BA4EA577037EE39FC67D6E4EAE29BE",
+      "bytes": 58503
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\41-pool-table-product-setup-annotated.png",
+      "sha256": "1F66C3724B5F81E691392C7CB841634A8192ED526EE3DBD1BDEC2746D56CEACA",
+      "bytes": 71611
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\42-shared-drawer-opening-annotated.png",
+      "sha256": "D0ABE4A7B2DDD8F3C5D4364B4A25B1625F0A42C3B92C99D001FC4B0FBE22E544",
+      "bytes": 54596
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\43-shared-drawer-movement-entry-annotated.png",
+      "sha256": "44D014C2A44EA7F142B90E21D9DD18017B111A7AD2D50470197D388AAB36AEA4",
+      "bytes": 44591
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\44-shared-drawer-blind-close-annotated.png",
+      "sha256": "21B1AD9DF59B2C19B67E51D55920AD621D4E37EC5840FC41894FE124BD6C3CFE",
+      "bytes": 79385
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\45-product-pending-publication-annotated.png",
+      "sha256": "42DA030A182664A1D6491A04BFBECA610435E009B092DA580AE9C2CCEFA2DD1A",
+      "bytes": 97093
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\46-product-no-stock-tracking-annotated.png",
+      "sha256": "7DABD77CC91FD30309FF29DE926F1745DF527E50C52C0DE2E0C4B485F50FB46D",
+      "bytes": 84557
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\47-product-pack-options-annotated.png",
+      "sha256": "82BA414D19C494946D09208A7F8B9947326E5E86AA60BF8068E7A873E80F948F",
+      "bytes": 75601
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\48-product-stock-only-mode-annotated.png",
+      "sha256": "B2ABC894939CB0D6976685EBC9DCBA4E5199A035A2579979A777E52E16076EDE",
+      "bytes": 99267
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\52-transfer-waiter-dialog-annotated.png",
+      "sha256": "0B0679DD4DBE37F820DE4AAB81896FC2287EE0FD27BB3B8C5B329355E513C3C2",
+      "bytes": 38553
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\57-shared-till-activation-v7-annotated.png",
+      "sha256": "530A72B07F6AD43ACC9471E2DBCEC246C2FFB73BCE5755507C691763C2040E22",
+      "bytes": 151575
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\58-supplier-statement-current-controls-v7-annotated.png",
+      "sha256": "490EF652A844DAD10BEB844E48861C2EAF9918DAF40F3DF983365DF3E31C9700",
+      "bytes": 70329
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\70-recorded-sale-void-v9.png",
+      "sha256": "4B8EE57CFFD34EDFDB752248E93E020F0E3DC49D16084B845191B37B18D00176",
+      "bytes": 26792
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\71-void-record-recovery-v9.png",
+      "sha256": "E43FE132DBABFE6FAA4D71B59E87A928966FBBA64209C5599F47D2F2D06CB311",
+      "bytes": 21651
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\73-bar-board-v9.png",
+      "sha256": "2E560112F51F94AD9B4647FD686D794FB2D620B957861E30298330E98A33229F",
+      "bytes": 79864
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\74-bar-board-v9.png",
+      "sha256": "F5CBBAE37886AFE6B150F20E6B4CC3655F444A52AC20EE02AC7DA79D2EFF1ADE",
+      "bytes": 76427
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\76-bar-board-v9.png",
+      "sha256": "CFECA0083E918D008538578F4B61E2CA674944C14C0CF205F08591D94D4A4680",
+      "bytes": 77634
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\screenshots\\annotated\\77-bar-board-v9.png",
+      "sha256": "73268FAC73092AE47E0ABC48F3D9A4AB4F6C450E3B7E52EE6DFBDBA5E5F359E9",
+      "bytes": 77597
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\pdf\\Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "sha256": "C29318A3E435DFC1D23C29A0B58667ADF596A0CB1B58274FAC72DF00792F1AC7",
+      "bytes": 3760048
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\pdf\\Tsa-Bonno-Bar-Quick-Start.pdf",
+      "sha256": "7E039401FC3E487D91CB433E05E98E3FEAFE9EAB762429EF62C26C215E2E79F4",
+      "bytes": 86951
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\evidence\\quick-start-references.json",
+      "sha256": "F909F3A5D2757B5EA2E3A5ECBF3FC4EBF56EA63B4125B1C085A927E49FF4EA57",
+      "bytes": 595
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\content\\candidate-content.json",
+      "sha256": "7335F8F50F302953475DB9651DEC38F46140DCE6D8B43B6075A5F45609814109",
+      "bytes": 222250
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\content\\manual-source.md",
+      "sha256": "4FE6C7FA981F57D32A8E1163895FEC5B5E7ADEA1B2B1BAA30ED693B78E9BF820",
+      "bytes": 141341
+    },
+    {
+      "relative": "evidence\\test-red-green\\scratch-v9\\content\\quick-start-source.md",
+      "sha256": "9CC7C9DF47CE87E06772D948DD0C1E9C909CC05A32DA0CFA9BA556B85BB7E870",
+      "bytes": 7237
+    },
+    {
+      "relative": "evidence\\rendered-v9-settled-guard\\manual-page-28.png",
+      "sha256": "29C50056B4FADB47F6282BA1CCE0442A70B7B6372468005231845CB84A10B37D",
+      "bytes": 250915
+    },
+    {
+      "relative": "evidence\\rendered-v9-settled-guard\\manual-page-29.png",
+      "sha256": "5296B201C78086E1D535FF7482FCCDA3B7E7201B919111C6917EFEC150C63D23",
+      "bytes": 211926
+    },
+    {
+      "relative": "evidence\\rendered-v9-settled-guard\\manual-page-76.png",
+      "sha256": "7A1636C7FF394AF51213DA1D4D0601979ACB12F54F00B0A35A0A9771201383C6",
+      "bytes": 238315
+    },
+    {
+      "relative": "evidence\\rendered-v9-settled-guard\\quick-start-page-5.png",
+      "sha256": "B9B10DAA8DEE6DEA49B200E3688F7CFB031E530AFFAF7081E1DD6A63F554283A",
+      "bytes": 268555
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-01.jpg",
+      "sha256": "1019394131C028E1838ED1181A2CA141EDCB31D9741ADD79C35D6523D779FE87",
+      "bytes": 812194
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-02.jpg",
+      "sha256": "DD6038B84D39410FFBF80614BAA8670AE17FE7698468B54981B124D1153AB5CA",
+      "bytes": 661359
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-03.jpg",
+      "sha256": "999705B47F67CBED8109F7D54007ED3E9689BE125CF62225D3DC483A71C8C308",
+      "bytes": 730024
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-04.jpg",
+      "sha256": "98911D3EED2604E66D1B47A805B580BCFF019CA9B46B7AE3C62A643A94A50D6E",
+      "bytes": 718002
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-05.jpg",
+      "sha256": "9233A13A97D11E975DD1E59B2FAF56E5123A26AF21B011F6A8390F471897D6B4",
+      "bytes": 615500
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-06.jpg",
+      "sha256": "404EA354E4FDF4A53FB5D509233F2DEB9D879BDA26C346344395B9636FB0D12B",
+      "bytes": 545298
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-07.jpg",
+      "sha256": "3FA66CCA1B7129D06D83011FD71B76BA1B956D8263BA199DEC6C3E70C19528C2",
+      "bytes": 566408
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-08.jpg",
+      "sha256": "166296F1BC421633F995B16B4D45600BB83DDDAC242B9C917458FF5FC7C0773F",
+      "bytes": 745099
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-09.jpg",
+      "sha256": "8F9C5879C41F8C667E67ABBCE93332D66E93042AFBD70DA36816945B64507FE4",
+      "bytes": 790885
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-10.jpg",
+      "sha256": "76907FF490CD15763FBF21881AC7F1C53394C6F2BE1F96C85E09871B8D587A6A",
+      "bytes": 813772
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-11.jpg",
+      "sha256": "BF2E3D099C34C6BC3830EB52A08076FCAB0E17EC4A1FD6624FDEDE5F68E50A1E",
+      "bytes": 799771
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-12.jpg",
+      "sha256": "0C22E135E5370310A82A08E2BDB18C4262C46B6C9FC2DAB187250833A31CD576",
+      "bytes": 808245
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-13.jpg",
+      "sha256": "EF641508299FCBC74F35E776656D0170D1BA504B84069507EB772EE7758254F9",
+      "bytes": 661352
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-contact-14.jpg",
+      "sha256": "8A3028B95D3F1DCBBD92AC00CB8481BDC6CF39547D4C6EF1FE46BA40E34C878D",
+      "bytes": 618565
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\quick-contact-01.jpg",
+      "sha256": "7A5ED9EEC03193FE209FD71153D6BCBEC2FFD67E26DC78F83BAE94EB826B512D",
+      "bytes": 769953
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\quick-pages\\quick-1.jpg",
+      "sha256": "78F8A0A5B01BC0CD489D0304893066635EE9E4BDD2B1BFB98CE43F673724D9E0",
+      "bytes": 202771
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\quick-pages\\quick-2.jpg",
+      "sha256": "CC2E78A57DB00698FCCB9470F2FB05B88CDF90C0F647A176DD20336C7DDB8D94",
+      "bytes": 181757
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\quick-pages\\quick-3.jpg",
+      "sha256": "88CDA6345C8B4EA2EAA6B46C7C109BD8B6575016736CF8774C0E0F9738C478F0",
+      "bytes": 128526
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\quick-pages\\quick-4.jpg",
+      "sha256": "7D44EC2B574226DE272FF294535580CE2ED8853F521CE1ECEE6C794AF47D9B9D",
+      "bytes": 155376
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\quick-pages\\quick-5.jpg",
+      "sha256": "D06CB29157B718B11C3E60C5B9B5851DD9E325196D5D08BCEF6F7466DB2B16FC",
+      "bytes": 260972
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-01.jpg",
+      "sha256": "7D9DAA63FE2CB5FAAB064D33EA1263C6F99F354412CDEEF54B30AF36FE3510E0",
+      "bytes": 179191
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-02.jpg",
+      "sha256": "47728966EF41F3558DDEEE128EDD1C2C0154EE8E5DA3DC44BEA51ED7096A7D83",
+      "bytes": 239967
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-03.jpg",
+      "sha256": "7BCCE9237A5B2826F6082B3AF9E60117EC04A8B82E408E5BB90C0F15C620CA44",
+      "bytes": 251239
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-04.jpg",
+      "sha256": "03C4CEAEE272552B0CF5AE1F2992E7228694BDFC4290F9B5AE1E7DE01EEEDF1B",
+      "bytes": 254224
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-05.jpg",
+      "sha256": "0F7CF09C6A80901A7176C6517289BF66555AD94F05DDB892A89BF83B39D1F08E",
+      "bytes": 161399
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-06.jpg",
+      "sha256": "EA4B68FFDE6D86D72264E21C04EA06B41BE3A7F92A857B4E65167E00CBA5DFDE",
+      "bytes": 147337
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-07.jpg",
+      "sha256": "5F11F5C694CB857B04545ACE90EF1D522F12A985FE57E977F3E5D1254AD0D23E",
+      "bytes": 176510
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-08.jpg",
+      "sha256": "114B77B083D290C0AA3B55A18A7FBEE3D13564E4AC29BA38FAB1DDA3D7702301",
+      "bytes": 138816
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-09.jpg",
+      "sha256": "82E584D187E798E45D8A130D9337BBB23704B73DE78F5C289C08E06E1B04FED3",
+      "bytes": 211575
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-10.jpg",
+      "sha256": "40B563B70DD6F08D4FF3CC53659819566361805752CDD69CDA542D87B90774D7",
+      "bytes": 231160
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-11.jpg",
+      "sha256": "1D25ABE0F87E26A1DE6088617AB0B50AF61C7543C35FDB6C35155DD5612B583B",
+      "bytes": 216857
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-12.jpg",
+      "sha256": "41B17045129B0BDB64B49046E8E26C67A78FA820D72B815144871E92E53FBA01",
+      "bytes": 87395
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-13.jpg",
+      "sha256": "52D320D6DB7683880F77A8C30EC29213009FE88693BD9648903F154E0D414542",
+      "bytes": 204814
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-14.jpg",
+      "sha256": "17BD33392C0D49239E8C63E8197632BC230E9D090F79D4F02C0AEFBE4C3FB6D0",
+      "bytes": 194353
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-15.jpg",
+      "sha256": "DA6A0C64E1B5DF893EFA266BCB6E250C0FA298182572738C2FEF60192033B358",
+      "bytes": 158413
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-16.jpg",
+      "sha256": "7BA12E74A4A254B307E4983288A8FA507C8AE7747C7C5EF6286FAF0EC50BDFAA",
+      "bytes": 191360
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-17.jpg",
+      "sha256": "02A7CE7276A4276F3471CCAD2A8E29A7FCB0ECF9ABCA645BA52A5683CA6F0F8B",
+      "bytes": 222415
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-18.jpg",
+      "sha256": "8BF3FCCDFF7C4A695987A8CC7A45CF09266A0B94F625BF15A07CE6337CDF9E8E",
+      "bytes": 217576
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-19.jpg",
+      "sha256": "2D0C6055440C21C119B35B0785AEA4B0A94285A93E93FE56EF43B85D020643FE",
+      "bytes": 186500
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-20.jpg",
+      "sha256": "A012F1E26B71B6D13BD2BE7FC623BB0738E80FB756775ECB709F355D69817C50",
+      "bytes": 222697
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-21.jpg",
+      "sha256": "1DE4888331F3B2F3D8C52A2C2647583CF239DF45BC6BDEF0CD169D0DBEEC3415",
+      "bytes": 156244
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-22.jpg",
+      "sha256": "74B050C50D9B010525DD2BB74D261B796922800423B3C1D440674B5371F61576",
+      "bytes": 177770
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-23.jpg",
+      "sha256": "1C4E617C4038000C75250EDB8353E967D9B439D61E310C036075129F30EA554E",
+      "bytes": 174498
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-24.jpg",
+      "sha256": "701AB4AA095A3A6C034095FE90267A972CB43072A7FF503E20A210D294394728",
+      "bytes": 243579
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-25.jpg",
+      "sha256": "DC54CA62895D16FD2CA72C9C96936D7F41405EB34D384D540872F7F05CC1D00A",
+      "bytes": 188231
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-26.jpg",
+      "sha256": "FC26EDDE090F52EE982C34A7C09888D0B5CE7992AFA8628ADFB7630CE8760A05",
+      "bytes": 90319
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-27.jpg",
+      "sha256": "E9174B3164214A4B0D1F7BBAC117D498E133B52AB3531419EC87597AF7E53FC9",
+      "bytes": 123901
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-28.jpg",
+      "sha256": "D98EA22B40B21A10711F5C3F000DB444C27D31BDD80DF1EAF607F627BFC4D992",
+      "bytes": 102062
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-29.jpg",
+      "sha256": "E5AB383334C4942CABAB941E6910BEE0AD46AB326188C92BDC466FF40E3910BA",
+      "bytes": 256293
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-30.jpg",
+      "sha256": "7551646D076452BB30BD52C43A17FAEE721501926F88CF320C0DB4CF11F1F954",
+      "bytes": 224339
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-31.jpg",
+      "sha256": "A7E4A1D05661C2068C9C00E8089C7E8B4C6418EB8332F4985AD663F8338B6630",
+      "bytes": 135073
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-32.jpg",
+      "sha256": "1C4454267CE8342FDFEEE205E830A5174F51C6F53590EA7A86AC486E130588BF",
+      "bytes": 202897
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-33.jpg",
+      "sha256": "9B8B5E8BB54C2E50C78B4F625AC9443EADE16A0D7A496F17C265635AE78D2037",
+      "bytes": 115079
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-34.jpg",
+      "sha256": "CC06DFF97F37627C4281E1678E0209B251F298438D86BFC912B10D21F249E4F6",
+      "bytes": 125260
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-35.jpg",
+      "sha256": "FCC2150472B2B524A4AD1C7A4C6FC863D83BD90D2C07553F29CED3C82E12B39B",
+      "bytes": 182256
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-36.jpg",
+      "sha256": "9BED165EBCFE5A2B1A9BA4DA876B444CC2EA17B797AC66ED4820605F0B040954",
+      "bytes": 116319
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-37.jpg",
+      "sha256": "F2A63260AB9D9530444DD7A5819AEBFF864423F67BB2BD64ACE6EF48A0C92851",
+      "bytes": 106501
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-38.jpg",
+      "sha256": "911F6748AB590AA35B382D75C60E372DC6CC62A579FD0C76560D548FBAFB2A37",
+      "bytes": 134336
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-39.jpg",
+      "sha256": "9CA932DC1D0B2610E0B9385DD7538257312FB26722E4093F9233B515B4509A9D",
+      "bytes": 144337
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-40.jpg",
+      "sha256": "DE22A49DE6AAAB7CEA8C39BCA168797AA97DC8CC7FC181FFC99B2E97BD8A0166",
+      "bytes": 138726
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-41.jpg",
+      "sha256": "8A9EEA72BA5654E5E082B1E85FC20A7D74354BF65079502FE86B08AFD84F4A90",
+      "bytes": 183347
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-42.jpg",
+      "sha256": "713BC7C771EB41B624227FD6D3FA83709AE51F3E4C57DE09D5E7488B616BD155",
+      "bytes": 192291
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-43.jpg",
+      "sha256": "1C19081DA8EAAA5D6F36C5F548EE410D7C7F4FDC50EE37C0ACFC6E2ECFEF6F52",
+      "bytes": 126396
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-44.jpg",
+      "sha256": "F5840A646193A98AD4EA896683853ADDE6384796791FC380546A01A919A8994A",
+      "bytes": 217187
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-45.jpg",
+      "sha256": "F0B2C840E11AB7A9D9117EEE913C965BD459F7DA9A9C59304102C5AFEC246E85",
+      "bytes": 239808
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-46.jpg",
+      "sha256": "15A775BD2F7C691726A55821299294769300878EBA9571792C20F03701F80D10",
+      "bytes": 227808
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-47.jpg",
+      "sha256": "506AEC0330475DB6674E4160089DD0FCD50D1841074928CB5BFC41CA6A78FC54",
+      "bytes": 203416
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-48.jpg",
+      "sha256": "2686362ACE0D4BD27DC3169C61513562B6E6C324DE33CEDB4E74FEC18AC0F502",
+      "bytes": 201612
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-49.jpg",
+      "sha256": "E0FCBEB2931496FE9A29E8814FEA8188B74AD148FFE3CA0899C2B129883A038E",
+      "bytes": 206174
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-50.jpg",
+      "sha256": "6497ACA58BA72B000BAA7B42E642A0368E503D2F589F587EABD51C6351792963",
+      "bytes": 243990
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-51.jpg",
+      "sha256": "8214FACE831D4BB0C64724F2FD728463E25892BEC76E33709B9090398E16C9D3",
+      "bytes": 203328
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-52.jpg",
+      "sha256": "5B60BD1B885708FA542E13A3A27C82053A0194FA389EEC2E1660C1AFD4A22A86",
+      "bytes": 226194
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-53.jpg",
+      "sha256": "B6BD1C276665BCBC4DE44E892B0E200FB8C2479B79BD33C9F45A9BD48B7ED9C7",
+      "bytes": 230949
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-54.jpg",
+      "sha256": "C7678E12AB03605AAE8CB49CEA118A2A40F9A923C58780B0DF5DEB2D7CE5F377",
+      "bytes": 176713
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-55.jpg",
+      "sha256": "54F6FE2AB90E18F89BC3DFAC0B695131CAA16119668C7D89321416DBC32361D8",
+      "bytes": 213924
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-56.jpg",
+      "sha256": "25FA5ECAE8AF195C67E5C5DA19593E88EE64B7EC90BE308F86B58887AED03E65",
+      "bytes": 154072
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-57.jpg",
+      "sha256": "BD50C2F5782894EE99378BF782F5E8A1938E5420F2F05DE083DC47920697F61D",
+      "bytes": 277295
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-58.jpg",
+      "sha256": "DD90797F49EA0F218FA75ABC7C4817ADE2E452AF6466AF7C670E385EA1E6D12E",
+      "bytes": 194471
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-59.jpg",
+      "sha256": "C0274A09699F0D96154FFAE7B358070C0C0668335D6523475ABAC945BA4C975A",
+      "bytes": 257609
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-60.jpg",
+      "sha256": "E8849C0BB53DCE6A78250D8F9C3EC19DE0712674BDFA6714C69955AA8CBA66B6",
+      "bytes": 261932
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-61.jpg",
+      "sha256": "C68580D2AD570A1C7BDDC0C1C322EB3738382FA59056778FB2CB90A9372B0226",
+      "bytes": 290638
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-62.jpg",
+      "sha256": "4733669C5DB3AF1AA6040F71FAB936E743CAEE6CDA65A987833905DFFFE3797B",
+      "bytes": 169219
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-63.jpg",
+      "sha256": "EFF593E999243B8170F08C0557536D8287808B2103A4F4C5FCDE0DB5ECFC2E78",
+      "bytes": 210237
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-64.jpg",
+      "sha256": "081685B100B2CB8A3C6013979FC8FDF5E5A4E454066CB2BA960FCF1327E4A769",
+      "bytes": 129631
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-65.jpg",
+      "sha256": "9D535A08C21B9860BF907FBB1B05B7C4F30EB83881E39B45F291ACBCC3E4ADC9",
+      "bytes": 267478
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-66.jpg",
+      "sha256": "DF3049A7E470B8FE30D998AB235463D8B82C99F28414FD331FB3E21CBB41C4B3",
+      "bytes": 233654
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-67.jpg",
+      "sha256": "8BA9762E9D76A08A6B0890EA81B32603F08783296975656E0544E9082621778B",
+      "bytes": 208883
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-68.jpg",
+      "sha256": "7049D831A489116AFA381A84AFDB86F6D251C9FF59B3419F58EFE5DBEF737C89",
+      "bytes": 283094
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-69.jpg",
+      "sha256": "FE54D60D28ABDDE2FC88CD8616F487726B54DA14BCA314395F8D541ECA9F4FA7",
+      "bytes": 203549
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-70.jpg",
+      "sha256": "D976DCA5F43C872E55311D2E4321400F2C88DCCD4EA6059239DB586C858BA24C",
+      "bytes": 200707
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-71.jpg",
+      "sha256": "132C3542505292E4C5FAFC6345FFC3E9C9486FAC969877A0324D061A467345D6",
+      "bytes": 212799
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-72.jpg",
+      "sha256": "49C902D990DD05956CCCC5D6B952C67C06C0679C449AE5DC08A02304837AFE79",
+      "bytes": 214124
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-73.jpg",
+      "sha256": "602DC07842BDC7E71AC4D0A8398C19753488B18FABCC597A7307762D4A44D7A9",
+      "bytes": 85311
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-74.jpg",
+      "sha256": "A95A1EAA4F8F5D40935338075537FCB7FE7ACA6C686EDBF0B2FE11795A56737D",
+      "bytes": 176759
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-75.jpg",
+      "sha256": "3DAFA1DED5D3822B98BA1C3B80DAEE8BE3191F083764AD37CCA50564064D5B5A",
+      "bytes": 199854
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-76.jpg",
+      "sha256": "873007DC85D2F8AC4C80D031AA2E267436594DFD623EE7FBE7E5346095339280",
+      "bytes": 152281
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-77.jpg",
+      "sha256": "8FC0B2B85EDEF8D7880A8B0875DF4FCF11727EB1EADD4E15EA0EFC25EDFA4B5C",
+      "bytes": 238700
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-78.jpg",
+      "sha256": "20B0549129270B9210145CC0AE94AEC753647B9EAB932A58C6DB1EFBC329DE2F",
+      "bytes": 224187
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-79.jpg",
+      "sha256": "B125FD7990275EFB0C674AD45A71847266F4E70FDEEE265615861941234A0D7D",
+      "bytes": 149154
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-80.jpg",
+      "sha256": "4A7C680488F4079CAF4AEB80EA03D884415166A7B14FD058DB5A932567E8D321",
+      "bytes": 147645
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-81.jpg",
+      "sha256": "5591F709388AE639C5B573DA095A310FCB59748DEC0A8A2C81CA4B29961769BA",
+      "bytes": 266271
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-82.jpg",
+      "sha256": "67940173E1DF020A7A562A1B161E178B4D196706A99F657D84A3F7E9F87F8DE6",
+      "bytes": 255625
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\manual-pages\\manual-83.jpg",
+      "sha256": "4E327A7866116FC136F1322D2C4F2A24238C81A3CBD9FC4CABA8CB4DF3922E74",
+      "bytes": 169351
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-18.jpg",
+      "sha256": "B88067E0EC0BA619AEF2C25F64580EAA4D748FB4A30104ACF0DE714937CF6724",
+      "bytes": 309063
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-19.jpg",
+      "sha256": "6A2EDF6AB45900FAE053EEE73487F1A55C9494418AB674F65E5903F76F53FB10",
+      "bytes": 273891
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-20.jpg",
+      "sha256": "255A8C4875E69ACB664125EB3AEE6161AE594046673AA77A97775483FD0AD232",
+      "bytes": 323215
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-21.jpg",
+      "sha256": "57CA4C5AB1154657E36D6E1A609BA7C8AF07185AD5A653A5CBABD1351428E2DE",
+      "bytes": 235315
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-22.jpg",
+      "sha256": "680662C033908059154DE183D7DF793EFACF9C93449E7DFB4D6F62DC23663F92",
+      "bytes": 268583
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-23.jpg",
+      "sha256": "6CED5BD15F5809EC9B1A3B9F1B7A67F52B89194EB470938B6BA3A193B78C19F3",
+      "bytes": 255781
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-24.jpg",
+      "sha256": "0D1D89747226A020B4DB4181B13C9EEBF7A79581BFE0335CCA153E9A0493115D",
+      "bytes": 352215
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-29.jpg",
+      "sha256": "96AEABE432B760C663A080E4F0B07539D7E6245ADF6104B218B110090AEC5C13",
+      "bytes": 371709
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-30.jpg",
+      "sha256": "F2C3A2B07F096B3D2A90BE63365460245C91FAD9695BAAD2CB2428D2EDE70D49",
+      "bytes": 330339
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-31.jpg",
+      "sha256": "ECB70A3BABBFECCB4EF9E1A8C36B3FEE407A5FFE7EAF853BE43957C8F5408EF9",
+      "bytes": 203177
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-32.jpg",
+      "sha256": "7102EF35A27844BA4754DB045FBE19E758D45348D4240AB72ADF5D352D20620A",
+      "bytes": 291201
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-33.jpg",
+      "sha256": "6C3F9B3E3CE1CF90EC6A30171C415BCFE4131DF305698B272B04EC36752B728B",
+      "bytes": 180435
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-34.jpg",
+      "sha256": "42C8E42D6AF10881C499E934A708BB47D429EEDA950793C0DBC46C67B937ECE1",
+      "bytes": 189236
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-39.jpg",
+      "sha256": "D098CE6DCCE66E3166D9D39ED0D283C2CA286268DA8C5D30D4B39E39AAFDC374",
+      "bytes": 212630
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-40.jpg",
+      "sha256": "61C7CFA5C7BDAA30F748B001BAB810A1E61E36AD679222433D303EF73F1E1A80",
+      "bytes": 212176
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-41.jpg",
+      "sha256": "682C9606913B150F5726EE948E69B2EC45EDE729DD5F6C65161164758BB3F41D",
+      "bytes": 275110
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-42.jpg",
+      "sha256": "05994E204D06B67112F8F749FF23F0E51D7313755579A4D66BCC4A528508FFA7",
+      "bytes": 284370
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-43.jpg",
+      "sha256": "FCEFAD3B9410DF88657388764B1537BCCC4FDC087EA9A143A6E7465EC25CA522",
+      "bytes": 197225
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-44.jpg",
+      "sha256": "DA5428FDB846C20409B4FEB1E79DB584E64A49C03EFF7889029DC4B425D42781",
+      "bytes": 325083
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-45.jpg",
+      "sha256": "E8F75845E85F601AF844A592A5F34FE2F4090E7A981FB4F2C87C6FD1D842B959",
+      "bytes": 351713
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-46.jpg",
+      "sha256": "1E45C64978E06CC89A2AAFF798DED5E651C26F89FB37E12FBE22D73ADBB857C8",
+      "bytes": 341650
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-47.jpg",
+      "sha256": "56BC58218DC147EEF4235E4F3501C9FC0D449945EEFFF6798113CD6FD3FA532B",
+      "bytes": 302495
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-48.jpg",
+      "sha256": "5FC766DCEDBFDA41E734FAB5EC50930F96B1D9EA710DC2BAF08C1A2776FF5851",
+      "bytes": 295230
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-68.jpg",
+      "sha256": "2595CC34EA47C25CAA04C53FC09253BCAF310054AFD6F988B7A8805B0921E6F2",
+      "bytes": 414509
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-69.jpg",
+      "sha256": "09C50AC98C0A8D848C9BEB7DFE458D42E89BCB04AA4D8687CF41A8CC00C6A3B1",
+      "bytes": 293235
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-74.jpg",
+      "sha256": "5517561321A5BF8816193E474E479A4BCFF81617D40F9E00A47ED0997F042695",
+      "bytes": 263216
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-75.jpg",
+      "sha256": "9AB3ABFC85238F1C3483A0DDC0DD11B9891FB2D8B696642FC521D2FC946CD76C",
+      "bytes": 288350
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-76.jpg",
+      "sha256": "7AB6C98036EAB11908B967DFF74F770F3176DDCE8CC5E119CA391F70377EB639",
+      "bytes": 233827
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-77.jpg",
+      "sha256": "CBED13293B13E6FFE313859D8BB89B7C5891A1440C7858C14F72E3C6CFB8BD0D",
+      "bytes": 354397
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-78.jpg",
+      "sha256": "7B004C7592195949723B592DB0D2EB00CCF930EC8B734252DF8036334AB8001B",
+      "bytes": 330302
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-82.jpg",
+      "sha256": "67AA75735493BF029B955DADB26293E48654456C18ED0C0DC166A7331CCF65DC",
+      "bytes": 380012
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\manual-83.jpg",
+      "sha256": "F5DAFDEC43A174C22A660D58DD9EDE48EA047C340F947D2A5976AAA9602EC04F",
+      "bytes": 245826
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\quick-1.jpg",
+      "sha256": "C31D5236A66A5CE57CB9973223ADCDFBC9610D7190B89C6E46145BD41CB562A2",
+      "bytes": 296834
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\quick-2.jpg",
+      "sha256": "1C44EAF89C06083ACE298D6161E4B37958B6376FA150B7A52810C2328DFD3867",
+      "bytes": 271367
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\quick-3.jpg",
+      "sha256": "DBC567C73E74FC4F69051ACCAF3CA96FDD6AE0E56D83599D683898E7112B07A3",
+      "bytes": 197163
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\quick-4.jpg",
+      "sha256": "E23A76652964B3A6ACD2A3A86E510CAC0F503D55BA2351184226FFBEE82433E2",
+      "bytes": 234334
+    },
+    {
+      "relative": "evidence\\rendered-v9-final-2026-10-09\\high-150dpi\\quick-5.jpg",
+      "sha256": "F5CE17F7964FC5150C0E6714029E252D3233402D3254FDDF78D35F897098DF6D",
+      "bytes": 384131
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\render-index.json",
+      "sha256": "2ABB14ECC53B9C084E419F460B4C62D0D177CB74BE6945DFC807C4D55F7296AF",
+      "bytes": 22622
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-pages\\quick-1.jpg",
+      "sha256": "0F004BE04131EF1EBBB72831A7ECAB0D26BB21414FF6EE22406D50EAC1876CA3",
+      "bytes": 229417
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-pages\\quick-2.jpg",
+      "sha256": "2A72B232535685DE0DB68748C86951C9B2BDBA057E3730CA587CB4733E93D886",
+      "bytes": 147754
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-pages\\quick-3.jpg",
+      "sha256": "472B8A6F4135338449A1599BC96E6B5F5F751876ABDCA38D81A71FFC5CC4BDD0",
+      "bytes": 144571
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-pages\\quick-4.jpg",
+      "sha256": "06DBB4A49F8B416DD2C0AE510DCA8F90CFB05E5E983C3A6627BD07E3F3048BA5",
+      "bytes": 174909
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-pages\\quick-5.jpg",
+      "sha256": "ADA674E4E5D9E781FAFBE6B3C160A4A2380AAE05E7D728B61F0665651069F27E",
+      "bytes": 295758
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-inspection-sheets\\quick-sheet-001-002.jpg",
+      "sha256": "0B0879496AE7901C6766087E534331568A1196A2865FDB8BB68147016F1A3194",
+      "bytes": 492869
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-inspection-sheets\\quick-sheet-003-004.jpg",
+      "sha256": "03A12CCC11A60E1D8E5E96407A7187D5C575B736DE743DD614D4776C14F1FD37",
+      "bytes": 421529
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\quick-inspection-sheets\\quick-sheet-005-005.jpg",
+      "sha256": "61211515B33909682CCA663824165F76B41E945FD55AB7596D6EFC6240522FF1",
+      "bytes": 374962
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-01.jpg",
+      "sha256": "F3B0B8342B6FEA3BD4329506776B48ABB69955C8E8E0AF6BB00F5163157F7968",
+      "bytes": 202597
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-02.jpg",
+      "sha256": "CA7FFC8FE9E4111765241A7338235517A8C05A8D000ACC23AD155225CD106537",
+      "bytes": 270745
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-03.jpg",
+      "sha256": "A31237BE64093ECCA12540D9F56781096B5998605278DD77461A0C51F1669327",
+      "bytes": 286391
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-04.jpg",
+      "sha256": "F8E3E6FE7B30A2573CC769A2D401F6E1F4E8AD798FEE1C89792DD5194E139C84",
+      "bytes": 289823
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-05.jpg",
+      "sha256": "9C96D61DA6188A85698F4EB9EC43E77D4FD69DEBEC9BA4992CD6C3E2D9644939",
+      "bytes": 168582
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-06.jpg",
+      "sha256": "F2F41BCF7637E6F8B7B824C5A6CDE406D2F9BF4C01C70C907997E6B3AA445C75",
+      "bytes": 167843
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-07.jpg",
+      "sha256": "22B8CA8DF717B7564E8189A286E26087EBF3FE0FA82FB0E9CE16EC593BAE17C2",
+      "bytes": 199293
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-08.jpg",
+      "sha256": "35A1C6B123EAC7131FD8957E7E4EAF39664C0EA87D9FC14729D2C3462DE4A258",
+      "bytes": 155478
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-09.jpg",
+      "sha256": "AD393D4A230652144C16846B5C4699755F6243B50A25816A33F2C4E0E2B9A18E",
+      "bytes": 238614
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-10.jpg",
+      "sha256": "B0F25C3341F15594B6FB21906F99099F7A37BC59DDBB1116A0B66670CAFFDEF9",
+      "bytes": 261343
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-11.jpg",
+      "sha256": "4F484F6907FC190AD040BD5BA6AC12655256FE807B758C952492F33F5022AD4F",
+      "bytes": 245016
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-12.jpg",
+      "sha256": "41503FFE87410082444E36C828174B08E712A024807CD4F236D8D6308DDD3540",
+      "bytes": 96664
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-13.jpg",
+      "sha256": "E921484656E9198CECC71D5DBC0A38305C63398169586BFBDA1159BC54021310",
+      "bytes": 232465
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-14.jpg",
+      "sha256": "941248EB128D9EBF0512C56C78C6382A2B9086AC25991BF956CCD052DEF85DFA",
+      "bytes": 219515
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-15.jpg",
+      "sha256": "386F8A395C817AAAED31174A7B03BEFBCB84C5A608DA584F5611EC21229264A7",
+      "bytes": 178881
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-16.jpg",
+      "sha256": "324240B8342B1970D41597C2CCAE822C99E13E09174453918C2A8AB96DB5EF92",
+      "bytes": 216687
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-17.jpg",
+      "sha256": "6729752D72DC8F9C0B09679D965EC7E8E13DD740F4587F729FB09936E346965B",
+      "bytes": 253497
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-18.jpg",
+      "sha256": "DFF3D7BF3BBD59354363F43AAE0217B2BDCCBF8301E738114921E7ABACB99074",
+      "bytes": 224851
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-19.jpg",
+      "sha256": "E9F9D5153EA3B71588FD2F19DBADB82B82E67996E0D68F478C3A52D3E0EC6F00",
+      "bytes": 210929
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-20.jpg",
+      "sha256": "CD9D591CF972817822933778E6BCEA6F0B0885DDAA962D2FEC950D301DDA1A7D",
+      "bytes": 250797
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-21.jpg",
+      "sha256": "BE65830A3B4C50DF04FA288005F411F2F4BB21ADE4A3B5CBF54793091290BACB",
+      "bytes": 175598
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-22.jpg",
+      "sha256": "8A13075D4842CC5A33FC600A6C0D437D218D98F0D0E59DDEEEAF53D233AEE75F",
+      "bytes": 199640
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-23.jpg",
+      "sha256": "FA080A3D180EB21887AF14B93412C2DEC489B799AF8A2AFD5A14417995AE4424",
+      "bytes": 187325
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-24.jpg",
+      "sha256": "3DFBBB3D72C2546B08D15874DEFC4BDF98357210BC111331D5276952C0024B35",
+      "bytes": 212225
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-25.jpg",
+      "sha256": "6926509052D7F4AD9EDBCAF4BD68731CF6115D7D09709A825CF4F25067779285",
+      "bytes": 101058
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-26.jpg",
+      "sha256": "B90DAFC702CA26EB82D09AD83B46178516976D5E7F0263540DDDC0BC8DCFF110",
+      "bytes": 139562
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-27.jpg",
+      "sha256": "D4D3D717BC7B265A9E3900A1C600C30F3DAF93AB0B42D3C2FE88F7AAF23FD2D4",
+      "bytes": 113276
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-28.jpg",
+      "sha256": "C55C314AF48EFCAD7DAC62049F58393E6C81141507A0A725FB07C49A08C00397",
+      "bytes": 289457
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-29.jpg",
+      "sha256": "F7423F7425D8F62CF63CB79B0A82CB7F8827704D58CF2FBF0010293E0920E12A",
+      "bytes": 253275
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-30.jpg",
+      "sha256": "E43A1D42626FF23F955E6F553966589E76BFE6C84603BC54A9F2E1E656802358",
+      "bytes": 152916
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-31.jpg",
+      "sha256": "9D1E0A6D290572ECB12415B9C119ED851C43CF181630221A4840487B3596766C",
+      "bytes": 208546
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-32.jpg",
+      "sha256": "FB197A1ACE50A280C8C184ABF41244289371E77FF7F0C7A2F9CA7A8076A27E14",
+      "bytes": 129005
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-33.jpg",
+      "sha256": "796D5B8222C25BA6C819E972F3712B0141788A3979063605A1379CA2E5C84EAC",
+      "bytes": 117074
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-34.jpg",
+      "sha256": "ABFFC4866B112BD3E8F8EDF6D736A6A1A7A940714DD79C01A3260E0F66C6C78E",
+      "bytes": 205637
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-35.jpg",
+      "sha256": "D500B91DAB06650EE91E70112489249D1C5A74F949357F4CD0F6F2E846264BD3",
+      "bytes": 130428
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-36.jpg",
+      "sha256": "0F958302D01D7076DFC561C897590B6A354322B24DD83874F986DCC0F0257B76",
+      "bytes": 119272
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-37.jpg",
+      "sha256": "0B5F69CA201FB7A878CB4918FE5E790E2CE1C10CC3EA8E1EC36A862BD468BF06",
+      "bytes": 151237
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-38.jpg",
+      "sha256": "EBBB36C9B105A117525586A0EBD44383C5508C5E67B8F456079A55B418C3E26F",
+      "bytes": 199100
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-39.jpg",
+      "sha256": "71C6A3D6629EB8BB0CE5395A1307ABD0C71F1FFA30423FFB2D92CF7685F87C57",
+      "bytes": 97199
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-40.jpg",
+      "sha256": "6F72D8BFDE6B2DCD4A52E5DC1927D76B97DF3CF648D76B534E6017AC57602C37",
+      "bytes": 207681
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-41.jpg",
+      "sha256": "85953BD45553DB4D510B5A967BDC35DBBDBA02525903C720B6AC5B4E45965D47",
+      "bytes": 217907
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-42.jpg",
+      "sha256": "6DD6EDAA4653C44CF1D4CDF22F884A05D8F9904184F76B7E861882076BC15C14",
+      "bytes": 142261
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-43.jpg",
+      "sha256": "35DDFF42F6C2123F406D704B77634EB651AB002AB95C3959B0F92B4090C814A9",
+      "bytes": 245141
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-44.jpg",
+      "sha256": "08183DE6A0FA4DBC4F0B4839226CBB8055CF7FDBA2932DA3509CB5EFFA476583",
+      "bytes": 270679
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-45.jpg",
+      "sha256": "C95109456ABAE2775787E38F76BED79A0ED61BD4314DA9496722B8B4CFE4E81E",
+      "bytes": 256860
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-46.jpg",
+      "sha256": "601ED06A0B7F38CF79B39FC444128BD087CFDA7621B50F19BB3897579FAD1D49",
+      "bytes": 229745
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-47.jpg",
+      "sha256": "682FF0996105FD07C094554E4B33294B5DD02EE61B01C89B4F592221C026EB2E",
+      "bytes": 226869
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-48.jpg",
+      "sha256": "BC2E9EDF36E2DBE5FE57C4A47FEEFD5A893F27A321F215AF0D477962F67C69DD",
+      "bytes": 232747
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-49.jpg",
+      "sha256": "85BE292E3987B286F12C83F27B17C3ADED1E24B86A6269467D1190D6A2B11019",
+      "bytes": 275649
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-50.jpg",
+      "sha256": "87F28EE6EC0A93B44AC3D84EEB047D4A2E86D163AE564ED591B96AD33364A32C",
+      "bytes": 228711
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-51.jpg",
+      "sha256": "864748BC25A1C9549173D4E6C31C7CE66F2218517378B606A9539B4E821B45B3",
+      "bytes": 255648
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-52.jpg",
+      "sha256": "C3A0BFBE4D8DA466D681E4701C54F1D648235F70A5E24D04AD368E517D72DFF5",
+      "bytes": 260405
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-53.jpg",
+      "sha256": "9D9D32733811242F972BF965BC029A784230A7B2A0CCFB8991F7D58D7F0D2116",
+      "bytes": 198805
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-54.jpg",
+      "sha256": "80172660DA775E40BC57CCE6AE6B26D124089882A03414780614AC670B3FA942",
+      "bytes": 241378
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-55.jpg",
+      "sha256": "5C64DE058C1EFCF658B8F4A577DDFF68CDA79D0FACBE7780FAFBF9F13A5805BF",
+      "bytes": 172802
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-56.jpg",
+      "sha256": "1E8AF1EC8B885413ED264D4FBDDA64082CB564716413AC79371E2B8B9C272794",
+      "bytes": 314419
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-57.jpg",
+      "sha256": "2B44E51C772FE9C85E0277765C604C62BD7936A5E94BF8D52CF9D2835DA30028",
+      "bytes": 219739
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-58.jpg",
+      "sha256": "AE3871FA812659ACD9C99FADED45ECF8872BFC502E97A1679E3EC8B7DC326B6B",
+      "bytes": 292102
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-59.jpg",
+      "sha256": "71E68FB4C94D306AA6457E9D0435D640DEB1FF3C23354DFD8C1E2956A96586A2",
+      "bytes": 295962
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-60.jpg",
+      "sha256": "BE71DC4AC1D4A64681A58040D973D99EB87E0FE134581523AFB5D6ED5DD3B9E4",
+      "bytes": 329120
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-61.jpg",
+      "sha256": "C49370F885CE6A05A16623622840213D1034E2BF9E2FBDF03557381BC4931FD6",
+      "bytes": 190866
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-62.jpg",
+      "sha256": "36DF5FE1308DB68024AEDC6ADE45AB22453F2393E4666512EBC7756AAD48E549",
+      "bytes": 238644
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-63.jpg",
+      "sha256": "BA4764669EE22DCA197BD9A3762C245AD0278CCE79EBFA450BFB75139155DAB1",
+      "bytes": 145214
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-64.jpg",
+      "sha256": "2E96B5F5E91AD3B3156202E432324124BA6CDAE28E9A03250B387BDF253DA45F",
+      "bytes": 303457
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-65.jpg",
+      "sha256": "6182806E0EF99E8D80C44F678C0D325D70D752BE1FFEAAF8166071BB60CEADF8",
+      "bytes": 263407
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-66.jpg",
+      "sha256": "77EC68BD874A093109474910D9589F7C70A184630C8B5F8884B12716311C9A21",
+      "bytes": 235700
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-67.jpg",
+      "sha256": "802D25A5E3DCB095F0394992945BBA760DE1F49C364F8B86A286DA15E0BC8783",
+      "bytes": 320618
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-68.jpg",
+      "sha256": "8F8EED8D71EF0AE67897685A50955577DC192E1E9A5C35458DBC5DEDE7FCDFE4",
+      "bytes": 230645
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-69.jpg",
+      "sha256": "91A1C8F2949F6FBE235C52CEE717B35BC0D792991076DCB0C2003ED1DA7C2D3E",
+      "bytes": 226632
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-70.jpg",
+      "sha256": "22F82314F3F768848BB91E7BEA20EA6C7146CADDFE37DF6F7F9ADC4F11D49E69",
+      "bytes": 239538
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-71.jpg",
+      "sha256": "CCA67CDF5661A56B2B6F184D620986279D3C5FBF65FB818E8826A2998AB01E3A",
+      "bytes": 241387
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-72.jpg",
+      "sha256": "009EB19F4AA304DD627DDA06816839B2617979DC3F71B8ACD35A330896BBB968",
+      "bytes": 94393
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-73.jpg",
+      "sha256": "1F54C15E9E2137693D3C82796FD8F8061BD04F810F3623EE13C48B8454EC28C0",
+      "bytes": 199083
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-74.jpg",
+      "sha256": "E3B3238474BA2F96AA74971CD05F57A905AD82B2E7AD74FEB4607DD9F14FDC19",
+      "bytes": 224823
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-75.jpg",
+      "sha256": "AC55288EAA7BE665D37F4086E25F417D7BFA4A852E752BA2EF026926ED802C57",
+      "bytes": 171572
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-76.jpg",
+      "sha256": "7440576E542BED5DAAC4B98748011EE12DEEBC5775B60CF23F9A8D005A12E630",
+      "bytes": 270207
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-77.jpg",
+      "sha256": "CDC12D205B0A11AFC858C601FE9EB7352B2683B1A6254DA149AAA9FDDB4BDD8A",
+      "bytes": 253737
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-78.jpg",
+      "sha256": "4AD16911C732FABB260F650BBC3D49AE1FB7713B99BE7A7388CAD7C0724C1242",
+      "bytes": 167403
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-79.jpg",
+      "sha256": "E38EB9A7FFF3CB9B704B917EFD044053F988B481FE9FB6888D311CA7EB7A57D7",
+      "bytes": 165904
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-80.jpg",
+      "sha256": "B966492578CEC72AAAE43DF8BF841FF44F39A914DDDD0C2AC6BAD72A6D6F0099",
+      "bytes": 301564
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-81.jpg",
+      "sha256": "F1189AFAFEB054345060595761EA314DB42D3482A10101D88E09C68C45164765",
+      "bytes": 289849
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-pages\\manual-82.jpg",
+      "sha256": "DA282F82F898291062373ECEB557279B8C721D5EE6DAE01F688BE8AD7D7804C1",
+      "bytes": 190430
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-001-002.jpg",
+      "sha256": "CBFE49AA14275EC0238F2BCBBB39578E738087FC03A0C4A47A4955968E0C99E5",
+      "bytes": 621836
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-003-004.jpg",
+      "sha256": "B386470E73280C3EC8444296D36DB742C656D5B53059B8BA44A2D2C67243B472",
+      "bytes": 731363
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-005-006.jpg",
+      "sha256": "2DC149C62D3655E6ACEB20CDC004CE1DB782964E8DE5CD5D6B8696E141A99669",
+      "bytes": 446210
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-007-008.jpg",
+      "sha256": "4A84BDF2B22BDCF8FFBBDF9AF1B980F062747B36C18AD48129AFED30EDBC020A",
+      "bytes": 479803
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-009-010.jpg",
+      "sha256": "9A0F135CFAAAF075BF9676C87E8F0E45B12C33BA27D8727FAF36B00950407F3E",
+      "bytes": 649337
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-011-012.jpg",
+      "sha256": "6932B79091BF945BD064F64CDA58A32764CBF63D72DBBC42520ADA3D0EE81031",
+      "bytes": 453210
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-013-014.jpg",
+      "sha256": "324826B50851EB2904E4C8F2451B73C40D718F4A0EB7D617D0AFA3C719675E45",
+      "bytes": 581259
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-015-016.jpg",
+      "sha256": "1B921214167E581A223037280AECEA28ED10CCAC4434DF445260D04C371F784F",
+      "bytes": 528560
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-017-018.jpg",
+      "sha256": "77BB0B4DA4F22E8DCEB6F86A2361F5A61FCC2A4C20A07C2584D786C5FAEFB664",
+      "bytes": 618541
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-019-020.jpg",
+      "sha256": "DE4A54A50EE98E7FBA5B73DEF3CDEE8A44902FCE4EA8CB46E4A18A3AB3A88857",
+      "bytes": 608579
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-021-022.jpg",
+      "sha256": "450E9839B8FE88E10FCDCB9F20DEEB44C0C3D42776A86CFD65B703EBD3F9987B",
+      "bytes": 494378
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-023-024.jpg",
+      "sha256": "CD722D787E5897E64FA051625498CD7ADA1B96D1C259A5095E1B7E8B626BE0AE",
+      "bytes": 529230
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-025-026.jpg",
+      "sha256": "E6458BFCA975CD53C993AD247562E18E772BCB3F4C9708B4C821D0343E1E7D1A",
+      "bytes": 338108
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-027-028.jpg",
+      "sha256": "80377EFA1D721E252B34ED29B48F68F3F6168CCDCE92A5D4D9ABA7808D7FD471",
+      "bytes": 513397
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-029-030.jpg",
+      "sha256": "4633CB93787213E8187CC557533EF13E5C86443AAF283D5768E09F881962C13E",
+      "bytes": 531720
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-031-032.jpg",
+      "sha256": "1D7147DE0072BC423A7FE4294465DEEBD82BBC3124850A9379DCBE0987776754",
+      "bytes": 450533
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-033-034.jpg",
+      "sha256": "F7C859069E072260AC684D04A7B1445F2A03CA9453B8C720CABF871B9ED06DE9",
+      "bytes": 436618
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-035-036.jpg",
+      "sha256": "8BF40634D59E911009F455F9F44CF08DF40D415CF7E7A01936B5994370BBEBA9",
+      "bytes": 346930
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-037-038.jpg",
+      "sha256": "7B95F2A41F06C68DC8C0CD0EC6656A661D1C481780CFBB5B383A007FE17FE9C6",
+      "bytes": 475722
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-039-040.jpg",
+      "sha256": "52C51E467F8F2CCC4B52C7D6511F7BB3915246E0BEC7B8C13ABED012D09C52DC",
+      "bytes": 414159
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-041-042.jpg",
+      "sha256": "0BD81773F1AD776969D1FFE5750C2E282158E34965847BAF49FFD26B24F48861",
+      "bytes": 488865
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-043-044.jpg",
+      "sha256": "AB3833488D7041047362F2910AAF203030742862E1DDA4E1448976C7DEF5DD1E",
+      "bytes": 671715
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-045-046.jpg",
+      "sha256": "C40B87CF7806F2426D08908912BE6358D45DC1ADDCC8CAFFD576A2603D0B3E13",
+      "bytes": 625071
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-047-048.jpg",
+      "sha256": "DBA2541F11A6E7C8E95BCE4AED9ED0FCE7A0A081A87518E8646D5D400B25D536",
+      "bytes": 588551
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-049-050.jpg",
+      "sha256": "F130C20D1FAAAB2703391849E4442ECBD9764688EDCDA31BB7BF8828A7C965D2",
+      "bytes": 639134
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-051-052.jpg",
+      "sha256": "9C67D398988487E1299AEB56B3D8598B88132C7E287A572193C98B0E44023EE7",
+      "bytes": 674739
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-053-054.jpg",
+      "sha256": "E5E0E528D756269505ABB89BF4EFA53CBEB75A1BC456FA489C7E9D6A22A9FD13",
+      "bytes": 574137
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-055-056.jpg",
+      "sha256": "727DE987990B167A019E513F038CAC99748D1EC210061D1C4BBC8829FDB621C3",
+      "bytes": 619712
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-057-058.jpg",
+      "sha256": "90C1B209D539ADD8DBFA6DA348CB8068E443F223B8D781CF1C20EC342E37D4C7",
+      "bytes": 657933
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-059-060.jpg",
+      "sha256": "B4530ABDCA0AAC58CBC5F61E9BB19FCF5D4FCF92A5FE78C5B92BF8D236DD1AD4",
+      "bytes": 786170
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-061-062.jpg",
+      "sha256": "923703015B64723D222E4E2FD13FBCD5A0438D2952D30E908F6A7134AD148660",
+      "bytes": 552056
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-063-064.jpg",
+      "sha256": "C903C7B69104A159A64851698AEEA2D3BCC1A671C236B99A5E87F1D6C0D150EC",
+      "bytes": 581764
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-065-066.jpg",
+      "sha256": "6873018C2090F8C4D7AA3F9127679E1FC1B3881930CC2F27B0433C605AA875A2",
+      "bytes": 644898
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-067-068.jpg",
+      "sha256": "E44E36974777E194BC57F865C4AC995A9A96701B9A05F670A6E36479347F347B",
+      "bytes": 691767
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-069-070.jpg",
+      "sha256": "C7B35826749DD559D967570F14CD393C54CEDB72FC6A0E4ECCC9257C9171200F",
+      "bytes": 604716
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-071-072.jpg",
+      "sha256": "24E8F617A19E6234AE3E9A72CA0916020CA1717269D5DEC7F02EC15B00F52533",
+      "bytes": 450111
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-073-074.jpg",
+      "sha256": "789D740A436718A3BB93CA2572E13D61F42FD8088439B04A27518C96E0040187",
+      "bytes": 552114
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-075-076.jpg",
+      "sha256": "8B9D8080A4172C96DAF0D791304513D2834C1471C965A8234F209D52632E38FF",
+      "bytes": 575862
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-077-078.jpg",
+      "sha256": "9D32827D82B581EDE5EE4BC70C1820BC27D78B6B0C51F0B102DFD5141E3E1866",
+      "bytes": 554806
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-079-080.jpg",
+      "sha256": "910AD64E88B02E8E79C3B7FB8D2487F4940157DA237C0B6FEF6D100A7F4DA729",
+      "bytes": 603973
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\manual-inspection-sheets\\manual-sheet-081-082.jpg",
+      "sha256": "1BACFD23BEBC3363A7E607FD75E88D87D1CEC4A7F4A7E58E8196E1CCF6D5C87E",
+      "bytes": 623339
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-28.jpg",
+      "sha256": "DE42369298FF38B4CC57777526118B2E203566133687BEE1D3A0615BDAE56239",
+      "bytes": 543072
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-29.jpg",
+      "sha256": "6596CE2E549FFBB614387344619CF02F254FAA68AC1ED5FA52C5D1A108D14BCD",
+      "bytes": 472697
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-60.jpg",
+      "sha256": "8818DEB098A63FD9885DC880F5A2E57D1D80FED1B5DA4AE8D3622902FFFF907C",
+      "bytes": 612558
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-67.jpg",
+      "sha256": "E4BE042DFEF8212A05C39AA7DFE165CB94F72B5574FAE5EB9806CEEB9E940368",
+      "bytes": 598178
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-68.jpg",
+      "sha256": "89DDB65EB5A2159414DD5794C23020C1E93698880333D64962F4A829F77A580C",
+      "bytes": 436396
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-75.jpg",
+      "sha256": "C4A301368E940F5DC86253DDB007C7BC913EC49B1B66E2D9FFD4B0A2CFCCDF77",
+      "bytes": 327197
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-76.jpg",
+      "sha256": "9FEAF77446C534F0403576BDC9A9609411B9C3F488BA406789EAACE88F5D854E",
+      "bytes": 510628
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-77.jpg",
+      "sha256": "5CA2BE81F141709F8229C574F4400CED1EED41D8F4791229D8242FBC4D985EDC",
+      "bytes": 484261
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\manual-78.jpg",
+      "sha256": "DD7170866279F45A7F2893BD8B35DCEFBECBC6263AF0231305E8F4C375574512",
+      "bytes": 322297
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\quick-1.jpg",
+      "sha256": "F21B1233EAB959C786AAD4847A8A4F923E97BE13C65DD5141C7AB586056526D9",
+      "bytes": 426438
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\quick-2.jpg",
+      "sha256": "997FF2CA9F66BB7C3E4EEE567AE7A3760E07BF67868790F0A89C5DD1BC6D293A",
+      "bytes": 283864
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\quick-3.jpg",
+      "sha256": "D0A41E7A026E428ACDA87096B59C19C1D9DAAF50CEAEBDDB8D552EBCFA85D94E",
+      "bytes": 278088
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\quick-4.jpg",
+      "sha256": "FED00CE5959055601EBC058277C0547CA189D9352A6356814985C130B8FBB0A9",
+      "bytes": 342532
+    },
+    {
+      "relative": "evidence\\rendered-v9-final\\high\\quick-5.jpg",
+      "sha256": "0623F91E64386EE196234E74E38D5F3B31205AD3D53DCBC04C422B4699334B0F",
+      "bytes": 552131
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\render-index.json",
+      "sha256": "3CF436CF7E2F34FB0178DE8380BEDFD3AA89EE06E0CFAD96A0A1CC86C9D621BE",
+      "bytes": 8845
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-spreads\\quick-start-001-002.jpg",
+      "sha256": "56227B37A96F66C23B0B0247B64D0A44DE96D74D2EC646D31D1B776EB4C83182",
+      "bytes": 403117
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-spreads\\quick-start-003-004.jpg",
+      "sha256": "F19564EC3DF2E08327FD57F3DB7EAFF7310CC9EE4DE057A354F9A2DC3AFC013E",
+      "bytes": 345816
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-spreads\\quick-start-005-005.jpg",
+      "sha256": "55A752F51879C6764C56E3742BB2D52AF633068573287E1E2F28066D332D2FC5",
+      "bytes": 268141
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-pages\\quick-1.jpg",
+      "sha256": "D37A8ECE84CAE971803D130E33DFB01242D652AA2E183EDD19D5B8E5F869E52B",
+      "bytes": 202796
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-pages\\quick-2.jpg",
+      "sha256": "63010A3F868D062C5122138C3FCBDEF7B30C333433F5E56ED0DF32230278123E",
+      "bytes": 131496
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-pages\\quick-3.jpg",
+      "sha256": "E39A8A8CA1D73E4C6E9F6E53249A37FBAD0AF648A64E6A8282CD544DAAC20D71",
+      "bytes": 128627
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-pages\\quick-4.jpg",
+      "sha256": "86AF81F72630274D3E50D38187213F84C776AFE3061A41051A6E8DDF29A644AD",
+      "bytes": 155484
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\quick-pages\\quick-5.jpg",
+      "sha256": "8DF3BA7123977D67AE5E69B94B93295CC6C7FFA481C7D12C2D0571A81FB9CF66",
+      "bytes": 196868
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-001-002.jpg",
+      "sha256": "6C512EDCA61CAE124BDA15E5A3F3B114F6EA3DB837C3E4EFD854E6AE9A5346BA",
+      "bytes": 503209
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-003-004.jpg",
+      "sha256": "2A1CEF057AA2FFD3CCD2D8ECA7D87F5587B429CBF8F6ADFC18D0A8450BA2A4A0",
+      "bytes": 590842
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-005-006.jpg",
+      "sha256": "33A75AECFBD0F88B584DFE69270AE21234E15F5F58E3F4924E7ED250F1767DE5",
+      "bytes": 356067
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-007-008.jpg",
+      "sha256": "90BF17FE4F02F42436C273CBC4C3F08A01088E0597317235C1CEFF70CBBBE1E7",
+      "bytes": 390974
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-009-010.jpg",
+      "sha256": "45663B67AB5A50BA47BCE208CFF99A485EAD827F9324FF511AD489EBEFF3B788",
+      "bytes": 524823
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-011-012.jpg",
+      "sha256": "CF9F1B7C0789B002CD832DE7EAC302D04FF5A5B9BC6169EA947D28A57BFB7D9D",
+      "bytes": 371409
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-013-014.jpg",
+      "sha256": "AAEBE70B6752294E127EB34EC4C36B7D9BDD9A32F3ECA0BBCC1BA87ECC2987D2",
+      "bytes": 472589
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-015-016.jpg",
+      "sha256": "6CF9AC411DFEB7E1E3ADAC89076B3DE6C6FD3BCB38DA55D9D499785D96DE943A",
+      "bytes": 428396
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-017-018.jpg",
+      "sha256": "051D7FBBEDEF0AF9C14777A00D504635272ECA7184C9D079D9F5F375218993F1",
+      "bytes": 500616
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-019-020.jpg",
+      "sha256": "2C206A61C56F84C4BE974110E33CD3319DD6F3CDAC6CB7F103AE65B2EBAA4B17",
+      "bytes": 494374
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-021-022.jpg",
+      "sha256": "F371BFB37FF31CCB34FB8538580ECD8C80A5559A850AF01A2989413EC1BAFA71",
+      "bytes": 402364
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-023-024.jpg",
+      "sha256": "B2F94FD4AFE652E3C809DF0676D290E42E4F9678337AB50A09B793658B9BEE79",
+      "bytes": 431020
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-025-026.jpg",
+      "sha256": "4C2E68FF067DCD865A282B1A864B12A4FF96FB9AD1234EE392EAFA4330738630",
+      "bytes": 277048
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-027-028.jpg",
+      "sha256": "D01454DBC5A5DB326431551146719997F3D4D52B707E1D20643D8AF738324825",
+      "bytes": 400014
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-029-030.jpg",
+      "sha256": "D10D008691AECC5C6B5E71BD0639CD34A2021810135B1AA3D4DF32426077223F",
+      "bytes": 365639
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-031-032.jpg",
+      "sha256": "0D6BE7434B63038960004B3DC1AA2C6B30DCCDACCD87AEBDD98213D2A5E8ACB6",
+      "bytes": 355873
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-033-034.jpg",
+      "sha256": "2E21AC4C927CEB71E08F3301008A4004EC61C7197F304DF2DB1395BCD6878D2B",
+      "bytes": 284661
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-035-036.jpg",
+      "sha256": "3FDAC693D3DC8E25C651D9C8B9BF84B2CE729D48F1D64CF3D440F2F37BEBC17E",
+      "bytes": 386052
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-037-038.jpg",
+      "sha256": "2BD8B53A700AF673FB53F5217C375E36678B462C7FB0278D0426A3A3ABE6DF12",
+      "bytes": 337909
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-039-040.jpg",
+      "sha256": "1F65131653183AA3C4D37837E43375E065F6FEEC9C96A5E092FFA69648748235",
+      "bytes": 397463
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-041-042.jpg",
+      "sha256": "6F3D15DAC5F4BDF6F31C0453A74F15D158FCECFE543132462B099C77BA0D2D81",
+      "bytes": 543688
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-043-044.jpg",
+      "sha256": "B53B9C071935BC90C9173CCBDBE9448C31E6C9146434DAFBBF2711DD038A2E2E",
+      "bytes": 506561
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-045-046.jpg",
+      "sha256": "881734EE2150573F34D0619B98BEDA4A409DCB00D2979AB7CEB531767B139964",
+      "bytes": 478639
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-047-048.jpg",
+      "sha256": "A19CCFD18074A6AAC55AC688C7B442E8C53BE89628FF7B9AD70BC0C2543B5057",
+      "bytes": 518801
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-049-050.jpg",
+      "sha256": "52EA6DE90C952AEAC79FBDA1113209313C3AD61202E7CF159F536B4BBE69CA03",
+      "bytes": 546744
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-051-052.jpg",
+      "sha256": "7D18E1FA51ADE1574DA17D240752A9A3C2DE2A7F564935247396549A4F2C1C9B",
+      "bytes": 466433
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-053-054.jpg",
+      "sha256": "F596AC392F50B45657D79B98A8BD125FD6966E5DF520248D1CEB4C47B598BDA4",
+      "bytes": 501714
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-055-056.jpg",
+      "sha256": "18DE21B2037282207A88F32CC61623FE64D445EA4D9481852FAABCE2A90C9031",
+      "bytes": 534310
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-057-058.jpg",
+      "sha256": "FE0DD0959EB8B5BC666BB82F0FD4179B560196E31B0FB139054193C42D002B2F",
+      "bytes": 635503
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-059-060.jpg",
+      "sha256": "EB00E2AEBE0207B14DFB25FE4333F5B8B5A7FCD82184FD026C887CA59492851A",
+      "bytes": 448750
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-061-062.jpg",
+      "sha256": "826CA3CAFA423C88F5017334A59F29637E0F71B30BBAB8EF6D088A4217DE5FCC",
+      "bytes": 471966
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-063-064.jpg",
+      "sha256": "73AA82006ACBC75CD88097DA75EC13A7EB3FDF86A3036128E7AAEE5A47183EFC",
+      "bytes": 523052
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-065-066.jpg",
+      "sha256": "8571735D6A416AEB76A7E20CFB31094B81A3FDAE9CDD24C070F6A782FFF618AC",
+      "bytes": 560617
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-067-068.jpg",
+      "sha256": "D6C30BBB7F6CEFB04BB4DA520E7390C4D819CFC061819E8A31AAF2E1EA8A0118",
+      "bytes": 490802
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-069-070.jpg",
+      "sha256": "CC4BADE89438B1DFACCFED9074894C103B1757379BEE978FD63B7890AD043859",
+      "bytes": 369000
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-071-072.jpg",
+      "sha256": "FF5EAAAAA85CB8E3DFBAC572EC90B6FA163CC7043E13150CCDDBF7EC9DB6790C",
+      "bytes": 523221
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-073-074.jpg",
+      "sha256": "BAE18D764F9EB939716D2D014D269CC972F45959870A3E462F607803B80F34B5",
+      "bytes": 451413
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-075-076.jpg",
+      "sha256": "826A1943CCD9DFD8928A760363560CC46429BC7DBA354726ACB79BF551F77B79",
+      "bytes": 488826
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-spreads\\manual-077-078.jpg",
+      "sha256": "802EA0D5D5D3BB507AB3E50F1CACBF6B42C99D8B8C3755E69F1DCAED9070324F",
+      "bytes": 503383
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-01.jpg",
+      "sha256": "8AA833BE1C1BA1C430CE20F6D1DCEC5619C8B4E74F4C5731D83EB74A199E313E",
+      "bytes": 179185
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-02.jpg",
+      "sha256": "7B85DA549E90F8F3BE2BEA48E80D1109E90E33CE1A9AEF8F077B180832D2ACB2",
+      "bytes": 239613
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-03.jpg",
+      "sha256": "F2EAA8E20C6C6A36C70E15DF56490126951805EAFCD34C56D0B8199E6EE8AC9F",
+      "bytes": 253622
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-04.jpg",
+      "sha256": "7298E9732F1AEC54E1FB0B05C72413155F056605ED04CED34799283745D255FA",
+      "bytes": 256310
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-05.jpg",
+      "sha256": "F0E93B8C7EBE39C2D408300D04B636049B120524630D90E31769EB8965614D5F",
+      "bytes": 145759
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-06.jpg",
+      "sha256": "857B812EC80E19331ADE65849AE7C867D682F9C27CAE1E52EE5C3B42211A811C",
+      "bytes": 147341
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-07.jpg",
+      "sha256": "DE47C7B00D8989DC69992BDB91998C59AE046ABB277C1C785C29C0BEC120742A",
+      "bytes": 176515
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-08.jpg",
+      "sha256": "36F945CE816BE11D9DCDED710C4112DBAE56BB62161E3E678A918A9147BDB16C",
+      "bytes": 138825
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-09.jpg",
+      "sha256": "CFAE77330C081C942D7A4976CA7EF6152ABBA05E0FE2D30C434FB5192EEE6A78",
+      "bytes": 211581
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-10.jpg",
+      "sha256": "E2A2C8A4A80BE7778F169E081315D7399A02489F4254ABE0B034462622C9E6A4",
+      "bytes": 230969
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-11.jpg",
+      "sha256": "CA52E170DC4AF48976E8E305D58426912DADBF50DEB2533E647AC2E2F1734581",
+      "bytes": 216690
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-12.jpg",
+      "sha256": "289D80DF341E9AEE1D725384B9B12475BC7764854AF4E507DAEA10ADD6749F4F",
+      "bytes": 87001
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-13.jpg",
+      "sha256": "1C4B3088A543C124996E50E43CA44F8702710A0C4CCB31F49FF177C2EEAEF610",
+      "bytes": 204820
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-14.jpg",
+      "sha256": "F88376A1AB1655E161BB4A90B2ED1DF94C7CD6090F29BBBDB4A8A2EAA3E28680",
+      "bytes": 194361
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-15.jpg",
+      "sha256": "C73CB195CF76F2A4AC853EA9E376C6ACCEBC3CADF76CFF1D6CC02C4682959593",
+      "bytes": 158416
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-16.jpg",
+      "sha256": "7B717CFD0AF21C52D2EE4DD08539C5D2DE2A7964E4299DD7034601D925F9E67A",
+      "bytes": 191394
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-17.jpg",
+      "sha256": "C6B4BD89BC832345FAD3C5AE21C783B53C7C9378F551008EB2D4AA4784806A06",
+      "bytes": 222417
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-18.jpg",
+      "sha256": "72082990E71FD34ADF482FD4FEE4A9ECD240D140FD0568A0D2FDC8C23E2B0AFE",
+      "bytes": 199631
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-19.jpg",
+      "sha256": "4B55C43CC3735AFA5D72AE3AF3A1A3D1A38AE2551F60E8D059B6A3FC596BE9CB",
+      "bytes": 186509
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-20.jpg",
+      "sha256": "9DADBB6532CC202F4CB4AE9D87CD56FBCF70F4228D305D154EAA2C8A40A70D03",
+      "bytes": 222543
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-21.jpg",
+      "sha256": "99789071BDA611C5BD809240EB00F98C3B697122C66E1EA294A19B31E2FC9A11",
+      "bytes": 156246
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-22.jpg",
+      "sha256": "AFB953916488A07FE7026D86D6DB4849E9B5B971EC310FDB8049BB1620A9E031",
+      "bytes": 177715
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-23.jpg",
+      "sha256": "8FC8EEA63CF205724C148AE0C5FDE43FFBBC5852D66035252FFF437EE24D2F05",
+      "bytes": 166656
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-24.jpg",
+      "sha256": "15709BA9082E672044592790B34B6E6725A0833D5F084B9FC4A4ADA1621C0515",
+      "bytes": 188048
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-25.jpg",
+      "sha256": "11EBF1BE087E4E203F4BE563743A6C43B9E37F15A9F4D56641BA33C0ED1F267C",
+      "bytes": 90317
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-26.jpg",
+      "sha256": "0BA518EC60718C766A1FBA3A0EBAE5C18CE02563011EA7B65A54740767D390D7",
+      "bytes": 123915
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-27.jpg",
+      "sha256": "67D02E4A3B602B80F4117F5C8A345B2727813AB5FF1D0E3B42824A03278B3243",
+      "bytes": 201161
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-28.jpg",
+      "sha256": "BFA312B1390E8CE85C877E64D7C180EEE87E93254209FA08E16EC03BC065E572",
+      "bytes": 135165
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-29.jpg",
+      "sha256": "B319C45084101FC2746B0A7A0E27B35E75E97C2C11E056E7D7BE3641B85BDD64",
+      "bytes": 184378
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-30.jpg",
+      "sha256": "9E90BA34F8DA787F0AEB188AA03E07342F77937215D28909A7195A0CB03A39CC",
+      "bytes": 115089
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-31.jpg",
+      "sha256": "23F2FAE3E9E4F16D9464523174EEAABD85A2A0B3912088E941ED52B34A876D13",
+      "bytes": 104787
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-32.jpg",
+      "sha256": "7A37922C47ABDB23A06DC5F41AB07BCE6BADA0D7A8597D6B7DB521C16F96AF17",
+      "bytes": 182462
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-33.jpg",
+      "sha256": "8B9E2A38258A6301A05CC9A0EAF03049F298A1A7D147133C308990F3A078F665",
+      "bytes": 116212
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-34.jpg",
+      "sha256": "3652AA97CD66FAB0978F28812712902AE2483BBFAB95EE4685308620503505DE",
+      "bytes": 106510
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-35.jpg",
+      "sha256": "ABC9DA91F74CBF20DDEE176B1AC0731D1F82C8C76AD463C5A9044959865DB77D",
+      "bytes": 134340
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-36.jpg",
+      "sha256": "921F16EAC3F4808A2D9F1F12080653A7F8E5CB99A30810F28AD23745FB32029D",
+      "bytes": 175906
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-37.jpg",
+      "sha256": "90F4DB52FFB40659D9507E994282478C9DE4BDB93ABF806974ECFEBEA4060583",
+      "bytes": 87531
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-38.jpg",
+      "sha256": "943300059094EC6FFB3D82FA777BDFD1A5F728CB710AC00B8B9FA9689A5281BD",
+      "bytes": 183376
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-39.jpg",
+      "sha256": "0320E5F39E3BC4FED1B7281010B3D443AF7339A098FD2F46678C57D6E085E49F",
+      "bytes": 192297
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-40.jpg",
+      "sha256": "9875E1DEB24C12BCEFF3F162BE36F9A3CC862F1C95A58D3D61084FDA83CC6893",
+      "bytes": 126397
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-41.jpg",
+      "sha256": "24EB83146E2DB7B95092EB1CBF83774CBF287DFBAAD2D5F0EB6FFEAC7494BD38",
+      "bytes": 216878
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-42.jpg",
+      "sha256": "1E84D469244A5F2AD154B793D358170EEF6415FC02DACF8BD182DF5F9D282EB4",
+      "bytes": 239622
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-43.jpg",
+      "sha256": "0B18FA2113C412A60BD7D80E44B104FD378CA85DE9FD82D5515C232B04E7A971",
+      "bytes": 227809
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-44.jpg",
+      "sha256": "FFBF96F53920D6C82EC66D0678CDE00B2367487847B5C4EE6B90312017492164",
+      "bytes": 203254
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-45.jpg",
+      "sha256": "53F0E307C1B22329F5C90115FA3C13330FFA43B27D6D5302CD542F2FABB7D5F6",
+      "bytes": 201534
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-46.jpg",
+      "sha256": "07B63169A1B0D30969CC1580FF7853096C36CD35E63D6CCE919B459F0EE712FB",
+      "bytes": 206185
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-47.jpg",
+      "sha256": "AAB8DE791FCEF143BCD4D5E4877A1344EDE322FBADDA5650136D42E0A66F59A4",
+      "bytes": 243910
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-48.jpg",
+      "sha256": "9BBF0CEA8E5F0F1403D505257D54F41B048E0F9D870866484A1003F48D101EAB",
+      "bytes": 203345
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-49.jpg",
+      "sha256": "C822E6B3BC5429343A31C3889385210AA0663C83AF75D8BE70341AAEADDC8B81",
+      "bytes": 226192
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-50.jpg",
+      "sha256": "676166FD928DEA207EDA3572F17F5D5CC9AD5351A8CED7FE79646DD5153D73B1",
+      "bytes": 230736
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-51.jpg",
+      "sha256": "BA30CEE7CDBBB2577F328E2A5923FBFEC733C1231B7F0E0DDB1AD5E7B62D549F",
+      "bytes": 176603
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-52.jpg",
+      "sha256": "7FBE3291DCDC0823F081E47B7BD452D8C5967A21B1087B7F9A2EA731979F4211",
+      "bytes": 213597
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-53.jpg",
+      "sha256": "6F7EC4F82D4BF1CE5440684138D60C72BB278BF693C3CBA665EF26AC94408AA5",
+      "bytes": 153995
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-54.jpg",
+      "sha256": "AEBB9DB97049C364517CC7CBD1C8FA09FEB264E3A3DF01D24A46C267BB1C9459",
+      "bytes": 277498
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-55.jpg",
+      "sha256": "E5695D332027615AC8D764EBF01B41434BAC9BDCB62019D269039BF76028C30D",
+      "bytes": 194472
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-56.jpg",
+      "sha256": "3D5CDCF55D5507C2A81556FFF2FDA0899F419C4EA2E57C020D9332F8D62559A3",
+      "bytes": 257616
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-57.jpg",
+      "sha256": "67BB88F734EE2683CAC9BBE5EC67B39E693038DF0CDCCA0E7E6BECD28E6F7FBD",
+      "bytes": 261846
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-58.jpg",
+      "sha256": "0C6432EBC56953FC2BFF1F22F947D2F2C963C98A32BA80DA912815D63D2DEF57",
+      "bytes": 290328
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-59.jpg",
+      "sha256": "5A9B9BCDAB747A42168C7DB7FFC34E1038A512C58B518B69941A63BAA1BB844C",
+      "bytes": 169225
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-60.jpg",
+      "sha256": "CF4B8EF218E99EB164527AFDDB0BB0F46B14FB6DF7F14B86729B2C578A0DE257",
+      "bytes": 210244
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-61.jpg",
+      "sha256": "E5CD2F7E345F40098F07C63F3A05856BDCF72AD88346DA39885215954E68A8F5",
+      "bytes": 129629
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-62.jpg",
+      "sha256": "FF94C4EF42F9CD51D5775D3A35270A5DEA19A6F31242417BF23F7B106A06C994",
+      "bytes": 267479
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-63.jpg",
+      "sha256": "8EEE5EA2596EDFBBF07DC2787325C1DF1BC5E4FB6A2195E1BE341B0EBF77C7F8",
+      "bytes": 233655
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-64.jpg",
+      "sha256": "C055E136A3F586080517F987353F72ACA0D549AB118E7428FFBBC249B07359BB",
+      "bytes": 208881
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-65.jpg",
+      "sha256": "9B31B62B1AEB4990442D26A38BD86BCC4B856460EA26D8E288F0C512A46F4725",
+      "bytes": 283195
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-66.jpg",
+      "sha256": "36ED903724F58A80CFD6D546052BF99CEF39920CB5C6AF0AC251393513036BAE",
+      "bytes": 203528
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-67.jpg",
+      "sha256": "336479F5BDD1244EFE9F9EEC850070B38915F338754091785C50780728BA9FE8",
+      "bytes": 200710
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-68.jpg",
+      "sha256": "98348F7A7C8748707C94ACE9BF18ED29BDAE4CD82BD9D13EF8A5C77A91A142C2",
+      "bytes": 212826
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-69.jpg",
+      "sha256": "562811BF3DAB52F6796C82677964A095C105C43B498CD4896BAACF0755947392",
+      "bytes": 214126
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-70.jpg",
+      "sha256": "120C74DEE3031EA6145AD23FAC15225BD987CE8A6CD112A979663450C91B6340",
+      "bytes": 85317
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-71.jpg",
+      "sha256": "0DF45C4701D9D155E7C0D23419170A8AA8ABFB2072FDC4BF54F8A7EE30206769",
+      "bytes": 174176
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-72.jpg",
+      "sha256": "3E49B7F289E195394A62BB1446CB3AD19F0581CE82A1985DBF7AA7B281726E79",
+      "bytes": 271482
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-73.jpg",
+      "sha256": "D973F34926580EB414C299F1EAECF88EC1A72B779949F2672D87AE10F6B9ACBD",
+      "bytes": 224022
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-74.jpg",
+      "sha256": "F8040D9330E6487DDAA45E09AFED611AA63C6817B9BF09AE194176181F85F20B",
+      "bytes": 149161
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-75.jpg",
+      "sha256": "4C63E8588558C38D5DDF8506CBCCCB50DB5A1F9DFB475441B627EB6BE8E85084",
+      "bytes": 147592
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-76.jpg",
+      "sha256": "37DD463973F38E75EEF96A4A3F82A75E717FADBB26391224D2BE805CB31D101E",
+      "bytes": 266210
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-77.jpg",
+      "sha256": "0F0EF1BCE3393AE15E89F23E673D000995BE056D8C6E3B92DAD0D67F4FF153E1",
+      "bytes": 255660
+    },
+    {
+      "relative": "evidence\\rendered-v8-final\\manual-pages\\manual-78.jpg",
+      "sha256": "BA83F1ECA3DD94D4E980CE60639BE0E0E9A08403DAEA4BF34B7AA2EB5847C54F",
+      "bytes": 169362
+    },
+    {
+      "relative": "evidence\\pre-settled-guard-v9-pair\\Tsa-Bonno-Bar-Customer-Manual.pdf",
+      "sha256": "380AA71BD745DA02B6BCE391CA29C07F384BA5EC2BCF37DCD22CF7A4761E8433",
+      "bytes": 3695793
+    },
+    {
+      "relative": "evidence\\pre-settled-guard-v9-pair\\Tsa-Bonno-Bar-Quick-Start.pdf",
+      "sha256": "A2251D76AC244C8363C39C0210104890A76BA4AFAB714C53C64F87A25343D60D",
+      "bytes": 86519
+    },
+    {
+      "relative": "evidence\\historical-v7\\ap-component-reload-runtime.json",
+      "sha256": "3958E090A66AF8024E786DF47BFCDF50B150D380A981701B3F29957DD63E98C0",
+      "bytes": 4370
+    },
+    {
+      "relative": "evidence\\historical-v7\\capture-provenance-v7.json",
+      "sha256": "EDDB3F0371969585009F09B470A31BE1C40787C9C116C8BD91EE24122EC54711",
+      "bytes": 6141
+    },
+    {
+      "relative": "evidence\\historical-v7\\exact-v6-red-evidence.json",
+      "sha256": "B9330E376F5AA04EB97515B8201678951DB5DF8C459CB47B4690578213AF7A50",
+      "bytes": 20309
+    },
+    {
+      "relative": "evidence\\historical-v7\\final-v7-green-evidence.json",
+      "sha256": "ED7879B470963A04A7B0A591417FA795216F1FDF7E70257CA34D2730DCE1C58C",
+      "bytes": 19661
+    },
+    {
+      "relative": "evidence\\historical-v7\\preservation-check-v7.json",
+      "sha256": "422C5B6BF822717F8B79B4ABE2AD28B9182A45175BA96B3F70941BBCA7457721",
+      "bytes": 12616
+    },
+    {
+      "relative": "evidence\\historical-v7\\shared-till-domain-runtime.json",
+      "sha256": "78289383DA0D77BF25A6B2B0621B928DF198EE60345456B0C22799CF9A87DB6F",
+      "bytes": 2410
+    },
+    {
+      "relative": "evidence\\historical-v7\\source-snapshot.json",
+      "sha256": "B83DFF239BCCDBDA6CC340201626160A49759C7E4DD64B1DFE46BBC03257C842",
+      "bytes": 16582
+    },
+    {
+      "relative": "content\\candidate-content.json",
+      "sha256": "7335F8F50F302953475DB9651DEC38F46140DCE6D8B43B6075A5F45609814109",
+      "bytes": 222250
+    },
+    {
+      "relative": "content\\manual-source.md",
+      "sha256": "4FE6C7FA981F57D32A8E1163895FEC5B5E7ADEA1B2B1BAA30ED693B78E9BF820",
+      "bytes": 141341
+    },
+    {
+      "relative": "content\\quick-start-source.md",
+      "sha256": "9CC7C9DF47CE87E06772D948DD0C1E9C909CC05A32DA0CFA9BA556B85BB7E870",
+      "bytes": 7237
+    }
+  ],
+  "basis": "Failed test import created a copy of frozen v9. Only byte-identical copies are eligible.",
+  "free_after": 4012867584,
+  "observed_reclaimed": 215068672
+}

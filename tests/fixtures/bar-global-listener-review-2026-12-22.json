@@ -94,8 +94,8 @@
     "event": "keydown",
     "callback": "handler",
     "capture": "",
-    "marker": "setShowPayment",
-      "effectHash": "8C47AE8F2DD607078CFB094EC8576D96DB44F792EACE0A74890F20C42955AFD3",
+    "marker": "requestPaymentDismiss",
+      "effectHash": "0DBC86CE809A9898C51DE742FD51F2C369872CED0B6DFD995638FB7433C002D8",
     "status": "reviewed_historical_mapping"
   },
   {
@@ -372,5 +372,27 @@
     "marker": "removeEventListener",
     "effectHash": "61D3AF97D3410A915D7BBD94C73E84E40EEECCC613E90F1CA4C94C7AC04C1F39",
     "status": "unverified_shared_dialog_caller_effect"
+  },
+  {
+    "file": "src/renderer/src/components/hospitality-pos/useBarDialogKeyboard.js",
+    "oldLine": null,
+    "target": "document",
+    "event": "keydown",
+    "callback": "handleKey",
+    "capture": "true",
+    "marker": "document.removeEventListener('keydown', handleKey, true)",
+    "effectHash": "B46DD63A82389B8B64E94BBD9912EBB395CB30B85A84FE68801E9BD0F1068198",
+    "status": "unreviewed_source_action"
+  },
+  {
+    "file": "src/renderer/src/components/hospitality-pos/HposTillOperatorDialog.jsx",
+    "oldLine": null,
+    "target": "hook/call",
+    "event": "useBarDialogKeyboard",
+    "callback": "",
+    "capture": "",
+    "marker": "onKey:",
+    "effectHash": "A339F8DD0D1905B2376054F998B346B9D86926C2132EDCB7325BC6F297E95D31",
+    "status": "unreviewed_source_action"
   }
 ]

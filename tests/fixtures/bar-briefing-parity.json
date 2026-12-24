@@ -1,0 +1,27 @@
+{
+  "description": "Synthetic closed-day report summaries in BWP. Values are report inputs, not a substitute for database or hosted-ingestion proof.",
+  "businessDate": "2026-12-21",
+  "cases": [
+    {
+      "name": "two sales and a return",
+      "revision": 1,
+      "watermark": 42,
+      "report": { "gross_sales": "150.00", "returns": "20.00", "net_recorded_sales": "130.00", "tax": "0.00", "tips": "0.00", "completed_sale_count": 2 },
+      "expected": { "gross_sales": 15000, "returns": 2000, "net_recorded_sales": 13000, "tax": 0, "tips": 0, "count": 2, "average_cents": 7500 }
+    },
+    {
+      "name": "authorized correction to the return",
+      "revision": 2,
+      "watermark": 43,
+      "report": { "gross_sales": "150.00", "returns": "25.00", "net_recorded_sales": "125.00", "tax": "0.00", "tips": "0.00", "completed_sale_count": 2 },
+      "expected": { "gross_sales": 15000, "returns": 2500, "net_recorded_sales": 12500, "tax": 0, "tips": 0, "count": 2, "average_cents": 7500 }
+    },
+    {
+      "name": "verified empty day",
+      "revision": 1,
+      "watermark": 44,
+      "report": { "gross_sales": "0.00", "returns": "0.00", "net_recorded_sales": "0.00", "tax": "0.00", "tips": "0.00", "completed_sale_count": 0 },
+      "expected": { "gross_sales": 0, "returns": 0, "net_recorded_sales": 0, "tax": 0, "tips": 0, "count": 0, "average_cents": null }
+    }
+  ]
+}

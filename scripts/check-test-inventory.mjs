@@ -4,7 +4,8 @@
 // run-bar-suite registry against the actual test tree.
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { validateBarTestInventory } from './bar-test-inventory.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const findings = []
@@ -17,18 +18,16 @@ for (const match of pkgRaw.matchAll(/^    "([^"]+)":/gm)) {
 }
 
 // Suite registry integrity.
-const suiteModule = await import(pathToFileURLSafe(path.join(root, 'tests/run-bar-suite.mjs')))
-function pathToFileURLSafe(p) { return new URL(`file://${p.replace(/\\/g, '/')}`) }
+const suiteModule = await import(pathToFileURL(path.join(root, 'tests/run-bar-suite.mjs')).href)
 const { collectBarTests, BAR_LOCAL_SUITE_FILES } = suiteModule
 const testsDir = path.join(root, 'tests')
 const discovered = collectBarTests(readdirSync(testsDir))
 if (discovered.length === 0) findings.push('run-bar-suite discovered zero bar-*.test.mjs files')
-for (const file of BAR_LOCAL_SUITE_FILES) {
-  if (!existsSync(path.join(testsDir, file))) findings.push(`registered suite file missing: tests/${file}`)
-}
-for (const file of discovered) {
-  if (!existsSync(path.join(testsDir, file))) findings.push(`discovered suite file missing: tests/${file}`)
-}
+findings.push(...validateBarTestInventory({
+  discovered,
+  registered: BAR_LOCAL_SUITE_FILES,
+  exists: file => existsSync(path.join(testsDir, file))
+}))
 // Critical suites the final gate relies on must exist on disk.
 for (const required of [
   'tests/bar-rendered-recovery.test.mjs',

@@ -1,0 +1,12 @@
+{
+  "observed_reclaimed": 729899008,
+  "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-20261223-trading-resume\\win-unpacked",
+  "free_after": 4822380544,
+  "removed": true,
+  "retained_installer_sha256": "6461135F75DA137036B487BBA571E15122535857061E096B28368E76B29A869F",
+  "free_before": 4092481536,
+  "basis": "Fresh archive parity verified; redundant generated unpacked output only",
+  "inventory_bytes": 724862621,
+  "debug_sha256": "06C8CD17FAE42A76A7E2E1AD5B87628737135AC9E51014A807E50978AEC312D1",
+  "files": 2529
+}

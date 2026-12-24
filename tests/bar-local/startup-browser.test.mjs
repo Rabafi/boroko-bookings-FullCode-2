@@ -111,8 +111,11 @@ test('a failed renderer module exposes an actionable local retry instead of a bl
     await page.getByText('The application screen could not be loaded. Your saved records are unchanged. Try again.').waitFor()
     const retry = page.getByRole('button', { name: 'Try again' })
     assert.equal(await retry.isVisible(), true)
-    await retry.click()
-    await page.waitForFunction(() => Number(document.documentElement.dataset.retryCount || 0) > 0, { timeout: 1000 }).catch(() => {})
+    const [reloaded] = await Promise.all([
+      page.waitForResponse(response => response.url() === `${fixture.url}/` && response.request().isNavigationRequest(), { timeout: 10000 }),
+      retry.click({ noWaitAfter: true })
+    ])
+    assert.equal(reloaded.status(), 200)
     assert.ok(fixture.pageLoads() >= 2, 'retry reloads the same local application page')
   } finally {
     await browser.close()

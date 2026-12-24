@@ -1,5 +1,5 @@
 // @ts-check
-import { parsePublishedBriefing } from './publishedBriefing.js'
+import { parsePublishedBriefing, selectPublishedBriefing } from './publishedBriefing.js'
 const SESSION_KEY = 'tsa_bonno_bar_owner_session_v1'
 /** @type {(Record<string, unknown> & {token:string})|null} */
 let ownerSession = null
@@ -489,6 +489,11 @@ export function saveBarOwnerProjection(storage, { accountEmail, purpose, scope, 
     || parsed.period.from !== scope.from || parsed.period.to !== scope.to
     || (scope.business_id && parsed.bar.business_id !== scope.business_id)
     || (scope.outlet_id && parsed.bar.outlet_id !== scope.outlet_id)) return null
+  if (purpose === 'briefing' && 'snapshot' in parsed) {
+    const previous = loadBarOwnerProjection(storage, { accountEmail, purpose, scope })
+    if (previous && 'snapshot' in previous.projection
+      && selectPublishedBriefing(previous.projection, parsed) === previous.projection) return previous
+  }
   /** @type {BarOwnerStoredProjection} */
   const stored = {
     version: BAR_OWNER_PROJECTION_RECORD_VERSION,

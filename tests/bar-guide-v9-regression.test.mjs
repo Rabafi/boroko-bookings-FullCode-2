@@ -8,13 +8,14 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { reviewedGlobalListenerMappings } from './helpers/reviewed-global-listeners.mjs'
+import { createOwnedTestDirectory, cleanupOwnedTestDirectory } from './helpers/owned-test-directory.mjs'
 import postcss from 'postcss'
 import tailwind from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
 
 const root = process.cwd()
 const sourceCandidate = path.join(root, 'docs/bar-manual/build/remediation-candidate-2026-10-09-v9')
-const temp = fs.mkdtempSync(path.join(root, 'tmp', 'bar-guide-v9-regressions-'))
+const temp = createOwnedTestDirectory(path.join(root, 'tmp'), 'bar-guide-v9-regressions-')
 const suppliedCandidate = process.env.BAR_GUIDE_V9_CANDIDATE_DIR
 const candidate = path.resolve(suppliedCandidate || path.join(temp, 'frozen-v9-copy'))
 if (candidate === path.resolve(sourceCandidate)) throw new Error('Refusing to let this test write into frozen candidate v9.')
@@ -98,7 +99,7 @@ before(async () => {
 after(async () => {
   if (browser) await browser.close()
   if (server?.listening) await new Promise((resolve) => server.close(resolve))
-  fs.rmSync(temp, { recursive: true, force: true })
+    cleanupOwnedTestDirectory(temp)
 })
 
 async function openPage(query) {
@@ -449,8 +450,8 @@ for r in ui:
 assert sum(r['mapping_status'].startswith('unverified action semantics; route-linked') for r in ui)==baseline['stats']['unverified']
 assert sum(r['mapping_status']=='source-backed Bar route exclusion; current declarations are blocked or out of scope' for r in ui)==baseline['stats']['excluded']
 pins=json.loads((ev/'test-red-green/global-listener-review-pins.json').read_text(encoding='utf-8'))
-assert len(events)==42 and s['global_event_listener_declarations']==42
-assert s['global_event_listener_rows_unverified']==9
+assert len(events)==44 and s['global_event_listener_declarations']==44
+assert s['global_event_listener_rows_unverified']==11
 assert {r['mapping_status'] for r in events}=={'reviewed_task_mapping','reviewed_internal_ui_behavior','source_backed_route_exclusion','unverified_shared_dialog_caller_effect','unreviewed_source_action'}
 assert sum(r['mapping_status']=='unverified_shared_dialog_caller_effect' for r in events)==2
 by_identity={(r['source_file'],int(r['source_line'])):r for r in events}
@@ -465,7 +466,7 @@ assert {(r['source_file'],int(r['source_line'])) for r in events if r['mapping_s
 assert s['total_action_inventory_rows']==len(inv)
 ids={r['action_id'] for r in inv}
 assert {'UNVERIFIED-SEMANTIC-CONTROL-MAP','UNVERIFIED-DYNAMIC-DOM-ACTIONS','UNVERIFIED-ROLE-STATE'} <= ids
-out={'route_rows':90,'unique_routes':61,'reachable_component_files':len(expected_files),'jsx_controls':len(ui),'explicitly_unverified_action_semantics':baseline['stats']['unverified'],'source_backed_route_exclusions':baseline['stats']['excluded'],'global_events':len(events),'reviewed_task_or_internal_events':25,'source_excluded_events':8,'caller_specific_event_effects_unverified':2,'unreviewed_source_events':7,'action_inventory_rows':len(inv),'route_rows_unresolved':s['route_rows_unresolved']}
+out={'route_rows':90,'unique_routes':61,'reachable_component_files':len(expected_files),'jsx_controls':len(ui),'explicitly_unverified_action_semantics':baseline['stats']['unverified'],'source_backed_route_exclusions':baseline['stats']['excluded'],'global_events':len(events),'reviewed_task_or_internal_events':25,'source_excluded_events':8,'caller_specific_event_effects_unverified':2,'unreviewed_source_events':9,'action_inventory_rows':len(inv),'route_rows_unresolved':s['route_rows_unresolved']}
 print(json.dumps(out,indent=2))
 `
   const check = spawnSync('python', ['-c', auditSource, candidate], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
@@ -476,7 +477,7 @@ print(json.dumps(out,indent=2))
   const discovery = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/bar-action-census-discovery-2026-12-22.json'), 'utf8'))
   assert.equal(report.jsx_controls, discovery.stats.controls)
   assert.equal(report.explicitly_unverified_action_semantics, discovery.stats.unverified)
-  assert.equal(report.global_events, 42)
+  assert.equal(report.global_events, 44)
   assert.equal(report.caller_specific_event_effects_unverified, 2)
 })
 

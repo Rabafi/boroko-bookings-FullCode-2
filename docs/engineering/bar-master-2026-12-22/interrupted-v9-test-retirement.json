@@ -1,0 +1,16 @@
+{
+  "copies": [
+    {
+      "removed": true,
+      "inventory_bytes": 217019006,
+      "free_after": 3164680192,
+      "free_before": 2945544192,
+      "observed_reclaimed": 219136000,
+      "target": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\tmp\\bar-guide-v9-regressions-xpgnyD",
+      "files": 839
+    }
+  ],
+  "retained_manifest_sha256": "70FE037A27701E76E9181B41FD47AC6F0A2DB61A45DC126B095891F69A595E68",
+  "reason": "Stopped generated v9 test copies, exact source and unique bytes preserved",
+  "retained_manifest": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\.tmp\\retained-v9-interrupted-20261223\\manifest.json"
+}

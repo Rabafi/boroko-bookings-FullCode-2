@@ -100,7 +100,8 @@ export function decodeSalesSuggestions(result, snapshot, expected, now = Date.no
     || !keys.every((key) => typeof result.scope?.[key] === 'string' && result.scope[key]
       && result.scope[key] === snapshot.scope?.[key])
     || result.scope.business_id !== expected?.businessId || result.scope.outlet_id !== expected?.outletId
-    || result.scope.actor_staff_id !== expected?.staffId || data?.available !== true
+    || result.scope.actor_staff_id !== expected?.staffId || result.scope.device_id !== expected?.deviceId
+    || data?.available !== true
     || typeof data.catalogue_version !== 'string' || !/^\d+$/.test(data.catalogue_version)
     || !/^[0-3]$/.test(String(data.bucket)) || !Number.isFinite(until) || until <= now
     || !data.candidates || typeof data.candidates !== 'object' || Array.isArray(data.candidates)

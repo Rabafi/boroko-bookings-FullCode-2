@@ -1,0 +1,32 @@
+{
+    "status":  "retired",
+    "target":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\bar-local-server-0291-retained",
+    "beforeFreeBytes":  4214628352,
+    "verifiedAt":  "2026-12-23T02:17:51.7458336Z",
+    "proof":  {
+                  "verifiedAt":  "2026-12-23T02:17:03.372Z",
+                  "stage":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\bar-local-server-0291-retained",
+                  "archive":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\installer-history\\0291-c1dfca55-win-unpacked.7z",
+                  "manifestSha256":  "71e7eadf697ccf79b83f36e6472d82aef8b096ab689978e1cc32623977b4415e",
+                  "archiveSha256":  "afbe1d3b9589c1d47573d38cbe3c59cd70e7deb9f2a12b744fd1f10d3a5ac94e",
+                  "manifestFiles":  2317,
+                  "stageFiles":  2318,
+                  "archiveFilesSha256AndCrcChecked":  2317,
+                  "archiveIntegrity":  "7-Zip t passed",
+                  "archiveManifestSha256":  "3043033807a897969b3fef9726240a4c14991dda28bde4b60b6da22d20022f8b",
+                  "currentTrackedSource":  "services/bar-local/db/migrations/0292_daily_count_selection_evidence.sql",
+                  "currentTrackedSourceSha256":  "f81b8f1203ed15fe90e37bc52bdfc6bd43aab905b4a16425b5beb2991e0b1d30",
+                  "historicalSourceSha256":  "71a8ab993f7db7f72119999938f6ce39a6d4792fda0975e456aba49a6a2f777d",
+                  "reconstruction":  "Archive overlapping files + preserved historical 0292 bytes + preserved stage manifest",
+                  "stageBytes":  237387211
+              },
+    "processExecutableReferences":  0,
+    "relevantProcessPathsChecked":  3,
+    "exclusivelyRehashedFiles":  2318,
+    "preservedManifest":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\docs\\engineering\\bar-master-2026-12-22\\retained-stage-0291-manifest.json",
+    "preservedHistoricalMigration":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\docs\\engineering\\bar-master-2026-12-22\\retained-stage-0291-migration-0292.sql.txt",
+    "reconstruction":  "Copy win-unpacked/resources/bar-local-server from the preserved archive; replace manifest.json with preservedManifest and add server/db/migrations/0292_daily_count_selection_evidence.sql from preservedHistoricalMigration. Verify every file against the preserved manifest.",
+    "afterFreeBytes":  4456542208,
+    "reclaimedFreeBytes":  241913856,
+    "completedAt":  "2026-12-23T02:17:53.0764587Z"
+}

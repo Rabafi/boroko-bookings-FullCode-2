@@ -1,0 +1,158 @@
+[
+  {
+    "task": "typecheck-bar-contracts",
+    "exit": 0,
+    "seconds": 6.1,
+    "local_log": "candidate-final-typecheck-bar-contracts.log",
+    "local_log_sha256": "dccbfbda1e9dbc6c830e6da6319c35201d72eba02b63969616285ba82f3e040f"
+  },
+  {
+    "task": "typecheck-bar-local-service",
+    "exit": 0,
+    "seconds": 20,
+    "local_log": "candidate-final-typecheck-bar-local-service.log",
+    "local_log_sha256": "bea109a272bf001f9f6e2d3ea00ef88c32867cad1ee5410cc813e77019b82cf6"
+  },
+  {
+    "task": "typecheck-bar-local-finance",
+    "exit": 0,
+    "seconds": 5.2,
+    "local_log": "candidate-final-typecheck-bar-local-finance.log",
+    "local_log_sha256": "0a4b520ec4f6bf40dea7d8f6d1fbea3072f43f5f5fb48d0d248cbf11592b265f"
+  },
+  {
+    "task": "typecheck-bar-local-storage",
+    "exit": 0,
+    "seconds": 4.6,
+    "local_log": "candidate-final-typecheck-bar-local-storage.log",
+    "local_log_sha256": "d78569193e3a508565616f96140e1d9d99bb7d1d2ffe980f91fca23f8d339cd7"
+  },
+  {
+    "task": "typecheck-main",
+    "exit": 0,
+    "seconds": 3.8,
+    "local_log": "candidate-final-typecheck-main.log",
+    "local_log_sha256": "e0bdbc8b914155a486d10c6d68b8d81351cac5e8879c92f86193485a86d118f4"
+  },
+  {
+    "task": "typecheck-renderer",
+    "exit": 0,
+    "seconds": 4.1,
+    "local_log": "candidate-final-typecheck-renderer.log",
+    "local_log_sha256": "8b5eadaa075fcf3d42ced8d598b674e9692a26472353e76d307fc4c2dcbd28f7"
+  },
+  {
+    "task": "build-hospitality-pos",
+    "exit": 0,
+    "seconds": 50.2,
+    "local_log": "candidate-final-build-hospitality-pos.log",
+    "local_log_sha256": "84c2c7e392976d2e951e61fda4a3732ccdf0a6b505c7b5eab5087e0bbe7518c2"
+  },
+  {
+    "task": "manager-build",
+    "exit": 0,
+    "seconds": 5.2,
+    "local_log": "candidate-final-manager-build.log",
+    "local_log_sha256": "4e2a067636c3a2306f6de5e6dbe632e704a8891777015b31141ad763a3210200"
+  },
+  {
+    "task": "test:bar",
+    "exit": 1,
+    "seconds": 885.4,
+    "counts": {
+      "tests": 1512,
+      "pass": 1503,
+      "fail": 1,
+      "skipped": 8,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "local_log": "candidate-final-bar.log",
+    "local_log_sha256": "546f2ccc02c3fc6e364c914f2c67a8779b3ddaa8fe189a0c4e366fa034c0f26c"
+  },
+  {
+    "task": "test:bar-local-ui",
+    "exit": 0,
+    "seconds": 262.3,
+    "counts": {
+      "tests": 31,
+      "pass": 31,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "local_log": "candidate-final-bar-local-ui.log",
+    "local_log_sha256": "9a86f88c1ec7449791c1e5d8908f30540ad42723baf22d8588306c658ac0f713"
+  },
+  {
+    "task": "command-central",
+    "exit": 0,
+    "seconds": 4.3,
+    "counts": {
+      "tests": 270,
+      "pass": 270,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "local_log": "candidate-final-command-central.log",
+    "local_log_sha256": "0bfe9c3cc4d7fe2382d30fde369faf5fa02269aaf0593c4b817a67eced867de1"
+  },
+  {
+    "task": "bar-rendered-recovery",
+    "exit": 0,
+    "seconds": 93,
+    "counts": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "local_log": "candidate-final-rendered-recovery.log",
+    "local_log_sha256": "702beb0c46d8a021aab7a27cc46f0ac276d3f17127875602c1a8292cc3c22076"
+  },
+  {
+    "task": "test:bar-guides",
+    "exit": 1,
+    "seconds": 2,
+    "counts": {
+      "tests": 12,
+      "pass": 10,
+      "fail": 1,
+      "skipped": 1,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "local_log": "candidate-final-bar-guides.log",
+    "local_log_sha256": "3cdc39d29f4a03a7754f8ea3f6f452c3a8e51c43b99e2cf84d28decbb37fda07"
+  },
+  {
+    "task": "test:bar-guide-behavior",
+    "exit": 0,
+    "seconds": 615.4,
+    "counts": {
+      "tests": 47,
+      "pass": 45,
+      "fail": 0,
+      "skipped": 2,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "local_log": "candidate-final-bar-guide-behavior.log",
+    "local_log_sha256": "7178e4c7237bca75847f2d6fd989a0fb06484b8cf1d89552ce802f9bb64c4a0b"
+  },
+  {
+    "task": "guide-draft-unittest",
+    "exit": 0,
+    "seconds": 4.7,
+    "counts": {
+      "tests": 3
+    },
+    "local_log": "candidate-final-guide-draft.log",
+    "local_log_sha256": "e024cec58367b71bb5c62a4719345cefc13365d9ea1cd0d06ed0dfc5fd50a16b"
+  }
+]

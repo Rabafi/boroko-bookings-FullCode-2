@@ -1,3 +1,16 @@
+## 2026-12-24 · Bar and Command Central release qualification
+
+The local 0296 source passed isolated A/B/Physical database gates at 117/117, 24/24 and 1/1 with the 161-command, 109-query registry. The latest Windows diagnostic identity and qualification results are recorded in [24 December qualification](docs/engineering/bar-master-2026-12-22/qualification-20261224.md). An earlier per-user NSIS install and installed app launch passed exact executable and app archive hash checks. Three extended Practice setup attempts stopped during bundled PostgreSQL initialization with restricted-token error 87. Sales, handover and installed upgrade remain unproved. Silent uninstall returned 0 with payload still present at the immediate check. Guarded cleanup was attempted and the later empty root remained locked, leaving payload removal by NSIS unproved. The guide suite still requires approved 1.5.8 PDFs and customer review. The update regression suite passed 27/27. The designated feed was below the local version and lacked a signed manifest. All three master phase gates remain open. See the [checkpoint](docs/engineering/bar-master-2026-12-22/checkpoint.md).
+## 2026-12-23 · Bar calendar and return evidence follow-through
+
+The local Bar source adds versioned planned trading hours in migration 0296 and
+linked direct-return and void profit evidence in 0295. The owner calendar editor
+binds interrupted requests to their original authority and operation. Focused
+isolated PostgreSQL and browser checks passed. Planned hours do not establish
+observed trading or historical availability. The full qualification and installer
+results are tracked in [current qualification](docs/engineering/bar-master-2026-12-22/qualification-current.md).
+All three phase gates remain open. No production migration or public release has occurred.
+
 ## 2026-12-23 · Bar and Command Central qualification
 
 Current local source builds and typechecks passed. The isolated service matches migration 0294 and the 160-command, 107-query handshake. The full Bar gate remains open on approved guides, and the final recovery-guidance changes have focused regression evidence. All 38 steps and 157 cards remain mapped with all three gates open. See [current qualification](docs/engineering/bar-master-2026-12-22/qualification-current.md) for exact results, installer identity, disk headroom and installed or staged proof still required. The retained unsigned installer predates the final source changes. No production deployment or public release occurred.
@@ -5591,3 +5604,23 @@ Source now includes scoped replenishment pagination, reconnect-aware update chec
 ## 2026-12-22 — Bar 0294 follow-up
 
 Source includes scoped direct-product profit evidence, recovery-time validation, owner-report date checks and local Command Central freshness guidance. Focused tests and typechecks passed. The stage is stale, database and installed qualification remain open, and the guide drafts are unapproved. See [0294 qualification](docs/engineering/bar-master-2026-12-22/qualification-0294.md). No new installer or deployment was produced.
+
+## 2026-12-24 — Bar local 0296 and Practice follow-up
+
+The local service and both clients agree on migration 0296, 161 commands and
+109 queries. The recorded isolated A, B and Physical runs passed 114/114,
+24/24 and 1/1 for their respective source versions. Later source and candidate
+changes require their affected gates to be rerun.
+
+The unsigned 1.5.8 x64 Practice-controls diagnostic passed archive and service
+payload parity. Its isolated unpacked Practice sign-in exposed reset
+confirmation and cancellation. The diagnostic predates later local UI changes
+and remains unsuitable for distribution. Approved guides, a signed newer
+update, clean installed service upgrade and rollback, staged Cloud Sync receipt,
+hardware and independent acceptance remain open. The current draft pair is
+unapproved. See [qualification](docs/engineering/bar-master-2026-12-22/qualification-current.md)
+and [checkpoint](docs/engineering/bar-master-2026-12-22/checkpoint.md).
+
+The NEXT-35 and NEXT-36 prospective contracts remain outside the installed
+migration chain. All 38 steps and three phase gates retain outstanding work.
+No production change, signing, publishing or customer action occurred.

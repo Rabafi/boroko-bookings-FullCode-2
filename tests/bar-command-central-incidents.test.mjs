@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendSupportReviewNote, groupSupportIncidents, projectSupportSnapshot, refreshSupportSnapshotFreshness,
-  supportDraftForSnapshot, supportReviewGuidance } from '../src/shared/commandCentralIncidents.js'
+import { appendSupportReviewNote, groupSupportIncidents, planSupportDiagnosticRequest, projectSupportSnapshot,
+  refreshSupportSnapshotFreshness, supportCaseReviewContext, supportDiagnosticInstructions,
+  supportDiagnosticRequestState, supportDraftForSnapshot, supportReviewGuidance } from '../src/shared/commandCentralIncidents.js'
 import { buildWorkList } from '../src/renderer/src/components/command-central/workList.js'
 
 const now = Date.parse('2026-12-22T10:00:00Z')
@@ -33,6 +34,23 @@ test('groups verified structured signals without names, text or duplicate retrie
   assert.equal(JSON.stringify(groups).includes('secret'), false)
   assert.equal(groups.find((group) => group.appVersion === '1.5.9').eligible, 0)
   assert.equal(groupSupportIncidents({ ...input, minSample: 2 }).find((group) => group.appVersion === '1.5.8').association, 0.5)
+})
+
+test('conflicting attempt classifications and unverified latest resolutions cannot inflate incidents', () => {
+  const input = { now, minSample: 1, authorizedAuthorities: ['a', 'b'],
+    installations: [installation('a'), installation('b')], signals: [
+      signal('a', 'ambiguous', 9), signal('a', 'ambiguous', 8, { cause: 'stock-unavailable' }),
+      signal('a', 'first', 7, { resolved: true, resolution_verified: true }),
+      signal('a', 'first', 6), signal('a', 'second', 4),
+      signal('b', 'first', 5, { resolved: true, resolution_verified: true }), signal('b', 'first', 5)
+    ] }
+  const groups = groupSupportIncidents(input)
+  assert.deepEqual(groups, groupSupportIncidents({ ...input, signals: [...input.signals].reverse() }))
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].occurrences, 3)
+  assert.equal(groups[0].verifiedResolutions, 0)
+  assert.equal(groups[0].recurrence, 0)
+  assert.equal(groups[0].installations, 2)
 })
 
 test('snapshot projection is scoped and missing evidence remains unknown', () => {

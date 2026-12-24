@@ -63,8 +63,20 @@ export async function assertHistoricalFixture({ work, data, spec, checkStopped }
       normalized(target.pgBin) !== normalized(spec.pgBin) || !/^PostgreSQL 17\.6\b/.test(identity.version)) {
     throw new Error('Historical fixture identity mismatch.')
   }
-  if (!Array.isArray(results) || !results.some(r => r.name === 'service-tests' && r.code === 1) ||
-      !results.some(r => r.name === 'stop' && r.code === 0) ||
+  const testName = spec.testName ?? 'service-tests'
+  if (!['service-tests', 'next36-return-qualification'].includes(testName)) throw new Error('Unknown isolated test selection.')
+  // Older runners omitted the stop result. An explicitly pinned shutdown log
+  // can prove the historical shutdown, alongside the current pg_ctl check.
+  let shutdownConfirmed = Array.isArray(results) && results.some(r => r.name === 'stop' && r.code === 0)
+  if (!shutdownConfirmed && spec.shutdownLog) {
+    if (!Object.hasOwn(spec.evidence, spec.shutdownLog) || !/^[a-z-]+\.log$/.test(spec.shutdownLog)) {
+      throw new Error('Shutdown log must be pinned in the evidence inventory.')
+    }
+    const lines = (await readFile(path.join(work, spec.shutdownLog), 'utf8')).trimEnd().split(/\r?\n/)
+    shutdownConfirmed = /database system is shut down\s*$/.test(lines.at(-1))
+  }
+  if (!Array.isArray(results) || !results.some(r => r.name === testName && r.code === 1) ||
+      !shutdownConfirmed ||
       results.some(r => !r.log || normalized(r.log) !== normalized(path.join(work, `${r.name}.log`)))) {
     throw new Error('Completed failed tests and successful stop are required.')
   }

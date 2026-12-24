@@ -13,8 +13,8 @@ export function TrainingFrame({ children }) {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Practice reset failed. Live data was not changed.'); setBusy(false) }
   }
   return <div className="pt-16">
-    <aside role="status" className="fixed inset-x-0 top-0 z-[9999] flex flex-wrap items-center justify-between gap-2 bg-amber-400 p-3 font-bold text-slate-950 print:static print:block">
-      <span>TRAINING — PRACTICE ONLY · No live money, stock or cloud sync</span>
+    <div role="region" aria-label="Practice controls" className="fixed inset-x-0 top-0 z-[9999] flex flex-wrap items-center justify-between gap-2 bg-amber-400 p-3 font-bold text-slate-950 print:static print:block">
+      <span role="status">TRAINING — PRACTICE ONLY · No live money, stock or cloud sync</span>
       <div className="flex gap-3 print:hidden items-center">
         {confirmingReset ? <>
           <label className="flex items-center gap-1">Type RESET_TRAINING to reset practice only
@@ -26,7 +26,7 @@ export function TrainingFrame({ children }) {
         <button onClick={() => window.close()} className="underline">Close practice window</button>
       </div>
       {error && <HposNotice tone="error">{error}</HposNotice>}
-    </aside>
+    </div>
     {children}
   </div>
 }

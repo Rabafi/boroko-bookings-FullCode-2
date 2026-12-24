@@ -1,0 +1,13 @@
+{
+  "kind": "guarded isolated PostgreSQL owner receiver",
+  "test_log": "cloud-sync-owner-receiver-test.log",
+  "command": "node services/bar-local/scripts/run-isolated-db.mjs --test-file owner-receiver.test.mjs",
+  "setup": "initdb pass; pg_ctl error 87; guarded direct-start fallback verified exact disposable identity",
+  "tests": 1,
+  "passed": 1,
+  "date": "2026-12-24",
+  "scope": "Local synthetic sale to the local receiver and PWA read contract. No hosted writes.",
+  "failed": 0,
+  "log": "cloud-sync-owner-receiver-db-20261224.log",
+  "shutdown": "PASS; runner retired successful disposable data after positive stop check"
+}

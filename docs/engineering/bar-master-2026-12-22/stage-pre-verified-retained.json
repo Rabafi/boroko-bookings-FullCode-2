@@ -1,0 +1,11 @@
+{
+  "previous": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\bar-local-server",
+  "retained": "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\build\\bar-local-server-0294-pre-security-retained",
+  "installer_sha256": "5348AB1027E49BB7143B5F8A276661AFE25B973199AB44C875F6F74D26820DAA",
+  "reason": "Preserved verified previous generated stage before restaging",
+  "inventory": {
+    "files": 2333,
+    "source_fingerprint": "02389ebf6a06f19c84c4cca90c61d0b58612059b132bfc6bf825d30dc3182f13",
+    "manifest_sha256": "7b2b578257cac4f47a2d295285f92ba617e9f2f452f1789da907f56af249f362"
+  }
+}

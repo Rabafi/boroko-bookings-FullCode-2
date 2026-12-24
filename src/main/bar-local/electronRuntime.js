@@ -7,7 +7,9 @@ import { createModernBarLocalAdapter, openIntentJournal } from './index.js'
 import { canonicalJson, hashCanonical, payloadHashForEnvelope } from './intents.js'
 import { createHttpTransport, createPublicBarRecoveryClient } from './client.js'
 import { createEntitlementDeliveryCoordinator } from './entitlementDelivery.js'
-import { ENTITLEMENT_FEATURES } from '../../../services/bar-local/dist/operations/entitlementGrants.js'
+// Pure feature list only: entitlementGrants.js imports the service db/pg
+// pool, which must never be bundled into the Electron Main process.
+import { ENTITLEMENT_FEATURES } from '../../../services/bar-local/dist/operations/entitlementFeatures.js'
 import { registerLocalBarModeDetector } from '../barNetworkPolicy.js'
 import {
   downloadCloudRecoveryPackage,
@@ -24,6 +26,7 @@ import { installStagedDesktopUpdate, readDesktopUpdateState, readDesktopUpdateTr
 import { authorizeLocalDesktopRelease, createLocalDesktopReleaseController } from './desktopReleaseTransport.js'
 import { buildLicenceEnrollmentRequest, finishLicenceEnrollment, licenceEnrollmentScope, verifyLicenceEnrollment } from './licenceEnrollment.js'
 import { TrainingSupervisor } from './training.ts'
+import { trainingRelaunchArgs } from './trainingRelaunch.js'
 import { readNativeHposMenu, retryNativeHposBarProduct, saveNativeHposBarProduct } from './nativeHposMenu.js'
 import { isLocalProfileId, linkLocalBarChooserDraft, readChooserProfiles, readLocalBarChooserEntry, writeLocalBarChooserSummary } from './chooserEntry.js'
 import { createControlRecoveryStore } from './controlRecovery.js'
@@ -3124,7 +3127,7 @@ export class BarLocalElectronRuntime {
       authority_id: config.authority_id,
       authority_epoch: this.session.authority_epoch,
       device_id: this.session.device_id,
-      owner_eligible: staff.role === 'owner' || capabilities.includes('settings.manage')
+      owner_eligible: staff.role === 'owner' && capabilities.includes('settings.manage')
     }
   }
 
@@ -3182,6 +3185,7 @@ export class BarLocalElectronRuntime {
 
   /** Nonsecret persisted licence-delivery outcome for the current scope. */
   entitlementDeliveryStatus() {
+    if (this.#entitlementDeliveryScope()?.owner_eligible !== true) return null
     return this.entitlementDeliveryCoordinator?.status() ?? null
   }
 
@@ -4218,7 +4222,17 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     await clearPersistedPublicRecoverySession()
     return { signed_out: true }
   })
-  ipcMain.handle('barLocal:getStatus', () => {
+  ipcMain.handle('barLocal:getStatus', async () => {
+    // A configured Practice profile needs its private PostgreSQL and service
+    // restarted after Electron relaunch. Do not expose sign-in until both
+    // have resumed and the protected endpoint has been verified.
+    if (runtime.training && runtime.status().configured) {
+      if (!runtime.trainingSupervisor) throw new BarLocalAdapterError('SERVICE_UNAVAILABLE', 'The Practice supervisor is unavailable. Reopen the Practice window.')
+      try { await runtime.trainingSupervisor.resumeConfigured(runtime) }
+      catch (cause) {
+        throw new BarLocalAdapterError('SERVICE_UNAVAILABLE', 'The isolated Practice service could not be resumed. Preserve the Practice profile and reopen the Practice window to retry.', { cause })
+      }
+    }
     const status = runtime.status()
     if (!workspaceHost) return status
     const workspace = workspaceHost.status()
@@ -4317,7 +4331,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   ipcMain.handle('barLocal:trainingBegin', async (_event, request) => {
     if (!runtime.trainingSupervisor) throw new Error('Practice setup is available only in the isolated practice window.')
     const result = await runtime.trainingSupervisor.start(runtime, request?.pin)
-    if (runtime.restartRequired) { app.relaunch(); app.quit() }
+    if (runtime.restartRequired) { app.relaunch({ args: trainingRelaunchArgs(process.argv) }); app.quit() }
     return result
   })
   ipcMain.handle('barLocal:trainingReset', async (_event, request) => {
@@ -4325,7 +4339,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     await runtime.adminStatus()
     if (runtime.getOpenIntents().length) throw new Error('Resolve the saved practice operations before resetting practice.')
     const result = await runtime.trainingSupervisor.reset(request?.confirm, () => runtime.close())
-    app.relaunch(); app.quit()
+    app.relaunch({ args: trainingRelaunchArgs(process.argv) }); app.quit()
     return result
   })
   ipcMain.handle('barLocal:serverSetupPreflight', () => serverSetup.preflight())

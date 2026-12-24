@@ -1,0 +1,107 @@
+{
+  "status": "recovered_incomplete_receipt",
+  "basis": "The cleanup command was interrupted and the receipt contained only NUL bytes. Current path observations are recorded below. The original per-file hashes and final free-space measurement are unavailable.",
+  "corrupt_receipt_bytes": 5789,
+  "corrupt_receipt_sha256": "b65184414965106dc9d37e825eb7d68f9371d1a76d09c20416e14a6e0b89ef37",
+  "script_copy": "generated-guide-bundles-retirement-script.ps1.txt",
+  "script_sha256": "682e3d4267bb0c8ab39c546af65d4afcd31ebe023f9a99d81efa45db4c102d1a",
+  "observations": [
+    {
+      "path": "tmp/bar-guide-behavior.bundle.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-behavior.bundle.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-ErUJyD/harness.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-ErUJyD/harness.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-fmA9PK/harness.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-fmA9PK/harness.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-VE9N6g/harness.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-VE9N6g/harness.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-w4cjAj/harness.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-w4cjAj/harness.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-w949Kg/harness.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-product-v11-w949Kg/harness.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-receipt-behavior.bundle.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-receipt-behavior.bundle.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-settled-record-behavior.bundle.css",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-settled-record-behavior.bundle.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-08XroI/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-2nfPzS/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-7ASJcu/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-cZocb9/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-HzF0oW/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-mdNZ6U/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-nShFVp/finance-guide.js",
+      "exists": false
+    },
+    {
+      "path": "tmp/bar-guide-v8-regressions-q0kyD7/finance-guide.js",
+      "exists": false
+    }
+  ],
+  "limitations": "Absence does not independently prove deletion or byte recovery. The script was scoped to generated guide bundles; no product output paths were selected."
+}

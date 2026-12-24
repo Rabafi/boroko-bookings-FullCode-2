@@ -19,6 +19,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 // Fixed allowlists keep the Legacy adapter a thin client. A name is sent only
 // when the local service registry offers that exact versioned contract.
 export const ALLOWED_COMMANDS = Object.freeze(new Set([
+  'settings.trading_calendar.set',
   'sale.commit', 'sale.comp', 'terminal.reconcile_no_charge', 'terminal.intent_record', 'sale.return', 'sale.void', 'sale.correct_after_close', 'tab.open', 'tab.add', 'tab.settle', 'tab.transfer',
   'tab.split', 'tab.merge', 'shift.open', 'shift.close', 'drawer.movement', 'cashup.submit', 'cashup.proof.attach',
   'cashup.handover', 'cashup.delegated_handover', 'cashup.review', 'cashup.reopen', 'reports.close.approve', 'staff.pin.change_own', 'stock.receive', 'stock.adjust', 'stock.stocktake', 'stock.waste', 'stock.lot.waste', 'stock.liquor_count', 'stock.unit_conversion.update', 'stock.case.receive', 'stock.lot.release',
@@ -62,6 +63,7 @@ export const ALLOWED_COMMANDS = Object.freeze(new Set([
 ]));
 
 export const ALLOWED_QUERIES = Object.freeze(new Set([
+  'settings.trading_calendar', 'stock.trading_calendar_day',
   'accounting.records', 'accounting.manual_journal', 'accounting.manual_journal_drafts', 'accounting.journal_entries', 'accounting.period_close.checklist',
   'accounting.payroll.workspace', 'accounting.payroll.detail', 'accounting.payroll.roster', 'accounting.payroll.roster.snapshot',
   'drawer.open_shifts',
@@ -1108,7 +1110,7 @@ export class LegacyBarLocalClient {
     this._capabilitiesPromise = (async () => {
       const updateRequired = () => new LegacyBarLocalError(
         'LOCAL_SERVICE_UPDATE_REQUIRED',
-        'The local Bar service is older than this app expects (or a different build). Update or repair the Main Server service, then retry. No sale was taken.'
+        'The Main Server is incompatible with this app. Ask an authorized Windows administrator to upgrade the existing Bar service after reconciling every till and closing shifts and tabs. Preserve the database and verified backup. No sale was taken.'
       );
       let body;
       try {
@@ -1120,8 +1122,8 @@ export class LegacyBarLocalClient {
         body = response.body;
       } catch { throw updateRequired(); }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0294'
-        || body.command_count !== 160 || body.query_count !== 107) {
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0296'
+        || body.command_count !== 161 || body.query_count !== 109) {
         throw updateRequired();
       }
       return body;

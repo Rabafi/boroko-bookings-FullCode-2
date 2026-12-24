@@ -108,13 +108,22 @@
     "src/renderer/src/components/restaurant-accounting/apConfirmedOperation.js",
     "src/renderer/src/components/restaurant-accounting/apInvoiceComparison.js",
     "src/renderer/src/components/hospitality-pos/bar-local/LocalSlowMoverReview.jsx",
-    "src/renderer/src/components/hospitality-pos/bar-local/localSlowMoverReview.js"
+    "src/renderer/src/components/hospitality-pos/bar-local/localSlowMoverReview.js",
+    "src/renderer/src/components/hospitality-pos/useBarDialogKeyboard.js"
   ],
   "removed": [],
   "stats": {
-    "files": 192,
+    "files": 193,
     "controls": 2305,
     "unverified": 2256,
     "excluded": 49
-  }
+  },
+  "reviewed_adjustments": [
+    {
+      "file": "src/renderer/src/components/hospitality-pos/bar-local/CataloguePriceBatch.jsx",
+      "previous_controls": 14,
+      "current_controls": 13,
+      "reason": "Removed the effective-date input because migration 0284 permits only the current business date. The preview supplies the authoritative date. This removes one route-linked unverified control; no route exclusion changed."
+    }
+  ]
 }

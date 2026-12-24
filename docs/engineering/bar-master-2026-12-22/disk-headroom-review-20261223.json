@@ -1,0 +1,16 @@
+{
+  "scope": "Read-only targeted project scratch and build inventory",
+  "observedFreeBytes": 3241537536,
+  "requiredFloorBytes": 4294967296,
+  "shortfallBytes": 1053429760,
+  "measurement": "Node statfs C:/, available blocks 791391 × 4096 bytes",
+  "retired": [],
+  "reason": "No positively identified disposable inactive scratch target sufficient for the shortfall. No files were removed.",
+  "preserved": [
+    "Installers and historical installer archives",
+    "Interrupted synthetic database fixture archive and PostgreSQL data",
+    "Historical census evidence and LAN profile/TLS material",
+    "Uncertain or inaccessible scratch content"
+  ],
+  "otherVolumes": "F: statfs was inaccessible; no external-volume output was attempted."
+}

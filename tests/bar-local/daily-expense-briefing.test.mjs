@@ -24,11 +24,11 @@ const query = async (name, filters) => {
     lines: [{ account_code: '6100', debit: amount, credit: '0.00' }, { account_code: '1000', debit: '0.00', credit: amount }] }])
 }
 
-test('posted expense source journals reconcile to active accounts and comparable weekday medians', async () => {
+test('posted expense source journals reconcile to accounts and comparable weekday means', async () => {
   const changes = await loadBriefingExpenseComparison(query, briefing)
   assert.equal(changes.length, 1)
   assert.equal(changes[0].currentCents, 28000)
-  assert.equal(changes[0].medianCents, 40000)
+  assert.equal(changes[0].meanCents, 40000)
   assert.equal(changes[0].deltaCents, -12000)
   assert.equal(changes[0].percentBps, -3000)
   assert.equal(changes[0].sources.length, 5)
@@ -65,7 +65,7 @@ test('voids reduce posted expense activity and non-expense journals are excluded
   assert.equal(changes[0].sources.length, 6)
 })
 
-test('inactive accounts are verified but not presented, and missing accounts fail closed', async () => {
+test('inactive accounts retain historical explanations, and missing accounts fail closed', async () => {
   const changes = await loadBriefingExpenseComparison(async (name, filters) => {
     const result = await query(name, filters)
     if (name === 'accounting.accounts.list') {
@@ -74,7 +74,9 @@ test('inactive accounts are verified but not presented, and missing accounts fai
     }
     return result
   }, briefing)
-  assert.deepEqual(changes, [])
+  assert.equal(changes.length, 1)
+  assert.equal(changes[0].active, false)
+  assert.equal(changes[0].meanCents, 40000)
   await assert.rejects(loadBriefingExpenseComparison(async (name, filters) => {
     const result = await query(name, filters)
     if (name === 'accounting.accounts.list') result.data = []
@@ -82,7 +84,7 @@ test('inactive accounts are verified but not presented, and missing accounts fai
   }, briefing))
 })
 
-test('zero or negative comparable baselines never become percentage comparisons', async () => {
+test('zero or negative comparable baselines retain amounts without a percentage', async () => {
   for (const negative of [false, true]) {
     const changes = await loadBriefingExpenseComparison(async (name, filters) => {
       const result = await query(name, filters)
@@ -98,8 +100,60 @@ test('zero or negative comparable baselines never become percentage comparisons'
       }
       return result
     }, briefing)
-    assert.deepEqual(changes, [])
+    assert.equal(changes.length, 1)
+    assert.equal(changes[0].meanCents, negative ? -40000 : 0)
+    assert.equal(changes[0].deltaCents, negative ? 68000 : 28000)
+    assert.equal(changes[0].percentBps, null)
   }
+})
+
+test('uses the mean of all four complete days and rounds half cents away from zero', async () => {
+  const amounts = ['300.00', '100.00', '100.00', '100.00', '500.02']
+  const changes = await loadBriefingExpenseComparison(async (name, filters) => {
+    const result = await query(name, filters)
+    if (name === 'expense.get') {
+      const index = dates.findIndex((_, i) => filters.expense_id === id(20 + i))
+      result.data.amount = amounts[index]
+    } else if (name === 'accounting.journal_entries') {
+      const index = dates.indexOf(filters.from)
+      result.data[0].lines[0].debit = amounts[index]
+      result.data[0].lines[1].credit = amounts[index]
+    }
+    return result
+  }, briefing)
+  assert.equal(changes[0].meanCents, 20001)
+  assert.equal(changes[0].deltaCents, 9999)
+  assert.equal(changes[0].percentBps, 4999)
+})
+
+test('continues past 600 scoped journals and bounds concurrent document reads', async () => {
+  let inFlight = 0, maxInFlight = 0, documents = 0
+  const count = 601
+  const changes = await loadBriefingExpenseComparison(async (name, filters) => {
+    if (name === 'accounting.accounts.list') return query(name, filters)
+    if (name === 'expense.get') {
+      const n = Number(filters.expense_id.slice(-12)) - 2000
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); documents++
+      await new Promise(resolve => setImmediate(resolve))
+      inFlight--
+      return envelope({ expense_id: filters.expense_id, expense_date: dates[0], expense_account_code: '6100',
+        amount: '1.00', journal_entry_id: id(1000 + n), reversal_journal_entry_id: null, status: 'posted' })
+    }
+    assert.equal(name, 'accounting.journal_entries')
+    if (filters.from !== dates[0]) return envelope([])
+    const start = Number(filters.cursor || 0), end = Math.min(start + 200, count)
+    const result = envelope(Array.from({ length: end - start }, (_, i) => ({
+      id: id(1000 + start + i), entry_date: dates[0], source_type: 'expense', source_id: id(2000 + start + i),
+      lines: [{ account_code: '6100', debit: '1.00', credit: '0' }, { account_code: '1000', debit: '0', credit: '1.00' }]
+    })))
+    result.pagination = { has_more: end < count, next_cursor: String(end) }
+    return result
+  }, briefing)
+  assert.equal(changes[0].currentCents, 60100)
+  assert.equal(changes[0].meanCents, 0)
+  assert.equal(changes[0].percentBps, null)
+  assert.equal(documents, count)
+  assert.ok(maxInFlight <= 4 && maxInFlight > 1)
 })
 
 test('expense source identity, amount and journal link must reconcile', async () => {

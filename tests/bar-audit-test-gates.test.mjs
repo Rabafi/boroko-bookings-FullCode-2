@@ -3,8 +3,20 @@ import assert from 'node:assert/strict'
 import { childProcessExitCode } from '../scripts/test-run-result.mjs'
 import { BAR_TEST_SHARD_SIZE, BAR_TEST_WORKERS, collectBarTests, createBarTestShards, runBarSuite } from './run-bar-suite.mjs'
 import { rejectsSqlState } from './helpers/sql-state.mjs'
+import { REQUIRED_BAR_DISCOVERY, REQUIRED_BAR_REGISTRATIONS, validateBarTestInventory } from '../scripts/bar-test-inventory.mjs'
 import { discoverRestaurantSuites, runRestaurantSuite, selectRestaurantSuites } from './run-restaurant-suite.mjs'
 const log = { log() {}, error() {} }
+
+test('Bar inventory requires critical tests to be executed exactly once', () => {
+  const discovered = [...REQUIRED_BAR_DISCOVERY], registered = [...REQUIRED_BAR_REGISTRATIONS]
+  const check = (d, r, exists = () => true) => validateBarTestInventory({ discovered: d, registered: r, exists })
+  assert.deepEqual(check(discovered, registered), [])
+  assert.ok(check(discovered.slice(1), registered).some(f => f.startsWith('critical suite not discovered:')))
+  assert.ok(check(discovered, registered.slice(1)).some(f => f.startsWith('critical suite not registered:')))
+  assert.ok(check(discovered, [...registered, discovered[0]]).some(f => f.startsWith('duplicate suite:')))
+  assert.ok(check(discovered, [...registered, '../outside.test.mjs']).some(f => f.startsWith('unsafe suite path:')))
+  assert.ok(check(discovered, registered, () => false).some(f => f.startsWith('suite file missing:')))
+})
 
 test('restaurant keep-going collects later failures without declaring success', () => {
   let count = 0

@@ -13,7 +13,7 @@ import CataloguePriceBatch from './src/renderer/src/components/hospitality-pos/b
 const f=window.fixture
 const bridge={
   getOpenIntents: async()=>f.pending,
-  query: async(name,input)=>{f.queries.push({name,input});return {complete:true,scope:{actor_staff_id:'owner',outlet_id:'outlet'},data:{scope:'business_wide',tax_version:1,tax_basis:'exclusive',effective_date:'2026-12-22',preview_hash:'a'.repeat(64),rows:[{product_id:'one',name:'Water',version:2,old_price:'18.00',new_price:'19.80',tax_rate:'0.14',unit_cost:'10',pack_variants:[]}]}}},
+  query: async(name,input)=>{f.queries.push({name,input});return {complete:true,scope:{actor_staff_id:'owner',outlet_id:'outlet'},data:{scope:'business_wide',tax_version:1,tax_basis:'exclusive',effective_date:f.invalidDate ? null : '2026-12-22',preview_hash:'a'.repeat(64),rows:[{product_id:'one',name:'Water',version:2,old_price:'18.00',new_price:'19.80',tax_rate:'0.14',unit_cost:'10',pack_variants:[]}]}}},
   requestApprovalForCommand: async(request)=>{f.approvals.push(request);return {approval_id:'approval'}},
   command: async(request)=>{f.commands.push(request);f.pending=[{operation_id:request.operation_id,command:request.command,scope:{actor_staff_id:'owner',outlet_id:'outlet'}}];return {outcome:'unknown'}},
   retryOperation: async(id)=>{f.retries.push(id);f.pending=[];return {outcome:'committed_local',receipt:{operation_id:id}}}
@@ -35,8 +35,15 @@ test('bulk price preview is read-only and unknown application recovers the same 
   const page = await browser.newPage()
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   await page.getByText('Bulk price review').click()
+  await page.getByText('Future dates cannot be scheduled here.', { exact: false }).waitFor()
+  assert.equal(await page.locator('input[type="date"]').count(), 0)
   await page.getByLabel('Water').check()
   await page.getByLabel('Amount, positive or negative').fill('10')
+  await page.evaluate(() => { window.fixture.invalidDate = true })
+  await page.getByRole('button', { name: 'Preview selected prices' }).click()
+  await page.getByText('The price preview could not be verified.').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Approve and apply batch' }).count(), 0)
+  await page.evaluate(() => { window.fixture.invalidDate = false })
   await page.getByRole('button', { name: 'Preview selected prices' }).click()
   await page.getByText('18.00 → 19.80', { exact: false }).waitFor()
   assert.equal(await page.evaluate(() => window.fixture.commands.length), 0)
@@ -47,6 +54,9 @@ test('bulk price preview is read-only and unknown application recovers the same 
   const result = await page.evaluate(() => window.fixture)
   assert.equal(result.commands.length, 1)
   assert.equal(result.approvals.length, 1)
+  assert.equal(result.queries.length, 2)
+  assert.ok(result.queries.every(query => query.name === 'catalogue.price_preview' && query.input.effective_date === null))
+  assert.equal(result.commands[0].payload.effective_date, '2026-12-22')
   assert.deepEqual(result.retries, [result.commands[0].operation_id])
   assert.equal(result.applied, 1)
 })

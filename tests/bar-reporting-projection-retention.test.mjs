@@ -51,9 +51,15 @@ test('PWA projection retains same-scope verified data on failure and clears on s
   assert.match(component, /Showing the last verified sales report/)
   assert.match(component, /Showing the last verified stock and cash-up report/)
   // Session change clears; sign-out clears both projections (not sales only).
-  assert.match(component, /useEffect\(\(\) => \{ clearProjection\(\) \}, \[session\?\.token, clearProjection\]\)/)
+  // Clear before paint when the authenticated session changes.
+  assert.match(component, /useLayoutEffect\(\(\) => \{ clearProjection\(\) \}, \[session\?\.token, clearProjection\]\)/)
   assert.match(component, /setSession\(null\); setBars\(\[\]\); setBarsLoaded\(false\); setSelectedKey\(''\)/)
   assert.match(component, /if \(erase\) \{ try \{ localStorage\.removeItem\(OWNER_VAULT_KEY\)/)
+  const clearRegion = component.slice(component.indexOf('const clearProjection'), component.indexOf('const persistVault'))
+  assert.match(clearRegion, /setSales\(null\)/)
+  assert.match(clearRegion, /setOperations\(null\)/)
+  assert.match(clearRegion, /setBriefingView\(null\)/)
+  assert.match(component, /\(!barsLoaded \? restoredBar : null\)/)
   // Revocation is pinned to the confirmed response: clear before the
   // following Bar-list refresh, with a distinct message if that refresh fails.
   const revokeRegion = component.slice(component.indexOf('const revoke = async'), component.indexOf('const copyCode'))

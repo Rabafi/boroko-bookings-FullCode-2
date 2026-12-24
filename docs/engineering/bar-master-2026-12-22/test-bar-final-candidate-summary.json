@@ -1,0 +1,22 @@
+{
+  "local_log_sha256": "a98f63580c345dbae1a2b2187cc137be593510c2efcf847712a277d24fabd8d2",
+  "exit": 1,
+  "files": 220,
+  "local_log": "test-bar-final-candidate.log",
+  "shards": 14,
+  "command": "npm run test:bar",
+  "skipped": [
+    "2 historical Python engine magic mismatches",
+    "1 absent packaged directory",
+    "5 database cases require isolated runner"
+  ],
+  "failure": "Approved guide manifest is 1.5.7; application is 1.5.8",
+  "counts": {
+    "cancelled": 0,
+    "todo": 0,
+    "skipped": 8,
+    "fail": 1,
+    "tests": 1488,
+    "pass": 1479
+  }
+}

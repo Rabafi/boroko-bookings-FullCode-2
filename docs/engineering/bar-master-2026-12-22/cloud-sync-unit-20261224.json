@@ -1,0 +1,10 @@
+{
+  "kind": "local unit and fake transport",
+  "command": "node --test six explicit licence, publication, policy and projection test files",
+  "scope": "Synthetic and injected transports only. No hosted receiver writes.",
+  "tests": 27,
+  "passed": 27,
+  "date": "2026-12-24",
+  "failed": 0,
+  "log": "cloud-sync-unit-20261224.log"
+}

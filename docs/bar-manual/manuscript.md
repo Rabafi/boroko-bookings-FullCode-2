@@ -35,6 +35,8 @@ Each procedure states its purpose, what is needed first, where to go, the number
 
 Money safety rule: **Preserve the original attempt. Check its status in your own My sales history or, with the right access, Manage > Sales. Print the same saved receipt if needed. Use Retry original only when the original-attempt banner explicitly offers it. Confirm the result before starting another transaction. Never change an operation key, repeat an uncertain payment, or clear pending work.**
 
+If payment is in progress or its result is uncertain, Back and Escape keep the payment view open. Wait for the result or use the displayed recovery controls to check the original attempt. Retry only the saved original when offered. Ask an authorised manager to reconcile an unresolved result before taking another payment.
+
 ## Find what you need
 
 - Owner: setup acceptance, cash-up, reports, packages, backup and support.
@@ -59,7 +61,7 @@ After the app reopens, sign in with the owner email and password you chose. A ne
 
 ## Part C — Run a shift
 
-Open the shift by typing the Opening cash float explicitly — type 0.00 when starting with no cash — and choose Start my shift. An empty float never starts a shift. If the Till asks, choose Unlock Till, select the operator in Who is taking this order?, enter Staff PIN and choose Unlock Till. A wrong Staff PIN says to ask an admin to reset it in Staff Management. Each operator sets their own PIN in My Shift > My Staff PIN while signed in (profile menu > My Staff PIN; admins keep the Staff Management override); if the current PIN is forgotten, ask an admin to reset it. On Sell, build and correct the unpaid basket before payment. My Shift shows a handover for the open shift: completed sales count, open tabs, waste since the shift started, and cash-up state — counts and names only, never takings.
+Open the shift by typing the Opening cash float explicitly — type 0.00 when starting with no cash — and choose Start my shift. An empty float never starts a shift. If the Till asks, choose Unlock Till, select the operator in Who is taking this order?, enter Staff PIN and choose Unlock Till. With a keyboard, use Tab or Shift+Tab to move within the dialog, select your name, type your private PIN and choose Unlock Till. Backspace removes the last digit. Escape closes the dialog when it is not checking the PIN. A wrong Staff PIN says to ask an admin to reset it in Staff Management. Each operator sets their own PIN in My Shift > My Staff PIN while signed in (profile menu > My Staff PIN; admins keep the Staff Management override); if the current PIN is forgotten, ask an admin to reset it. On Sell, build and correct the unpaid basket before payment. My Shift shows a handover for the open shift: completed sales count, open tabs, waste since the shift started, and cash-up state — counts and names only, never takings.
 
 On a shared terminal, one screen closes the whole shift: open Staff shift close, choose the name once and enter one Staff PIN. Clock in, and the first person on shift is taken straight to the Shared drawer tab. A shared drawer opens once per outlet per day: count the starting float, enter who counted it, and open. Sellers then clock in and out freely with no personal cash-up — all cash goes in the one drawer. Record drops to the safe and paid-outs (paid-outs need a reason) as they happen, each proven by the operator's own Staff PIN entered on the drawer card itself, and record a handover count whenever sellers change hands (handovers move no money). The Till shows Drawer not open and refuses sales while no drawer period is open. People who never touched the Till clock out without a cash-up from the Shift tab.
 
@@ -174,7 +176,7 @@ The setup acceptance check is complete when a demonstration operator can open a 
 
 ## Part C — Run a shift
 
-Open the shift by typing the Opening cash float explicitly — type 0.00 when starting with no cash — and choose Start my shift. An empty float never starts a shift. If the Till asks, choose Unlock Till, select the operator in Who is taking this order?, enter Staff PIN and choose Unlock Till. A wrong Staff PIN says to ask an admin to reset it in Staff Management. Each operator sets their own PIN in My Shift > My Staff PIN while signed in (profile menu > My Staff PIN; admins keep the Staff Management override); if the current PIN is forgotten, ask an admin to reset it. On Sell, build and correct the unpaid basket before payment. My Shift shows a handover for the open shift: completed sales count, open tabs, waste since the shift started, and cash-up state — counts and names only, never takings.
+Open the shift by typing the Opening cash float explicitly — type 0.00 when starting with no cash — and choose Start my shift. An empty float never starts a shift. If the Till asks, choose Unlock Till, select the operator in Who is taking this order?, enter Staff PIN and choose Unlock Till. With a keyboard, use Tab or Shift+Tab to move within the dialog, select your name, type your private PIN and choose Unlock Till. Backspace removes the last digit. Escape closes the dialog when it is not checking the PIN. A wrong Staff PIN says to ask an admin to reset it in Staff Management. Each operator sets their own PIN in My Shift > My Staff PIN while signed in (profile menu > My Staff PIN; admins keep the Staff Management override); if the current PIN is forgotten, ask an admin to reset it. On Sell, build and correct the unpaid basket before payment. My Shift shows a handover for the open shift: completed sales count, open tabs, waste since the shift started, and cash-up state — counts and names only, never takings.
 
 On a shared terminal, one screen closes the whole shift: open Staff shift close, choose the name once and enter one Staff PIN. Clock in, and the first person on shift is taken straight to the Shared drawer tab. A shared drawer opens once per outlet per day: count the starting float, enter who counted it, and open. Sellers then clock in and out freely with no personal cash-up — all cash goes in the one drawer. Record drops to the safe and paid-outs (paid-outs need a reason) as they happen, each proven by the operator's own Staff PIN entered on the drawer card itself, and record a handover count whenever sellers change hands (handovers move no money). The Till shows Drawer not open and refuses sales while no drawer period is open. People who never touched the Till clock out without a cash-up from the Shift tab.
 
@@ -258,9 +260,21 @@ A signed peer's conflicting incoming operation is quarantined. The original rema
 
 When you switch business or sign in again while data is loading, an earlier load may be stopped. If the app says **The business or signed-in session changed while data was loading**, refresh the workspace and check the business and operator before continuing. A stopped load is not evidence of missing products or missing stock.
 
+### Local Bar · outlet trading calendar
+
+With Stock & Purchasing Pro enabled, the local owner can open **Manage > Outlet trading calendar**. The calendar applies to the current outlet. Review the latest scheduled revision before changing it.
+
+Choose an effective date more than two days ahead, an IANA time zone such as Africa/Gaborone, and the service-day boundary. Enter each day’s planned hours in 24-hour time, separated by commas. Leave a day empty for planned closed. For example, 09:00-17:00, 19:00-02:00 includes hours after midnight when they fall before the next boundary. Add dated exceptions to replace the weekly hours for those dates.
+
+Enter a reason, choose **Preview calendar**, and check the dates, hours and boundary. Choose **Save reviewed calendar** when they are correct. A revision cannot precede the latest scheduled revision. If the result is uncertain, choose **Retry saved calendar request** to keep the original operation. After a version conflict, refresh and review the latest revision.
+
+Planned hours do not confirm that the outlet opened or that stock was available. The calendar does not place orders or establish a forecast.
+
 ## Local Bar · owner recovery guidance
 
-After signing in locally as the owner, open **Ready to trade** and find **Set up your licence and purchased add-ons**. Connect the licence account only after reviewing what is sent and giving consent. Verify the account email when prompted. Licence connection does not enable reporting or cloud backup. You can continue offline or import a signed licence file in Settings > Subscription & Access. If the account is linked and the refresh fails, retry the licence refresh from the saved task. Keep trading within the access already installed.
+In **Ready to trade**, read each gate separately. **Unknown** means the screen has not verified the gate. Choose **Refresh** and check the local service in **Manage > System Health** if the check still fails. A **Blocked** gate needs its stated action before trading. If the local database is unavailable or read-only, stop trading and ask the owner to review service health. When the service reports **Accounting chart complete** as blocked, ask an authorised finance operator to review the **Chart of accounts**, then return and refresh readiness. Basic Bar does not require an accounting chart unless the local service reports it as a blocker.
+
+After signing in locally as the owner, open **Ready to trade** and find **Set up your licence and purchased add-ons**. Connect the licence account only after reviewing what is sent and giving consent. Verify the account email when prompted. Licence connection does not enable reporting or cloud backup. You can continue offline or import a signed licence file in Settings > Subscription & Access. Review the last verified installation, last attempt and next eligible scheduled check when shown. If the account is linked and the refresh fails, retry the licence refresh from the saved task. Keep trading within the access already installed.
 
 If first-owner setup was interrupted, resume the saved owner setup with the same PIN and password. A different PIN is refused. If the original credentials are unavailable, preserve the saved setup and contact authorised support. Do not create a second Bar.
 
@@ -274,7 +288,7 @@ In Open tabs, a Saved tab addition may appear after an interrupted hold or repea
 
 ### Local Bar · Today sales briefing
 
-Managers with sales-report access can see the previous business date’s recorded sales, returns, tax, tips and completed-sale average in Manage > Today. Recorded totals include tax and tips. When no completed sales exist, the average is unavailable. Use Review sales to open the report. If the briefing is unavailable, retry or review the report; selling can continue.
+Managers with sales-report access can see the previous business date’s recorded sales, returns, tax, tips and completed-sale average in Manage > Today. Recorded totals include tax and tips. When no completed sales exist, the average is unavailable. Use Review sales to open the report. The local report checked time and date labels use the business time zone shown beside them. If the time seems wrong, ask the owner to check the configured business time zone and refresh Today. If the briefing is unavailable, retry or review the report; selling can continue.
 
 Managers who also have cash-up access can see the previous day’s reviewed cash difference when every count has an independent review. An unavailable difference can mean a count is missing, pending review or the evidence changed. Open the cash-up report to review the records.
 
@@ -311,6 +325,8 @@ While a basket is still being edited, choose Undo last edit to reverse a recent 
 Manage > Today may also show a same-weekday sales comparison when four earlier complete, comparable trading days are verified. Expand the comparison to review the baseline and source dates. The comparison may be absent after a correction, a setup change or when trading history is incomplete. Review sales opens the briefing date in Sales report. Refresh to check updated figures.
 
 With accounting access, expand Posted POS gross profit to review revenue excluding tax and tips, posted cost of goods sold and the change against the four matching weekdays. Open a journal to review its source. Profit is unavailable when revenue and cost postings cannot be fully reconciled. The comparison does not identify price or product mix contributions.
+
+With Accounting and report access, expand Posted expenses to compare posted expense documents against the mean of four comparable weekdays. An inactive account can still appear when it has posted history. A percentage is unavailable when the four-day baseline is zero. Open a listed journal to review its source. Payroll, cost of goods sold and manual journals are excluded. Refresh Today if the comparison is unavailable or a correction has been made.
 
 With accounting access, expand Posted expense documents to review the largest changes for active expense accounts. The amount is compared with the median of the four matching weekdays. The percentage uses that positive median as its baseline. Open a source journal to check the posting. Payroll, cost of goods sold and manual journals are excluded. Accounts without a positive comparable baseline are omitted.
 
@@ -420,3 +436,7 @@ Open Manage > Sales report and find Slow movers. You need stock and report acces
 ### Open and attach cash-up proof
 
 Open Cash & close and select the submitted cash-up. Where attachment is available, choose Attach proof and select a PDF, JPG or PNG. The local Bar limit is 600 KB. The cloud limit is 8 MB. Choose View to open a saved proof. If the viewer is blocked, allow pop-ups or use the offered download and try again. Refresh the report if the proof list cannot be verified.
+
+### Local Bar · Practice controls
+
+In the separate Practice window, choose a practice owner PIN to create or resume the isolated workspace. Use the displayed practice owner ID and PIN to sign in. Choose Reset practice and type RESET_TRAINING to confirm a reset of Practice only. Choose Close practice window to return to live work. Keep the live Bar window open when needed.

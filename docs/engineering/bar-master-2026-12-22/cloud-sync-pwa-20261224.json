@@ -1,0 +1,10 @@
+{
+  "kind": "PWA owner reporting",
+  "command": "node --test owner projection, publication intent, request deadline and rendered briefing selections",
+  "scope": "Local fixtures and request mocks. Does not prove live mobile readback or expense/profit snapshot parity.",
+  "tests": 12,
+  "passed": 12,
+  "date": "2026-12-24",
+  "failed": 0,
+  "log": "cloud-sync-pwa-20261224.log"
+}

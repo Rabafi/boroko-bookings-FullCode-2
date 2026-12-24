@@ -61,20 +61,39 @@ export function groupSupportIncidents({ signals, installations, authorizedAuthor
       || now - at > windowMs || row.verified !== true || !CAUSES.has(row.cause) || !WORKFLOWS.has(row.workflow)
       || !CLASSES.has(row.failure_class)) continue
     const key = JSON.stringify([row.cause, app, component, row.workflow, row.failure_class])
-    const identity = JSON.stringify([key, authority, attempt])
+    // An attempt is scoped to an installation. Conflicting classifications
+    // for the same attempt cannot establish separate incidents or a cause.
+    const identity = JSON.stringify([authority, attempt])
     const previous = attempts.get(identity)
-    const resolvedAt = row.resolved === true && row.resolution_verified === true ? at : null
-    attempts.set(identity, { key, authority, first: previous ? Math.min(previous.first, at) : at,
-      last: previous ? Math.max(previous.last, at) : at,
-      resolvedAt: resolvedAt === null ? previous?.resolvedAt ?? null : Math.max(previous?.resolvedAt ?? 0, resolvedAt) })
+    const resolved = row.resolved === true && row.resolution_verified === true
+    if (!previous) {
+      attempts.set(identity, { key, authority, first: at, last: at, resolvedAt: resolved ? at : null })
+      continue
+    }
+    if (previous.key !== key) previous.key = null
+    previous.first = Math.min(previous.first, at)
+    if (at > previous.last) {
+      previous.last = at
+      previous.resolvedAt = resolved ? at : null
+    } else if (at === previous.last && !resolved) {
+      // Conflicting observations at the latest timestamp cannot prove a
+      // resolution. This is independent of input order.
+      previous.resolvedAt = null
+    }
   }
   const groups = new Map()
-  for (const entry of [...attempts.values()].sort((a, b) => a.first - b.first || compare(a.key, b.key))) {
+  for (const entry of [...attempts.values()].filter(entry => entry.key !== null)
+    .sort((a, b) => a.first - b.first || compare(a.key, b.key))) {
     if (!groups.has(entry.key)) groups.set(entry.key, { attempts: 0, resolved: 0, first: entry.first, last: entry.last, sites: new Set(), priorResolved: new Map(), recurrence: 0 })
     const group = groups.get(entry.key)
     group.attempts++; group.last = Math.max(group.last, entry.last); group.sites.add(entry.authority)
     if ((group.priorResolved.get(entry.authority) ?? Infinity) < entry.first) group.recurrence++
-    if (entry.resolvedAt !== null) { group.resolved++; group.priorResolved.set(entry.authority, Math.max(group.priorResolved.get(entry.authority) ?? 0, entry.resolvedAt)) }
+    if (entry.resolvedAt !== null) {
+      group.resolved++
+      // Attempts can overlap. Retain the earliest verified resolution so a
+      // later-resolving older attempt cannot hide a subsequent recurrence.
+      group.priorResolved.set(entry.authority, Math.min(group.priorResolved.get(entry.authority) ?? Infinity, entry.resolvedAt))
+    }
   }
   return [...groups.entries()].sort(([a], [b]) => compare(a, b)).map(([key, group]) => {
     const [cause, appVersion, componentVersion, workflow, failureClass] = JSON.parse(key)
@@ -109,7 +128,7 @@ export function projectSupportSnapshot(envelope, businessId, now = Date.now()) {
   }
   const freshness = /** @type {'known'|'stale'} */ (now - observed > 86400000 ? 'stale' : 'known')
   const serviceVersion = s.product_id === 'hospitality-pos' ? version(s.product_version) : null
-  return { businessId, revision: s.revision, observedAt: new Date(observed).toISOString(),
+  return { businessId, authorityId: s.authority_id, revision: s.revision, observedAt: new Date(observed).toISOString(),
     generation: Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : null,
     freshness, serviceVersion, versionReview: supportVersionReview(serviceVersion, freshness),
     licenceAssignment: assigned, licenceAcknowledged: ack, pendingOperations: pending,
@@ -214,4 +233,66 @@ export function supportDraftForSnapshot(snapshot, openCases) {
     `Last reporting receipt: ${show(snapshot.lastReportingReceipt)}; last Sync attempt: Unknown.`,
     `Last recovery evidence: ${show(snapshot.lastRecoveryEvidence)}. Incident history and protection coverage: Unknown.`,
     'Attempted safe steps: None recorded in this snapshot.', `Recommended next action: ${next}`].join('\n')
+}
+
+// Reviewed instructions for an operator to copy or follow locally. These are
+// deliberately read-only and never include commands, credentials or dispatch.
+/** @type {Readonly<Record<string, string>>} */
+const LOCAL_DIAGNOSTIC_STEPS = Object.freeze({
+  health: 'Open Manage → System Health and review the local service status.',
+  licence: 'Open Licensing and review the installation acknowledgement.',
+  recovery: 'Open Local Recovery and review the latest verified backup evidence.'
+})
+
+/** @param {string} [stepId] */
+export function supportDiagnosticInstructions(stepId) {
+  if (stepId !== undefined) return Object.hasOwn(LOCAL_DIAGNOSTIC_STEPS, stepId) ? LOCAL_DIAGNOSTIC_STEPS[stepId] : null
+  return Object.entries(LOCAL_DIAGNOSTIC_STEPS).map(([id, label]) => ({ id, label }))
+}
+
+/** Prepare a local review only. The caller must supply current server-verified
+ * permissions and scope; this is never an authorization or dispatch endpoint.
+ * @param {any} input */
+export function planSupportDiagnosticRequest({ snapshot, actorId, permissions, requestId, reason, expiresAt, confirmed, now = Date.now() }) {
+  const current = refreshSupportSnapshotFreshness(snapshot, now)
+  const expiry = time(expiresAt)
+  if (!current || current.freshness !== 'known' || !token(current.businessId) || !token(current.authorityId) || !token(actorId) || !token(requestId)
+    || !Array.isArray(permissions) || !permissions.includes('command_central.support.manage')
+    || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500
+    || expiry === null || expiry <= now || expiry - now > 86400000 || confirmed !== true) return null
+  return { requestId, businessId: current.businessId, authorityId: current.authorityId, actorId,
+    snapshotRevision: current.revision, reason: reason.trim(), createdAt: new Date(now).toISOString(), expiresAt: new Date(expiry).toISOString(),
+    status: 'local-only', instructions: supportDiagnosticInstructions() }
+}
+
+/** Project only verified transport evidence matching the exact request scope.
+ * A local plan cannot establish delivery or acknowledgement by itself.
+ * @param {any} plan @param {any} evidence @param {number} [now] */
+export function supportDiagnosticRequestState(plan, evidence, now = Date.now()) {
+  if (!plan || plan.status !== 'local-only' || !Number.isFinite(now)) return 'unknown'
+  const expiry = time(plan.expiresAt), created = time(plan.createdAt)
+  if (expiry === null || created === null || created > now || expiry <= created) return 'unknown'
+  if (evidence && evidence.verified === true && evidence.requestId === plan.requestId
+    && evidence.businessId === plan.businessId && evidence.authorityId === plan.authorityId) {
+    const at = time(evidence.observedAt)
+    if (at !== null && at >= created && at <= now && at < expiry && ['queued', 'delivered', 'acknowledged', 'failed'].includes(evidence.status)) return evidence.status
+  }
+  return now >= expiry ? 'expired' : 'local-only'
+}
+
+/** Limit prior resolutions to verified history for this exact company and
+ * authority, with a matching version. Unavailable history stays unknown.
+ * @param {any} snapshot @param {unknown} history @param {number} [now] */
+export function supportCaseReviewContext(snapshot, history, now = Date.now()) {
+  const current = refreshSupportSnapshotFreshness(snapshot, now)
+  if (!current || !token(current.businessId) || !token(current.authorityId) || !current.serviceVersion || !Array.isArray(history)) return []
+  return history.filter(row => {
+    const resolved = time(row?.resolvedAt)
+    return row && row.verified === true && row.businessId === current.businessId
+      && row.authorityId === current.authorityId && row.serviceVersion === current.serviceVersion
+      && token(row.caseId) && typeof row.resolution === 'string' && row.resolution.trim().length > 0
+      && row.resolution.trim().length <= 1000 && resolved !== null && resolved <= now
+  })
+    .map(row => ({ caseId: row.caseId, resolution: row.resolution.trim(), resolvedAt: row.resolvedAt }))
+    .sort((a, b) => Date.parse(b.resolvedAt) - Date.parse(a.resolvedAt) || compare(a.caseId, b.caseId))
 }
