@@ -1,0 +1,102 @@
+{
+  "scope": "Synthetic mounted component fixtures at 1366×768. No customer data, installed proof or guide approval.",
+  "source_sha256_lf": {
+    "src/renderer/src/components/hospitality-pos/HposManageHub.jsx": "eaaa402b7a83cf458f38dabbd2165673efd84dc8f3e9f231948655eb422c3408",
+    "src/renderer/src/components/hospitality-pos/bar-local/BarTodayOverview.jsx": "54625317e6b83b2ed48c5bd2658b092710d6460366dbdfb47b41dc4d4864f9e2",
+    "src/renderer/src/components/hospitality-pos/HposTerminal.jsx": "4f9e4970e72b4ac98aade33dd46336d9be844fc40f7d02571c58c08b168ea240",
+    "src/renderer/src/components/hospitality-pos/HposMenu.jsx": "f1fa2b77697d70b2102d03e23ba504f73d12986b6ecb35dd07c630e29ecea1f8",
+    "src/renderer/src/components/hospitality-pos/HposSystemHealth.jsx": "1b6dfa85025047b504950913d8327125af22081c20192e1484120f9625ee3287",
+    "src/renderer/src/styles/hospitality-pos.css": "7d70322d13014218432256c19fd73553596c8948ccd9ac49055836ba29886977",
+    "src/renderer/src/components/hospitality-pos/bar-local/catalogue-price-tools.css": "653e85f6a90644ddfce3d43f859a1eea6c2b983165219103876ba622c078ebeb"
+  },
+  "results": [
+    {
+      "name": "today",
+      "caption": "Current business-day overview, recommended action and previous-day briefing.",
+      "points": [
+        [
+          105,
+          225
+        ],
+        [
+          105,
+          402
+        ],
+        [
+          105,
+          727
+        ]
+      ],
+      "raw_sha256": "55e7d4bac49b1400e2eed319cc967c7df295cc8c9db5584497faf514e5d2dbd8",
+      "annotated_sha256": "06df87e13837b680ef12375f2170e1cb50045e304cfc7ab527b2848ca201f3ac"
+    },
+    {
+      "name": "sell",
+      "caption": "Compact Sell controls, Till access and product price check.",
+      "points": [
+        [
+          103,
+          8
+        ],
+        [
+          24,
+          78
+        ],
+        [
+          23,
+          203
+        ]
+      ],
+      "raw_sha256": "4a7ad5949c5bb66ee5b6da93e1bf4cd13733a837ac2c0aef7b0a9f66ce243d80",
+      "annotated_sha256": "6f89617c455b6d9896f156675782915f9e8d81ae5d66aa86420428eefda811af"
+    },
+    {
+      "name": "price-tools",
+      "caption": "Product price review sheet, selection controls and close action.",
+      "points": [
+        [
+          734,
+          12
+        ],
+        [
+          752,
+          338
+        ],
+        [
+          1257,
+          19
+        ]
+      ],
+      "raw_sha256": "22eaee4345f7c1bb2387b6b772b602a63d5f7b773061d166bbf61774e9cc2f6e",
+      "annotated_sha256": "ca92d3d3caca05076008343a06b3cfc79e20d125085d71837ab21b070abccebc"
+    },
+    {
+      "name": "devices",
+      "caption": "Local receipt printer, scanner, drawer, card terminal and display settings.",
+      "points": [
+        [
+          18,
+          10
+        ],
+        [
+          18,
+          150
+        ],
+        [
+          18,
+          365
+        ],
+        [
+          18,
+          485
+        ],
+        [
+          18,
+          558
+        ]
+      ],
+      "raw_sha256": "4ea6d54485709167f3670142fa985cb00e40f2c3b7a0ee7e08af67d0476c2992",
+      "annotated_sha256": "1c9ae5f12e1e9af8406138f349018f75a5dc7e7b6271f73132a96f1757bceb20"
+    }
+  ]
+}

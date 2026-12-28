@@ -270,3 +270,28 @@ The current producer still publishes v1, so no customer workflow has changed.
 When v2 is enabled after receiver and consent qualification, update the phone
 reporting guidance and approved guides to explain covered and unavailable
 expense, profit and product figures. Independent review remains required.
+
+### Staff clock-in and Till unlock, 26 December 2026
+
+Draft guidance now covers selecting a staff account in Unlock Till and recording the signed-in operator’s attendance in My Shift. The focused roster checks passed 3/3, including source-level request fencing. Existing S53 is a dialog reference and needs recapture against the changed candidate. Independent approval and packaged offline verification remain open. See `remediation-impact-2026-12-26-staff-clock-in.md`.
+
+### Products price tools, 26 December 2026
+
+Draft guidance points owners to More and the verified recent batch picker. Focused history and component parsing checks passed 3/3. Capture the dialog and history states with fictional data before independent approval. See remediation-impact-2026-12-26-product-price-tools.md.
+
+### Settings, Today and Sell, 26 December 2026
+
+Draft guidance covers Practice, the trading-hours editor, current Today metrics and previous-day briefing, Sell display and suggestions, and manager PIN cancellation. Source behavior was inspected. New captures and independent approval remain pending. See remediation-impact-2026-12-26-settings-today-sell.md.
+
+### Synthetic Bar review, 27 December 2026
+
+The [review set](assets/screenshots/review-20261227/manifest.json) records raw and
+numbered annotated captures of Today, Sell, product price review and Devices at
+1366 × 768. Focused mounted tests also exercised narrow and 125% zoom layouts.
+The screens use fictional local responses. Installed behavior, physical hardware
+and independent guide approval remain open. Approved PDFs and manifest are unchanged.
+The capture tests accept `BAR_SYNTHETIC_CAPTURE_RUN` with a new run name. The
+annotation script refuses to overwrite its review directory.
+After capture, the briefing retry confirmation was updated to disclose the
+saved accounting consent. The capture manifest retains the source hashes from
+the review set. The Today layout shown was unchanged.

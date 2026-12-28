@@ -1,5 +1,6 @@
 // @ts-check
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { loadVerifiedPriceHistory } from './cataloguePriceHistory.js'
 import { isPriceBatchId, isPriceReversalConfirmed, verifiedPriceReversalPreview } from './cataloguePriceReversal.js'
 
 /** @type {import('react').CSSProperties} */
@@ -7,9 +8,13 @@ const fieldStyle = { display: 'block', margin: '10px 0' }
 /** @type {import('react').CSSProperties} */
 const inputStyle = { display: 'block', boxSizing: 'border-box', width: 'min(100%, 26rem)', padding: '6px 8px', marginTop: 4 }
 
-/** @param {{bridge:any,businessId:string,outletId:string,staffId:string,journal:any[]|null,busy:boolean,setBusy:(v:boolean)=>void,readJournal:()=>Promise<void>,onApplied:()=>Promise<void>}} props */
-export default function CataloguePriceReversal({ bridge, businessId, outletId, staffId, journal, busy, setBusy, readJournal, onApplied }) {
+/** @param {{bridge:any,businessId:string,outletId:string,staffId:string,journal:any[]|null,busy:boolean,setBusy:(v:boolean)=>void,readJournal:()=>Promise<void>,onApplied:()=>Promise<void>,historyRevision:number,catalogueVerified:boolean}} props */
+export default function CataloguePriceReversal({ bridge, businessId, outletId, staffId, journal, busy, setBusy, readJournal, onApplied, historyRevision, catalogueVerified }) {
   const [source, setSource] = useState('')
+  const [history, setHistory] = useState(/** @type {Awaited<ReturnType<typeof loadVerifiedPriceHistory>>} */ ([]))
+  const [historyError, setHistoryError] = useState('')
+  const [historyReload, setHistoryReload] = useState(0)
+  const [historyLoading, setHistoryLoading] = useState(true)
   const [preview, setPreview] = useState(/** @type {any} */ (null))
   const [reason, setReason] = useState('')
   const [pin, setPin] = useState('')
@@ -21,6 +26,16 @@ export default function CataloguePriceReversal({ bridge, businessId, outletId, s
     setSource(''); setPreview(null); setReason(''); setPin(''); setMessage(''); setPending(null); setBusy(false)
     return () => { generation.current += 1 }
   }, [bridge, businessId, outletId, staffId, setBusy])
+  useEffect(() => {
+    let active = true
+    setHistory([]); setHistoryError(''); setHistoryLoading(true)
+    void loadVerifiedPriceHistory(bridge, { businessId, outletId, staffId }).then((rows) => {
+      if (active) setHistory(rows)
+    }).catch((error) => {
+      if (active) setHistoryError(error?.message || 'Price history is unavailable. Refresh to retry.')
+    }).finally(() => { if (active) setHistoryLoading(false) })
+    return () => { active = false }
+  }, [bridge, businessId, outletId, staffId, historyRevision, historyReload])
   /** @param {number} started */
   const finish = async (started) => {
     if (generation.current !== started) return
@@ -30,7 +45,7 @@ export default function CataloguePriceReversal({ bridge, businessId, outletId, s
   const scoped = (entry) => entry?.scope?.business_id === businessId && entry?.scope?.outlet_id === outletId && entry?.scope?.actor_staff_id === staffId
   const review = async () => {
     const sourceId = source.trim().toLowerCase()
-    if (busy || !journal || journal.length || pending || !isPriceBatchId(sourceId)) return
+    if (!catalogueVerified || busy || !journal || journal.length || pending || !isPriceBatchId(sourceId)) return
     const started = generation.current
     setBusy(true); setPreview(null); setMessage('')
     try {
@@ -41,7 +56,7 @@ export default function CataloguePriceReversal({ bridge, businessId, outletId, s
     finally { if (generation.current === started) setBusy(false) }
   }
   const confirm = async () => {
-    if (!preview || busy || !journal || journal.length || pending || !reason.trim() || !/^\d{4,12}$/.test(pin)) return
+    if (!catalogueVerified || !preview || busy || !journal || journal.length || pending || !reason.trim() || !/^\d{4,12}$/.test(pin)) return
     const started = generation.current
     const operationId = crypto.randomUUID(), sourceId = preview.source_operation_id
     const payload = { source_operation_id: sourceId, preview_hash: preview.preview_hash, reason: reason.trim() }
@@ -78,11 +93,20 @@ export default function CataloguePriceReversal({ bridge, businessId, outletId, s
   }
   return <section aria-label="Reverse a confirmed price batch" style={{ borderTop: '1px solid #d7c4ba', marginTop: 16, paddingTop: 8 }}>
     <h3>Reverse a confirmed price batch</h3>
-    <p>Enter the saved batch operation ID to review a prospective reversal dated today. Prices must still match the confirmed batch. A different authorised manager must approve.</p>
+    <p>Choose a verified batch from this outlet’s recent audit history. Prices must still match the confirmed batch. A different authorised manager must approve.</p>
     {journal?.filter(entry => entry.command === 'catalogue.price.reverse').map(entry => <button key={entry.operation_id} type="button" disabled={busy || !scoped(entry)} onClick={() => void recover(entry.operation_id)}>Check saved reversal {entry.operation_id}</button>)}
     {pending && <p role="alert">Reversal {pending.operationId} is awaiting confirmation. <button type="button" disabled={busy} onClick={() => void recover(pending.operationId, pending.sourceId)}>Check original reversal</button></p>}
-    <fieldset disabled={busy || !journal || journal.length > 0 || !!pending || !businessId || !outletId || !staffId} style={{ padding: 12, border: '1px solid #d7c4ba', borderRadius: 8 }}>
-      <label style={fieldStyle}>Original batch operation ID <input style={inputStyle} value={source} onChange={event => { setSource(event.target.value); setPreview(null); setPin(''); setMessage('') }} /></label>
+    <fieldset disabled={busy || !catalogueVerified || !journal || journal.length > 0 || !!pending || !businessId || !outletId || !staffId} style={{ padding: 12, border: '1px solid #d7c4ba', borderRadius: 8 }}>
+      {historyLoading && <p role="status">Loading verified price history…</p>}
+      {historyError && <p role="alert">{historyError} <button type="button" onClick={() => setHistoryReload(value => value + 1)}>Refresh history</button></p>}
+      {!historyLoading && !historyError && !history.length && <p>No confirmed batches were found in this outlet’s recent history.</p>}
+      <label style={fieldStyle}>Confirmed price batch <select style={inputStyle} value={history.some(row => row.operationId === source) ? source : ''} onChange={event => { setSource(event.target.value); setPreview(null); setPin(''); setMessage('') }}>
+        <option value="">Choose a verified batch</option>
+        {history.map(row => <option key={row.operationId} value={row.operationId}>{row.effectiveDate} · {row.productCount} product{row.productCount === 1 ? '' : 's'} · {row.reason || 'Price batch'} · {row.createdAt}</option>)}
+      </select></label>
+      <details><summary>Find an older batch by reference</summary>
+        <label style={fieldStyle}>Original batch operation ID <input style={inputStyle} value={source} onChange={event => { setSource(event.target.value.trim().toLowerCase()); setPreview(null); setPin(''); setMessage('') }} /></label>
+      </details>
       <button type="button" disabled={!isPriceBatchId(source.trim())} onClick={() => void review()}>Review reversal</button>
       {preview && <div><h4>Review restoration for {preview.effective_date}</h4><p>Business-wide catalogue</p>
         {preview.rows.map(row => <p key={row.product_id}>{row.name || row.product_id} · {row.old_price} → {row.new_price} · version {row.expected_version}</p>)}

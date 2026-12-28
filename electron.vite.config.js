@@ -43,7 +43,12 @@ const makeConfig = (development) => defineConfig({
     plugins: [react(), {
       name: 'startup-product-style',
       transformIndexHtml(html) {
-        return html.replace('<html>', `<html data-startup-product="${productId}">`)
+        let next = html.replace('<html>', `<html data-startup-product="${productId}">`)
+        if (development) {
+          // Vite's React preamble is an inline module script; dev CSP must allow it.
+          next = next.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
+        }
+        return next
       }
     }],
     build: {

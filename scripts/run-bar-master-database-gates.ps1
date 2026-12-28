@@ -36,6 +36,7 @@ $selections = @{
     'db-void-tip-conservation.test.mjs',
     'db-expenses-feature-gate.test.mjs',
     'db-workforce.test.mjs',
+    'db-basic-self-attendance.test.mjs',
     'db-concurrency.test.mjs',
     'api-cloud-sync.test.mjs',
     'reporting-scenarios.test.mjs',
@@ -64,6 +65,8 @@ $selections = @{
     'db-catalogue-price-reversal.test.mjs',
     'db-sales-suggestions.test.mjs',
     'db-published-daily-briefing.test.mjs'
+    'db-published-briefing-accounting.test.mjs',
+    'db-qualification-next36-journal-guard.test.mjs',
     'db-posted-product-profit.test.mjs',
     'db-return-product-profit.test.mjs',
     'db-trading-calendar.test.mjs',
@@ -76,6 +79,7 @@ $selections = @{
   B = @(
     'cloud-sync.test.mjs',
     'owner-receiver.test.mjs',
+    'owner-briefing-delivery.test.mjs',
     'db-tab-split-merge.test.mjs',
     'db-tab-repeat.test.mjs',
     'db-tabs-cashup.test.mjs',

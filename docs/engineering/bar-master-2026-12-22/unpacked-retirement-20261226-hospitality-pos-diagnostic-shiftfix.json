@@ -1,0 +1,13 @@
+﻿{
+    "target":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-shiftfix\\win-unpacked",
+    "installer":  "C:\\Users\\Botswapelo Studios\\Documents\\Work\\Tsa Bonno HospitalityOS\\dist\\hospitality-pos-diagnostic-shiftfix\\Tsa-Bonno-Restaurant-Bar-POS-1.5.8-x64.exe",
+    "installer_sha256":  "6D8FE8F285A19ABA3280998EC4ACF20310C0182EC101B44E51261A50721AAF22",
+    "archive_files":  2531,
+    "bytes":  729452160,
+    "manifest_sha256":  "2e548b9b52b2895ded47260819bf67476eb0a36080fa53f10dcafa02581ab90c",
+    "exclusive_binary_probes":  44,
+    "free_before":  4000169984,
+    "status":  "retired_verified_duplicate",
+    "free_after":  4734091264,
+    "observed_delta":  733921280
+}

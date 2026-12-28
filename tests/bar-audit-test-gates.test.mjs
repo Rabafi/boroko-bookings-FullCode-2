@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { childProcessExitCode } from '../scripts/test-run-result.mjs'
 import { BAR_TEST_SHARD_SIZE, BAR_TEST_WORKERS, collectBarTests, createBarTestShards, runBarSuite } from './run-bar-suite.mjs'
 import { rejectsSqlState } from './helpers/sql-state.mjs'
@@ -61,6 +62,18 @@ test('Bar gate invokes Node tests without a shell and propagates failure', () =>
   assert.equal(invocation[2].shell,false)
   assert.equal(invocation[1][1],`--test-concurrency=${BAR_TEST_WORKERS}`)
   assert.match(invocation[1][2],/bar-example\.test\.mjs$/)
+})
+
+test('Bar worker override is bounded and supports serial execution', () => {
+  const run = (workers) => spawnSync(process.execPath, ['--input-type=module', '-e',
+    "import { BAR_TEST_WORKERS } from './tests/run-bar-suite.mjs'; console.log(BAR_TEST_WORKERS)"],
+  { encoding: 'utf8', env: { ...process.env, BAR_TEST_WORKERS: workers }, shell: false })
+  const serial = run('1')
+  assert.equal(serial.status, 0, serial.stderr)
+  assert.equal(serial.stdout.trim(), '1')
+  const invalid = run('5')
+  assert.notEqual(invalid.status, 0)
+  assert.match(invalid.stderr, /BAR_TEST_WORKERS must be an integer from 1 to 4/)
 })
 
 test('Bar gate runs every bounded shard after a failure and returns failure', () => {

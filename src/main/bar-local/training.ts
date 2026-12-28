@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { verifyServerPayload } from './serverSetup.js'
@@ -53,6 +53,7 @@ const run: Runner = (binary, args, env, cwd, signal) => new Promise((resolve, re
   if (signal?.aborted) { reject(new Error('Practice setup was cancelled.')); return }
   const log = path.join(path.dirname(env.BAR_LOCAL_PG_DATA_DIR ?? path.join(cwd, 'pg-data')), 'practice-preparation.log')
   const descriptor = openSync(log, 'a', 0o600)
+  const offset = fstatSync(descriptor).size
   const child = spawn(binary, args, { env, cwd, windowsHide: true, stdio: ['ignore', descriptor, descriptor] })
   let settled = false
   const finish = (error?: Error) => {
@@ -68,10 +69,17 @@ const run: Runner = (binary, args, env, cwd, signal) => new Promise((resolve, re
   child.once('exit', code => {
     if (signal?.aborted || timedOut) { finish(new Error('Practice preparation stopped. Resume setup in the practice window.')); return }
     if (code === 0) { finish(); return }
-    const detail = readFileSync(log, 'utf8').slice(-1800).replace(/[a-f0-9]{32,}/gi, '[redacted]')
+    const detail = readFileSync(log).subarray(offset).toString('utf8').slice(-1800).replace(/[a-f0-9]{32,}/gi, '[redacted]')
     finish(new Error(`Practice preparation failed in ${path.basename(binary)} (exit ${code}). ${detail}`))
   })
 })
+
+/** Identify the Windows privilege-reduction failure without bypassing it. */
+export function isPracticeRestrictedTokenStartFailure(error: unknown, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' && error instanceof Error
+    && /Practice preparation failed in pg_ctl\.exe\b/i.test(error.message)
+    && /pg_ctl: could not create restricted token: error code 87\b/i.test(error.message)
+}
 
 /** A completely separate cluster, credentials, service and client profile; no live clone. */
 export class TrainingSupervisor {
@@ -217,7 +225,12 @@ export class TrainingSupervisor {
           writeFileSync(conf, `\nlisten_addresses='127.0.0.1'\nport=${state.dbPort}\nfsync=on\nfull_page_writes=on\nsynchronous_commit=on\n`, { flag: 'a' })
         } finally { rmSync(passwordFile, { force: true }) }
       }
-      await exec(binary('pg_ctl'), ['-D', this.data, '-l', path.join(this.root, 'postgres.log'), '-w', 'start'], this.env, this.root)
+      try {
+        await exec(binary('pg_ctl'), ['-D', this.data, '-l', path.join(this.root, 'postgres.log'), '-w', 'start'], this.env, this.root)
+      } catch (error) {
+        if (!isPracticeRestrictedTokenStartFailure(error, process.platform) || this.cancellation?.signal.aborted) throw error
+        throw new Error('Windows could not start the protected Practice database. Preserve the Practice profile and retry from a normal Windows user session. If the problem continues, contact authorised support.', { cause: error })
+      }
       this.assertOwnedCluster()
       await exec(node, [path.join(serviceRoot, 'scripts', 'provision-local.mjs')], this.env, serviceRoot)
       if (await healthy()) throw new Error('An unowned Practice service is already running. Preserve the profile and contact authorised support.')

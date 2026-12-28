@@ -520,7 +520,7 @@ test('preload IPC exposes only the fixed local adapter operations', async () => 
       'barLocal:serverSetupCreateTillFreshnessChallenge', 'barLocal:serverSetupStartReplacementImport', 'barLocal:serverSetupImportReplacementJournal', 'barLocal:serverSetupReplayReplacementOperation',
       'barLocal:serverSetupReplacementImportStatus', 'barLocal:serverSetupResetFailedReplacementImport', 'barLocal:selectLocalBarWorkspace', 'barLocal:selectCloudWorkspace',
       'barLocal:showWorkspaceChooser', 'barLocal:openLocalBarWorkspace', 'barLocal:setupOwner', 'barLocal:pairDevice',
-      'barLocal:reconnectServer', 'barLocal:resumeProvisioning', 'barLocal:login', 'barLocal:getServingPrincipal',
+      'barLocal:reconnectServer', 'barLocal:resumeProvisioning', 'barLocal:login', 'barLocal:getServingPrincipal', 'barLocal:getServingSession',
       'barLocal:getNetworkPolicy', 'barLocal:activateTillOperator', 'barLocal:deactivateTillOperator', 'barLocal:verifyManagerPin',
       'barLocal:consumePostSetupNotice', 'barLocal:recoverOwnerPassword', 'barLocal:changeOwnerEmail', 'barLocal:logout',
       'barLocal:startPairing', 'barLocal:query', 'barLocal:dailyBriefing', 'barLocal:listDisplays', 'barLocal:listPrinters',

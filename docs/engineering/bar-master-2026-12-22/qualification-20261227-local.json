@@ -1,0 +1,50 @@
+{
+  "recorded_on": "2026-12-27",
+  "scope": "Local source and isolated synthetic fixtures only",
+  "database_0297_A": {
+    "exit": 0,
+    "tests_passed": 118,
+    "seconds": 2137.3,
+    "free_before_bytes": 4321005568,
+    "free_after_bytes": 4033425408,
+    "log": "db-a-0297-20261226.log",
+    "log_sha256": "40F86510D03A3330F19E20F30B67E6C4B5330FBDEDEA5DA15C4EA212F9626132"
+  },
+  "database_0297_B": {
+    "status": "blocked_before_start",
+    "free_bytes": 4033392640,
+    "minimum_bytes": 4294967296
+  },
+  "current_0298": {
+    "service_contract_typescript_build": "passed",
+    "focused_briefing_tests": "10/10 passed",
+    "migration_generation_check": "passed",
+    "source_cost_reconciliation": "Guard added and generator verified. Guarded PostgreSQL regression not run.",
+    "signed_owner_receiver_test": "Synthetic integration test added. Guarded PostgreSQL execution remains open.",
+    "postgresql_qualification": "not run",
+    "installed_upgrade": "not run",
+    "full_bar_suite": "not run on final source"
+  },
+  "focused_ui_20261227": {
+    "today_products_devices": "3/3 rendered tests passed",
+    "sell": "1/1 rendered test passed",
+    "replenishment_preview": "1/1 rendered test passed twice",
+    "viewport": "1366x768 and smaller, including 125% zoom",
+    "evidence": "docs/bar-manual/assets/screenshots/review-20261227/manifest.json",
+    "scope": "Synthetic mounted components, no installed or hardware proof"
+  },
+  "practice_security": {
+    "focused_tests": "12 passed, 1 real-cluster test skipped",
+    "result": "Restricted-token failure preserves profile and fails closed. No direct PostgreSQL bypass.",
+    "windows_error_87": "Installed Practice setup still requires verification in a normal Windows session"
+  },
+  "stage_verify_only": {
+    "exit": 1,
+    "reason": "Staged payload is stale",
+    "staged_source_fingerprint": "c6a615a5a759abd60d81ec0af85cc1f18a3a73c827b1c6f271843bf1f7b13e5d",
+    "observed_source_fingerprint": "e8ef7279ccd12cc2d32272b50105b7e37ca9366e7eaba1ab3a596af5167c7a5d"
+  },
+  "guides": { "exit": 1, "passed": 10, "failed": 1, "skipped": 1, "reason": "Approved manifest is 1.5.7 and application is 1.5.8" },
+  "current_installer": "Not built or qualified",
+  "production_changes": false
+}

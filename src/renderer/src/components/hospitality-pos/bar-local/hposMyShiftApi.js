@@ -68,7 +68,7 @@ export function createLocalHposMyShiftApi(bridge, scope = {}) {
       if (recovered?.outcome !== 'committed_local') throw Object.assign(new Error(recovered?.error?.message || 'The saved shift start is unresolved. Retry the same operation.'), { outcome: recovered?.outcome || 'unknown' })
       return confirmOpenShift(recovered)
     }
-    if (legacyAttempt) throw new Error('The older saved shift start has no recoverable amount or open journal entry. Refresh My Shift and ask a manager to verify the original operation before starting another shift.')
+    if (legacyAttempt) throw new Error('The saved shift start has no recoverable amount or open journal entry. Refresh My Shift and ask a manager to verify the original operation before starting another shift.')
     const result = await bridge.command({ command: 'shift.open', operation_id: operationId, payload: { opening_float: String(openingFloat) } })
     if (result?.outcome !== 'committed_local') throw Object.assign(new Error(result?.error?.message || 'The local service did not confirm the shift start. Check saved operations before trying again.'), { outcome: result?.outcome || 'unknown' })
     return confirmOpenShift(result)

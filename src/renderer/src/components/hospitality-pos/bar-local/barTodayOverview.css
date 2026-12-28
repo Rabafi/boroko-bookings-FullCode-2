@@ -1,0 +1,26 @@
+.bar-today-overview { color: var(--bb-text, #35242c); display: grid; gap: 14px; }
+.bar-today-overview > header, .bar-today-recommendation { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.bar-today-overview h2, .bar-today-overview h3, .bar-today-overview p { margin: 0; }
+.bar-today-overview h2 { font-size: clamp(1.5rem, 2.5vw, 2rem); line-height: 1.2; }
+.bar-today-overview p { font-size: .9rem; line-height: 1.5; color: #62545c; }
+.bar-today-overview .bar-today-eyebrow { font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #81452f; }
+.bar-today-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.bar-today-metrics article { min-width: 0; padding: 14px; border: 1px solid #e3d8dc; background: #fff; border-radius: 12px; }
+.bar-today-metrics h3 { font-size: .82rem; font-weight: 600; color: #62545c; }
+.bar-today-metrics strong { display: block; margin: 6px 0; font-size: 1.12rem; line-height: 1.3; overflow-wrap: anywhere; }
+.bar-today-metrics p { font-size: .78rem; }
+.bar-today-recommendation { padding: 14px 16px; background: #fff7ef; border: 1px solid #e8cdb7; border-radius: 12px; }
+.bar-today-recommendation strong { display: block; margin: 3px 0; overflow-wrap: anywhere; }
+.bar-today-overview button { min-height: 40px; padding: 8px 14px; border-radius: 9px; font-weight: 650; }
+.bar-today-secondary { border: 1px solid #d7c9c8; background: white; color: #57434b; }
+.bar-today-overview .bar-today-inline { min-height: 32px; padding: 4px 0; color: #86432f; text-decoration: underline; }
+.bar-previous-briefing { display: grid; gap: 8px; padding: 12px 0; font-size: .9rem; }
+.bar-previous-briefing small { display: block; color: #62545c; }
+.bar-previous-briefing > div:last-child { display: flex; flex-wrap: wrap; gap: 8px; }
+.bar-previous-briefing button { border: 1px solid #d7c9c8; border-radius: 8px; padding: 5px 10px; font-size: .85rem; }
+.bar-today-primary { border: 1px solid #a9472f; background: #a9472f; color: white; }
+.bar-today-overview button:focus-visible { outline: 3px solid #8b462e; outline-offset: 3px; }
+.bar-today-details { border-top: 1px solid #e3d8dc; padding: 10px 0; }
+.bar-today-details > summary { cursor: pointer; font-weight: 650; font-size: .9rem; color: #57434b; }
+@media (max-width: 900px) { .bar-today-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .bar-today-metrics { grid-template-columns: 1fr; } }

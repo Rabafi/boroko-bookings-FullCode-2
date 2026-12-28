@@ -50,7 +50,7 @@ test('P0: real Main Server capabilities match both clients and every incompatibl
   const s = { ...setup.body, device_token: setup.stagedDeviceToken }
   const migrations = readdirSync(migrationDir).filter(name => /^\d{4}_.+\.sql$/.test(name)).sort()
   const latestMigration = migrations.at(-1)
-  assert.equal(latestMigration, '0296_trading_calendar.sql')
+  assert.equal(latestMigration, '0298_published_briefing_accounting.sql')
 
   // Capture the actual capability response from the real isolated HTTP service.
   const response = await fetch(`${h.baseUrl}/v1/capabilities`)
@@ -82,8 +82,8 @@ test('P0: real Main Server capabilities match both clients and every incompatibl
     assert.ok(LEGACY_ALLOWED_QUERIES.has(name), `legacy allowlist ${name}`)
   }
   const installed = (await h.migrator.query(`SELECT version FROM bar_local.schema_migrations
-    WHERE version LIKE '0295_%' OR version LIKE '0296_%' ORDER BY version`)).rows.map(row => row.version)
-  assert.deepEqual(installed, ['0295_posted_direct_return_product_profit_evidence.sql', '0296_trading_calendar.sql'])
+    WHERE version LIKE '0295_%' OR version LIKE '0296_%' OR version LIKE '0297_%' OR version LIKE '0298_%' ORDER BY version`)).rows.map(row => row.version)
+  assert.deepEqual(installed, ['0295_posted_direct_return_product_profit_evidence.sql', '0296_trading_calendar.sql', '0297_basic_self_attendance.sql', '0298_published_briefing_accounting.sql'])
   const dispatchDefinitions = new Map((await h.migrator.query(`SELECT proname, pg_get_functiondef(oid) AS definition
     FROM pg_proc WHERE pronamespace = 'bar_local'::regnamespace
       AND proname IN ('query_dispatch', 'query_dispatch_before_trading_calendar', 'query_dispatch_before_return_profit', 'query_dispatch_before_product_profit')`)).rows

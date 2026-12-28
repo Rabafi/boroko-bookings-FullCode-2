@@ -12,7 +12,9 @@ export function collectBarTests(entries) {
 // Bound both Windows command length and simultaneous browser/test processes.
 // Shards run sequentially and every file remains in the required gate.
 export const BAR_TEST_SHARD_SIZE = 16
-export const BAR_TEST_WORKERS = 4
+const requestedWorkers = process.env.BAR_TEST_WORKERS || '4'
+if (!/^[1-4]$/.test(requestedWorkers)) throw new Error('BAR_TEST_WORKERS must be an integer from 1 to 4.')
+export const BAR_TEST_WORKERS = Number(requestedWorkers)
 export function createBarTestShards(files) {
   const shards = []
   for (let offset = 0; offset < files.length; offset += BAR_TEST_SHARD_SIZE) {
@@ -41,6 +43,9 @@ export const BAR_LOCAL_SUITE_FILES = [
   'bar-local/daily-expense-briefing.test.mjs',
   'bar-local/daily-briefing-store.test.mjs',
   'bar-local/briefing-parity.test.mjs',
+  'bar-local/briefing-publish-contract.test.mjs',
+  'bar-local/next36-journal-guard-contract.test.mjs',
+  'bar-local/published-briefing-intent.test.mjs',
   'bar-local/today-accounting-checks.test.mjs',
   'bar-local/bar-recovery-owner-guidance.test.mjs',
   'bar-local/owner-addon-preferences.test.mjs',
@@ -55,6 +60,27 @@ export const BAR_LOCAL_SUITE_FILES = [
   'bar-local/connectivity-network-boundary.test.mjs',
   'bar-local/terminal-local-network.test.mjs',
   'bar-local/renderer-network-guard.test.mjs',
+  'bar-local/manage-pin-rendered.test.mjs',
+  'bar-local/catalogue-price-history.test.mjs',
+  'bar-local/device-pending-state.test.mjs',
+  'bar-local/device-diagnostics.test.mjs',
+  'bar-local/shared-till-lock-rendered.test.mjs',
+  'bar-local/device-settings-rendered.test.mjs',
+  'bar-local/receipt-email-identity.test.mjs',
+  'bar-local/session-staff-identity.test.mjs',
+  'bar-local/serving-session-view.test.mjs',
+  'bar-local/settings-addon-receipt.test.mjs',
+  'bar-local/recovery-navigation.test.mjs',
+  'bar-local/reviewed-replenishment-draft.test.mjs',
+  'bar-local/replenishment-preview-rendered.test.mjs',
+  'bar-local/staff-clock-in-self.test.mjs',
+  'bar-local/paid-basic-shift-readback-rendered.test.mjs',
+  'bar-local/till-staff-roster.test.mjs',
+  'bar-local/till-readiness.test.mjs',
+  'bar-local/today-overview.test.mjs',
+  'bar-local/today-overview-rendered.test.mjs',
+  'bar-local/catalogue-price-tools-rendered.test.mjs',
+  'bar-local/sell-compact-controls-rendered.test.mjs',
   'bar-local/renderer-network-electron.test.mjs',
   'bar-local/dec21-next12-reports-certified.test.mjs',
   'bar-local/sales-suggestions.test.mjs',

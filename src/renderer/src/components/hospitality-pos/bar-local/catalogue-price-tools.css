@@ -1,0 +1,73 @@
+.catalogue-price-dialog {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(40rem, 100%);
+  max-width: 100%;
+  height: auto;
+  max-height: none;
+  overflow: auto;
+  color: var(--text-primary, #30231e);
+  background: var(--surface, #fffaf5);
+  border: 1px solid #d7c4ba;
+  border-radius: 1rem 0 0 1rem;
+  padding: 0 1.5rem 1.5rem;
+  box-shadow: 0 18px 60px #21171255;
+}
+.catalogue-price-dialog::backdrop { background: #21171299; }
+.catalogue-price-dialog__header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem 0;
+  background: var(--surface, #fffaf5);
+  border-bottom: 1px solid #d7c4ba;
+}
+.catalogue-price-batch fieldset,
+.catalogue-price-batch section fieldset { min-width: 0; }
+.catalogue-price-batch > fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .9rem;
+  border: 1px solid #d7c4ba;
+  border-radius: .75rem;
+  padding: 1rem;
+}
+.catalogue-price-batch { display: grid; gap: .85rem; padding-top: 1rem; }
+.catalogue-price-batch h3, .catalogue-price-batch h4 { font-weight: 700; }
+.catalogue-price-batch p { line-height: 1.5; }
+.catalogue-price-batch fieldset > :not(label) { grid-column: 1 / -1; }
+.catalogue-price-batch fieldset > label:first-child { grid-column: 1 / -1; }
+.catalogue-price-batch label { display: block; font-weight: 600; font-size: .9rem; }
+.catalogue-price-batch label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .6rem; padding: .45rem 0; font-weight: 400; }
+.catalogue-price-batch input:not([type="checkbox"]), .catalogue-price-batch select {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.5rem;
+  margin-top: .3rem;
+  padding: .5rem .65rem;
+  border: 1px solid #bca99f;
+  border-radius: .5rem;
+  background: #fff;
+  color: #30231e;
+  font: inherit;
+}
+.catalogue-price-batch button { cursor: pointer; border: 1px solid #bca99f; border-radius: .55rem; padding: .6rem .85rem; background: #fff; color: #49332a; font-weight: 600; }
+.catalogue-price-dialog :focus-visible { outline: 3px solid #a8442b; outline-offset: 2px; }
+.catalogue-price-batch button:disabled { cursor: not-allowed; opacity: .65; }
+.catalogue-price-batch input:not([type="checkbox"]),
+.catalogue-price-batch select { max-width: 100%; }
+@media (max-width: 900px) {
+  .catalogue-price-dialog { inset: 0; width: auto; border-radius: 0; }
+}
+@media (max-width: 600px) {
+  .catalogue-price-dialog { padding: 0 .85rem .85rem; }
+  .catalogue-price-batch > fieldset { grid-template-columns: 1fr; }
+}
+@media print { .catalogue-price-dialog { display: none; } }

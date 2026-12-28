@@ -1,14 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createHarness, sha256Json } from '../../tests/harness.mjs'
+import { createHarness, sha256Json, sha256Text } from '../../tests/harness.mjs'
+import { projectPublishedBriefing } from '../../dist/ownerBriefingProjection.js'
+import { parsePublishedBriefing } from '../../../../manager-pwa/src/lib/publishedBriefing.js'
 
-// Only import via a guarded disposable DB test entry. Never apply to a client.
+// Only import via a guarded disposable DB test entry. The normal migration
+// chain installs 0298. This test never installs or modifies schema functions.
 test('v2 publishes scoped posted accounting evidence and preserves v1 and replay', async t => {
   const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
-  for (const file of ['accounting.sql', 'publish.sql']) {
-    await h.migrator.query(await readFile(new URL('./' + file, import.meta.url), 'utf8'))
-  }
+  const migration = await readFile(new URL('../../db/migrations/0298_published_briefing_accounting.sql', import.meta.url), 'utf8')
+  const applied = await h.migrator.query('SELECT checksum FROM bar_local.schema_migrations WHERE version=$1',
+    ['0298_published_briefing_accounting.sql'])
+  assert.equal(applied.rowCount, 1)
+  assert.equal(applied.rows[0].checksum, sha256Text(migration))
   await h.migrator.query("UPDATE bar_local.settings SET version=2 WHERE key IN ('currency','timezone')")
   await h.migrator.query('UPDATE bar_local.cloud_sync_config SET enabled=true,business_id=$1 WHERE singleton', [h.businessId])
   await h.migrator.query("INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES ('1000','Cash','asset'),('1200','Inventory','asset'),('4000','Sales','revenue'),('5000','COGS','expense'),('5100','Utilities','expense')")
@@ -61,6 +66,16 @@ test('v2 publishes scoped posted accounting evidence and preserves v1 and replay
   assert.equal(snapshot.profit.revenue_cents, 2000)
   assert.equal(snapshot.profit.cost_of_goods_sold_cents, 600)
   assert.equal(snapshot.profit.gross_profit_cents, 1400)
+  // Exercise the actual local receiver projection and phone parser against
+  // the database-produced snapshot before considering this contract usable.
+  const projected = projectPublishedBriefing(snapshot, {
+    authorityId: h.authorityId, businessId: h.businessId, outletId: h.outletId, epoch: 1, date: day
+  })
+  assert.ok(projected)
+  const phone = parsePublishedBriefing({ ok: true,
+    bar: { key_id: 'synthetic-bar', business_id: h.businessId, outlet_id: h.outletId },
+    period: { from: day, to: day }, snapshot: projected, received_at: snapshot.published_at })
+  assert.deepEqual(phone?.snapshot, projected)
   const outbox = await h.migrator.query("SELECT payload->'snapshot' AS snapshot FROM bar_local.outbox WHERE operation_id=$1 AND event_type='briefing.published'", [env.operation_id])
   assert.equal(outbox.rowCount, 1)
   assert.deepEqual(outbox.rows[0].snapshot, snapshot)
@@ -74,4 +89,17 @@ test('v2 publishes scoped posted accounting evidence and preserves v1 and replay
   assert.deepEqual(next.expense, { expense_total_cents: null, posted_document_count: null })
   assert.equal(next.coverage.profit, true)
   assert.deepEqual(outbox.rows[0].snapshot, snapshot)
+  // A broken cost posting must suppress profit independently as well.
+  await h.migrator.query(`UPDATE bar_local.journal_lines SET debit=debit+1
+    WHERE description='Cost of goods sold' AND entry_id IN
+      (SELECT id FROM bar_local.journal_entries WHERE source_id=$1 AND source_type='sale')`, [saleId])
+  const broken = await h.call('cmd_briefing_publish', h.envelope('briefing.publish', { ...base, calculation_version: 2, accounting_consent: true }))
+  assert.equal(broken.ok, true, JSON.stringify(broken.error))
+  const unavailable = (await h.query('briefing.snapshot', { business_date: day })).data
+  assert.equal(unavailable.coverage.profit, false)
+  assert.equal(unavailable.coverage.product_profit, false)
+  assert.deepEqual(unavailable.profit, { revenue_cents: null, cost_of_goods_sold_cents: null, gross_profit_cents: null, products: [] })
+  assert.ok(projectPublishedBriefing(unavailable, {
+    authorityId: h.authorityId, businessId: h.businessId, outletId: h.outletId, epoch: 1, date: day
+  }))
 })

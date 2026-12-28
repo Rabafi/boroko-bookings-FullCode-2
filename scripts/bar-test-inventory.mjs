@@ -17,6 +17,16 @@ export const REQUIRED_BAR_DISCOVERY = [
 ]
 
 export const REQUIRED_BAR_REGISTRATIONS = [
+  'bar-local/briefing-publish-contract.test.mjs',
+  'bar-local/published-briefing-intent.test.mjs',
+  'bar-local/serving-principal-r04.test.mjs',
+  'bar-local/shared-till-lock-rendered.test.mjs',
+  'bar-local/device-diagnostics.test.mjs',
+  'bar-local/settings-addon-receipt.test.mjs',
+  'bar-local/staff-clock-in-self.test.mjs',
+  'bar-local/till-staff-roster.test.mjs',
+  'bar-local/catalogue-price-history.test.mjs',
+  'bar-local/catalogue-price-tools-rendered.test.mjs',
   'bar-local/daily-count-remount-rendered.test.mjs',
   'bar-local/daily-profit-briefing.test.mjs',
   'bar-local/local-slow-mover-review.test.mjs',

@@ -23,6 +23,7 @@ import {
   payloadHashForEnvelope
 } from './intents.js'
 import { checkCartAgainstSnapshot, loadCatalogueSnapshot } from './catalogue.js'
+import { resolveLocalBarStaffId } from './sessionStaffIdentity.js'
 
 const PUBLIC_RECOVERY_URL = import.meta.env?.VITE_SUPABASE_URL
 const PUBLIC_RECOVERY_KEY = import.meta.env?.VITE_SUPABASE_KEY
@@ -1092,6 +1093,10 @@ export class BarLocalClient {
      * activation, deactivation and base login so stale catalogue reads and
      * renderer continuations can be rejected after a switch. */
     this.operatorGeneration = 0
+    // A shared till must never fall back to its base owner after a failed
+    // operator PIN or an explicit lock. Only a fresh login or successful
+    // operator PIN can clear this latch.
+    this.operatorLocked = false
     /** @type {Promise<unknown>|null} Serialises operator transitions. */
     this.operatorTransition = null
     /** Generation the cached catalogue snapshot was loaded under. */
@@ -1162,9 +1167,26 @@ export class BarLocalClient {
 
   /** @returns {Promise<{session: SessionState, credential: DeviceCredential}>} */
   async #requireAuth() {
+    return this.#requireTillAuth()
+  }
+
+  /** Base credentials are limited to session maintenance and the explicitly
+   * permitted unlock/readiness and backup recovery paths.
+   * @returns {Promise<{session: SessionState, credential: DeviceCredential}>} */
+  async #requireBaseAuth() {
+    if (this.operatorTransition !== null) throw new BarLocalAdapterError('OPERATOR_TRANSITIONING', 'Your till session changed. Unlock again.')
+    const generation = this.operatorGeneration
     const session = this.#requireSession()
     const credential = await this.#credential()
+    if (generation !== this.operatorGeneration || this.operatorTransition !== null) {
+      throw new BarLocalAdapterError('OPERATOR_TRANSITIONING', 'Your till session changed. Unlock again.')
+    }
     return { session, credential }
+  }
+
+  /** @returns {Promise<{session: SessionState, credential: DeviceCredential}>} */
+  async #requireUnlockReadAuth() {
+    return this.operatorLocked ? this.#requireBaseAuth() : this.#requireTillAuth()
   }
 
   /**
@@ -1178,6 +1200,9 @@ export class BarLocalClient {
   #servingSession() {
     if (this.operatorTransition !== null) {
       throw new BarLocalAdapterError('OPERATOR_TRANSITIONING', 'Your till session changed. Unlock again.')
+    }
+    if (this.operatorLocked) {
+      throw new BarLocalAdapterError('OPERATOR_LOCKED', 'Unlock this till with an operator PIN or sign in again.')
     }
     return this.operatorSession ?? this.#requireSession()
   }
@@ -1386,6 +1411,7 @@ export class BarLocalClient {
       const previousOperator = this.operatorSession
       this.operatorSession = null
       this.operatorGeneration += 1
+      this.operatorLocked = false
       this.#invalidateCatalogueForPrincipal()
       this.session = session
       this.#log('info', { event: 'bar_local.login', staff_id: session.staff.staff_id ?? session.staff.id })
@@ -1472,6 +1498,7 @@ export class BarLocalClient {
     const owner = this.session
     return this.#serializeOperatorTransition(async () => {
       this.operatorGeneration += 1
+      this.operatorLocked = true
       const previousOperator = this.operatorSession
       this.operatorSession = null
       this.#invalidateCatalogueForPrincipal()
@@ -1494,6 +1521,7 @@ export class BarLocalClient {
       }
       this.operatorSession = operator
       this.operatorGeneration += 1
+      this.operatorLocked = false
       this.#log('info', { event: 'bar_local.operator_activated', staff_id: operatorStaffId })
       return operator
     })
@@ -1505,6 +1533,7 @@ export class BarLocalClient {
       const operator = this.operatorSession
       this.operatorSession = null
       this.operatorGeneration += 1
+      this.operatorLocked = true
       this.#invalidateCatalogueForPrincipal()
       if (operator === null) return { deactivated: false }
       await this.#revokeSessionBestEffort(operator)
@@ -1554,7 +1583,7 @@ export class BarLocalClient {
    * @returns {Promise<SessionState>}
    */
   async refreshSession() {
-    const { session, credential } = await this.#requireAuth()
+    const { session, credential } = await this.#requireBaseAuth()
     const response = await this.transport.post('/v1/sessions/refresh', {}, {
       token: session.token,
       deviceId: credential.device_id,
@@ -1840,6 +1869,7 @@ export class BarLocalClient {
    * @returns {Promise<Record<string, unknown>>}
    */
   async retryOperation(operationId) {
+    this.#servingSession()
     const id = requireUuid(operationId, 'operation_id')
     const record = this.journal.get(id)
     if (!record) {
@@ -1903,6 +1933,9 @@ export class BarLocalClient {
    * @returns {Promise<Record<string, unknown>>}
    */
   async #dispatch(operationId, route, session, credential) {
+    if (this.#servingSession() !== session) {
+      throw new BarLocalAdapterError('OPERATOR_TRANSITIONING', 'Your till session changed. Unlock again.', { operationId })
+    }
     const record = this.journal.get(operationId)
     if (!record) {
       throw new BarLocalAdapterError('OPERATION_NOT_FOUND', 'The durable intent disappeared before dispatch.', { operationId })
@@ -2098,7 +2131,9 @@ export class BarLocalClient {
    * @returns {Promise<Array<{id: string, display_name: string, role: string, locked: boolean}>>}
    */
   async staffRoster() {
-    const { session, credential } = await this.#requireTillAuth()
+    const route = this.#localRoute('staff.roster', false)
+    const { session, credential } = await this.#requireUnlockReadAuth()
+    this.#assertSessionScope(session, route)
     const response = await this.transport.get('/v1/roster', {
       token: session.token,
       deviceId: credential.device_id,
@@ -2173,7 +2208,16 @@ export class BarLocalClient {
     // readiness; the service still enforces capability, loopback and the
     // action-specific authority fences for every path.
     const route = this.#localRoute(`admin:${method}:${path}`, requireTradingReady)
-    const { session, credential } = await this.#requireAuth()
+    // A locked till may read backup/recovery status and create or verify a
+    // local backup. Key export, destination changes, restore and all other
+    // administration still require a freshly authenticated serving principal.
+    const lockedMaintenanceAllowed = (method === 'GET' && (
+      path === '/v1/admin/backup' || path === '/v1/admin/recovery'
+      || path.startsWith('/v1/admin/recovery/job?id=')
+    )) || (method === 'POST' && ['/v1/admin/backup', '/v1/admin/backup/verify'].includes(path))
+    const { session, credential } = this.operatorLocked && lockedMaintenanceAllowed
+      ? await this.#requireBaseAuth() : await this.#requireAuth()
+    this.#assertSessionScope(session, route)
     const correlationId = this.#newCorrelationId()
     const response = method === 'GET'
       ? await this.transport.get(path, {
@@ -2925,7 +2969,7 @@ export class BarLocalClient {
   }
 
   servingPrincipal() {
-    if (this.operatorTransition !== null) return null
+    if (this.operatorTransition !== null || this.operatorLocked) return null
     const session = this.operatorSession ?? this.session
     if (session === null) return null
     return {
@@ -2938,6 +2982,33 @@ export class BarLocalClient {
   }
 
   /**
+   * Credential-free projection of the currently serving, authenticated session
+   * for Main-only privilege checks. Never fall back to the base owner while
+   * an operator transition is in flight.
+   */
+  servingSession() {
+    if (this.operatorTransition !== null || this.operatorLocked) return null
+    const session = this.operatorSession ?? this.session
+    const staffId = resolveLocalBarStaffId(session?.staff)
+    const role = session?.staff?.role
+    const capabilities = session?.staff?.capabilities
+    const displayName = session?.staff?.display_name
+    const expiresAt = Date.parse(session?.expires_at || '')
+    if (!session || !staffId || typeof role !== 'string' || !role
+      || !Array.isArray(capabilities) || !capabilities.every((cap) => typeof cap === 'string')
+      || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null
+    return {
+      business_id: session.business_id, outlet_id: session.outlet_id,
+      device_id: session.device_id, authority_epoch: session.authority_epoch,
+      kind: this.operatorSession !== null ? 'operator' : 'base',
+      generation: this.operatorGeneration,
+      staff: { staff_id: staffId, role, capabilities: [...capabilities],
+        ...(typeof displayName === 'string' && displayName.trim() && displayName.length <= 200
+          && !/[\x00-\x1f\x7f]/.test(displayName) ? { display_name: displayName } : {}) }
+    }
+  }
+
+  /**
    * Verified serving tuple for the 0267 terminal reservation provider:
    * scope comes from the live session + local route + device credential,
    * never from renderer claims. Null during operator transitions or
@@ -2945,7 +3016,7 @@ export class BarLocalClient {
    * @returns {Promise<{business_id: string, outlet_id: string|null, device_id: string, operator_id: string|null, authority_id: string, authority_epoch: number}|null>}
    */
   async terminalReservationContext() {
-    if (this.operatorTransition !== null) return null
+    if (this.operatorTransition !== null || this.operatorLocked) return null
     const session = this.operatorSession ?? this.session
     if (session === null) return null
     let route
@@ -3175,7 +3246,7 @@ export class BarLocalClient {
   // older schema, different registry) refuses readiness with one repair
   // instruction instead of failing mid-sale. Keep the constants in sync
   // with packages/bar-contracts (161 commands / 109 queries at migration
-  // 0296) and the latest migration shipped in the staged service package.
+  // 0298) and the latest migration shipped in the staged service package.
   async #assertServiceCapabilities() {
     if (this._capabilitiesPromise) return this._capabilitiesPromise
     this._capabilitiesPromise = (async () => {
@@ -3189,7 +3260,7 @@ export class BarLocalClient {
         body = response.body
       } catch { throw updateRequired() }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0296'
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0298'
         || body.command_count !== 161 || body.query_count !== 109) {
         throw updateRequired()
       }
@@ -3204,8 +3275,9 @@ export class BarLocalClient {
   }
 
   async healthReady() {
-    this.#localRoute('health.ready', false)
-    const { session, credential } = await this.#requireAuth()
+    const route = this.#localRoute('health.ready', false)
+    const { session, credential } = await this.#requireUnlockReadAuth()
+    this.#assertSessionScope(session, route)
     let response
     try {
       response = await this.transport.get('/v1/health/ready', {

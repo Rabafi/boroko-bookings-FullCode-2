@@ -1,3 +1,17 @@
+## 2026-12-27 · Bar qualification continuation
+
+The isolated 0297 A gate passed in 2,137.3 seconds. The B gate was blocked
+before starting with 4,033,392,640 bytes free, below the 4 GiB safeguard.
+The latest reading was 1,990,971,392 bytes. The new 0298 accounting publication
+migration is integrated in source and remains unqualified in the full database
+and installed gates. TypeScript builds and focused v2 projection and consent
+contracts passed locally. The current source includes scoped operator identity,
+shift readiness, add-on and receipt settings, device diagnostics, price tools,
+recovery navigation and a read-only replenishment preview. Final integrated
+builds, a current installer and installed upgrades remain open. The older unsigned
+installer is historical. All three phase gates remain open. See
+[current qualification](docs/engineering/bar-master-2026-12-22/qualification-current.md).
+
 ## 2026-12-24 · Bar and Command Central release qualification
 
 The local 0296 source passed isolated A/B/Physical database gates at 117/117, 24/24 and 1/1 with the 161-command, 109-query registry. The latest Windows diagnostic identity and qualification results are recorded in [24 December qualification](docs/engineering/bar-master-2026-12-22/qualification-20261224.md). An earlier per-user NSIS install and installed app launch passed exact executable and app archive hash checks. Three extended Practice setup attempts stopped during bundled PostgreSQL initialization with restricted-token error 87. Sales, handover and installed upgrade remain unproved. Silent uninstall returned 0 with payload still present at the immediate check. Guarded cleanup was attempted and the later empty root remained locked, leaving payload removal by NSIS unproved. The guide suite still requires approved 1.5.8 PDFs and customer review. The update regression suite passed 27/27. The designated feed was below the local version and lacked a signed manifest. All three master phase gates remain open. See the [checkpoint](docs/engineering/bar-master-2026-12-22/checkpoint.md).

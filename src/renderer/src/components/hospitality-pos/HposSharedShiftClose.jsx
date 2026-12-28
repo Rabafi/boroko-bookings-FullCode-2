@@ -11,6 +11,7 @@ import { createDelegatedCashupApi } from './bar-local/hposDelegatedCashupApi.js'
 import { useSelfHealingRetry } from '../../utils/selfHealingRetry'
 import { createLocalHposDrawerApi } from './bar-local/hposDrawerApi.js'
 import { createBarLocalWorkforceAttendanceApi } from '../restaurant/barLocalWorkforceAttendanceApi.js'
+import { createLocalHposTillApi } from './bar-local/nativeTillApi.js'
 
 /** @typedef {{message?: string}} SharedShiftCaughtErrorReadView */
 // Expected UI read views below do not claim runtime validation of cloud IPC rows.
@@ -44,7 +45,9 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
   const access = useAccess()
   const workforceEnabled = Array.isArray(access?.entitlement?.enterprise_addons)
     && access.entitlement.enterprise_addons.includes('bar_accounting_workforce')
-  const canRepairAttendance = localAuthority && workforceEnabled && canAccessCapability(access, 'staff.manage')
+  const canManageAttendance = localAuthority && workforceEnabled && canAccessCapability(access, 'staff.manage')
+  const canRepairAttendance = canManageAttendance
+  const canSelfAttendance = localAuthority && canAccessCapability(access, 'pos.view')
   const canDelegateCashup = canAccessCapability(access, 'pos.cashup')
   const barOnly = isBarOnlyMode(settings)
   const lodgeId = user?.lodge_id || ''
@@ -90,8 +93,21 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     }
   }, [localAuthority, settings?.lodge_id, settings?.outlet_id, user?.id, user?.lodge_id])
   const localAttendanceApi = localAttendanceApiState.api
+  // The ordinary staff roster is available to a base Bar session. Attendance
+  // repair and its broader workforce data remain separately capability gated.
+  const localRosterApi = useMemo(() => localAuthority
+    ? createLocalHposTillApi(window.api?.barLocal, user) : null, [localAuthority, user])
+
+  const [selfShifts, setSelfShifts] = useState(/** @type {{id:string,staff_id:string}[]} */ ([]))
+  const [selfPending, setSelfPending] = useState(/** @type {any} */ (null))
+  const [selfStatus, setSelfStatus] = useState('loading')
+  const [selfError, setSelfError] = useState('')
+  const [selfPin, setSelfPin] = useState('')
+  const [selfBusy, setSelfBusy] = useState(false)
+  const selfRequestRef = useRef(0)
 
   const [staff, setStaff] = useState(/** @type {SharedShiftStaffReadView[]} */ ([]))
+  const [handoverStaff, setHandoverStaff] = useState(/** @type {SharedShiftStaffReadView[]} */ ([]))
   const [shifts, setShifts] = useState(/** @type {SharedShiftAttendanceReadView[]} */ ([]))
   const [outlets, setOutlets] = useState(/** @type {SharedShiftOutletReadView[]} */ ([]))
   const [drawerOutletPick, setDrawerOutletPick] = useState('')
@@ -151,11 +167,15 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
           throw new Error(localApiState.error || localDrawerApiState.error || localAttendanceApiState.error || 'The local handover is not ready. Sign in again and refresh.')
         }
         // candidates() and read() validate the local scope and each consumed field before resolving.
-        const [candidates, saved, handovers, workforce] = await Promise.all([
+        const [candidates, saved, handovers, workforce, roster] = await Promise.all([
           /** @type {Promise<DelegatedCashupCandidateReadView[]>} */ (canDelegateCashup ? localApi.candidates() : Promise.resolve([])),
           /** @type {Promise<DelegatedCashupRecoveryReadView|null>} */ (localApi.read()),
           /** @type {Promise<SharedDrawerHandoverRecoveryReadView[]>} */ (localDrawerApi.listHandoverRecoveries()),
           /** @type {Promise<any>} */ (canRepairAttendance && localAttendanceApi ? localAttendanceApi.load(window.localStorage) : Promise.resolve(null)),
+          localRosterApi ? localRosterApi.pos.getStaff().then(
+            (rows) => ({ rows, error: '' }),
+            (cause) => ({ rows: [], error: cause?.message || 'Could not verify the local staff roster. Refresh to retry.' }),
+          ) : Promise.resolve({ rows: [], error: 'The local staff roster is unavailable. Refresh to retry.' }),
         ])
         if (!isCurrentRequest()) return
         const byShift = new Map(candidates.map((row) => [String(row.shift_id).toLowerCase(), row]))
@@ -166,7 +186,11 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
           })
         }
         const rows = [...byShift.values()]
-        setStaff(rows.map((row) => ({ id: row.staff_id, name: row.display_name })))
+        // The Staff member dropdown uses the existing local staff roster; the
+        // handover dropdown keeps only staff with an open Till shift.
+        setHandoverStaff(rows.map((row) => ({ id: row.staff_id, name: row.display_name })))
+        setStaff(roster.rows.map((row) => ({ ...row, has_pin: true })))
+        if (roster.error) setError(roster.error)
         setShifts(rows.map((row) => ({ id: row.shift_id, staff_user_id: row.staff_id, staff_name: row.display_name,
           version: row.shift_version, attendance_id: row.attendance_id || null, outlet_id: settings?.outlet_id || '' })))
         setOutlets([{ id: settings?.outlet_id || '', name: settings?.outlet_name || 'Bar outlet', cash_model: settings?.cash_model || null }])
@@ -195,9 +219,11 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
         window.api?.outlets?.getAll?.().catch(() => []) || [],
       ])
       if (!isCurrentRequest()) return
-      setStaff((Array.isArray(staffRows) ? staffRows : []).filter(
+      const activeStaff = (Array.isArray(staffRows) ? staffRows : []).filter(
         (row) => !['suspended', 'inactive'].includes(String(row.status || 'active').toLowerCase()),
-      ))
+      )
+      setStaff(activeStaff)
+      setHandoverStaff(activeStaff)
       setShifts(Array.isArray(shiftRows) ? shiftRows : [])
       setOutlets(Array.isArray(outletRows) ? outletRows : [])
     } catch (loadError) {
@@ -206,7 +232,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
         // Do not leave stale Till candidates and shift versions available for
         // another handover after any scoped local read fails. Saved recovery
         // records remain visible and are not cleared here.
-        setStaff([]); setShifts([]); setOutlets([])
+        setStaff([]); setHandoverStaff([]); setShifts([]); setOutlets([])
         setPosShift(null); setSubmission(null); setSubmitted(false)
         setDrawerPeriod(undefined)
       }
@@ -214,16 +240,50 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     } finally {
       if (isCurrentRequest()) setLoading(false)
     }
-  }, [localAuthority, operatorScopeKey, localApi, localApiState.error, localDrawerApi, localDrawerApiState.error, localAttendanceApi, localAttendanceApiState.error, settings?.cash_model, settings?.outlet_id, settings?.outlet_name, canDelegateCashup, canRepairAttendance])
+  }, [localAuthority, operatorScopeKey, localApi, localApiState.error, localDrawerApi, localDrawerApiState.error, localAttendanceApi, localAttendanceApiState.error, localRosterApi, settings?.cash_model, settings?.outlet_id, settings?.outlet_name, canDelegateCashup, canRepairAttendance])
 
   useEffect(() => {
     if (clearedOperatorScopeRef.current === operatorScopeKey) return
     clearedOperatorScopeRef.current = operatorScopeKey
-    setStaff([]); setShifts([]); setOutlets([]); setStaffId(''); setPin(''); setCash('')
+    setStaff([]); setHandoverStaff([]); setShifts([]); setOutlets([]); setStaffId(''); setPin(''); setCash('')
     setPosShift(null); setSubmission(null); setDelegatedRecovery(null); setDrawerHandoverRecoveries([])
     setRecoveryStaff([]); setHandoverRecoveryStaffIds({}); setDrawerOutletPick('')
     setSubmitted(false); setResolvingShift(false); setError(''); setNotice(''); setDrawerPeriod(undefined)
   }, [operatorScopeKey])
+  const refreshSelfAttendance = useCallback(async () => {
+    const requestId = ++selfRequestRef.current
+    const scope = operatorScopeKey
+    const current = () => requestId === selfRequestRef.current && scope === operatorScopeRef.current
+    if (!canSelfAttendance) return
+    if (!localAttendanceApi) {
+      setSelfShifts([]); setSelfPending(null); setSelfStatus('error')
+      setSelfError(localAttendanceApiState.error || 'Your local attendance session is unavailable. Sign in again and refresh.')
+      return
+    }
+    setSelfStatus('loading')
+    setSelfError('')
+    try {
+      const result = await localAttendanceApi.loadSelf(window.localStorage)
+      if (!current()) return
+      if (result.shifts.length > 1) throw new Error('Your attendance has multiple open records. Ask a manager to review it.')
+      setSelfShifts(result.shifts)
+      setSelfPending(result.pending)
+      setSelfStatus('ready')
+    } catch (error) {
+      if (!current()) return
+      setSelfShifts([]); setSelfPending(null); setSelfStatus('error')
+      setSelfError(/** @type {any} */ (error)?.message || 'Your attendance could not be checked. Refresh to retry.')
+    }
+  }, [canSelfAttendance, localAttendanceApi, localAttendanceApiState.error, operatorScopeKey])
+  const refreshAll = useCallback(() => {
+    void refresh()
+    void refreshSelfAttendance()
+  }, [refresh, refreshSelfAttendance])
+  useEffect(() => {
+    setSelfShifts([]); setSelfPending(null); setSelfPin(''); setSelfBusy(false); setSelfStatus('loading'); setSelfError('')
+    void refreshSelfAttendance()
+    return () => { ++selfRequestRef.current }
+  }, [refreshSelfAttendance])
   useEffect(() => { refresh() }, [refresh])
 
   // Self-heal a failed first load until the operator starts interacting
@@ -249,7 +309,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     return () => { active = false }
   }, [localAuthority, settings?.cash_model, posShift?.outlet_id])
 
-  const member = useMemo(() => staff.find((row) => row.id === staffId) || null, [staff, staffId])
+  const member = useMemo(() => [...staff, ...handoverStaff].find((row) => row.id === staffId) || null, [staff, handoverStaff, staffId])
   const activeShift = useMemo(() => shifts.find((row) => row.staff_user_id === staffId) || null, [shifts, staffId])
   // Drawer outlet without a Till shift: the drawer is per-outlet, so the Till
   // shift was only ever outlet context. One outlet resolves itself; several
@@ -611,6 +671,34 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     }
   }
 
+  const recordSelfAttendance = async () => {
+    if (!localAttendanceApi || !canSelfAttendance || selfBusy || selfStatus !== 'ready') return
+    const scope = operatorScopeKey
+    const current = () => scope === operatorScopeRef.current
+    const ownCommand = selfPending?.command === 'workforce.attendance.self.clock.in'
+      || selfPending?.command === 'workforce.attendance.self.clock.out'
+    if (selfPending && !ownCommand) { setSelfError('Resolve the saved attendance operation in its original workflow first.'); return }
+    if ((!selfPending || !selfPending.payload?.approval_id) && !/^\d{4,12}$/.test(selfPin)) {
+      setSelfError('Enter your own 4–12 digit Staff PIN.'); return
+    }
+    setSelfBusy(true); setSelfError('')
+    try {
+      if (selfPending) await localAttendanceApi.retry(window.localStorage, { pin: selfPin })
+      else if (selfShifts[0]) await localAttendanceApi.clockOutSelf(window.localStorage, selfShifts[0].id, { pin: selfPin })
+      else await localAttendanceApi.clockInSelf(window.localStorage, { pin: selfPin })
+      if (!current()) return
+      setSelfPin('')
+      await refreshSelfAttendance()
+      if (current()) setNotice('Your attendance was confirmed on this local outlet.')
+    } catch (error) {
+      if (!current()) return
+      setSelfPin('')
+      const message = /** @type {any} */ (error)?.message || 'Your attendance could not be confirmed. Refresh before retrying.'
+      await refreshSelfAttendance()
+      if (current()) setSelfError(message)
+    } finally { if (current()) setSelfBusy(false) }
+  }
+
   const clockOut = async () => {
     if (!activeShift?.id || !pin) return
     setSaving(true)
@@ -638,6 +726,70 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
     }
   }
 
+  // Existing Staff member dropdown + Clock in form, shared by the local and
+  // hosted branches so both read the active staff roster from their authority.
+  const clockInCard = <section className="hpos-attendance-card">
+    <header>
+      <span>{activeShift ? <WalletCards size={24} /> : <Users size={24} />}</span>
+      <div>
+        <p>Manager-assisted attendance</p>
+        <h2>{member ? (activeShift ? `Closing ${member.name || member.email}` : `Clocking in ${member.name || member.email}`) : 'Choose a staff member'}</h2>
+      </div>
+      {activeShift && <HposStatusBadge tone="success">Currently on shift</HposStatusBadge>}
+    </header>
+    <form onSubmit={activeShift ? (event) => event.preventDefault() : clockIn}>
+      <label>
+        <span>Staff member</span>
+        <select value={staffId} onChange={(event) => pickStaff(event.target.value)} disabled={loading || saving} aria-busy={loading}>
+          <option value="">{loading ? 'Loading team…' : 'Choose staff member'}</option>
+          {staff.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.name || row.email}{row.has_pin ? '' : ' · PIN setup required'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {member && (
+        <label className="hpos-attendance-pin">
+          <span><ShieldCheck size={17} /> {activeShift ? 'Staff PIN' : 'Private Staff PIN'}</span>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={pin}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
+            placeholder={activeShift ? 'Operator enters PIN' : 'Enter your PIN'}
+            disabled={!member || saving}
+          />
+          <small>The manager stays signed in. This one PIN proves clock-out and cash-up on this screen; drawer moves ask for the operator PIN on the drawer card itself.</small>
+        </label>
+      )}
+      {member && !activeShift && (
+        <div className="hpos-attendance-row">
+          <label>
+            <span>Service role</span>
+            <select value={role} onChange={(event) => setRole(event.target.value)} disabled={saving}>
+              {!barOnly && <option value="waiter">Waiter</option>}
+              <option value="cashier">Cashier</option>
+              <option value="bar">Bartender</option>
+              {!barOnly && <option value="kitchen">Kitchen</option>}
+              <option value="manager">Manager</option>
+            </select>
+          </label>
+          <label>
+            <span>Expected hours</span>
+            <input type="number" min="1" max="24" step="0.5" value={hours} onChange={(event) => setHours(event.target.value)} disabled={saving} />
+          </label>
+        </div>
+      )}
+      {!activeShift ? (
+        <HposButton tone="primary" icon={LogIn} type="submit" disabled={!member || !pin || saving}>
+          {saving ? 'Recording…' : 'Clock in staff member'}
+        </HposButton>
+      ) : null}
+    </form>
+  </section>
+
   if (localAuthority) {
     const sharedDrawer = outletCashModel === 'shared_drawer'
     const needsOperatorPin = !delegatedRecovery?.payload?.approval_id
@@ -647,10 +799,27 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
           eyebrow="Staff and cash-up"
           title="Staff shift close"
           description="Hand over another staff member’s open Till shift with their blind cash count and private Staff PIN. You can close matching attendance in the same confirmed handover."
-          actions={<HposButton icon={RefreshCw} onClick={refresh} disabled={loading || saving}>{loading ? 'Loading shifts…' : 'Refresh'}</HposButton>}
+          actions={<HposButton icon={RefreshCw} onClick={refreshAll} disabled={loading || saving || selfBusy}>{loading ? 'Loading shifts…' : 'Refresh'}</HposButton>}
         />
         {error && <div ref={errorAnchorRef} tabIndex={-1} data-testid="shared-shift-close-error-anchor"><HposNotice tone="error">{error}</HposNotice></div>}
         {notice && <HposNotice>{notice}</HposNotice>}
+        {canSelfAttendance && <section className="hpos-attendance-card" aria-label="Your attendance">
+          <header><span><Clock3 size={24} /></span><div><p>Signed-in operator</p><h2>Your attendance</h2></div></header>
+          <p>Clock in or out for your signed-in staff account at this outlet. If you have an open Till shift, complete its cash-up and handover first.</p>
+          {selfStatus === 'loading' && <HposNotice>Checking your attendance…</HposNotice>}
+          {selfError && <HposNotice tone="error">{selfError}</HposNotice>}
+          {selfStatus === 'error' && <HposButton icon={RefreshCw} onClick={() => void refreshSelfAttendance()}>Refresh attendance</HposButton>}
+          {selfStatus === 'ready' && <form onSubmit={(event) => { event.preventDefault(); void recordSelfAttendance() }}>
+            {selfPending && <HposNotice tone="warning">A saved attendance operation needs recovery. Retry only the original operation.</HposNotice>}
+            {(!selfPending || !selfPending.payload?.approval_id) && <label className="hpos-attendance-pin"><span>Your Staff PIN</span>
+              <input type="password" inputMode="numeric" autoComplete="one-time-code" value={selfPin} onChange={(event) => setSelfPin(event.target.value.replace(/\D/g, '').slice(0, 12))} disabled={selfBusy} />
+            </label>}
+            <HposButton tone="primary" icon={LogIn} type="submit" disabled={selfBusy || ((!selfPending || !selfPending.payload?.approval_id) && !/^\d{4,12}$/.test(selfPin))}>
+              {selfBusy ? 'Recording…' : selfPending ? 'Retry saved attendance' : selfShifts.length ? 'Clock out' : 'Clock in'}
+            </HposButton>
+          </form>}
+        </section>}
+        {canManageAttendance && clockInCard}
         {activeShift && !(posShift ? outletCashModel : drawerOutletCashModel) && <HposNotice tone="warning">The active outlet’s cash handling could not be confirmed. Refresh before submitting a count or clocking out.</HposNotice>}
         {drawerHandoverRecoveries.map((record) => {
           const targetStaffId = String(record.target_staff_id || handoverRecoveryStaffIds[record.key] || '')
@@ -701,10 +870,10 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
               <span>Staff member with an open Till shift</span>
               <select value={staffId} onChange={(event) => pickStaff(event.target.value)} disabled={loading || saving || Boolean(delegatedRecovery)} aria-busy={loading}>
                 <option value="">{loading ? 'Loading open Till shifts…' : 'Choose staff member'}</option>
-                {staff.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+                {handoverStaff.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
               </select>
             </label>}
-            {!loading && !error && !staff.length && !delegatedRecovery && <HposNotice>No other open Till shifts were found. To close your own shift use My Cash-up. To hand over another staff member’s shift, have them take over the till with their PIN and open a shift, then refresh this page.</HposNotice>}
+            {!loading && !error && !handoverStaff.length && !delegatedRecovery && <HposNotice>No other open Till shifts were found. To close your own shift use My Cash-up. To hand over another staff member’s shift, have them take over the till with their PIN and open a shift, then refresh this page.</HposNotice>}
             {member && (outletCashModel === 'personal_bank' || outletCashModel === 'shared_drawer' || delegatedRecovery) && (
               <>
                 {resolvingShift ? <HposNotice>Checking this Till shift…</HposNotice> : posShift ? <HposNotice>The count and shift are tied to this staff member, outlet and current shift version. Expected cash and variance stay hidden.</HposNotice> : <HposNotice>The selected Till shift is no longer open. Refresh before starting another handover.</HposNotice>}
@@ -788,7 +957,7 @@ function CloudHposSharedShiftClose({ localAuthority = false }) {
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 value={pin}
-                onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
                 placeholder={activeShift ? 'Operator enters PIN' : 'Enter your PIN'}
                 disabled={!member || saving}
               />

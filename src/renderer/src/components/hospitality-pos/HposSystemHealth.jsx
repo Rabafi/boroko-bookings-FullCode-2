@@ -39,6 +39,7 @@ import HposNoticeCenter from './HposNoticeCenter';
 import BarRecoveryPanel from './BarRecoveryPanel';
 import BarReplacementConnection from './BarReplacementConnection';
 import { createLocalHposDevicePreferencesApi } from './bar-local/hposDevicePreferencesApi';
+import { readDevicePendingState } from './bar-local/hposDevicePendingState.js';
 import './bar-recovery.css';
 import {
   HposButton,
@@ -693,12 +694,30 @@ export default function HposSystemHealth() {
   }, [localBar, settings]);
   // Version of the local device-preference row last read; a save must carry it.
   const localDeviceVersionRef = useRef(0);
-  const [pendingDevicePreferenceSave, setPendingDevicePreferenceSave] = useState(() => {
-    try { return Boolean(localDeviceApi?.pending()); } catch { return false; }
-  });
+  const deviceScopeKey = JSON.stringify([localBar, settings?.business_id || settings?.lodge_id || settings?.id || '', settings?.outlet_id || '', settings?.device_id || '', user?.id || '']);
+  const deviceScopeRef = useRef(deviceScopeKey);
+  deviceScopeRef.current = deviceScopeKey;
+  const [devicePendingState, setDevicePendingState] = useState('checking');
+  const devicePendingSequence = useRef(0);
+  const refreshDevicePending = useCallback(async () => {
+    const sequence = ++devicePendingSequence.current;
+    if (!localBar || !localDeviceApi) {
+      setDevicePendingState(localBar ? 'unavailable' : 'clear');
+      return;
+    }
+    setDevicePendingState('checking');
+    const result = await readDevicePendingState(localDeviceApi, () => sequence === devicePendingSequence.current);
+    if (result.state !== 'stale') setDevicePendingState(result.state);
+  }, [localBar, localDeviceApi]);
+  useEffect(() => {
+    void refreshDevicePending();
+    return () => { devicePendingSequence.current += 1; };
+  }, [refreshDevicePending]);
+  const pendingDevicePreferenceSave = devicePendingState === 'pending';
   const readHardwareFresh = useCallback(async () => {
     if (localDeviceApi) {
       const record = await localDeviceApi.load();
+      if (deviceScopeRef.current !== deviceScopeKey) throw new Error('The Bar device scope changed.');
       localDeviceVersionRef.current = record.version;
       return record.settings;
     }
@@ -706,10 +725,48 @@ export default function HposSystemHealth() {
     // settings the Till does not use.
     if (localBar) throw new Error('The signed-in Bar outlet could not be verified for device settings. Sign in again and refresh.');
     return await Promise.resolve(window.api?.pos?.getHardwareSettings?.()) || {};
-  }, [localBar, localDeviceApi]);
+  }, [localBar, localDeviceApi, deviceScopeKey]);
   const navigate = useNavigate();
   const canSync = canAccessCapability(access, 'sync.manage');
   const canManagePos = canAccessCapability(access, 'settings.manage_general');
+  const canManageDevices = localBar ? canAccessCapability(access, 'settings.manage') : canManagePos;
+  const [localScannerChecked, setLocalScannerChecked] = useState(false);
+  const [localReceiptPreview, setLocalReceiptPreview] = useState(/** @type {string[]} */ ([]));
+  const deviceTestSequence = useRef(0);
+  useEffect(() => {
+    deviceTestSequence.current += 1;
+    setRunning(false);
+    setLocalScannerChecked(false);
+    setLocalReceiptPreview([]);
+    setScannerVerifying(false);
+    setPendingScannerVerification(null);
+    return () => { deviceTestSequence.current += 1; };
+  }, [localDeviceApi]);
+  const runLocalDeviceTest = async (kind, value) => {
+    if (!localBar || !canManageDevices || running) return;
+    const sequence = ++deviceTestSequence.current;
+    setRunning(true); setError(''); setNotice('');
+    try {
+      const request = kind === 'receipt-preview'
+        ? { kind, paperWidth: value === '58mm' || value === 'A4' ? value : '80mm' }
+        : { kind, displayId: String(value || '') };
+      const result = await window.api?.barLocal?.deviceTest?.(request);
+      if (sequence !== deviceTestSequence.current) return;
+      if (result?.success !== true || result.kind !== kind) throw new Error('The local device check could not be confirmed.');
+      if (kind === 'receipt-preview') {
+        if (!Array.isArray(result.lines) || !result.lines.every((line) => typeof line === 'string')) throw new Error('Receipt preview is unavailable.');
+        setLocalReceiptPreview(result.lines);
+        setNotice('Receipt layout previewed. A physical print has not been tested.');
+      } else {
+        if (String(result.displayId) !== String(value)) throw new Error('The selected display could not be identified.');
+        setNotice('Display identification requested on the selected screen.');
+      }
+    } catch (cause) {
+      if (sequence === deviceTestSequence.current) setError(cause?.message || 'The local device check could not be completed.');
+    } finally {
+      if (sequence === deviceTestSequence.current) setRunning(false);
+    }
+  };
   const canAudit = localBar ? canAccessCapability(access, 'settings.manage') : canAccessCapability(access, 'audit.view');
   const canClearIssues = canAccessCapability(access, 'system.health');
   const canManageBackup = canAccessCapability(access, 'backup.manage');
@@ -739,6 +796,12 @@ export default function HposSystemHealth() {
   // The IPC producer constructs the settings projection, while this component
   // also keeps an empty local fallback and applies partial UI edits.
   const [hardware, setHardware] = useState(/** @type {HposHardwareState} */ ({}));
+  useEffect(() => {
+    if (!localBar) return;
+    localDeviceVersionRef.current = 0;
+    setHardware({});
+    setDisplays([]);
+  }, [localBar, deviceScopeKey]);
   // Existing Array.isArray checks establish only the outer container.
   const [displays, setDisplays] = useState(/** @type {HposDisplayExpectedView[]} */ ([]));
   const [audit, setAudit] = useState(/** @type {unknown[]} */ ([]));
@@ -757,6 +820,35 @@ export default function HposSystemHealth() {
   const [unsyncedVoids, setUnsyncedVoids] = useState(/** @type {unknown[]} */ ([]));
   const [rendererErrors, setRendererErrors] = useState(/** @type {unknown[]} */ ([]));
   const [printers, setPrinters] = useState(/** @type {unknown[]} */ ([]));
+  const [deviceDiscovery, setDeviceDiscovery] = useState('idle');
+  const discoveryGeneration = useRef(0);
+  const findLocalDevices = useCallback(async () => {
+    if (!localBar || !canManageDevices) return;
+    const generation = ++discoveryGeneration.current;
+    setDeviceDiscovery('checking');
+    const [printerResult, displayResult] = await Promise.allSettled([
+      Promise.resolve().then(() => window.api?.barLocal?.listPrinters?.()),
+      Promise.resolve().then(() => window.api?.barLocal?.listDisplays?.()),
+    ]);
+    if (generation !== discoveryGeneration.current || deviceScopeRef.current !== deviceScopeKey) return;
+    const printersOk = printerResult.status === 'fulfilled' && Array.isArray(printerResult.value);
+    const displaysOk = displayResult.status === 'fulfilled' && Array.isArray(displayResult.value);
+    if (printersOk) setPrinters(printerResult.value);
+    if (displaysOk) setDisplays(/** @type {HposDisplayExpectedView[]} */ (displayResult.value));
+    setDeviceDiscovery(printersOk && displaysOk ? 'checked' : 'partial');
+  }, [localBar, canManageDevices, deviceScopeKey]);
+  useEffect(() => {
+    if (!localBar || !canManageDevices || activeTab !== 'devices') return;
+    let timer = 0;
+    const schedule = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void findLocalDevices(), 500); };
+    window.addEventListener('focus', schedule);
+    navigator.mediaDevices?.addEventListener?.('devicechange', schedule);
+    return () => {
+      ++discoveryGeneration.current; window.clearTimeout(timer);
+      window.removeEventListener('focus', schedule);
+      navigator.mediaDevices?.removeEventListener?.('devicechange', schedule);
+    };
+  }, [localBar, canManageDevices, activeTab, findLocalDevices]);
   const [showAdvancedScanner, setShowAdvancedScanner] = useState(false);
   const [displayFullScreen, setDisplayFullScreen] = useState(true);
   const [testingAll, setTestingAll] = useState(false);
@@ -838,12 +930,16 @@ export default function HposSystemHealth() {
       return;
     }
     setPendingScannerVerification(result);
-    setNotice(`Barcode captured: ${result.barcode}. Confirm that it matches the product label.`);
-  }, []);
+    setNotice(localBarAuthority ? 'Scan captured. Confirm the input length to finish this check.' : `Barcode captured: ${result.barcode}. Confirm that it matches the product label.`);
+  }, [localBarAuthority]);
 
   const confirmScannerVerification = useCallback(async () => {
     if (localBarAuthority) {
-      setError('Scanner input can be configured locally, but a local scanner-verification audit action is not available yet. No cloud POS check was sent.')
+      if (!canManageDevices || !pendingScannerVerification?.success) return;
+      setLocalScannerChecked(true);
+      setPendingScannerVerification(null);
+      setNotice('Scanner keyboard input confirmed for this session. No barcode was saved.');
+      setError('');
       return
     }
     const result = pendingScannerVerification;
@@ -876,7 +972,7 @@ export default function HposSystemHealth() {
       playScanBeep(false);
       setError(/** @type {string} */ ((/** @type {HposThrownMessageReadView} */ (verificationError))?.message || 'Scanner verification failed.'));
     }
-  }, [pendingScannerVerification, scanProductName, localBar, localDeviceApi]);
+  }, [pendingScannerVerification, scanProductName, localBar, localDeviceApi, canManageDevices]);
 
   // When a barcode is captured, look it up in the menu so the operator sees
   // the product name, not just numbers. Best-effort: verification works
@@ -948,7 +1044,7 @@ export default function HposSystemHealth() {
   // reloads join the running read instead of piling up duplicate IPC reads.
   const loadInFlightRef = useRef(null);
   const load = useCallback(() => {
-    if (loadInFlightRef.current) return loadInFlightRef.current;
+    if (loadInFlightRef.current?.scope === deviceScopeKey) return loadInFlightRef.current.promise;
     const run = (async () => {
     setLoading(true);
     setError('');
@@ -983,14 +1079,15 @@ export default function HposSystemHealth() {
         localQueuePromise ? localQueuePromise.then((queue) => queue.status) : window.api?.sync?.getStatus?.(),
         localQueuePromise ? localQueuePromise.then((queue) => queue.details) : window.api?.sync?.getDetails?.(),
         readHardwareFresh(),
-        window.api?.pos?.listDisplays?.(),
+        localBar ? window.api?.barLocal?.listDisplays?.() : window.api?.pos?.listDisplays?.(),
         localAuditPromise || (canAudit ? window.api?.pos?.getAuditLog?.(100) : Promise.resolve([])),
         localBar ? Promise.resolve({ success: true, entries: [] }) : (canAudit ? window.api?.users?.getAccessAudit?.() : Promise.resolve({ success: true, entries: [] })),
         window.api?.reports?.criticalErrors?.(12).catch(() => []) || Promise.resolve([]),
         window.api?.app?.getRendererErrors?.(6).catch(() => []) || Promise.resolve([]),
         localBar ? Promise.resolve([]) : (window.api?.pos?.getVoidHistory?.('', '').catch(() => []) || Promise.resolve([])),
-        window.api?.receipts?.listPrinters?.().catch(() => []) || Promise.resolve([]),
+        localBar ? window.api?.barLocal?.listPrinters?.().catch(() => []) || Promise.resolve([]) : window.api?.receipts?.listPrinters?.().catch(() => []) || Promise.resolve([]),
       ]);
+      if (deviceScopeRef.current !== deviceScopeKey) return;
       const statusValue = results[0].status === 'fulfilled' ? results[0].value : null;
       const detailsValue = results[1].status === 'fulfilled' ? results[1].value : null;
       // A read is only verified when it resolved, is an object, was not marked
@@ -1023,14 +1120,14 @@ export default function HposSystemHealth() {
         || ['pending', 'failed', 'manual_review_required'].includes(String(row?._sync_state || ''))));
       setPrinters(results[9]?.status === 'fulfilled' && Array.isArray(results[9].value) ? results[9].value : []);
     } catch (loadError) {
-      setError(/** @type {string} */ ((/** @type {HposThrownMessageReadView} */ (loadError))?.message || 'System status could not be loaded.'));
+      if (deviceScopeRef.current === deviceScopeKey) setError(/** @type {string} */ ((/** @type {HposThrownMessageReadView} */ (loadError))?.message || 'System status could not be loaded.'));
     } finally {
-      setLoading(false);
+      if (deviceScopeRef.current === deviceScopeKey) setLoading(false);
     }
     })();
-    loadInFlightRef.current = run;
-    return run.finally(() => { if (loadInFlightRef.current === run) loadInFlightRef.current = null; });
-  }, [canAudit, localBar, readHardwareFresh]);
+    loadInFlightRef.current = { scope: deviceScopeKey, promise: run };
+    return run.finally(() => { if (loadInFlightRef.current?.promise === run) loadInFlightRef.current = null; });
+  }, [canAudit, localBar, readHardwareFresh, deviceScopeKey]);
 
   const loadMesh = useCallback(async () => {
     if (localBar) return; // Legacy POS mesh does not exist in Local Bar authority.
@@ -1225,25 +1322,29 @@ export default function HposSystemHealth() {
     setError('');
     try {
       if (localDeviceApi) {
+        if (devicePendingState !== 'clear') throw new Error('Resolve or refresh the saved device change before saving new settings.');
         const saved = await localDeviceApi.save({ settings: next, expectedVersion: localDeviceVersionRef.current });
+        if (deviceScopeRef.current !== deviceScopeKey) return;
         localDeviceVersionRef.current = saved.version;
-        setPendingDevicePreferenceSave(false);
+        await refreshDevicePending();
         setHardware((current) => ({ ...current, ...saved.settings }));
         setNotice(successMessage || 'Device settings saved to this Bar.');
         return;
       }
+      if (localBar) throw new Error('Local device settings are unavailable. Sign in again and refresh.');
       const result = /** @type {HposSaveHardwareResult|undefined} */ (await window.api?.pos?.saveHardwareSettings?.(next));
       if (result?.success === false) throw new Error(/** @type {string} */ (result.error || 'Device settings could not be saved.'));
       if (result?.settings) setHardware(result.settings);
       else setHardware(next);
       setNotice(successMessage || 'POS device settings saved on this computer.');
     } catch (saveError) {
+      if (deviceScopeRef.current !== deviceScopeKey) return;
       setError(/** @type {string} */ ((/** @type {HposCaughtErrorExpectedView|null|undefined} */ (saveError))?.message || 'Device settings could not be saved.'));
       if (localDeviceApi) {
-        try { setPendingDevicePreferenceSave(Boolean(localDeviceApi.pending())); } catch { /* keep the save error visible */ }
+        await refreshDevicePending();
       }
     } finally {
-      setRunning(false);
+      if (deviceScopeRef.current === deviceScopeKey) setRunning(false);
     }
   };
 
@@ -1256,15 +1357,18 @@ export default function HposSystemHealth() {
     try {
       const deviceApi = localDeviceApi || createLocalHposDevicePreferencesApi(window.api?.barLocal, { outletId: String(settings?.outlet_id || '') });
       const saved = await deviceApi.retryPending();
+      if (deviceScopeRef.current !== deviceScopeKey) return;
       if (!saved) throw new Error('No saved device preference operation is waiting for recovery. Refresh the device settings.');
       setHardware((current) => ({ ...current, ...saved.settings }));
       localDeviceVersionRef.current = saved.version;
-      setPendingDevicePreferenceSave(false);
+      await refreshDevicePending();
       setNotice('The exact saved device preference request is confirmed. Physical equipment remains untested.');
     } catch (recoveryError) {
+      if (deviceScopeRef.current !== deviceScopeKey) return;
+      await refreshDevicePending();
       setError(/** @type {string} */ ((/** @type {{message?: string}|null|undefined} */ (recoveryError))?.message || 'The saved device change is still unresolved. Keep it and retry the same recovery action.'));
     } finally {
-      setRunning(false);
+      if (deviceScopeRef.current === deviceScopeKey) setRunning(false);
     }
   };
 
@@ -1634,6 +1738,9 @@ export default function HposSystemHealth() {
       : hardware.escpos_printer_path,
   );
   const printerNames = printers.map((printer) => printer?.name).filter(Boolean);
+  const likelyReceiptPrinters = printerNames.filter(name => /receipt|thermal|epson.*tm[- ]|star.*(tsp|mcp)|bixolon|citizen.*ct[- ]/i.test(name)
+    && !/pdf|onenote|fax|xps|office|laser/i.test(name));
+  const suggestedReceiptPrinter = likelyReceiptPrinters.length === 1 ? likelyReceiptPrinters[0] : '';
   const savedPrinterMissing = Boolean(hardware.receipt_printer_name)
     && printerNames.length > 0
     && !printerNames.includes(hardware.receipt_printer_name);
@@ -2079,7 +2186,72 @@ export default function HposSystemHealth() {
         </>
       )}
 
-      {activeTab === 'devices' && (
+      {activeTab === 'devices' && localBarAuthority && (
+        <div className="hpos-device-layout hpos-local-devices">
+          <section className="hpos-device-panel is-wide" aria-label="Local device settings">
+            <div className="hpos-section-heading"><span><Settings2 size={18} /></span><div><h2>Devices</h2><p>Preferences apply to this POS computer and are saved on this Bar.</p></div></div>
+            {canManageDevices && <div className="hpos-device-actions"><HposButton icon={RefreshCw} onClick={() => void findLocalDevices()} disabled={deviceDiscovery === 'checking'}>{deviceDiscovery === 'checking' ? 'Finding devices…' : 'Find devices'}</HposButton></div>}
+            {deviceDiscovery === 'partial' && <p role="status">Some device names could not be checked. Reconnect the device and try Find devices.</p>}
+            {deviceDiscovery === 'checked' && <p role="status">Device names refreshed. Physical operation still needs an on-site check.</p>}
+            {devicePendingState === 'checking' && <p role="status">Checking saved device changes…</p>}
+            {devicePendingState === 'unavailable' && <div role="status"><p>Device change status could not be verified. Refresh before saving.</p><HposButton onClick={() => void refreshDevicePending()}>Refresh status</HposButton></div>}
+            {pendingDevicePreferenceSave && <div className="hpos-health-guidance" role="status"><AlertTriangle size={18}/><div><strong>A saved device change needs recovery</strong><p>Retry the original request to confirm its outcome.</p><HposButton tone="primary" onClick={recoverDevicePreferenceSave} disabled={running || !canManageDevices}>Recover saved device change</HposButton></div></div>}
+            {!canManageDevices && <p className="hpos-help-text">Device changes require settings management access.</p>}
+          </section>
+          <section className="hpos-device-panel">
+            <div className="hpos-section-heading"><span><Printer size={18}/></span><div><h2>Receipt printer</h2><p>Preview the layout here. Physical printing requires an on-site check.</p></div></div>
+            <div className="hpos-form-grid">
+              <label>Printer name<input value={hardware.receipt_printer_name || ''} list="local-printer-names" disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, receipt_printer_name: e.target.value })} placeholder="System default"/></label>
+              <datalist id="local-printer-names">{printerNames.map(name => <option key={name} value={name}/>)}</datalist>
+              <label>Paper width<select value={hardware.receipt_paper_width || '80mm'} disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, receipt_paper_width: e.target.value })}><option value="80mm">80 mm</option><option value="58mm">58 mm</option></select></label>
+              <label>Print method<select value={hardware.receipt_print_mode || 'windows'} disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, receipt_print_mode: e.target.value })}><option value="windows">Windows printer</option><option value="escpos">Direct ESC/POS</option></select></label>
+              {hardware.receipt_print_mode === 'escpos' && <><label>Connection<select value={hardware.escpos_connection_type || 'network'} disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, escpos_connection_type: e.target.value })}><option value="network">Network</option><option value="share">Windows share</option><option value="serial">Serial</option><option value="path">Device path</option></select></label><label>Host<input value={hardware.escpos_network_host || ''} disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, escpos_network_host: e.target.value })}/></label><label>Port<input type="number" min="1" max="65535" value={hardware.escpos_network_port || 9100} disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, escpos_network_port: Number(e.target.value) })}/></label><label>Device path or share<input value={hardware.escpos_printer_path || ''} disabled={!canManageDevices} onChange={(e) => setHardware({ ...hardware, escpos_printer_path: e.target.value })}/></label></>}
+            </div>
+            {!hardware.receipt_printer_name && suggestedReceiptPrinter && canManageDevices && <button type="button" className="hpos-secondary-action" onClick={() => setHardware(current => ({ ...current, receipt_printer_name: suggestedReceiptPrinter }))}>Use {suggestedReceiptPrinter}</button>}
+            <div className="hpos-device-actions"><HposButton icon={Printer} onClick={() => void runLocalDeviceTest('receipt-preview', hardware.receipt_paper_width)} disabled={!canManageDevices || running}>Preview receipt</HposButton></div>
+            {localReceiptPreview.length > 0 && <pre className="hpos-code-sample" aria-label="Receipt layout preview">{localReceiptPreview.join('\n')}</pre>}
+          </section>
+          <section className="hpos-device-panel">
+            <div className="hpos-section-heading"><span><ScanLine size={18}/></span><div><h2>Scanner</h2><p>Check keyboard input with a real label. The barcode stays in this session.</p></div></div>
+            <div className="hpos-device-toggles"><label><input type="checkbox" disabled={!canManageDevices} checked={hardware.barcode_scanner_enabled !== false} onChange={(e) => setHardware({ ...hardware, barcode_scanner_enabled: e.target.checked })}/><span><strong>Scanner enabled</strong></span></label></div>
+            <details><summary>Input settings</summary><div className="hpos-form-grid">
+              <label>Minimum length<input type="number" min="1" max="128" disabled={!canManageDevices} value={hardware.barcode_scanner_min_length ?? 4} onChange={(e) => setHardware({ ...hardware, barcode_scanner_min_length: Number(e.target.value) })}/></label>
+              <label>Maximum length<input type="number" min="1" max="128" disabled={!canManageDevices} value={hardware.barcode_scanner_max_length ?? 128} onChange={(e) => setHardware({ ...hardware, barcode_scanner_max_length: Number(e.target.value) })}/></label>
+              <label>Terminator<select disabled={!canManageDevices} value={hardware.barcode_scanner_accept_enter !== false ? hardware.barcode_scanner_accept_tab !== false ? 'both' : 'enter' : 'tab'} onChange={(e) => setHardware({ ...hardware, barcode_scanner_accept_enter: e.target.value !== 'tab', barcode_scanner_accept_tab: e.target.value !== 'enter' })}><option value="both">Enter or Tab</option><option value="enter">Enter</option><option value="tab">Tab</option></select></label>
+              <label>Prefix<input maxLength={16} disabled={!canManageDevices} value={hardware.barcode_scanner_prefix || ''} onChange={(e) => setHardware({ ...hardware, barcode_scanner_prefix: e.target.value })}/></label>
+              <label>Suffix<input maxLength={16} disabled={!canManageDevices} value={hardware.barcode_scanner_suffix || ''} onChange={(e) => setHardware({ ...hardware, barcode_scanner_suffix: e.target.value })}/></label>
+            </div></details>
+            <p role="status">{scannerVerifying ? 'Waiting for a scan…' : pendingScannerVerification ? `Captured ${pendingScannerVerification.characterCount} characters · ${pendingScannerVerification.terminator || 'idle'} terminator` : localScannerChecked ? 'Keyboard input confirmed this session.' : 'Input not checked this session.'}</p>
+            <div className="hpos-device-actions">
+              {!scannerVerifying && !pendingScannerVerification && <HposButton onClick={() => { setError(''); setNotice('Scan one barcode now.'); setScannerCaptureCount(0); setScannerVerifying(true); }} disabled={!canManageDevices || hardware.barcode_scanner_enabled === false}>Check scanner input</HposButton>}
+              {scannerVerifying && <HposButton onClick={() => { setScannerVerifying(false); setScannerCaptureCount(0); }}>Cancel</HposButton>}
+              {pendingScannerVerification && <><HposButton onClick={confirmScannerVerification} disabled={!canManageDevices}>Confirm input</HposButton><HposButton onClick={() => setPendingScannerVerification(null)}>Discard</HposButton></>}
+            </div>
+          </section>
+          <section className="hpos-device-panel">
+            <div className="hpos-section-heading"><span><Database size={18}/></span><div><h2>Cash drawer</h2><p>Confirm the physical drawer on site. No drawer action is sent from this screen.</p></div></div>
+            <div className="hpos-device-toggles">
+              <label><input type="checkbox" disabled={!canManageDevices} checked={hardware.cash_drawer_manual === true} onChange={(e) => setHardware({ ...hardware, cash_drawer_manual: e.target.checked })}/><span><strong>Manual drawer</strong></span></label>
+              {hardware.cash_drawer_manual !== true && <label><input type="checkbox" disabled={!canManageDevices} checked={hardware.cash_drawer_enabled === true} onChange={(e) => setHardware({ ...hardware, cash_drawer_enabled: e.target.checked })}/><span><strong>Drawer connected to printer</strong></span></label>}
+            </div>
+          </section>
+          <section className="hpos-device-panel">
+            <div className="hpos-section-heading"><span><CreditCard size={18}/></span><div><h2>Card terminal</h2><p>Manual confirmation</p></div></div>
+            <p className="hpos-help-text">Use the bank terminal separately and record its approved result in Sell. No charge is sent from this screen.</p>
+          </section>
+          <section className="hpos-device-panel">
+            <div className="hpos-section-heading"><span><Monitor size={18}/></span><div><h2>Displays</h2><p>Choose a detected monitor, save, then reopen pinned displays.</p></div></div>
+            {displays.length === 0 ? <p>No displays detected. Connect a monitor and refresh.</p> : displays.map(display => <div key={display.id} className="hpos-device-actions"><span>{display.label || `Display ${display.id}`}</span><HposButton onClick={() => void runLocalDeviceTest('identify-display', display.id)} disabled={!canManageDevices || running}>Identify</HposButton></div>)}
+            <div className="hpos-form-grid">{pinnedKinds.map(kind => {
+              const field = pinFieldForKind(kind)
+              return <label key={kind}>{pinnedName(kind)} monitor<select disabled={!canManageDevices} value={String(hardware[field] || '')} onChange={(e) => setHardware({ ...hardware, [field]: e.target.value })}><option value="">Not pinned</option>{Boolean(hardware[field]) && !displayIds.has(String(hardware[field])) && <option value={String(hardware[field])}>Saved monitor not detected</option>}{displays.map(display => <option key={display.id} value={display.id}>{display.label || `Display ${display.id}`}</option>)}</select></label>
+            })}</div>
+            <div className="hpos-device-actions"><HposButton onClick={reopenPinnedDisplays} disabled={!canManageDevices || running}>Reopen pinned</HposButton></div>
+          </section>
+          {canManageDevices && <div className="hpos-device-actions"><HposButton tone="primary" onClick={saveHardware} disabled={running || devicePendingState !== 'clear'}>Save device settings</HposButton></div>}
+        </div>
+      )}
+      {activeTab === 'devices' && !localBarAuthority && (
         <div className="hpos-device-layout">
           <section className="hpos-device-panel is-wide" aria-label="Device readiness">
             <div className="hpos-section-heading"><span><Settings2 size={18} /></span><div><h2>Device readiness</h2><p>{localBarAuthority ? `Local device preferences are saved by outlet. Hardware discovery is computer-specific; physical checks remain pending. ${setupDoneCount} of ${setupSteps.length} steps confirmed.` : `Detected on this POS computer. Work the steps in order: ${setupDoneCount} of ${setupSteps.length} done${nextSetupStep ? `. Next: step ${nextSetupStep.step} — ${nextSetupStep.label}: ${nextSetupStep.hint}` : ' — every device is ready.'}`}</p></div>{canManagePos && <HposButton tone="primary" icon={RefreshCw} onClick={testAllDevices} disabled={localBarAuthority || running || testingAll}>{localBarAuthority ? 'On-site checks pending' : testingAll ? 'Testing…' : 'Test all devices'}</HposButton>}</div>

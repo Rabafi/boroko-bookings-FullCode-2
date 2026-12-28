@@ -54,3 +54,68 @@ test('receiver and phone agree with PostgreSQL numeric rounding at safe integer 
   assert.equal(projectPublishedBriefing({ ...s, average_cents: s.average_cents + 1 }, scope), null)
   assert.equal(parsePublishedBriefing({ ...response, snapshot: { ...s, comparison: { ...s.comparison, deltaCents: 2 } } }), null)
 })
+
+function accountingSnapshot() {
+  return { ...snapshot(), version: 2, calculation_version: 2,
+    coverage: { closed_shift_windows: true, comparable_weekdays: 4, expense: true, profit: true, product_profit: true },
+    expense: { expense_total_cents: 500, posted_document_count: 1, private_note: 'never send' },
+    profit: { revenue_cents: 1800, cost_of_goods_sold_cents: 1200, gross_profit_cents: 600,
+      journal_id: 'never send', products: [
+        { product_id: '44444444-4444-4444-8444-444444444444', name: 'Drink A', revenue_cents: 1000, cost_of_goods_sold_cents: 600, gross_profit_cents: 400, staff_note: 'never send' },
+        { product_id: '55555555-5555-4555-8555-555555555555', name: 'Drink B', revenue_cents: 800, cost_of_goods_sold_cents: 600, gross_profit_cents: 200 }
+      ] } }
+}
+
+test('v2 accounting projection reconciles and redacts before the phone accepts it', () => {
+  const source = accountingSnapshot(), projected = projectPublishedBriefing(source, scope)
+  assert.ok(projected)
+  assert.equal(projected.version, 2)
+  assert.equal(JSON.stringify(projected).includes('never send'), false)
+  const response = { ok: true, bar: { key_id: 'bar-1', business_id: ids[1], outlet_id: ids[2] },
+    period: { from: scope.date, to: scope.date }, snapshot: projected, received_at: '2026-12-22T08:01:00.000Z' }
+  assert.deepEqual(parsePublishedBriefing(response).snapshot, projected)
+  assert.equal(projected.profit.gross_profit_cents, 600)
+  assert.equal(projected.expense.expense_total_cents, 500)
+})
+
+test('v2 refuses inconsistent or unentitled accounting and preserves unknowns', () => {
+  for (const mutate of [
+    s => { s.profit.products[0].gross_profit_cents++ },
+    s => { s.profit.products[1].product_id = s.profit.products[0].product_id },
+    s => { s.profit.revenue_cents++ },
+    s => { s.coverage.profit = false },
+    s => { s.coverage.product_profit = false },
+    s => { s.coverage.expense = false },
+    s => { s.expense.posted_document_count = -1 },
+    s => { s.profit.products[0].name = 'bad\nname' },
+    s => { s.published_at = '2026-12-22' }
+  ]) {
+    const source = accountingSnapshot()
+    mutate(source)
+    assert.equal(projectPublishedBriefing(source, scope), null)
+  }
+  const unknown = accountingSnapshot()
+  unknown.coverage = { ...unknown.coverage, expense: false, profit: false, product_profit: false }
+  unknown.expense = { expense_total_cents: null, posted_document_count: null }
+  unknown.profit = { revenue_cents: null, cost_of_goods_sold_cents: null, gross_profit_cents: null, products: [] }
+  const projected = projectPublishedBriefing(unknown, scope)
+  assert.ok(projected)
+  assert.equal(projected.expense.expense_total_cents, null)
+  assert.equal(projected.profit.gross_profit_cents, null)
+})
+
+test('v2 preserves independent accounting coverage through the phone boundary', () => {
+  const source = accountingSnapshot()
+  source.coverage.profit = false
+  source.coverage.product_profit = false
+  source.profit = { revenue_cents: null, cost_of_goods_sold_cents: null, gross_profit_cents: null, products: [] }
+  source.expense = { expense_total_cents: -700, posted_document_count: 1, supplier: 'private supplier' }
+  const projected = projectPublishedBriefing(source, scope)
+  assert.ok(projected)
+  const phone = parsePublishedBriefing({ ok: true, bar: { key_id: 'bar-1', business_id: ids[1], outlet_id: ids[2] },
+    period: { from: scope.date, to: scope.date }, snapshot: projected, received_at: '2026-12-22T08:01:00.000Z' })
+  assert.deepEqual(phone?.snapshot, projected)
+  assert.equal(projected.expense.expense_total_cents, -700)
+  assert.equal(projected.profit.revenue_cents, null)
+  assert.equal(JSON.stringify(projected).includes('private supplier'), false)
+})

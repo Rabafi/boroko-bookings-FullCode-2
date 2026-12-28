@@ -1,4 +1,45 @@
-# 23 December continuation checkpoint
+# 27 December continuation checkpoint
+
+The 0297 isolated A gate passed in 2,137.3 seconds with free space moving from
+4,321,005,568 to 4,033,425,408 bytes. B was blocked before starting at
+4,033,392,640 bytes against the 4,294,967,296-byte minimum. The latest free-space
+reading was 1,990,971,392 bytes. Do not start guarded jobs below the floor.
+
+Migration 0298 and the consented v2 accounting projection are in source.
+Service and contract builds and 10 focused projection and consent tests passed.
+The full 0298 database, installed migration and packaged upgrade gates remain
+unqualified. The latest local UI work covers operator identity and lock,
+shift readiness, reversible add-ons, receipt settings, safe device tests,
+price review and recovery navigation. The replenishment preview is read-only.
+These changes require integrated and installed verification. Guide drafts and
+screenshots still need independent approval. No current installer is qualified.
+
+Resume with sufficient headroom, rebuild the contracts and service from the
+same source, run the affected database gates and stage and fingerprint the
+matching server before packaging. Verify installed recovery and trading,
+signed online update, staged Sync receipt and readback, and physical equipment.
+The previous unsigned installer remains historical. All 38 steps, 157 cards and
+three phase gates retain outstanding acceptance. Growth remains deferred.
+
+Focused rendered Today, Sell, Products and Devices checks passed at desktop
+and smaller sizes, including zoom. Synthetic review captures are recorded in
+`docs/bar-manual/assets/screenshots/review-20261227/manifest.json`.
+The NEXT-35 preview rejects stale supplier and outlet evidence without issuing
+an order command. The durable draft and trusted till-tail protocol remain
+unqualified candidates. Practice startup now preserves the profile and fails
+closed on Windows restricted-token error 87. The unsafe direct PostgreSQL
+fallback was removed. Real installed Practice startup remains unproved.
+
+The 0298 source now declines profit coverage when posted COGS disagrees with
+the frozen movement-cost reader. Its guarded database regression and the
+signed owner-receiver v2 integration test are awaiting isolated PostgreSQL.
+The saved-publication retry confirmation now discloses its original accounting
+consent. Focused consent, projection and safety tests and all six type checks
+passed. The latest disk review found 1,826,942,976 bytes free, leaving a
+2,468,024,320-byte shortfall against the 4 GiB floor. No safe disposable output
+large enough was identified.
+
+## Earlier checkpoint
 
 The master remains open across all three phase gates. The current candidate adds
 scoped planned trading calendars (0296), linked direct return/void profit evidence

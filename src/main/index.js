@@ -5221,9 +5221,9 @@ app.whenReady().then(async () => {
   // -- Desktop update IPC (application-level) ----------------------------------
   // Registered once so the chooser, local Bar and Restaurant screens all get a
   // truthful answer instead of a missing handler. A cloud update check never
-  // runs while the local Bar authority is active. Desktop release delivery is a
-  // separate, still-unapproved channel; signed local service packages are not
-  // application releases and are handled only by the service admin API.
+  // runs while the local Bar authority is active. The Bar desktop updater uses
+  // its separately authorized release channel and pinned signing trust.
+  // Signed local service packages use the service admin API.
   const localUpdateState = () => localDesktopUpdateState(() => app.getVersion())
   /** @returns {Promise<DesktopUpdateStatusProducerExpectedView>} */
   const localDesktopUpdateStatus = async () => {
@@ -5234,9 +5234,8 @@ app.whenReady().then(async () => {
   }
   ipcMain.handle('update:install', async (_event, request) => {
     if (!isCloudWorkspaceActive()) {
-      // Desktop application delivery in local Bar mode is a signed offline
-      // package verified and installed through the local authority. It never
-      // contacts a hosted release feed and never uses the cloud installer path.
+      // Local Bar verifies an approved online download or signed offline import
+      // through its own updater. It never uses the cloud installer path.
       if (!barLocalRuntime || typeof barLocalRuntime.desktopUpdateInstall !== 'function') {
         return { success: false, code: 'UPDATE_UNAVAILABLE', error: localUpdateState().message, state: localUpdateState() }
       }
@@ -5309,7 +5308,7 @@ app.whenReady().then(async () => {
           code: state.availability === 'not_configured' ? 'UPDATE_SIGNING_UNAVAILABLE' : 'UPDATE_PACKAGE_REQUIRED',
           error: state.availability === 'not_configured'
             ? state.message
-            : 'Choose a signed desktop update package from Manage > System Health. Local Bar never downloads an application release from a hosted feed.',
+            : 'Open the local Bar workspace to check the approved release channel, or choose a signed desktop update package from Manage > System Health.',
           state
         }
       } catch (error) {

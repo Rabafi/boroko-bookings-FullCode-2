@@ -33,8 +33,6 @@ import {
   WalletCards,
   Keyboard,
   Delete,
-  Maximize,
-  Minimize2,
   X,
 } from "lucide-react";
 import { useSettings, useAuth, useAccess } from "../../app-context";
@@ -54,6 +52,7 @@ import { canAccessCapability } from "../../../../shared/accessControl.js";
 import HposTillOperatorDialog from "./HposTillOperatorDialog";
 import { POSReceipt } from "../shared/POSReceipt";
 import { createLocalHposTillApi } from "./bar-local/nativeTillApi.js";
+import { readLocalTillReadiness } from "./bar-local/tillReadiness.js";
 import { buildProductSearchIndex, countUnfilteredMatches, filterIndexedProducts, lookupBarcode } from "./bar-local/productSearchIndex.js";
 import PriceCheckDialog from "./bar-local/PriceCheckDialog";
 import { appendBasketInverse, applyBasketInverse, createBasketInverse, parseQuickQuantity } from "./bar-local/basketEdits.js";
@@ -606,7 +605,7 @@ function ProductCard({ item, onAdd, onAddQty, onPriceCheck, onAlternatives, onTo
         />
       </button>
       {onPriceCheck && (
-        <button type="button" aria-label={`Price check for ${item.name}`}
+        <button type="button" className="hpos-product-card__price-check" aria-label={`Price check for ${item.name}`}
           onClick={() => onPriceCheck(item)}
           style={{ position: "relative", zIndex: 3, alignSelf: "flex-start", minHeight: 36,
             border: "1px solid rgba(55,70,57,.2)", borderRadius: 8, background: "#fffdf8",
@@ -1094,7 +1093,7 @@ export default function HposTerminal() {
   const outletApi = localAuthority ? localTillApi?.outlets : window.api?.outlets;
   const lodgeId = settings?.lodge_id || user?.lodge_id || null;
   const sharedTerminalMode = localAuthority
-    ? access?.capabilities?.["pos.view"] === true || access?.capabilities?.["pos.manage"] === true
+    ? true
     : ["manager", "admin", "supervisor", "super_admin"].includes(
       String(user?.role || "").toLowerCase(),
     );
@@ -1496,6 +1495,17 @@ export default function HposTerminal() {
   const [tillSessionExpiresAt, setTillSessionExpiresAt] = useState(/** @type {number | null} */ (null));
   const [operatorBusy, setOperatorBusy] = useState(false);
   const [showOperatorUnlock, setShowOperatorUnlock] = useState(false);
+  // A roster response is valid only for the current terminal scope and request.
+  // A local PIN intentionally changes the serving user. Keep requests bound
+  // to the terminal scope so a shell refresh during activation cannot
+  // invalidate a valid handover solely because the actor changed.
+  const unlockRosterScopeKey = JSON.stringify([localAuthority, lodgeId || "",
+    settings?.business_id || settings?.businessId || "", localAuthority ? "" : user?.id || "",
+    settings?.device_id || "", selectedOutlet?.id || (localAuthority ? settings?.outlet_id : "") || ""]);
+  const unlockRosterRequestRef = useRef({ scope: unlockRosterScopeKey, generation: 0 });
+  if (unlockRosterRequestRef.current.scope !== unlockRosterScopeKey) {
+    unlockRosterRequestRef.current = { scope: unlockRosterScopeKey, generation: unlockRosterRequestRef.current.generation + 1 };
+  }
   const searchRef = useRef(null);
   // In-app search keyboard for touch-only tills (no physical keyboard, no
   // OSK dependency). Non-modal: product taps and barcode-wedge focus stay live.
@@ -1525,20 +1535,6 @@ export default function HposTerminal() {
         || (typeof saved.approval !== 'string' || !saved.approval);
     } catch { return true; }
   });
-  const [isFullScreen, setIsFullScreen] = useState(false);
-  const toggleSellFullScreen = async () => {
-    try {
-      const result = await window.api?.barLocal?.toggleFullScreen?.();
-      if (result?.success === true && typeof result.fullScreen === 'boolean') setIsFullScreen(result.fullScreen);
-    } catch { /* icon state stays as last confirmed */ }
-  };
-  useEffect(() => {
-    let active = true;
-    window.api?.barLocal?.toggleFullScreen?.({ stateOnly: true })
-      .then((result) => { if (active && result?.success === true && typeof result.fullScreen === 'boolean') setIsFullScreen(result.fullScreen); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, []);
   const [terminalChoice, setTerminalChoice] = useState('automatic');
   const terminalResolvedRef = useRef(false);
   const scannerIdleTimerRef = useRef(null);
@@ -2974,8 +2970,63 @@ export default function HposTerminal() {
     }
   }, [clearTillOperatorState, selectedOutlet?.id, tillSessionOutletId, verifiedOperator?.id]);
 
+  const openOperatorUnlock = () => {
+    if (verifiedOperator) {
+      clearTillOperatorState({ showUnlock: true });
+      return;
+    }
+    setShowOperatorUnlock(true);
+  };
+
+  // Refresh whenever the dialog opens or its scope changes, including locks
+  // opened by inactivity and shift-start flows. Ignore late responses after
+  // closing, reopening, or changing the authenticated terminal scope.
+  useEffect(() => {
+    if (!showOperatorUnlock) return;
+    const generation = ++unlockRosterRequestRef.current.generation;
+    const scope = unlockRosterScopeKey;
+    let active = true;
+    const isCurrent = () => active && unlockRosterRequestRef.current.scope === scope
+      && unlockRosterRequestRef.current.generation === generation;
+    setUnlockActiveStaffIds(null);
+    setUnlockIsOnline(null);
+    setServiceStaff([]);
+    Promise.resolve().then(() => posApi?.getStaff?.()).then((rows) => {
+      if (!isCurrent()) return;
+      if (!Array.isArray(rows)) throw new Error("Staff list could not be verified. Close and reopen Unlock Till to retry.");
+      setServiceStaff(rows.filter((row) => !["suspended", "inactive"].includes(String(row.status || "active").toLowerCase())));
+      setRosterLoadError("");
+    }).catch((error) => {
+      if (!isCurrent()) return;
+      setServiceStaff([]);
+      setRosterLoadError(error?.message || "Staff list unavailable.");
+      setSubmitError("Staff list unavailable. Close and reopen Unlock Till to retry.");
+    });
+    if (localAuthority) {
+      // The PIN establishes the serving principal before self-attendance can
+      // be read or recorded. Filtering this roster by attendance strands a
+      // cashier who has not clocked in yet.
+      if (isCurrent()) setUnlockActiveStaffIds([]);
+    } else {
+      Promise.resolve().then(() => posApi?.getActiveShifts?.()).then((rows) => {
+        if (isCurrent()) setUnlockActiveStaffIds((Array.isArray(rows) ? rows : []).map((row) => row.staff_user_id));
+      }).catch(() => {
+        if (!isCurrent()) return;
+        setUnlockActiveStaffIds([]);
+        setSubmitError("Attendance could not be verified. Close and reopen Unlock Till to retry.");
+      });
+      Promise.resolve().then(() => window.api?.sync?.getStatus?.()).then((status) => {
+        if (isCurrent()) setUnlockIsOnline(status?.isOnline !== false);
+      }).catch(() => { /* optional status */ });
+    }
+    return () => { active = false; };
+  }, [showOperatorUnlock, unlockRosterScopeKey, localAuthority, posApi, selectedOutlet?.id]);
   const verifySharedOperator = async () => {
-    if (!operatorStaffId || !operatorPin || !selectedOutlet?.id || operatorBusy)
+    // A locked local shell cannot read the outlet catalogue yet. The
+    // protected terminal scope identifies the only outlet that may unlock;
+    // this fallback never authorizes a sale or selects a catalogue row.
+    const unlockOutletId = selectedOutlet?.id || (localAuthority ? settings?.outlet_id : null);
+    if (!operatorStaffId || !operatorPin || !unlockOutletId || operatorBusy)
       return;
     setOperatorBusy(true);
     setSubmitError("");
@@ -2983,41 +3034,60 @@ export default function HposTerminal() {
       if (localAuthority) {
         const activated = await window.api.barLocal.activateTillOperator?.({
           staff_id: operatorStaffId,
-          outlet_id: selectedOutlet.id,
+          outlet_id: unlockOutletId,
           pin: operatorPin,
         });
         const operator = activated?.staff || null;
         const operatorId = operator?.staff_id || operator?.id || null;
         if (!operatorId || String(operatorId) !== String(operatorStaffId)) throw new Error("The local Bar did not confirm this operator. Unlock again.");
-        if (activated?.outlet_id && String(activated.outlet_id) !== String(selectedOutlet.id)) throw new Error("Your till session changed. Unlock again.");
+        if (activated?.outlet_id && String(activated.outlet_id) !== String(unlockOutletId)) throw new Error("Your till session changed. Unlock again.");
+        const scope = unlockRosterScopeKey;
+        if (unlockRosterRequestRef.current.scope !== scope) return;
+        const serving = await window.api.barLocal.getServingSession?.();
+        if (serving?.kind !== 'operator' || serving.staff?.staff_id !== operatorId
+          || serving.business_id !== lodgeId || serving.outlet_id !== unlockOutletId
+          || !serving.device_id || (settings?.device_id && serving.device_id !== settings.device_id)
+          || (settings?.authority_epoch && serving.authority_epoch !== settings.authority_epoch)) {
+          throw new Error('The local serving session could not be verified. Unlock Till again.');
+        }
+        if (unlockRosterRequestRef.current.scope !== scope) return;
+        if (access?.entitlement?.local_entitlement_status !== 'verified') {
+          // The shell may still be refreshing the package after a locked
+          // handover. Keep the verified identity, then let My Shift wait for
+          // the local entitlement before deciding whether attendance applies.
+          window.dispatchEvent(new CustomEvent('bar-till-operator-activated'));
+          setOperatorPin("");
+          setShowOperatorUnlock(false);
+          navigate('/hpos/my-shift');
+          return;
+        }
+        if (!commercialContextKnown || !Array.isArray(access?.entitlement?.enterprise_addons)) {
+          throw new Error('The Bar package could not be verified. Refresh the local session before selling.');
+        }
+        const readiness = await readLocalTillReadiness(window.api.barLocal, {
+          businessId: lodgeId, outletId: unlockOutletId, staffId: operatorId,
+          deviceId: serving.device_id, attendanceRequired: commercialAddonKeys.includes('bar_accounting_workforce')
+        });
+        if (unlockRosterRequestRef.current.scope !== scope) return;
+        window.dispatchEvent(new CustomEvent('bar-till-operator-activated'));
+        setOperatorPin("");
+        setShowOperatorUnlock(false);
+        if (!readiness.ready) {
+          // Keep the verified local serving session for My Shift. Its own
+          // scoped reads and commands establish attendance and shift truth.
+          navigate('/hpos/my-shift');
+          return;
+        }
         setVerifiedOperator(/** @type {HposVerifiedOperatorExpected | null} */ ({
           ...operator,
           id: operatorId,
           name: operator.display_name || operator.name || "Staff member",
         }));
-        setOperatorPin("");
-        setShowOperatorUnlock(false);
-        setTillSessionOutletId(selectedOutlet.id);
+        setTillSessionOutletId(unlockOutletId);
         setTillSessionExpiresAt(Date.now() + tillOperatorPolicy.inactivityMinutes * 60_000);
         setOperatorLastActivityAt(Date.now());
         tillActivityLastSentAtRef.current = 0;
-        let sharedNote = '';
-        if (selectedOutlet?.cash_model === 'shared_drawer') {
-          // Immediate continuation runs on a fresh adapter bound to the
-          // just-confirmed serving principal (R04) — the memoised closure
-          // above still carries the base user and would scope-refuse.
-          const servingApi = createLocalHposTillApi(window.api.barLocal, { ...user, id: operatorId });
-          const periodState = await servingApi?.pos?.getDrawerPeriodState?.(selectedOutlet.id).catch(() => null);
-          const period = periodState?.period;
-          if (period && ['open', 'rejected'].includes(String(period.status || ''))) {
-            sharedNote = (await resumeSharedTillShift(operatorId, servingApi.pos))
-              ? ' Your till shift is open under the shared drawer.'
-              : ' Your till shift could not be started automatically — start it from My Shift.';
-          } else {
-            sharedNote = ' The shared drawer is not open yet — open it in Staff shift close.';
-          }
-        }
-        setSuccessMessage(`${operator.display_name || operator.name || "Staff member"} is now serving on this till.${sharedNote || ' Open a shift if none is open.'}`);
+        setSuccessMessage(`${operator.display_name || operator.name || "Staff member"} is now serving on this till.`);
         return;
       }
       const activated = await posApi?.activateSharedTillOperator?.({
@@ -3058,7 +3128,9 @@ export default function HposTerminal() {
           : `${operator?.name || "Staff member"} is verified and ready to use Till for the next order.`,
       );
     } catch (error) {
-      clearTillOperatorState({ notifyMain: false });
+      if (unlockRosterRequestRef.current.scope !== unlockRosterScopeKey) return;
+      clearTillOperatorState({ notifyMain: localAuthority });
+      if (localAuthority) setOperatorStaffId(operatorStaffId);
       setSubmitError(error?.message || "Could not activate this staff member.");
     } finally {
       setOperatorBusy(false);
@@ -4882,7 +4954,7 @@ export default function HposTerminal() {
     if (sharedTerminalMode && !verifiedOperator?.id) {
       setSubmitError("Verify the operator PIN before starting a shift.");
       setShowShiftStart(false);
-      setShowOperatorUnlock(true);
+      openOperatorUnlock();
       return;
     }
     // The outlet is remembered, but the float is explicit every shift: an
@@ -6027,6 +6099,7 @@ export default function HposTerminal() {
         >
           {/* Top Bar: compact so the grid + basket own the pixels. */}
           <div
+            className="hpos-sell-toolbar"
             style={{
               display: "flex",
               alignItems: "center",
@@ -6053,7 +6126,12 @@ export default function HposTerminal() {
                 {barOnly ? "Sell" : "New check"}
               </div>
             </div>
-            {localAuthority && <div style={{ position: "relative", flexShrink: 0 }}>
+            {localAuthority && <details className="hpos-sell-more" onToggle={(event) => {
+              if (!event.currentTarget.open) setScanQuantityOpen(false);
+            }}>
+              <summary>{scanQuantity ? `More · ${scanQuantity.quantity} × scan armed` : "More"}</summary>
+              <div className="hpos-sell-more__panel">
+              <div style={{ position: "relative", flexShrink: 0 }}>
               <button type="button" className="hpos-secondary-action" onClick={() => scanQuantity ? clearScanQuantity() : setScanQuantityOpen((open) => !open)}>
                 {scanQuantity ? `${scanQuantity.quantity} × next scan · Cancel` : "Scan quantity"}
               </button>
@@ -6070,7 +6148,14 @@ export default function HposTerminal() {
                 <button type="button" onClick={clearScanQuantity}>Cancel</button>
                 {parseQuickQuantity(scanQuantityInput) === null && <p>Enter a whole quantity from 1 to 99.</p>}
               </div>}
-            </div>}
+              </div>
+              {suggestionKey && canAccessCapability(access, "pos.manage") && (
+                <button type="button" onClick={toggleSuggestions} aria-pressed={suggestionsEnabled} className="hpos-secondary-action">
+                  Quick-add suggestions · {suggestionsEnabled ? "On" : "Off"}
+                </button>
+              )}
+              </div>
+            </details>}
             <div style={{ position: "relative", flex: 1, maxWidth: "360px" }}>
               <Search
                 size={14}
@@ -6212,7 +6297,7 @@ export default function HposTerminal() {
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <div className="hpos-sell-service-modes" style={{ display: "flex", gap: "8px", alignItems: "center" }}>
               {serviceModeOptions.map((mode) => (
                 <button
                   key={mode.id}
@@ -6617,24 +6702,7 @@ export default function HposTerminal() {
                     ? "hpos-till-operator-trigger is-active"
                     : "hpos-till-operator-trigger"
                 }
-                onClick={() => {
-                  if (verifiedOperator) {
-                    clearTillOperatorState({ showUnlock: true });
-                  } else {
-                    setShowOperatorUnlock(true);
-                    // Fresh attendance for the unlock list; failures fail open.
-                    setUnlockActiveStaffIds(null);
-                    setUnlockIsOnline(null);
-                    Promise.resolve(posApi?.getActiveShifts?.()).then((rows) => {
-                      setUnlockActiveStaffIds((Array.isArray(rows) ? rows : []).map((row) => row.staff_user_id));
-                    }).catch(() => setUnlockActiveStaffIds(null));
-                    if (!localAuthority) {
-                      Promise.resolve(window.api?.sync?.getStatus?.()).then((status) => {
-                        setUnlockIsOnline(status?.isOnline !== false);
-                      }).catch(() => setUnlockIsOnline(null));
-                    }
-                  }
-                }}
+                onClick={openOperatorUnlock}
               >
                 {verifiedOperator
                   ? `Serving as ${verifiedOperator.name || verifiedOperator.email}`
@@ -6707,17 +6775,6 @@ export default function HposTerminal() {
                 }}
               >
                 Start shift
-              </button>
-            )}
-            {localAuthority && (
-              <button
-                type="button"
-                onClick={() => void toggleSellFullScreen()}
-                aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
-                title={isFullScreen ? 'Exit full screen (F11)' : 'Full screen (F11)'}
-                style={{ alignSelf: "center", width: 32, height: 32, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 999, border: "1px solid rgba(169,68,47,.22)", background: "rgba(255,255,255,.75)", color: "#a9442f", cursor: "pointer", padding: 0 }}
-              >
-                {isFullScreen ? <Minimize2 size={15} /> : <Maximize size={15} />}
               </button>
             )}
           </div>
@@ -6827,25 +6884,14 @@ export default function HposTerminal() {
               </div>
             )}
 
-          {localAuthority && suggestionKey && (
-            <div style={{ padding: "8px 16px", borderBottom: "1px solid rgba(55,70,57,.08)" }}>
-              {canAccessCapability(access, "pos.manage") && (
-                <button type="button" onClick={toggleSuggestions} aria-pressed={suggestionsEnabled}
-                  className="hpos-button">
-                  Sales suggestions on this till · {suggestionsEnabled ? "On" : "Off"}
+          {localAuthority && suggestedItems.length > 0 && (
+            <div className="hpos-sell-quick-add" aria-label={emptyBasket ? "Popular in this period" : "Often sold together"}>
+              <span>{emptyBasket ? "Quick add" : "Often sold together"}</span>
+              {suggestedItems.map((item) => item && (
+                <button key={item.id} type="button" onClick={() => addToCart(item)}>
+                  {item.name} · {currency} {centsToMoney(moneyToCents(item.price) ?? 0)}
                 </button>
-              )}
-              {suggestedItems.length > 0 && (
-                <div aria-label="Sales suggestions" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <span>{emptyBasket ? "Popular in this period" : "Often sold together"}</span>
-                  {suggestedItems.map((item) => item && (
-                    <button key={item.id} type="button" className="hpos-button"
-                      onClick={() => addToCart(item)}>
-                      {item.name} · {currency} {centsToMoney(moneyToCents(item.price) ?? 0)}
-                    </button>
-                  ))}
-                </div>
-              )}
+              ))}
             </div>
           )}
           <div
@@ -8739,7 +8785,7 @@ export default function HposTerminal() {
                         sharedTerminalMode && !verifiedOperator?.id ? (
                           <button
                             type="button"
-                            onClick={() => { setSubmitError(""); setShowOperatorUnlock(true); }}
+                            onClick={() => { setSubmitError(""); openOperatorUnlock(); }}
                             style={{ marginTop: 8, padding: "5px 9px", borderRadius: 7, border: "1px solid currentColor", background: "transparent", color: "inherit", fontWeight: 800 }}
                           >
                             Unlock Till
@@ -9104,6 +9150,7 @@ export default function HposTerminal() {
           <HposTillOperatorDialog
             staff={serviceStaff}
             activeStaffIds={unlockActiveStaffIds}
+            requireAttendance={!localAuthority}
             isOnline={unlockIsOnline}
             staffId={operatorStaffId}
             pin={operatorPin}

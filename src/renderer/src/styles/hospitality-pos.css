@@ -1076,6 +1076,16 @@ html[data-hpos-density="compact"] .hpos-primary-rail{width:76px}html[data-hpos-d
 .hpos-manage-heading-stat { display: flex; align-items: center; gap: 11px; min-width: 180px; padding: 13px 16px; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; color: #f4a37a; background: rgba(255,255,255,.08); }
 .hpos-manage-heading-stat span { display: grid; gap: 2px; }
 .hpos-manage-heading-stat strong { color: #fff; font-size: 19px; }
+.hpos-manage-heading.is-local-bar {
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: #fffaf5;
+  border: 1px solid #dccbc2;
+  box-shadow: none;
+}
+.hpos-manage-heading.is-local-bar::after { display: none; }
+.hpos-manage-heading.is-local-bar p { color: #9a4b31; margin: 0; }
+.hpos-manage-heading.is-local-bar h1 { color: #30232b; font-size: clamp(1.35rem, 2vw, 1.8rem); margin: 2px 0 0; }
 .hpos-manage-grid button { position: relative; align-items: center; }
 .hpos-manage-grid button > span:nth-child(2) { flex: 1; }
 .hpos-manage-arrow { flex: 0 0 auto; color: #b997aa; transition: transform .16s ease, color .16s ease; }
@@ -1610,4 +1620,112 @@ html[data-product="hospitality-pos"] .hpos-app-shell[data-bar-only="true"] .hpos
   }
   .hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card button svg { stroke: ButtonText; }
   .hpos-app-shell[data-bar-only="true"] .hpos-terminal .hpos-product-card button[aria-pressed="true"] svg { fill: Highlight; }
+}
+
+/* Keep Sell controls in the toolbar and leave the catalogue room to breathe. */
+.hpos-fullscreen-control {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border: 1px solid rgba(55, 70, 57, .18);
+  border-radius: 10px;
+  background: #fffdf8;
+  color: #405749;
+  cursor: pointer;
+}
+.hpos-sell-toolbar { flex-wrap: wrap; }
+.hpos-sell-more { position: relative; flex: 0 0 auto; }
+.hpos-sell-more > summary {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid rgba(55, 70, 57, .18);
+  border-radius: 9px;
+  background: #fffdf8;
+  color: var(--bb-text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.hpos-sell-more > summary::-webkit-details-marker { display: none; }
+.hpos-sell-more__panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 25;
+  display: grid;
+  gap: 6px;
+  min-width: 205px;
+  padding: 10px;
+  border: 1px solid #d9ccd3;
+  border-radius: 10px;
+  background: #fffdf8;
+  box-shadow: 0 8px 24px #0002;
+}
+.hpos-sell-service-modes > button { min-height: 38px !important; padding: 6px 10px !important; }
+.hpos-sell-quick-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 5px 12px;
+  border-bottom: 1px solid rgba(55, 70, 57, .08);
+  background: #fffdf8;
+  white-space: nowrap;
+}
+.hpos-sell-quick-add > span { font-size: 11px; font-weight: 700; color: #56665a; }
+.hpos-sell-quick-add > button {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid rgba(55, 70, 57, .18);
+  border-radius: 999px;
+  background: #f3f6ed;
+  color: var(--bb-text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hpos-product-card .hpos-product-card__price-check {
+  order: 3;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 4px 8px;
+}
+
+/* Local Bar device setup stays readable as a compact list at till sizes. */
+.hpos-local-devices { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.hpos-local-devices > .hpos-device-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 12px 15px;
+  border-radius: 13px;
+  box-shadow: none;
+}
+.hpos-local-devices .hpos-device-panel > .hpos-section-heading { flex: 0 1 190px; min-width: 145px; margin: 0; }
+.hpos-local-devices .hpos-device-panel > .hpos-form-grid {
+  flex: 1 1 310px;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px;
+}
+.hpos-local-devices .hpos-device-panel > .hpos-device-toggles { flex: 1 1 230px; gap: 5px; }
+.hpos-local-devices .hpos-device-toggles label { padding: 5px 8px; }
+.hpos-local-devices .hpos-device-panel > .hpos-device-actions { margin: 0; }
+.hpos-local-devices .hpos-device-panel > p { flex: 1 1 220px; margin: 0; overflow-wrap: anywhere; }
+.hpos-local-devices .hpos-device-panel > details { flex: 1 1 100%; }
+.hpos-local-devices .hpos-device-panel > pre { flex: 1 1 100%; overflow: auto; }
+@media (max-width: 720px) {
+  .hpos-local-devices .hpos-device-panel > .hpos-section-heading { flex: 1 1 100%; }
+}
+@media (pointer: coarse) {
+  .hpos-sell-more > summary, .hpos-sell-quick-add > button { min-height: 44px; }
+  .hpos-sell-service-modes > button { min-height: 44px !important; }
 }

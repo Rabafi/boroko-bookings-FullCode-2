@@ -1,0 +1,15 @@
+{
+  "recorded_at": "2026-12-26T10:52:34.445Z",
+  "version": "1.5.8",
+  "channel": "Rabafi/boroko-hospitality-pos-releases",
+  "requests": [{ "host": "api.github.com", "status": 200 }],
+  "result": {
+    "success": false,
+    "updateAvailable": false,
+    "local": true,
+    "code": "UPDATE_MANIFEST_REQUIRED",
+    "error": "This release has no signed desktop update manifest. Use an approved offline package."
+  },
+  "signed_upgrade_proved": false,
+  "installed": false
+}

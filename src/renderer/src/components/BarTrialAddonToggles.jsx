@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { useAccess, useAuth, useSettings } from '../app-context'
 import { BAR_POS_ADDON_CATALOG } from '../../../shared/commercialEntitlements'
 import { isTrialAddonEnabled, setTrialAddonEnabled, TrialAddonContext } from '../utils/barTrialAddons'
@@ -23,13 +23,15 @@ export default function BarTrialAddonToggles() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const storageKey = `bar-local:owner-addon-request:${businessId}:${user?.id || ''}`
+  const scopeRef = useRef(storageKey)
+  scopeRef.current = storageKey
   const canEdit = canChangeOwnerAddonPreferences({ role: user?.role, businessId, actorId: user?.id,
     capabilities: access?.capabilities, entitlementStatus: access?.entitlement?.local_entitlement_status })
   const prefs = access?.entitlement?.addon_preferences
   const owned = Array.isArray(access?.entitlement?.owned_addons) ? access.entitlement.owned_addons : []
   const visible = OWNER_ADDON_KEYS.filter((key) => owned.includes(key))
 
-  useEffect(() => { setPending(readPending(storageKey)); setMessage('') }, [storageKey])
+  useEffect(() => { setPending(readPending(storageKey)); setMessage(''); setBusy(false) }, [storageKey])
 
   const submit = async (request) => {
     if (!canEdit || busy) return
@@ -43,20 +45,24 @@ export default function BarTrialAddonToggles() {
         && response.result?.business_id === businessId && response.result?.addon_key === request.payload.addon_key
         && response.result?.enabled === request.payload.enabled
         && response.result?.version === request.payload.expected_version + 1) {
-        localStorage.removeItem(storageKey); setPending(null)
+        localStorage.removeItem(storageKey)
+        if (scopeRef.current !== storageKey) return
+        setPending(null)
         // Clear an older till-only hide after the authority has saved the choice.
         setTrialAddonEnabled(businessId, request.payload.addon_key, true)
         setMessage('The Bar’s add-on preference was saved.')
       } else if (response?.outcome === 'refused') {
-        localStorage.removeItem(storageKey); setPending(null)
+        localStorage.removeItem(storageKey)
+        if (scopeRef.current !== storageKey) return
+        setPending(null)
         setTrialAddonEnabled(businessId, request.payload.addon_key, isTrialAddonEnabled(businessId, request.payload.addon_key))
-        setMessage(response.error?.message || 'The local authority refused this change. Review the current preference.')
+        setMessage('The local authority refused this change. Review the current preference.')
       } else {
-        setMessage('The outcome is unconfirmed. Retry the saved request before changing another preference.')
+        if (scopeRef.current === storageKey) setMessage('The outcome is unconfirmed. Retry the saved request before changing another preference.')
       }
     } catch (error) {
-      setMessage(`${error?.message || 'The local request could not be confirmed.'} Retry the saved request if one is shown.`)
-    } finally { setBusy(false) }
+      if (scopeRef.current === storageKey) setMessage('The local request could not be confirmed. Retry the saved request if one is shown.')
+    } finally { if (scopeRef.current === storageKey) setBusy(false) }
   }
 
   const change = (key, enabled) => {

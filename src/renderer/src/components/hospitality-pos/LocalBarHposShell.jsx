@@ -3,6 +3,8 @@ import { Component, cloneElement, isValidElement, lazy, Suspense, useCallback, u
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { APP_FEATURES, buildCapabilitySnapshot } from '../../../../shared/accessControl.js'
 import { classifyLocalBarStart } from '../../../../shared/barLocalAuthorityView.js'
+import { HPOS_LOCAL_RECOVERY_ROUTE } from './bar-local/hposRecoveryRoutes.js'
+import { localBarServingSessionView } from './bar-local/servingSessionView.js'
 import { isTrialAddonEnabled, TrialAddonContext } from '../../utils/barTrialAddons'
 import { deriveLocalBarAddonLists, LOCAL_BAR_ADDON_CATALOG, OWNER_ADDON_KEYS, ownerAddonDisplayEnabled, readOwnerAddonPreferences } from '../../utils/barOwnerAddonPreferences'
 import { BAR_POS_ADDON_CATALOG, resolveBarAddonState } from '../../../../shared/commercialEntitlements.js'
@@ -427,7 +429,36 @@ class LocalBarErrorBoundary extends Component {
 }
 
 export default function LocalBarHposShell({ status, onLogout, initialLoginNotice = '' }) {
-  const [session, setSession] = useState(status.session ?? null)
+  const [baseSession, setSession] = useState(status.session ?? null)
+  const [serving, setServing] = useState(/** @type {any} */ (null))
+  const servingGeneration = useRef(0)
+  // The signed-in workspace remains open while a shared till is locked. Its
+  // base owner's capabilities must never leak into the active operator UI.
+  const session = useMemo(() => localBarServingSessionView(baseSession, serving), [baseSession, serving])
+  useEffect(() => {
+    if (!baseSession) { setServing(null); return undefined }
+    let active = true
+    const refresh = async () => {
+      const generation = ++servingGeneration.current
+      try {
+        const value = await window.api?.barLocal?.getServingSession?.()
+        if (active && generation === servingGeneration.current) setServing(value || null)
+      } catch {
+        if (active && generation === servingGeneration.current) setServing(null)
+      }
+    }
+    const lock = () => { ++servingGeneration.current; setServing(null) }
+    const unlock = () => { void refresh() }
+    window.addEventListener('bar-till-operator-cleared', lock)
+    window.addEventListener('bar-till-operator-activated', unlock)
+    void refresh()
+    const timer = window.setInterval(() => { void refresh() }, 5000)
+    return () => {
+      active = false; ++servingGeneration.current; window.clearInterval(timer)
+      window.removeEventListener('bar-till-operator-cleared', lock)
+      window.removeEventListener('bar-till-operator-activated', unlock)
+    }
+  }, [baseSession])
   // The pre-login decision may only use the protected adapter scope. Labels,
   // prefill and setup-completion metadata are display/routing hints only.
   const localStart = classifyLocalBarStart(status)
@@ -852,6 +883,8 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
   const localSettings = useMemo(() => ({
     product_id: 'hospitality-pos',
     authority_mode: 'bar_local',
+    authority_id: String(bootstrap?.authority?.authority_id || ''),
+    authority_epoch: Number(bootstrap?.authority?.authority_epoch || 0),
     can_switch_business: status.workspace_isolation === 'dedicated_bar' || status.can_switch_workspace === true,
     id: businessId,
     lodge_id: businessId,
@@ -878,7 +911,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
     cash_model: outlet.cash_model === 'shared_drawer' ? 'shared_drawer' : outlet.cash_model === 'personal_bank' ? 'personal_bank' : '',
     currency: String(business.currency || ''),
     timezone: String(business.timezone || '')
-  }), [businessId, businessIdentityLabel, verifiedReceiptProfile, receiptFooter, business.currency, business.timezone, outlet.id, outlet.name, outlet.cash_model, outlet.version, session?.outlet_id, session?.device_id, bootstrap?.scope?.outlet_id])
+  }), [businessId, businessIdentityLabel, verifiedReceiptProfile, receiptFooter, business.currency, business.timezone, outlet.id, outlet.name, outlet.cash_model, outlet.version, session?.outlet_id, session?.device_id, bootstrap?.scope?.outlet_id, bootstrap?.authority?.authority_id, bootstrap?.authority?.authority_epoch])
   const authValue = useMemo(() => ({
     user: localUser,
     login: async (result) => {
@@ -1081,7 +1114,7 @@ export default function LocalBarHposShell({ status, onLogout, initialLoginNotice
                         <Route path="restaurant/finance-close" element={<LocalBarAddonGate addonKey="bar_accounting_workforce"><RestaurantWorkspace workspace="finance" defaultTab="cashups" enabledTabs={['cashups', 'sales', 'expenses', 'tips']} /></LocalBarAddonGate>} />
                         <Route path="restaurant/cash-close" element={<Navigate to="/restaurant/finance-close?tab=cashups" replace />} />
                         <Route path="restaurant/accounting-setup" element={<LocalBarRouteUnavailable area="Hosted accounting activation" />} />
-                        <Route path="data-management" element={<LocalBarRouteUnavailable area="Data management" />} />
+                        <Route path="data-management" element={<Navigate to={HPOS_LOCAL_RECOVERY_ROUTE} replace />} />
                         <Route path="settings" element={<SettingsPage />} />
                         <Route path="*" element={<LocalBarRouteUnavailable />} />
                       </Route>

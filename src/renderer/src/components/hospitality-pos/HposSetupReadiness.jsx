@@ -7,6 +7,7 @@ import { useAccess, useAuth, useSettings } from '../../app-context';
 import { isBarOnlyMode } from '../../../../shared/propertyTypes';
 import { canAccessCapability } from '../../../../shared/accessControl';
 import { buildReadyToTradeRows, countVerifiedSellableProducts, parseBarLocalSetupReadiness } from './bar-local/hposSetupReadiness.js';
+import { HPOS_LOCAL_RECOVERY_ROUTE } from './bar-local/hposRecoveryRoutes.js';
 import { consumeCloudSyncIntent } from '../../../../shared/cloudSyncIntent.js';
 import BarCloudSyncSetupTask from './BarCloudSyncSetupTask.jsx';
 
@@ -646,7 +647,7 @@ export default function HposSetupReadiness() {
               ? 'Cloud recovery status unavailable. Cloud recovery is optional; local setup and trading continue based on core readiness only.'
               : 'Checking optional cloud recovery status. Local setup and trading are governed by core readiness.'}
       <div className="mt-2">
-        <HposButton icon={ExternalLink} onClick={() => navigate('/hpos/system-health?tab=recovery')}>
+        <HposButton icon={ExternalLink} onClick={() => navigate(HPOS_LOCAL_RECOVERY_ROUTE)}>
           {cloudRecoveryProject.status === 'configured' ? 'Open Local Recovery' : 'Set up cloud recovery'}
         </HposButton>
         {cloudRecoveryProject.status !== 'configured' && nextLocalAction && <HposButton onClick={() => navigate(nextLocalAction.route)}>

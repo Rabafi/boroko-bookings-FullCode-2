@@ -10,6 +10,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
 const qualificationOnly = new Set([
  'db-qualification-next35-stock-observations.test.mjs',
  'db-qualification-next35-observation-authority.test.mjs',
+ 'db-qualification-next35-reviewed-draft.test.mjs',
  'db-qualification-next36-partial-returns.test.mjs',
  'db-qualification-next36-allocation-ledger.test.mjs',
  'db-qualification-next36-briefing-v2.test.mjs'

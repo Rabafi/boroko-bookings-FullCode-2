@@ -66,17 +66,17 @@
     },
     {
       "file": "src/renderer/src/components/hospitality-pos/bar-local/CataloguePriceBatch.jsx",
-      "behavior_test": "tests/bar-local/stock-count-evidence-contract.test.mjs",
+      "behavior_test": "tests/bar-local/catalogue-price-history.test.mjs",
       "jsx_controls": 13,
-      "review": "The date input was removed because the service accepts only the current business date. Preview requests the authoritative date and the reviewed batch retains that returned date. No future scheduling is offered.",
-      "sha256_lf": "98DD91770D03643043853A5B0112C6C8260E58BAB004DB8E31313C8E9A2D6359"
+      "review": "Price tools open from a native modal with busy-state dismissal protection. The batch checks catalogue and operator scope, keeps the server business date, and requires independent approval. Reversal defaults to verified scoped audit history and preserves exact-operation recovery.",
+      "sha256_lf": "59118D0DE53D21882B998DF08792CC06C175AD6C31D2A473590BE95305936115"
     },
     {
       "file": "src/renderer/src/components/hospitality-pos/HposTillOperatorDialog.jsx",
       "behavior_test": "tests/bar-till-dialog-keyboard.test.mjs",
       "jsx_controls": 8,
-      "review": "Dialog, close, staff selection, keypad and unlock controls retain caller authorization. Bar-only keyboard behavior is tested separately; caller-specific effects remain unverified.",
-      "sha256_lf": "46AD4A6436CFF388B727E944A10B394363E88808EFB55F2FAA213C259443A390"
+      "review": "Dialog, close, staff selection, keypad and unlock controls retain caller authorization. PIN-first activation can omit attendance filtering; PIN entry supports 12 digits. Focus returns to the dialog on errors. Bar-only keyboard and shared-till behavior are tested separately.",
+      "sha256_lf": "9A975B743A2C9B6404E3C138FB4C5A466815189A8B0DB5FBBFD98DCD2B603B7C"
     }
   ]
 }

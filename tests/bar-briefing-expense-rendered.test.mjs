@@ -29,11 +29,12 @@ test('posted expense explanations show the scoped baseline and open the source j
         <AccessContext.Provider value={{capabilities:{'pos.reports':true,'accounting.read':true}}}><Hub/></AccessContext.Provider>
       </SettingsContext.Provider></AuthContext.Provider><Probe/></MemoryRouter>);`
   const bundle = await esbuild.build({ stdin: { contents: entry, resolveDir: process.cwd(), loader: 'jsx' },
-    bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic' })
+    bundle: true, write: false, outfile: 'briefing-fixture.js', platform: 'browser', format: 'iife', jsx: 'automatic',
+    loader: { '.png': 'dataurl', '.svg': 'dataurl' } })
   const base = await postcss([tailwindcss(), autoprefixer()]).process(readFileSync('src/renderer/src/index.css', 'utf8'), { from: 'src/renderer/src/index.css' })
   const pos = readFileSync('src/renderer/src/styles/hospitality-pos.css', 'utf8')
   const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(
-    `<!doctype html><html data-product="hospitality-pos"><style>${base.css}\n${pos}</style><div id="root"></div><script>${bundle.outputFiles[0].text}</script></html>`))
+    `<!doctype html><html data-product="hospitality-pos"><style>${base.css}\n${pos}\n${bundle.outputFiles.find(file => file.path.endsWith('.css'))?.text || ''}</style><div id="root"></div><script>${bundle.outputFiles.find(file => file.path.endsWith('.js')).text}</script></html>`))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)) })
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--disable-background-networking'] })
@@ -42,6 +43,7 @@ test('posted expense explanations show the scoped baseline and open the source j
   const origin = `http://127.0.0.1:${server.address().port}`
   await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
   await page.goto(origin)
+  await page.getByText('Previous-day briefing', { exact: true }).click()
   await page.getByText('Posted expense documents · Largest account changes').click()
   await page.getByText(/Four-day mean BWP 400.00 · Change BWP -120.00/).waitFor()
   await page.getByText('6100 · Utilities · Inactive account').waitFor()

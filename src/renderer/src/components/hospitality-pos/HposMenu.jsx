@@ -32,6 +32,7 @@ import { getCommercialFeatureSet } from "../../../../shared/commercialAccess";
 import { BARCODE_SCANNER_DEFAULTS, createBarcodeScannerDecoder } from "../../../../shared/barcodeScanner";
 import ProductMarginPreview from "./bar-local/ProductMarginPreview.jsx";
 import CataloguePriceBatch from "./bar-local/CataloguePriceBatch.jsx";
+import "./bar-local/catalogue-price-tools.css";
 import { catalogueCleanup, recipeConsumption } from "./bar-local/productCatalogueAssist.js";
 import CataloguePurchaseReview from "./bar-local/CataloguePurchaseReview.jsx";
 import CatalogueSlowMoverReview from "./bar-local/CatalogueSlowMoverReview.jsx";
@@ -81,6 +82,23 @@ import BarLocalModifierManager from "./BarLocalModifierManager.jsx";
 /** @typedef {{success: true}|{success: false, error?: string}} HposModifierMutationExpectedView */
 /** @typedef {{name: string, options: string, min_selections: string, max_selections: string, applies_to_categories: string}} HposModifierDraftExpectedView */
 /** @typedef {{name: string, category: string, price: number, barcode: string|null, stock_method: string, is_available: boolean, depletion_qty: number|null, inventory_item_id?: string}} HposMenuSavePayloadExpectedView */
+
+/** @param {{children:import('react').ReactNode,busy:boolean,onDismiss:()=>void}} props */
+export function PriceToolsDialog({ children, busy, onDismiss }) {
+  const dialogRef = useRef(/** @type {HTMLDialogElement|null} */ (null));
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog?.showModal();
+    return () => { dialog?.close(); if (previous?.isConnected) previous.focus(); };
+  }, []);
+  return <dialog ref={dialogRef} className="catalogue-price-dialog no-print" aria-labelledby="catalogue-price-dialog-title"
+    onCancel={(event) => { event.preventDefault(); if (!busy) onDismiss(); }}>
+    <header className="catalogue-price-dialog__header"><div><p className="hpos-eyebrow">Product tools</p><h2 id="catalogue-price-dialog-title">Price review and history</h2></div>
+      <button type="button" className="hpos-secondary-action" disabled={busy} onClick={onDismiss} aria-label="Close price tools"><X size={18} /> Close</button></header>
+    {children}
+  </dialog>;
+}
 
 const RESTAURANT_MENU_SECTIONS = [
   "Breakfast",
@@ -394,6 +412,8 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   const [draft, setDraft] = useState(/** @type {HposLegacyDraftExpectedView} */ (emptyDraft()));
   const [saveError, setSaveError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [showPriceTools, setShowPriceTools] = useState(false);
+  const [priceToolsBusy, setPriceToolsBusy] = useState(false);
   const [packBusy, setPackBusy] = useState(false);
   const [barcodeCaptureActive, setBarcodeCaptureActive] = useState(false);
   const [barcodeCaptureTarget, setBarcodeCaptureTarget] = useState("menu");
@@ -405,6 +425,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
   // Unified wizard (Bar): same flow as Stock. Legacy editor stays for
   // restaurant mode.
   const [wizard, setWizard] = useState(/** @type {HposWizardExpectedView|null} */ (null));
+  useEffect(() => { setShowPriceTools(false); setPriceToolsBusy(false); }, [settings?.business_id, settings?.lodge_id, settings?.outlet_id, user?.id]);
 
   // Till unknown-barcode entry: open the wizard with the scanned code.
   useEffect(() => {
@@ -1322,6 +1343,7 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           </p>
         </div>
         <div className="hpos-service-dark-actions">
+          {localAuthority && canManageMenu && user?.role === "owner" && menuReadVerified && <button type="button" onClick={() => setShowPriceTools(true)} aria-haspopup="dialog">More</button>}
           <button
             type="button"
             onClick={() => {
@@ -1439,10 +1461,12 @@ export default function HposMenu({ recipeRoute = '/restaurant/menu-production' }
           {actionNotice}
         </div>
       )}
-      {localAuthority && canManageMenu && user?.role === 'owner' && menuReadVerified && <CataloguePriceBatch
-        key={`${String(settings?.business_id || settings?.lodge_id || settings?.id || '')}:${String(user?.id || '')}:${String(settings?.outlet_id || '')}`} bridge={window.api.barLocal} items={items} staffId={String(user?.id || '')}
-        businessId={String(settings?.business_id || settings?.lodge_id || settings?.id || '')}
-        outletId={String(settings?.outlet_id || '')} onApplied={loadMenu} />}
+      {showPriceTools && localAuthority && canManageMenu && user?.role === 'owner' && <PriceToolsDialog busy={priceToolsBusy} onDismiss={() => setShowPriceTools(false)}>
+        <CataloguePriceBatch key={`${String(settings?.business_id || settings?.lodge_id || settings?.id || '')}:${String(user?.id || '')}:${String(settings?.outlet_id || '')}`}
+          bridge={window.api.barLocal} items={items} staffId={String(user?.id || '')}
+          businessId={String(settings?.business_id || settings?.lodge_id || settings?.id || '')}
+          outletId={String(settings?.outlet_id || '')} onApplied={loadMenu} catalogueVerified={menuReadVerified} onBusyChange={setPriceToolsBusy} />
+      </PriceToolsDialog>}
       {localAuthority && canManageMenu && <details className="hpos-inline-notice">
         <summary>Catalogue review and cleanup</summary>
         {cleanupIssues === null ? <p>Catalogue, stock and recipe details must be verified before review.</p> : <>

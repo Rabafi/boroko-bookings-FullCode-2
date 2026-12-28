@@ -32,6 +32,8 @@ import { isLocalProfileId, linkLocalBarChooserDraft, readChooserProfiles, readLo
 import { createControlRecoveryStore } from './controlRecovery.js'
 import { createCatalogueImportRecoveryStore } from './catalogueImportRecovery.js'
 import { createLocalBarReceiptEmailConfigStore } from './receiptEmailConfig.js'
+import { createLocalBarDeviceDiagnostics } from './deviceDiagnostics.js'
+import { projectLocalBarServingStatus, resolveLocalBarStaffId } from './sessionStaffIdentity.js'
 import { createDailyBriefingStore } from './dailyBriefingStore.js'
 import { WorkspaceHost } from '../workspaceHost.js'
 import { spawn } from 'node:child_process'
@@ -1613,6 +1615,26 @@ export class BarLocalElectronRuntime {
     return this.#requireClient().servingPrincipal()
   }
 
+  /** Privileged local IPC follows the active operator, including transitions. */
+  servingStatus() {
+    const status = this.status()
+    let serving = null
+    try { serving = this.#requireClient().servingSession() } catch { /* no verified serving session */ }
+    return projectLocalBarServingStatus(status, serving)
+  }
+
+  /** Credential-free projection for the renderer's shared-till lock. */
+  getServingSession() {
+    let serving = null
+    try { serving = this.#requireClient().servingSession() } catch { return null }
+    const status = projectLocalBarServingStatus(this.status(), serving)
+    if (!status.session_active || !serving) return null
+    const { kind, business_id, outlet_id, device_id, authority_epoch, generation, staff } = serving
+    return { kind, business_id, outlet_id, device_id, authority_epoch, generation,
+      staff: { staff_id: staff.staff_id, role: staff.role, capabilities: [...staff.capabilities],
+        ...(typeof staff.display_name === 'string' ? { display_name: staff.display_name } : {}) } }
+  }
+
   async networkPolicy() {
     return this.#requireClient().currentNetworkPolicy()
   }
@@ -2940,10 +2962,10 @@ export class BarLocalElectronRuntime {
     const before = this.status()
     const request = buildLicenceEnrollmentRequest(before, input)
     const scope = licenceEnrollmentScope(before)
-    const ownerId = before.session?.staff?.id ?? before.session?.staff?.staff_id
+    const ownerId = resolveLocalBarStaffId(before.session?.staff)
     const sameOwner = () => {
       const current = this.status()
-      return (current.session?.staff?.id ?? current.session?.staff?.staff_id) === ownerId
+      return !!ownerId && resolveLocalBarStaffId(current.session?.staff) === ownerId
         && JSON.stringify(scope) === JSON.stringify(licenceEnrollmentScope(current))
     }
     if (!(await this.adminLicenceEnrollmentStatus()).available) throw new BarLocalAdapterError('NETWORK_POLICY', 'Licence account connection is unavailable. Continue offline or import a signed licence file.')
@@ -5070,6 +5092,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   ipcMain.handle('barLocal:resumeProvisioning', (_event, request) => finishLocalSetup(() => runtime.resumeProvisioning(request)))
   ipcMain.handle('barLocal:login', (_event, request) => runtime.login(request))
   ipcMain.handle('barLocal:getServingPrincipal', () => runtime.servingPrincipal())
+  ipcMain.handle('barLocal:getServingSession', () => runtime.getServingSession())
   ipcMain.handle('barLocal:getNetworkPolicy', () => runtime.networkPolicy())
   ipcMain.handle('barLocal:activateTillOperator', (_event, request) => runtime.activateTillOperator(request))
   ipcMain.handle('barLocal:deactivateTillOperator', () => runtime.deactivateTillOperator())
@@ -5083,7 +5106,17 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   ipcMain.handle('barLocal:dailyBriefing', () => createDailyBriefingStore({
     query: (name, filters) => runtime.query(name, filters), userDataPath: runtime.userDataPath, safeStorage: runtime.safeStorage
   })())
+  const runDeviceDiagnostic = createLocalBarDeviceDiagnostics({ BrowserWindow, screen, localMode: AUTHORITY_MODES.BAR_LOCAL })
+  ipcMain.handle('barLocal:deviceTest', (_event, request) => runDeviceDiagnostic(runtime.servingStatus(), request))
+  const requireDeviceDiscovery = () => {
+    const status = runtime.servingStatus()
+    if (status.authority_mode !== AUTHORITY_MODES.BAR_LOCAL || !status.session_active
+      || !status.session?.staff?.capabilities?.includes('settings.manage')) {
+      throw new BarLocalAdapterError('CAPABILITY_DENIED', 'Device discovery requires local settings permission.')
+    }
+  }
   ipcMain.handle('barLocal:listDisplays', () => {
+    requireDeviceDiscovery()
     const primaryId = screen.getPrimaryDisplay().id
     return screen.getAllDisplays().map((display, index) => ({
       id: String(display.id),
@@ -5092,13 +5125,14 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     }))
   })
   ipcMain.handle('barLocal:listPrinters', async () => {
+    requireDeviceDiscovery()
     const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed())
     if (!window) return []
     const printers = await window.webContents.getPrintersAsync()
     return printers.map((printer) => ({ name: String(printer.name || '') })).filter((printer) => printer.name)
   })
   ipcMain.handle('barLocal:openDisplay', (_event, kind, options = {}) => {
-    const status = runtime.status()
+    const status = runtime.servingStatus()
     if (status.authority_mode !== AUTHORITY_MODES.BAR_LOCAL || typeof openDisplayWindow !== 'function') {
       throw new BarLocalAdapterError('WORKSPACE_NOT_LOCAL', 'Pinned Bar displays are available only in the local Bar workspace.')
     }
@@ -5414,18 +5448,19 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     }
   }
   const requireLocalReceiptEmailSettings = (capability) => {
-    const status = runtime.status()
+    const status = runtime.servingStatus()
     if (status.authority_mode !== AUTHORITY_MODES.BAR_LOCAL) throw new BarLocalAdapterError('WORKSPACE_NOT_LOCAL', 'Receipt-email settings are available only in the authenticated local Bar workspace.')
-    if (!status.session_active || !status.session?.business_id || !status.session?.staff?.id) throw new BarLocalAdapterError('AUTH_INVALID', 'Sign in to the local Bar before viewing or changing receipt-email settings.')
+    const actorId = resolveLocalBarStaffId(status.session?.staff)
+    if (!status.session_active || !status.session?.business_id || !actorId) throw new BarLocalAdapterError('AUTH_INVALID', 'Sign in to the local Bar before viewing or changing receipt-email settings.')
     if (status.session.staff.role !== 'owner') throw new BarLocalAdapterError('CAPABILITY_DENIED', 'Only the signed-in local Bar owner can view or change SMTP settings.')
     const capabilities = status.session.staff.capabilities
     if (!Array.isArray(capabilities) || !capabilities.includes(capability)) throw new BarLocalAdapterError('CAPABILITY_DENIED', `This local Bar account needs ${capability} permission for receipt-email settings.`)
-    return status
+    return { status, actorId }
   }
   ipcMain.handle('barLocal:receiptEmailStatus', async () => {
-    const status = runtime.status()
+    const status = runtime.servingStatus()
     if (status.authority_mode !== AUTHORITY_MODES.BAR_LOCAL || !status.session_active
-      || !status.session?.business_id || !status.session?.staff?.id) {
+      || !status.session?.business_id || !resolveLocalBarStaffId(status.session?.staff)) {
       return { configured: false, sender_configured: false, from: '', status: 'unavailable', reason: 'Sign in to the local Bar to check receipt-email setup.' }
     }
     const view = localBarReceiptEmailView(status.session?.business_id)
@@ -5441,15 +5476,15 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     }
   })
   ipcMain.handle('barLocal:receiptEmailConfigStatus', async () => {
-    const status = requireLocalReceiptEmailSettings('settings.manage')
+    const { status } = requireLocalReceiptEmailSettings('settings.manage')
     return localBarReceiptEmailView(status.session.business_id)
   })
   ipcMain.handle('barLocal:saveReceiptEmailConfig', async (_event, request = {}) => {
-    const status = requireLocalReceiptEmailSettings('settings.manage')
+    const { status, actorId } = requireLocalReceiptEmailSettings('settings.manage')
     try {
       createLocalBarReceiptEmailConfigStore({ userDataPath: runtime.userDataPath, safeStorage: runtime.safeStorage }).save({
         businessId: status.session.business_id,
-        actorId: status.session.staff.id,
+        actorId,
         host: request?.host,
         port: request?.port,
         user: request?.user,
@@ -5517,11 +5552,11 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
    * @param {string} capability
    */
   const requireLocalCatalogueSession = (capability) => {
-    const status = runtime.status()
+    const status = runtime.servingStatus()
     if (status.authority_mode !== AUTHORITY_MODES.BAR_LOCAL) {
       throw new BarLocalAdapterError('WORKSPACE_NOT_LOCAL', 'Catalogue spreadsheet transfer is available only on the authenticated local Bar authority.')
     }
-    if (!status.session_active) throw new BarLocalAdapterError('AUTH_INVALID', 'Sign in to the local Bar before transferring catalogue data.')
+    if (!status.session_active || !status.session?.business_id || !resolveLocalBarStaffId(status.session?.staff)) throw new BarLocalAdapterError('AUTH_INVALID', 'Sign in to the local Bar before transferring catalogue data.')
     const capabilities = status.session?.staff?.capabilities
     if (!Array.isArray(capabilities) || !capabilities.includes(capability)) {
       throw new BarLocalAdapterError('CAPABILITY_DENIED', 'This staff account cannot transfer catalogue data.')
@@ -5531,7 +5566,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
   const localCatalogueScope = (status) => ({
     business_id: status.session?.business_id || null,
     outlet_id: status.session?.outlet_id || null,
-    actor_id: status.session?.staff?.id || null
+    actor_id: resolveLocalBarStaffId(status.session?.staff)
   })
   const sameLocalCatalogueScope = (left, right) => left.business_id === right.business_id
     && left.outlet_id === right.outlet_id && left.actor_id === right.actor_id
@@ -5596,7 +5631,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
     }
     const parsed = parseCatalogueWorkbook(selection.filePaths[0])
     if (!parsed.ok) return { success: false, error: parsed.error }
-    const actorId = status.session?.staff?.id
+    const actorId = resolveLocalBarStaffId(status.session?.staff)
     const businessId = status.session?.business_id
     if (typeof actorId !== 'string' || typeof businessId !== 'string') {
       throw new BarLocalAdapterError('AUTH_INVALID', 'The local Bar business or operator identity could not be verified; no import plan was created.')
@@ -5635,7 +5670,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
       throw new BarLocalAdapterError('CAPABILITY_DENIED', 'Importing products creates stock, so this account also needs inventory.manage.')
     }
     const store = createCatalogueImportRecoveryStore({ userDataPath: runtime.userDataPath, safeStorage: runtime.safeStorage })
-    const batch = store.status({ business_id: status.session.business_id, outlet_id: status.session.outlet_id || null, actor_id: status.session.staff?.id })
+    const batch = store.status({ business_id: status.session.business_id, outlet_id: status.session.outlet_id || null, actor_id: resolveLocalBarStaffId(status.session.staff) })
     return { success: true, batch: batch ? {
       batch_id: batch.batch_id,
       preview_id: batch.preview_id,
@@ -5656,7 +5691,7 @@ export function registerBarLocalIpc({ ipcMain, app, safeStorage, storageForPath,
       throw new BarLocalAdapterError('VALIDATION_FAILED', 'Resume a saved catalogue batch by its batch ID only. Replacement row payloads are not accepted.')
     }
     const batchId = String(request?.batch_id || '')
-    const scope = { business_id: status.session.business_id, outlet_id: status.session.outlet_id || null, actor_id: status.session.staff?.id }
+    const scope = { business_id: status.session.business_id, outlet_id: status.session.outlet_id || null, actor_id: resolveLocalBarStaffId(status.session.staff) }
     const store = createCatalogueImportRecoveryStore({ userDataPath: runtime.userDataPath, safeStorage: runtime.safeStorage })
     const batch = store.get(batchId, scope)
     if (!batch) throw new BarLocalAdapterError('VALIDATION_FAILED', 'No saved catalogue import batch was found for this Bar, outlet and operator. Preview the workbook again before importing.')

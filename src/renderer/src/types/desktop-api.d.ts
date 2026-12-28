@@ -329,6 +329,10 @@ export interface DesktopApi {
     listDisplays(): Promise<unknown>;
     listPrinters(): Promise<unknown>;
     openDisplay(kind: string, options: unknown): Promise<unknown>;
+    deviceTest(request: { kind: 'receipt-preview'; paperWidth: '58mm' | '80mm' | 'A4' } | { kind: 'identify-display'; displayId: string }): Promise<
+      { success: true; kind: 'receipt-preview'; paperWidth: '58mm' | '80mm' | 'A4'; lines: string[] }
+      | { success: true; kind: 'identify-display'; displayId: string }
+    >;
     receiptOutput(request: { mode: 'print'|'pdf'|'email'; saleId: string; to?: string }): Promise<{ success?: boolean; cancelled?: boolean; error?: string; code?: string; receipt_number?: string; to?: string; sender?: string }>;
     receiptEmailStatus(): Promise<{ configured: boolean; sender_configured: boolean; from: string; status?: 'unset'|'configured'|'unavailable'; reason: string | null }>;
     receiptEmailConfigStatus(): Promise<{ status: 'unset'|'configured'|'unavailable'; configured: boolean; sender_configured: boolean; host: string; port: number; user: string; from: string; reply_to: string; reason: string | null }>;
@@ -383,6 +387,7 @@ export interface DesktopApi {
     toggleFullScreen(options?: { stateOnly?: boolean }): Promise<{ success: boolean; fullScreen?: boolean; error?: string }>;
     activateTillOperator(request: { staff_id: string; pin: string; outlet_id: string }): Promise<unknown>;
     getServingPrincipal(): Promise<unknown>;
+    getServingSession(): Promise<unknown>;
     getNetworkPolicy(): Promise<unknown>;
     deactivateTillOperator(): Promise<unknown>;
     changeOwnerEmail(request: { new_email: string; current_password: string }): Promise<unknown>;

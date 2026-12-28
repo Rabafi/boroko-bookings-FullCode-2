@@ -25,7 +25,7 @@ test('configured Practice startup uses the non-provisioning resume path', () => 
   assert.match(branch, /trainingSupervisor\.resumeConfigured\(barLocalRuntime\)/)
   assert.doesNotMatch(branch, /trainingSupervisor\??\.start\(/)
 })
-function fixture(t, { identity = true, database = true, beforeStart = async () => {}, free = 5n * 1024n ** 3n, orphan = false } = {}) {
+function fixture(t, { identity = true, database = true, beforeStart = async () => {}, free = 5n * 1024n ** 3n, orphan = false, restrictedStart = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'bar-training-resume-unit-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const payload = path.join(root, 'payload'), workspace = trainingWorkspace(root)
@@ -49,6 +49,7 @@ function fixture(t, { identity = true, database = true, beforeStart = async () =
     calls.push([path.basename(binary), ...args])
     if (args.includes('start')) {
       await beforeStart()
+      if (restrictedStart) throw new Error('Practice preparation failed in pg_ctl.exe (exit 1). pg_ctl: could not create restricted token: error code 87')
       writeFileSync(path.join(data, 'postmaster.pid'), ['12345', data, '0', String(state.dbPort)].join('\n'))
     }
     if (args.includes('stop')) rmSync(path.join(data, 'postmaster.pid'))
@@ -81,6 +82,20 @@ test('configured Practice resumes once across concurrent status requests and sto
   assert.equal(calls.filter(c => c.includes('stop')).length, 1)
   assert.equal(existsSync(path.join(data, 'postmaster.pid')), false)
   await assert.rejects(supervisor.resumeConfigured(runtime), /stopping/)
+})
+
+test('restricted-token failure preserves Practice and never starts an unprotected database', async t => {
+  const { supervisor, runtime, calls, data, practice } = fixture(t, { restrictedStart: true })
+  await assert.rejects(supervisor.resumeConfigured(runtime), process.platform === 'win32'
+    ? /protected Practice database.*Preserve the Practice profile.*authorised support/
+    : /Practice preparation failed in pg_ctl\.exe/)
+  await supervisor.stop()
+  assert.equal(existsSync(path.join(data, 'postmaster.pid')), false)
+  assert.equal(existsSync(path.join(data, 'PG_VERSION')), true)
+  assert.equal(existsSync(path.join(practice, 'identity.bin')), true)
+  assert.equal(calls.length, 1)
+  assert.match(calls[0][0], /^pg_ctl(?:\.exe)?$/i)
+  assert.ok(calls[0].includes('start'))
 })
 
 test('resume rejects live, unconfigured, missing identity and missing database without provisioning', async t => {

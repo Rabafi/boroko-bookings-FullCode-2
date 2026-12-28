@@ -74,6 +74,20 @@ test('newly reachable sources retain their reviewed control and listener boundar
       assert.match(normalized, /effective_date: null/)
       assert.match(normalized, /effective_date: result\.data\.effective_date/)
       assert.match(normalized, /Future dates cannot be scheduled here/)
+      assert.ok(normalized.includes('!catalogueVerified') && normalized.includes('generation.current !== started'))
+      assert.ok(normalized.includes('requestApprovalForCommand') && normalized.includes('retryOperation'))
+      const menu = fs.readFileSync('src/renderer/src/components/hospitality-pos/HposMenu.jsx', 'utf8')
+      const reversal = fs.readFileSync('src/renderer/src/components/hospitality-pos/bar-local/CataloguePriceReversal.jsx', 'utf8')
+      assert.ok(menu.includes('showModal()') && menu.includes('if (!busy) onDismiss()'))
+      assert.ok(reversal.includes('loadVerifiedPriceHistory') && reversal.includes('Confirmed price batch <select'))
+      assert.ok(reversal.includes('if (generation.current !== started) return') && reversal.includes('requestApprovalForCommand'))
+    }
+    if (entry.file.endsWith('/HposTillOperatorDialog.jsx')) {
+      assert.ok(normalized.includes('requireAttendance = true'))
+      assert.ok(normalized.includes('requireAttendance && Array.isArray(activeStaffIds)'))
+      assert.ok(normalized.includes('.slice(0, 12)'))
+      assert.ok(normalized.includes('if (busy || !effectiveStaffId) return'))
+      assert.ok(normalized.includes('if (error && !busy && barKeyboard) dialogRef.current?.focus()'))
     }
     if (entry.file.endsWith('/useBarDialogKeyboard.js')) {
       assert.deepEqual(listeners, ['addEventListener', 'removeEventListener'])

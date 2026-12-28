@@ -5,12 +5,13 @@ import { createPortal } from 'react-dom'
 import {
   Bell, Wifi, WifiOff, Clock, User, ChevronDown,
   RefreshCw, Plus, LogOut, Settings, ShieldCheck, Database, Search, Rows3,
-  BookOpen, ExternalLink, Download, Loader2, X, KeyRound, Volume2, VolumeX
+  BookOpen, ExternalLink, Download, Loader2, X, KeyRound, Volume2, VolumeX, Maximize, Minimize2
 } from 'lucide-react'
 import { isBarOnlyMode } from '../../../../shared/propertyTypes'
 import { getUiVocabulary } from '../../../../shared/uiVocabulary'
 import { isTillSoundEnabled, subscribeTillSound, toggleTillSound } from '../../../../shared/tillSound'
 import { productLogoColor } from '../../assets/productLogos'
+import { HPOS_LOCAL_RECOVERY_ROUTE } from './bar-local/hposRecoveryRoutes.js'
 
 function SyncIndicator({ syncStatus, onOpenHealth, localAuthority }) {
   const isOnline = syncStatus?.isOnline !== false
@@ -263,7 +264,7 @@ function HposBarGuidesPanel({ settings, onClose }) {
     </div>
   )
 }
-export default function HposNav({ settings, user, syncStatus, trialStatus, isPosRoute, onClockIn, onLogout, onNotifications, onSearch, density, onDensityChange, localAuthority = false, barOnly: barOnlyProp }) {
+export default function HposNav({ settings, user, syncStatus, trialStatus, isPosRoute, onClockIn, onLogout, onNotifications, onSearch, density, onDensityChange, localAuthority = false, canManageBackups = false, barOnly: barOnlyProp, fullScreen = /** @type {boolean|null} */ (null), fullScreenBusy = false, onToggleFullScreen = /** @type {(() => void)|undefined} */ (undefined) }) {
   const navigate = useNavigate()
   const [showProfile, setShowProfile] = useState(false)
   const [showGuides, setShowGuides] = useState(false)
@@ -338,6 +339,12 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
 
       {/* Right: Status + Search + Profile */}
       <div className="hpos-topbar-utilities">
+        {onToggleFullScreen && <button type="button" className="hpos-fullscreen-control"
+          onClick={() => void onToggleFullScreen()} disabled={fullScreenBusy}
+          aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+          title={fullScreen ? 'Exit full screen' : 'Full screen'}>
+          {fullScreen ? <Minimize2 size={17} /> : <Maximize size={17} />}
+        </button>}
         <button type="button" className="hpos-command-trigger" onClick={onSearch} aria-label={`Search ${barOnly ? 'bar' : 'restaurant'} workspaces and actions`}><Search size={15}/><span>Search anything…</span><kbd>Ctrl K</kbd></button>
         <LiveClock />
 
@@ -505,9 +512,9 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
                   <Settings size={14} />
                   Subscription
                 </button>
-                <button
+                {(!localAuthority || canManageBackups) && <button
                   type="button"
-                  onClick={() => goTo('/data-management')}
+                  onClick={() => goTo(localAuthority ? HPOS_LOCAL_RECOVERY_ROUTE : '/data-management')}
                   style={{
                     display: 'flex', alignItems: 'center', gap: '8px', width: '100%',
                     padding: '9px 14px', border: 'none', background: 'transparent',
@@ -515,8 +522,8 @@ export default function HposNav({ settings, user, syncStatus, trialStatus, isPos
                   }}
                 >
                   <Database size={14} />
-                  Data & backup
-                </button>
+                  {localAuthority ? 'Backup and recovery' : 'Data & backup'}
+                </button>}
                 <div style={{ height: 1, background: 'rgba(55,70,57,.10)' }} />
                 <button onClick={() => onLogout?.()} style={{
                   display: 'flex',

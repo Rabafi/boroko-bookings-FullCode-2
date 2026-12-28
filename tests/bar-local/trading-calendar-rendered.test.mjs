@@ -58,9 +58,11 @@ test('owner reviews calendar and retries the identical operation after interrupt
     createRoot(document.getElementById('root')).render(<Calendar businessId={business} outletId={outlet} staffId={staff}/>);
   `
   const bundle = await esbuild.build({ stdin: { contents: entry, resolveDir: process.cwd(), loader: 'jsx' },
-    bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic' })
+    bundle: true, write: false, outfile: 'fixture.js', platform: 'browser', format: 'iife', jsx: 'automatic' })
+  const script = bundle.outputFiles.find(file => file.path.endsWith('.js')).text
+  const styles = bundle.outputFiles.find(file => file.path.endsWith('.css'))?.text || ''
   const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' })
-    .end('<!doctype html><div id="root"></div><script>' + bundle.outputFiles[0].text + '</script>'))
+    .end('<!doctype html><style>' + styles + '</style><div id="root"></div><script>' + script + '</script>'))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)) })
   const executablePath = [process.env.BAR_LOCAL_CHROMIUM_EXECUTABLE_PATH, chromium.executablePath(),
@@ -72,8 +74,13 @@ test('owner reviews calendar and retries the identical operation after interrupt
   const origin = 'http://127.0.0.1:' + server.address().port
   await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
   await page.goto(origin)
-  await page.getByLabel('IANA time zone').fill('Africa/Gaborone')
-  await page.getByLabel('Monday', { exact: true }).fill('09:00-17:00, 19:00-02:00')
+  await page.getByText('Time zone and service-day boundary').click()
+  await page.getByLabel('Time zone', { exact: true }).fill('Africa/Gaborone')
+  await page.getByRole('checkbox', { name: /Monday/ }).check()
+  const monday = page.locator('.bar-hours-row').filter({ has: page.getByRole('checkbox', { name: /Monday/ }) })
+  await monday.getByRole('button', { name: 'Add interval' }).click()
+  await monday.getByLabel('Opens').nth(1).fill('19:00')
+  await monday.getByLabel('Closes').nth(1).fill('02:00')
   await page.getByLabel('Reason for change').fill('Reviewed hours')
   await page.getByRole('button', { name: 'Preview calendar' }).click()
   await page.getByRole('heading', { name: 'Review before saving' }).waitFor()

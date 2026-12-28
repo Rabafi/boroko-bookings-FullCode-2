@@ -37,8 +37,14 @@ const pos = {
   getCurrentShift: async () => ({ id: 'shift-fixture', status: 'open' }), getUnconfirmedPosUsage: async () => ({ usage: {}, orderCount: 0 }),
   getHardwareSettings: async () => ({}), getPaymentTerminalSettings: async () => ({}), getPendingComp: async () => null,
   getPendingPosSubmitAttempt: async () => ({ success: true, resolved: false }), getOpenIntents: async () => [], updateCustomerDisplay: async () => {},
-  quoteSale: async ({ items }) => ({ complete: true, data: { shift_id: 'shift-fixture', quote_hash: 'a'.repeat(64),
-    totalCents: items.reduce((sum, entry) => sum + entry.quantity * 1800, 0) } }),
+  quoteSale: async ({ items }) => {
+    const subtotalCents = items.reduce((sum, entry) => sum + entry.quantity * 1800, 0)
+    return { complete: true, data: { shift_id: 'shift-fixture', quote_hash: 'a'.repeat(64),
+      quoteVersion: 1, taxMode: 'exclusive', taxInclusive: false, default_tax_rate: '0',
+      subtotalCents, grossSubtotalCents: subtotalCents, grossDiscountCents: 0, netDiscountCents: 0,
+      discountCents: 0, promotionDiscountCents: 0, taxCents: 0, tipCents: 0, totalCents: subtotalCents,
+      manualDiscountCents: 0, lines: items.map(entry => ({ menu_item_id: entry.menu_item_id, quantity: entry.quantity })) } }
+  },
   createOrder: async () => { throw Error('Synthetic response lost') }
 }
 const outlets = { getAll: async () => [outlet] }

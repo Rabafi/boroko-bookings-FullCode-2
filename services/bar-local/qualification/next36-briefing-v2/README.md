@@ -1,13 +1,18 @@
-# Published briefing v2 candidate
+# Published briefing v2 source and qualification
 
-These files are uninstalled and unqualified. Apply `accounting.sql` followed
-by `publish.sql` only on the project's guarded synthetic PostgreSQL fixture.
-`generate.mjs` reproduces the publication function from migration 0287.
-`qualify.mjs` exercises source journals, a reversed expense, consent, permissions,
-v1 retention, operation replay, immutable outbox data and mismatched evidence.
-It has not been run against PostgreSQL yet.
+Migration 0298 contains the reviewed source from `accounting.sql` and
+`publish.sql`. The latter is generated from migration 0287. Run
+`node services/bar-local/qualification/next36-briefing-v2/generate.mjs --check`
+to verify the source hashes and generated migration. The generator never
+overwrites an existing migration. Future installed changes require a new
+forward migration.
 
-The candidate locks the same authority counter as v1 and requires owner role,
+The guarded `db-published-briefing-accounting.test.mjs` exercises the installed
+chain, source journals, a reversed expense, consent, permissions, v1 retention,
+operation replay, immutable outbox data, receiver/phone parity and mismatched
+evidence. The PostgreSQL qualification has not yet run for 0298.
+
+The command locks the same authority counter as v1 and requires owner role,
 settings and report access, accounting read access, the enabled accounting
 add-on, Cloud Sync configuration and separate accounting consent for v2.
 Expense coverage requires linked, scoped, committed document and reversal
@@ -17,7 +22,6 @@ requires the existing verified direct-sale and return evidence to reconcile.
 Missing, unsupported, excessive or inconsistent data yields unavailable
 coverage with null values and an empty product list where applicable.
 
-The registry and operator consent workflow still accept v1 only. Integration
-requires their reviewed changes, owner receiver support for v2, an authorized
-hosted compatibility and authenticated readback test, and updated guides.
-This candidate provides no hosted or installed-release qualification.
+Registry and operator consent integration are required before v2 can be used.
+Staged hosted compatibility, authenticated readback and updated guides remain
+necessary before claiming delivery qualification.

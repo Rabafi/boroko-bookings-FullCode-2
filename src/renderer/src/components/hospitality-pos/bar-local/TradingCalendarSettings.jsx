@@ -1,11 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
 import { CALENDAR_DAYS, calendarSpecFromEditor, createCalendarPublisher, formatCalendarIntervals } from './tradingCalendarEditor.js'
+import './tradingCalendarSettings.css'
 
 const initial = () => ({
   effective: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
   zone: '', boundary: '04:00', weekly: Array(7).fill(''), exceptions: [], reason: ''
 })
 const clock = minutes => String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0')
+
+function HoursEditor({ label, value, onChange, onCopy }) {
+  const previous = useRef('09:00-17:00')
+  const ranges = value ? value.split(',').map(part => part.trim().split('-')) : []
+  const update = next => onChange(next.map(pair => pair.join('-')).join(', '))
+  return <div className="bar-hours-row">
+    <label className="bar-hours-toggle"><input type="checkbox" checked={Boolean(value)} onChange={event => {
+      if (!event.target.checked) { previous.current = value || previous.current; onChange('') }
+      else onChange(previous.current || '09:00-17:00')
+    }} /> <strong>{label}</strong><span>{value ? 'Open' : 'Closed'}</span></label>
+    <div className="bar-hours-ranges">{ranges.map((pair, index) => <div className="bar-hours-range" key={index}>
+      <label><span>Opens</span><input type="time" value={pair[0] || ''} onChange={event => update(ranges.map((r, i) => i === index ? [event.target.value, r[1] || ''] : r))} /></label>
+      <label><span>Closes</span><input type="time" value={pair[1] || ''} onChange={event => update(ranges.map((r, i) => i === index ? [r[0] || '', event.target.value] : r))} /></label>
+      {ranges.length > 1 && <button type="button" onClick={() => update(ranges.filter((_, i) => i !== index))}>Remove interval</button>}
+    </div>)}
+      {value && <div className="bar-hours-actions">
+        {ranges.length < 4 && <button type="button" onClick={() => update([...ranges, ['18:00', '22:00']])}>Add interval</button>}
+        {onCopy && <button type="button" onClick={onCopy}>Copy to all days</button>}
+      </div>}
+    </div>
+  </div>
+}
 
 // Mounted only for a local owner. The service also checks owner, scope and
 // the current Stock Pro preference on every read and write.
@@ -69,26 +92,29 @@ export default function TradingCalendarSettings({ businessId, outletId, staffId 
     }
   }
   const locked = busy || pending
-  return <section className="hpos-manage-group no-print" aria-label="Outlet trading calendar">
+  return <section className="bar-hours-settings no-print" aria-label="Outlet trading calendar">
     <h2>Outlet trading calendar</h2>
     <p>Set planned trading hours for this outlet. These hours do not prove that service opened or that stock was available.</p>
     {message && <p role="status">{message}</p>}
     {version === null && <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Refresh calendar</button>}
     {version !== null && <>
-      <p>Latest scheduled revision {version}. Changes must start more than two days ahead and cannot precede an already scheduled revision.</p>
+      <p>Changes must start more than two days ahead and cannot precede an already scheduled revision.</p>
+      <details><summary>Calendar version</summary><p>Latest scheduled revision {version}</p></details>
       <fieldset disabled={locked}>
-        <legend>Calendar settings</legend>
+        <legend>Schedule</legend>
         <label>Effective date <input type="date" value={editor.effective} onChange={e => edit({ effective: e.target.value })} /></label>
-        <label>IANA time zone <input value={editor.zone} placeholder="Africa/Gaborone" onChange={e => edit({ zone: e.target.value })} /></label>
-        <label>Service-day boundary <input type="time" value={editor.boundary} onChange={e => edit({ boundary: e.target.value })} /></label>
-        <p>Enter 24-hour ranges separated by commas, such as 09:00-17:00, 19:00-02:00. Leave a day empty for closed. Hours after midnight belong to the service day when they fall before its next boundary.</p>
-        {CALENDAR_DAYS.map((day, index) => <label key={day} className="block">{day}{' '}
-          <input value={editor.weekly[index]} onChange={e => edit({ weekly: editor.weekly.map((hours, i) => i === index ? e.target.value : hours) })} />
-        </label>)}
+        <details><summary>Time zone and service-day boundary</summary>
+          <label>Time zone <input value={editor.zone} placeholder="Africa/Gaborone" onChange={e => edit({ zone: e.target.value })} /></label>
+          <label>Service-day boundary <input type="time" value={editor.boundary} onChange={e => edit({ boundary: e.target.value })} /></label>
+        </details>
+        <p>Set opening and closing times for each day. Overnight hours must end before the next service-day boundary.</p>
+        {CALENDAR_DAYS.map((day, index) => <HoursEditor key={day} label={day} value={editor.weekly[index]}
+          onChange={value => edit({ weekly: editor.weekly.map((hours, i) => i === index ? value : hours) })}
+          onCopy={() => edit({ weekly: Array(7).fill(editor.weekly[index]) })} />)}
         <h3>Dated exceptions</h3>
         {editor.exceptions.map((row, index) => <div key={index}>
           <label>Business date <input type="date" value={row.date} onChange={e => edit({ exceptions: editor.exceptions.map((r, i) => i === index ? { ...r, date: e.target.value } : r) })} /></label>
-          <label>Hours or closed <input value={row.hours} onChange={e => edit({ exceptions: editor.exceptions.map((r, i) => i === index ? { ...r, hours: e.target.value } : r) })} /></label>
+          <HoursEditor label="Exception hours" value={row.hours} onChange={hours => edit({ exceptions: editor.exceptions.map((r, i) => i === index ? { ...r, hours } : r) })} />
           <button type="button" onClick={() => edit({ exceptions: editor.exceptions.filter((_, i) => i !== index) })}>Remove exception</button>
         </div>)}
         <button type="button" disabled={editor.exceptions.length >= 64} onClick={() => edit({ exceptions: [...editor.exceptions, { date: '', hours: '' }] })}>Add exception</button>

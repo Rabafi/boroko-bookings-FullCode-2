@@ -107,6 +107,9 @@ BEGIN
     IF valid IS DISTINCT FROM true OR balance IS DISTINCT FROM 0 OR revenue_lines=0 OR cost_lines<>1 OR inventory_lines<>1
       OR cost IS NULL OR inv IS DISTINCT FROM cost OR rev IS DISTINCT FROM j.subtotal OR rev*sign<=0 OR cost*sign<=0
       THEN RETURN NULL; END IF;
+    -- A balanced pair may still disagree with the frozen source movements.
+    -- Suppress coverage until the posted amount is reconciled.
+    IF bar_local.sale_source_cogs_amount(j.source_id,j.operation_id) IS DISTINCT FROM cost THEN RETURN NULL; END IF;
     total_rev:=total_rev+rev; total_cost:=total_cost+cost;
     IF sign=1 THEN sales_n:=sales_n+1; ELSE corrections_n:=corrections_n+1; END IF;
     IF product_ok THEN
@@ -118,7 +121,11 @@ BEGIN
         FOR item IN SELECT value FROM jsonb_array_elements(evidence->'rows') LOOP
           pid:=item->>'product_id'; pname:=item->>'name'; item_rev:=(item->>'revenue')::numeric*100;
           item_cost:=(item->>'cost')::numeric*100;
-          IF pid IS NULL OR pname IS NULL OR length(trim(pname)) NOT BETWEEN 1 AND 160 OR pname ~ '[[:cntrl:]]'
+          IF pid IS NULL OR pid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+            OR pname IS NULL OR octet_length(pname)>160 OR pname ~ '[[:cntrl:]]'
+            OR length(btrim(pname,concat(chr(9),chr(10),chr(11),chr(12),chr(13),chr(32),chr(160),chr(5760),
+              chr(8192),chr(8193),chr(8194),chr(8195),chr(8196),chr(8197),chr(8198),chr(8199),chr(8200),
+              chr(8201),chr(8202),chr(8232),chr(8233),chr(8239),chr(8287),chr(12288),chr(65279))))=0
             OR item_rev IS NULL OR item_cost IS NULL OR trunc(item_rev)<>item_rev OR trunc(item_cost)<>item_cost
             OR item_rev*sign<0 OR item_cost*sign<0 THEN product_ok:=false; EXIT; END IF;
           -- Product IDs originate in the verified database evidence.

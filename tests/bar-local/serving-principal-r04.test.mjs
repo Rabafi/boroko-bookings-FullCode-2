@@ -75,11 +75,12 @@ async function createFakeService() {
             ok: true,
             session_token: tokenFor(staffId),
             session_id: SESSION_BY_STAFF.get(staffId),
-            expires_at: '2026-10-20T12:00:00.000Z',
+            expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
             authority_epoch: 1,
             business_id: BUSINESS_ID,
             outlet_id: OUTLET_ID,
-            staff: { staff_id: staffId, display_name: `Staff ${staffId.slice(0, 8)}`, role: ROLE_BY_STAFF.get(staffId) || 'cashier' }
+            staff: { staff_id: staffId, display_name: `Staff ${staffId.slice(0, 8)}`, role: ROLE_BY_STAFF.get(staffId) || 'cashier',
+              capabilities: staffId === OWNER_ID ? ['settings.manage', 'pos.view'] : ['pos.view'] }
           })
         }
         if (state.sessionDelayMs > 0) setTimeout(respond, state.sessionDelayMs)
@@ -88,6 +89,10 @@ async function createFakeService() {
       }
       if (record.method === 'POST' && record.path === '/v1/sessions/revoke') {
         json(res, 200, { ok: true })
+        return
+      }
+      if (record.method === 'GET' && record.path === '/v1/roster') {
+        json(res, 200, { ok: true, staff: [{ id: OPERATOR_B, display_name: 'Cashier', role: 'cashier', locked: false }] })
         return
       }
       if (record.method === 'POST' && record.path === '/v1/queries/menu.availability') {
@@ -172,6 +177,119 @@ function makeClient(server) {
 
 const catalogueRequests = (server) => server.requests.filter((r) => r.path === '/v1/queries/menu.availability')
 
+test('failed PIN and explicit lock cannot dispatch as the base owner', async () => {
+  const server = await createFakeService()
+  const harness = makeClient(server)
+  try {
+    const { client } = harness
+    await client.login({ staff_id: OWNER_ID, pin: '2468' })
+    await client.activateOperator({ staff_id: OPERATOR_B, pin: '1357' })
+    await assert.rejects(client.activateOperator({ staff_id: OPERATOR_C, pin: 'x' }))
+    assert.equal(client.servingPrincipal(), null)
+    assert.equal(client.servingSession(), null)
+    assert.equal(await client.terminalReservationContext(), null)
+    const before = server.requests.length
+    const locked = (error) => error.code === 'OPERATOR_LOCKED'
+    await assert.rejects(client.query('menu.availability'), locked)
+    await assert.rejects(client.command({ command: 'sale.commit', payload: {} }), locked)
+    await assert.rejects(client.adminEntitlement(), locked)
+    await assert.rejects(client.verifyManagerPin({ staff_id: OWNER_ID, pin: '2468' }), locked)
+    assert.equal(server.requests.length, before, 'no privileged or financial request was sent')
+    const roster = await client.staffRoster()
+    assert.equal(roster[0].id, OPERATOR_B)
+    assert.equal(server.requests.at(-1).headers.authorization, `Bearer ${tokenFor(OWNER_ID)}`)
+    await client.activateOperator({ staff_id: OPERATOR_C, pin: '9753' })
+    assert.equal(client.servingPrincipal().staff_id, OPERATOR_C)
+    await client.deactivateOperator()
+    await assert.rejects(client.query('menu.availability'), locked)
+    await client.login({ staff_id: OWNER_ID, pin: '2468' })
+    assert.equal(client.servingPrincipal().staff_id, OWNER_ID)
+  } finally {
+    harness.cleanup()
+    await server.close()
+  }
+})
+
+test('queued lock and activation follow the last transition without exposing the base owner', async () => {
+  const server = await createFakeService()
+  const harness = makeClient(server)
+  try {
+    const { client } = harness
+    await client.login({ staff_id: OWNER_ID, pin: '2468' })
+    server.state.sessionDelayMs = 50
+    const activation = client.activateOperator({ staff_id: OPERATOR_B, pin: '1357' })
+    const lock = client.deactivateOperator()
+    assert.equal(client.servingPrincipal(), null)
+    await Promise.all([activation, lock])
+    assert.equal(client.servingPrincipal(), null)
+    const unlock = client.activateOperator({ staff_id: OPERATOR_C, pin: '9753' })
+    assert.equal(client.servingPrincipal(), null)
+    await unlock
+    assert.equal(client.servingPrincipal().staff_id, OPERATOR_C)
+  } finally {
+    harness.cleanup()
+    await server.close()
+  }
+})
+
+test('serving session projection never grants the base owner permissions to a cashier', async () => {
+  const server = await createFakeService()
+  const harness = makeClient(server)
+  try {
+    const { client } = harness
+    assert.equal(client.servingSession(), null)
+    await client.login({ staff_id: OWNER_ID, pin: '2468' })
+    const owner = client.servingSession()
+    assert.equal(owner.kind, 'base')
+    assert.equal(owner.staff.staff_id, OWNER_ID)
+    assert.equal(owner.staff.display_name, `Staff ${OWNER_ID.slice(0, 8)}`)
+    assert.ok(owner.staff.capabilities.includes('settings.manage'))
+    assert.equal(owner.business_id, BUSINESS_ID)
+    assert.equal(owner.outlet_id, OUTLET_ID)
+    assert.equal(owner.device_id, DEVICE_ID)
+    assert.equal(owner.authority_epoch, 1)
+    assert.equal('token' in owner, false)
+    assert.equal('session_id' in owner, false)
+    owner.staff.capabilities.push('invented')
+    assert.equal(client.servingSession().staff.capabilities.includes('invented'), false)
+
+    server.state.sessionDelayMs = 50
+    const activation = client.activateOperator({ staff_id: OPERATOR_B, pin: '1357' })
+    assert.equal(client.servingSession(), null, 'no base-owner fallback during transition')
+    await activation
+    const cashier = client.servingSession()
+    assert.equal(cashier.kind, 'operator')
+    assert.equal(cashier.staff.staff_id, OPERATOR_B)
+    assert.deepEqual(cashier.staff.capabilities, ['pos.view'])
+    assert.equal(cashier.staff.role, 'cashier')
+    assert.equal(client.session.staff.staff_id, OWNER_ID, 'base owner remains separate')
+    await assert.rejects(client.verifyManagerPin({ staff_id: OWNER_ID, pin: '2468' }),
+      (error) => error.code === 'CAPABILITY_DENIED')
+    await assert.rejects(client.adminEntitlement())
+    assert.equal(server.requests.at(-1).headers.authorization, `Bearer ${tokenFor(OPERATOR_B)}`,
+      'administration must use the serving operator token, never the base owner token')
+    const operator = client.operatorSession
+    const expiry = operator.expires_at
+    operator.expires_at = '2000-01-01T00:00:00.000Z'
+    assert.equal(client.servingSession(), null, 'expired operator cannot inherit base permissions')
+    operator.expires_at = expiry
+    const name = operator.staff.display_name
+    operator.staff.display_name = 'x'.repeat(201)
+    assert.equal('display_name' in client.servingSession().staff, false)
+    operator.staff.display_name = name
+    operator.staff.id = OWNER_ID
+    assert.equal(client.servingSession(), null, 'conflicting staff identifiers fail closed')
+    delete operator.staff.id
+    await client.deactivateOperator()
+    assert.equal(client.servingSession(), null, 'deactivation locks the till')
+    await client.login({ staff_id: OWNER_ID, pin: '2468' })
+    assert.equal(client.servingSession().staff.staff_id, OWNER_ID)
+  } finally {
+    harness.cleanup()
+    await server.close()
+  }
+})
+
 test('serving principal follows activate/switch/deactivate with monotonic generations and catalogue invalidation', async () => {
   const server = await createFakeService()
   const harness = makeClient(server)
@@ -221,6 +339,8 @@ test('serving principal follows activate/switch/deactivate with monotonic genera
     assert.ok(revocations.some((r) => r.body?.session_id === SESSION_BY_STAFF.get(OPERATOR_B)))
 
     await client.deactivateOperator()
+    assert.equal(client.servingPrincipal(), null, 'deactivation cannot restore the base owner')
+    await client.login({ staff_id: OWNER_ID, pin: '2468' })
     const backToBase = client.servingPrincipal()
     assert.equal(backToBase.staff_id, OWNER_ID)
     assert.equal(backToBase.kind, 'base')

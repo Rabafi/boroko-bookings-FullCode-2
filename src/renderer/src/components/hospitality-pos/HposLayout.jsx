@@ -36,8 +36,11 @@ import { getBarAddonForFeature } from '../../../../shared/commercialEntitlements
 import HposNav from './HposNav';
 import HposCommandPalette from './HposCommandPalette';
 import { BarAddonBadge } from './HposUi';
+import { HPOS_LOCAL_RECOVERY_ROUTE } from './bar-local/hposRecoveryRoutes.js';
+import { useBarServingSession } from './bar-local/useBarServingSession.js';
 
 const MANAGE_UNLOCK_STORAGE_KEY = 'hpos-manage-unlock-at';
+const MANAGE_UNLOCK_SCOPE_STORAGE_KEY = 'hpos-manage-unlock-scope';
 // Forgot-PIN help requests reuse the lodge support-ticket contract so they
 // appear in Command Central with no new server surface. Category, priority
 // and source below are the shared identifiers both sides match on.
@@ -115,6 +118,8 @@ const HPOS_SEARCH_ACTIONS = [
   { route: '/restaurant/finance-close?tab=expenses', label: 'Expenses', group: 'Money & finance', keywords: 'cost spend expense receipt', capability: 'expenses.view' },
   { route: '/data-management', label: 'Data, import and backup', group: 'Management', keywords: 'export backup restore import spreadsheet', capability: 'data.import' },
   { route: '/settings', label: 'Settings and devices', group: 'Management', keywords: 'printer cash drawer terminal integration business settings', capability: 'settings.view' },
+  { route: '/settings?tab=training', label: 'Practice Bar', group: 'Settings', keywords: 'training practice sandbox settings reset', capability: 'settings.manage', barOnly: true },
+  { route: '/settings?tab=trading-hours', label: 'Trading hours', group: 'Settings', keywords: 'calendar schedule opening closing hours planned', capability: 'settings.manage', barOnly: true },
   { route: '/hpos/system-health', label: 'System health', group: 'Management', keywords: 'sync diagnostics failed queue support', capability: 'settings.view' },
 ];
 const ICON_BY_KEY = {
@@ -152,6 +157,19 @@ export default function HposLayout() {
   // projection copies the flag, which then reports an unrelated failure
   // instead of checking the local service.
   const localAuthority = settings?.authority_mode === 'bar_local' || user?.localAuthority === true;
+  const servingSession = useBarServingSession(localAuthority, settings, user);
+  const servingAvailable = !localAuthority || Boolean(servingSession);
+  const manageScopeKey = JSON.stringify([localAuthority, user?.id || '', settings?.lodge_id || user?.lodge_id || '',
+    settings?.outlet_id || '', settings?.device_id || '', settings?.authority_id || '', settings?.authority_epoch || '',
+    servingSession?.staff?.staff_id || '', servingSession?.generation ?? '', access?.role || user?.role || '', access?.capabilities?.['staff.manage'] === true]);
+  const currentManageScopeRef = useRef(manageScopeKey);
+  currentManageScopeRef.current = manageScopeKey;
+  const manageUnlockScopeRef = useRef(manageScopeKey);
+  const manageRequestRef = useRef(0);
+  const manageCheckingRef = useRef(false);
+  const manageVisitRef = useRef('');
+  const dismissedManageVisitRef = useRef('');
+  manageVisitRef.current = `${location.key}:${location.pathname}${location.search}`;
   const [syncStatus, setSyncStatus] = useState({
     pending: 0,
     failed: 0,
@@ -169,7 +187,13 @@ export default function HposLayout() {
   // route on a local Bar and pos:verifyManagerPin only for cloud sessions;
   // this state only remembers a successful verification timestamp, never the
   // PIN.
-  const [manageUnlockAt, setManageUnlockAt] = useState(() => localAuthority ? 0 : Number(sessionStorage.getItem(MANAGE_UNLOCK_STORAGE_KEY) || 0));
+  const [manageUnlockAt, setManageUnlockAt] = useState(() => {
+    if (localAuthority) return 0;
+    try {
+      return sessionStorage.getItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY) === manageScopeKey
+        ? Number(sessionStorage.getItem(MANAGE_UNLOCK_STORAGE_KEY) || 0) : 0;
+    } catch { return 0; }
+  });
   const [managePinOpen, setManagePinOpen] = useState(false);
   const [managePin, setManagePin] = useState('');
   const [managePinError, setManagePinError] = useState('');
@@ -191,7 +215,8 @@ export default function HposLayout() {
   const [helpTicketId, setHelpTicketId] = useState(null);
   const [helpReply, setHelpReply] = useState(null);
   const [checkingReply, setCheckingReply] = useState(false);
-  const isManageUnlocked = Number(manageUnlockAt) > 0 && (Date.now() - Number(manageUnlockAt) < HPOS_MANAGER_PIN_UNLOCK_TIMEOUT_MS);
+  const isManageUnlocked = manageUnlockScopeRef.current === manageScopeKey && Number(manageUnlockAt) > 0 && Number(manageUnlockAt) <= Date.now()
+    && (Date.now() - Number(manageUnlockAt) < HPOS_MANAGER_PIN_UNLOCK_TIMEOUT_MS);
   const [historyAvailability, setHistoryAvailability] = useState({
     canGoBack: false,
     canGoForward: false,
@@ -288,12 +313,13 @@ export default function HposLayout() {
     const handler = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (!servingAvailable) return;
         setCommandOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [servingAvailable]);
 
   useEffect(() => {
     if (localAuthority) return undefined;
@@ -313,7 +339,7 @@ export default function HposLayout() {
     };
   }, [localAuthority]);
 
-  const role = String(access?.role || user?.role || '').toLowerCase();
+  const role = String(localAuthority ? servingSession?.staff?.role || '' : access?.role || user?.role || '').toLowerCase();
   const dockItems = useMemo(
     () => {
       const serviceShift = { route: '/hpos/my-shift', label: 'My Shift', iconKey: 'shift' };
@@ -349,19 +375,76 @@ export default function HposLayout() {
   );
   const isRoot = currentPath === '/' || currentPath === '';
   const isGatedManageRoute = isManagerGatedPath(currentPath);
+  const [fullScreenState, setFullScreenState] = useState(/** @type {boolean|null} */ (null));
+  const [fullScreenBusy, setFullScreenBusy] = useState(false);
+  const fullScreenRequestRef = useRef(0);
+  const fullScreenToggleRef = useRef(false);
+  const refreshFullScreen = useCallback(async () => {
+    if (fullScreenToggleRef.current || typeof window.api?.barLocal?.toggleFullScreen !== 'function') return;
+    const request = ++fullScreenRequestRef.current;
+    try {
+      const result = await window.api.barLocal.toggleFullScreen({ stateOnly: true });
+      if (request === fullScreenRequestRef.current && result?.success === true && typeof result.fullScreen === 'boolean') {
+        setFullScreenState(result.fullScreen);
+      }
+    } catch { /* Keep the last confirmed window state. */ }
+  }, []);
+  useEffect(() => {
+    if (!localAuthority || !isTillRoute) {
+      setFullScreenState(null);
+      return undefined;
+    }
+    void refreshFullScreen();
+    const refresh = () => { if (document.visibilityState !== 'hidden') void refreshFullScreen(); };
+    const timer = window.setInterval(refresh, 2000);
+    window.addEventListener('resize', refresh);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      fullScreenRequestRef.current += 1;
+      window.clearInterval(timer);
+      window.removeEventListener('resize', refresh);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [localAuthority, isTillRoute, refreshFullScreen]);
+  const toggleFullScreen = useCallback(async () => {
+    if (fullScreenToggleRef.current || typeof window.api?.barLocal?.toggleFullScreen !== 'function') return;
+    fullScreenToggleRef.current = true;
+    fullScreenRequestRef.current += 1;
+    setFullScreenBusy(true);
+    try {
+      const result = await window.api.barLocal.toggleFullScreen();
+      if (result?.success === true && typeof result.fullScreen === 'boolean') setFullScreenState(result.fullScreen);
+    } catch { /* The next state read restores the confirmed window state. */ }
+    finally {
+      fullScreenToggleRef.current = false;
+      setFullScreenBusy(false);
+      void refreshFullScreen();
+    }
+  }, [refreshFullScreen]);
 
   const requestManageAccess = useCallback((route) => {
-    if (Number(manageUnlockAt) > 0 && (Date.now() - Number(manageUnlockAt) < HPOS_MANAGER_PIN_UNLOCK_TIMEOUT_MS)) {
+    if (!servingAvailable) return;
+    if (manageUnlockScopeRef.current === currentManageScopeRef.current && Number(manageUnlockAt) > 0 && Number(manageUnlockAt) <= Date.now()
+      && (Date.now() - Number(manageUnlockAt) < HPOS_MANAGER_PIN_UNLOCK_TIMEOUT_MS)) {
       navigate(route);
       return;
     }
+    manageRequestRef.current += 1;
+    manageCheckingRef.current = false;
+    dismissedManageVisitRef.current = '';
+    setManagePinBusy(false);
     setPendingManageRoute(route);
     setManagePin('');
     setManagePinError('');
     setManagePinOpen(true);
-  }, [manageUnlockAt, navigate]);
+  }, [manageUnlockAt, navigate, servingAvailable]);
 
   const closeManagePin = useCallback(() => {
+    manageRequestRef.current += 1;
+    manageCheckingRef.current = false;
+    dismissedManageVisitRef.current = manageVisitRef.current;
     setManagePinOpen(false);
     setManagePin('');
     setManagePinError('');
@@ -377,15 +460,23 @@ export default function HposLayout() {
   }, []);
 
   const confirmManagePin = useCallback(async () => {
+    if (manageCheckingRef.current) return;
     const pin = String(managePin || '').trim();
     if (!pin) {
       setManagePinError('Enter your manager PIN to open Manage.');
       return;
     }
-    if (!user?.id) {
+    const pinStaffId = localAuthority ? servingSession?.staff?.staff_id : user?.id;
+    if (!pinStaffId) {
       setManagePinError('Your staff session could not be verified. Sign out and back in, then try again.');
       return;
     }
+    const request = ++manageRequestRef.current;
+    const scope = currentManageScopeRef.current;
+    const visit = manageVisitRef.current;
+    const isCurrent = () => request === manageRequestRef.current && scope === currentManageScopeRef.current
+      && visit === manageVisitRef.current;
+    manageCheckingRef.current = true;
     setManagePinBusy(true);
     setManagePinError('');
     try {
@@ -394,31 +485,42 @@ export default function HposLayout() {
       // instead of reporting a correct PIN as incorrect.
       const pinApi = localAuthority ? window.api?.barLocal : window.api?.pos;
       if (typeof pinApi?.verifyManagerPin !== 'function') {
+        setManagePin('');
         setManagePinError('This app build cannot check the manager PIN yet. Close and reopen the app fully (not just refresh), then try again.');
         return;
       }
-      const result = await pinApi.verifyManagerPin({ staff_id: user.id, pin });
+      const result = await pinApi.verifyManagerPin({ staff_id: pinStaffId, pin });
+      if (!isCurrent()) return;
       if (result?.success === true && (!localAuthority || result.verified === true)) {
         const unlockedAt = Date.now();
+        manageUnlockScopeRef.current = scope;
         setManageUnlockAt(unlockedAt);
         if (!localAuthority) {
-          try { sessionStorage.setItem(MANAGE_UNLOCK_STORAGE_KEY, String(unlockedAt)); } catch {}
+          try {
+            sessionStorage.setItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY, scope);
+            sessionStorage.setItem(MANAGE_UNLOCK_STORAGE_KEY, String(unlockedAt));
+          } catch {}
         }
         const destination = pendingManageRoute || '/hpos/manage';
         closeManagePin();
         navigate(destination);
       } else {
+        setManagePin('');
         setManagePinError(result?.error || 'Invalid PIN or unauthorized staff member');
       }
     } catch (error) {
+      if (!isCurrent()) return;
+      setManagePin('');
       setManagePinError(error?.message || 'The manager PIN could not be checked. Reconnect and try again.');
     } finally {
-      setManagePinBusy(false);
+      if (isCurrent()) {
+        manageCheckingRef.current = false;
+        setManagePinBusy(false);
+      }
     }
-  }, [managePin, user, pendingManageRoute, closeManagePin, navigate, localAuthority]);
+  }, [managePin, user, pendingManageRoute, closeManagePin, navigate, localAuthority, servingSession]);
 
-  // PIN dialog a11y: Escape-to-close, focus trap, and return focus to the
-  // opener. Error/help status regions keep their alert/status live roles.
+  // Keep the opener across the entire dialog lifetime, including PIN checks.
   useEffect(() => {
     if (!managePinOpen) return undefined;
     managePinReturnFocusRef.current =
@@ -426,11 +528,15 @@ export default function HposLayout() {
     const focusTarget = managePinInputRef.current || managePinDialogRef.current;
     const raf = requestAnimationFrame(() => { focusTarget?.focus?.(); });
     const handleKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === 'Escape') {
-        if (!managePinBusy) {
-          event.preventDefault();
-          closeManagePin();
-        }
+        event.preventDefault();
+        event.stopPropagation();
+        closeManagePin();
         return;
       }
       if (event.key !== 'Tab' || !managePinDialogRef.current) return;
@@ -445,7 +551,10 @@ export default function HposLayout() {
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!managePinDialogRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && (document.activeElement === first || document.activeElement === managePinDialogRef.current)) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -453,17 +562,37 @@ export default function HposLayout() {
         first.focus();
       }
     };
+    const handleFocusIn = (event) => {
+      if (event.target instanceof Node && !managePinDialogRef.current?.contains(event.target)) {
+        const target = managePinInputRef.current?.disabled ? managePinDialogRef.current : managePinInputRef.current;
+        target?.focus();
+      }
+    };
     document.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('focusin', handleFocusIn, true);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('focusin', handleFocusIn, true);
       const returnTo = managePinReturnFocusRef.current;
       managePinReturnFocusRef.current = null;
-      if (returnTo && typeof returnTo.focus === 'function') {
-        requestAnimationFrame(() => { try { returnTo.focus(); } catch {} });
-      }
+      requestAnimationFrame(() => {
+        try {
+          const target = returnTo?.isConnected && returnTo !== document.body ? returnTo : document.getElementById('hpos-main');
+          target?.focus();
+        } catch {}
+      });
     };
-  }, [managePinOpen, managePinBusy, closeManagePin]);
+  }, [managePinOpen, closeManagePin]);
+
+  useEffect(() => {
+    if (!managePinOpen) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (managePinBusy) managePinDialogRef.current?.focus();
+      else if (managePinError) managePinInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [managePinOpen, managePinBusy, managePinError]);
 
   // Expire the Manage unlock on its timeout so the next visit re-prompts.
   useEffect(() => {
@@ -472,29 +601,30 @@ export default function HposLayout() {
     if (remaining <= 0) {
       setManageUnlockAt(0);
       try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY); } catch {}
       return undefined;
     }
     const timer = setTimeout(() => {
       setManageUnlockAt(0);
       try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY); } catch {}
     }, remaining);
     return () => clearTimeout(timer);
   }, [manageUnlockAt]);
 
-  // Clear the unlock when the signed-in staff member changes.
-  const prevUserIdRef = useRef(user?.id);
+  // A reply from a previous staff, device, outlet or authority must never unlock
+  // the current session, even if it arrives after the dialog has closed.
+  const previousManageScopeRef = useRef(manageScopeKey);
   useEffect(() => {
-    if (prevUserIdRef.current !== user?.id) {
-      prevUserIdRef.current = user?.id;
+    if (previousManageScopeRef.current !== manageScopeKey) {
+      previousManageScopeRef.current = manageScopeKey;
       setManageUnlockAt(0);
       try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
-      setManagePinOpen(false);
-      setManagePin('');
-      setManagePinError('');
-      setPendingManageRoute(null);
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY); } catch {}
+      closeManagePin();
+      dismissedManageVisitRef.current = '';
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [manageScopeKey, closeManagePin]);
 
   // A till operator switch/lock ends the Manage unlock even when the base
   // signed-in user is unchanged (R02): the serving principal changed, so
@@ -503,14 +633,39 @@ export default function HposLayout() {
     const onOperatorCleared = () => {
       setManageUnlockAt(0);
       try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
-      setManagePinOpen(false);
-      setManagePin('');
-      setManagePinError('');
-      setPendingManageRoute(null);
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY); } catch {}
+      closeManagePin();
     };
     window.addEventListener('bar-till-operator-cleared', onOperatorCleared);
     return () => window.removeEventListener('bar-till-operator-cleared', onOperatorCleared);
-  }, []);
+  }, [closeManagePin]);
+
+  useEffect(() => {
+    const lockOnLeave = () => {
+      setManageUnlockAt(0);
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_STORAGE_KEY); } catch {}
+      try { sessionStorage.removeItem(MANAGE_UNLOCK_SCOPE_STORAGE_KEY); } catch {}
+      closeManagePin();
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') lockOnLeave(); };
+    window.addEventListener('blur', lockOnLeave);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', lockOnLeave);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [closeManagePin]);
+
+  const previousManageVisitRef = useRef(manageVisitRef.current);
+  useEffect(() => {
+    if (previousManageVisitRef.current !== manageVisitRef.current) {
+      previousManageVisitRef.current = manageVisitRef.current;
+      if (managePinOpen) {
+        closeManagePin();
+        dismissedManageVisitRef.current = '';
+      }
+    }
+  }, [location.key, location.pathname, location.search, managePinOpen, closeManagePin]);
 
   const findOpenPinHelpTicket = useCallback(async () => {
     const rows = await window.api?.requests?.getAll?.(100);
@@ -602,13 +757,14 @@ export default function HposLayout() {
   // the Manage button. Prompt for the same unlock instead of redirecting, and
   // keep the page content locked until verification succeeds.
   useEffect(() => {
-    if (isGatedManageRoute && !isManageUnlocked && !managePinOpen) {
+    if (servingAvailable && isGatedManageRoute && !isManageUnlocked && !managePinOpen
+      && dismissedManageVisitRef.current !== manageVisitRef.current) {
       setPendingManageRoute(currentPath + (location.search || ''));
       setManagePin('');
       setManagePinError('');
       setManagePinOpen(true);
     }
-  }, [isGatedManageRoute, isManageUnlocked, managePinOpen, currentPath, location.search]);
+  }, [servingAvailable, isGatedManageRoute, isManageUnlocked, managePinOpen, currentPath, location.search]);
 
   useEffect(() => {
     const historyIndex = Number(window.history.state?.idx);
@@ -645,14 +801,16 @@ export default function HposLayout() {
   const startOrder = useCallback(() => navigate('/hpos/pos'), [navigate]);
   const searchActions = useMemo(
     () =>
-      HPOS_SEARCH_ACTIONS.filter(
+      HPOS_SEARCH_ACTIONS.map((action) => localAuthority && action.route === '/data-management'
+        ? { ...action, route: HPOS_LOCAL_RECOVERY_ROUTE, label: 'Backup and recovery', capability: 'backup.manage' }
+        : action).filter(
         (action) =>
           (!action.restaurantOnly || !barOnly || (action.barFeature && barFeatures.includes(action.barFeature))) &&
           (!action.barOnly || barOnly) &&
           (!barOnly || !isBarOnlyBlockedPath(action.route, barFeatures)) &&
           canAccessCapability(access, action.capability),
       ),
-    [access, barFeatures, barOnly],
+    [access, barFeatures, barOnly, localAuthority],
   );
   const commands = useMemo(
     () =>
@@ -682,7 +840,7 @@ export default function HposLayout() {
           group: 'Money',
           keywords: 'spend cost export',
         },
-        canAccessCapability(access, 'data.import') && {
+        !localAuthority && canAccessCapability(access, 'data.import') && {
           route: '/data-management',
           label: 'Data, imports & backups',
           group: 'Business',
@@ -694,7 +852,7 @@ export default function HposLayout() {
           group: 'Business',
         },
       ].filter(Boolean),
-    [access, barOnly, dockItems, liveCounts, role, searchActions],
+    [access, barOnly, dockItems, liveCounts, role, searchActions, localAuthority],
   );
 
   return (
@@ -707,13 +865,17 @@ export default function HposLayout() {
         user={user}
         syncStatus={syncStatus}
         localAuthority={localAuthority}
+        canManageBackups={servingAvailable && canAccessCapability(access, 'backup.manage')}
         trialStatus={access?.entitlement}
         barOnly={barOnly}
         isPosRoute={isPosRoute}
+        fullScreen={fullScreenState}
+        fullScreenBusy={fullScreenBusy}
+        onToggleFullScreen={localAuthority && isTillRoute && fullScreenState !== null ? toggleFullScreen : undefined}
         onClockIn={startOrder}
         onLogout={logout}
         onNotifications={() => navigate('/hpos/control')}
-        onSearch={() => setCommandOpen(true)}
+        onSearch={() => { if (servingAvailable) setCommandOpen(true); }}
         density={density}
         onDensityChange={() =>
           setDensity((value) => (value === 'touch' ? 'compact' : 'touch'))
@@ -765,7 +927,7 @@ export default function HposLayout() {
             );
           })}
           <span className="hpos-rail-spacer" />
-          {!['cashier', 'supervisor'].includes(role) && (
+          {servingAvailable && !['cashier', 'supervisor'].includes(role) && (
             <button
               type="button"
               className={`hpos-manage-trigger ${currentPath === '/hpos/manage' ? 'is-active' : ''}`}
@@ -822,7 +984,13 @@ export default function HposLayout() {
               <BarAddonBadge addonName={currentAddon.displayName} featureKey={currentAddonFeature} />
             </div>
           )}
-          {isRoot ? <Navigate to="/hpos/pos" replace /> : (isGatedManageRoute && !isManageUnlocked ? (
+          {!servingAvailable && !isRoot && !['/hpos/pos', '/hpos/'].includes(currentPath) ? (
+            <section className="hpos-manage-locked" role="status" aria-label="Serving session locked">
+              <h2>Verify a Staff PIN to continue</h2>
+              <p>The serving session is locked. Open Sell and verify the staff member before using this workspace.</p>
+              <button type="button" onClick={() => navigate('/hpos/pos')}>Open Sell</button>
+            </section>
+          ) : isRoot ? <Navigate to="/hpos/pos" replace /> : (isGatedManageRoute && !isManageUnlocked ? (
             <section className="hpos-manage-locked" aria-label="Manage locked" style={{ display: 'grid', placeItems: 'center', gap: '10px', maxWidth: '520px', margin: '48px auto', padding: '32px', textAlign: 'center', border: '1px solid rgba(55,70,57,.14)', borderRadius: '22px', background: '#fffdf8' }}>
               <span style={{ display: 'grid', placeItems: 'center', width: '52px', height: '52px', borderRadius: '16px', background: 'rgba(57,112,93,.12)', color: '#39705d' }}><ShieldCheck size={28} /></span>
               <p className="hpos-eyebrow">Manager access</p>
@@ -834,7 +1002,7 @@ export default function HposLayout() {
         </main>
       </div>
       <HposCommandPalette
-        open={commandOpen}
+        open={commandOpen && servingAvailable}
         onClose={() => setCommandOpen(false)}
         commands={commands}
         onSelect={(command) => {
@@ -846,11 +1014,11 @@ export default function HposLayout() {
           else navigate(command.route);
         }}
       />
-      {managePinOpen && (
+      {managePinOpen && servingAvailable && (
         <div
           className="hpos-manage-pin-backdrop"
           role="presentation"
-          onMouseDown={(event) => { if (event.target === event.currentTarget && !managePinBusy) closeManagePin(); }}
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeManagePin(); }}
           style={{
             position: 'fixed',
             inset: 0,
@@ -886,7 +1054,7 @@ export default function HposLayout() {
                   {user?.name ? `${user.name}, enter` : 'Enter'} your manager PIN to open {pendingManageRoute && pendingManageRoute !== '/hpos/manage' ? 'this Manage workspace' : 'Manage'}. Unlocked for {Math.round(HPOS_MANAGER_PIN_UNLOCK_TIMEOUT_MS / 60000)} minutes on this device.
                 </p>
               </div>
-              <button type="button" onClick={closeManagePin} disabled={managePinBusy} aria-label="Close manager PIN prompt" title="Close" style={{ display: 'grid', placeItems: 'center', width: '36px', height: '36px', flexShrink: 0, border: '1px solid #ded3d8', borderRadius: '11px', background: '#fff', color: '#6b5f66', cursor: 'pointer' }}>
+              <button type="button" onClick={closeManagePin} aria-label="Close manager PIN prompt" title="Close" style={{ display: 'grid', placeItems: 'center', width: '36px', height: '36px', flexShrink: 0, border: '1px solid #ded3d8', borderRadius: '11px', background: '#fff', color: '#6b5f66', cursor: 'pointer' }}>
                 <X size={16} />
               </button>
             </div>
@@ -902,15 +1070,16 @@ export default function HposLayout() {
                   inputMode="numeric"
                   autoComplete="off"
                   value={managePin}
-                  onChange={(event) => setManagePin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6))}
+                  onChange={(event) => { setManagePin(event.target.value.replace(/\D/g, '').slice(0, localAuthority ? 12 : 6)); setManagePinError(''); }}
                   disabled={managePinBusy}
+                  aria-invalid={Boolean(managePinError)}
                   placeholder="Enter PIN"
                   style={{ minHeight: '44px', padding: '0 14px', border: '1px solid #cfc2c8', borderRadius: '11px', fontSize: '16px', letterSpacing: '.2em' }}
                 />
               </label>
               {managePinError && <ErrorNotice style={{ margin: 0, padding: '11px 12px', border: '1px solid #e1aaa0', borderRadius: '12px', background: '#fff0eb', color: '#a94430', fontSize: '12px', lineHeight: 1.45 }}>{managePinError}</ErrorNotice>}
               <div style={{ display: 'flex', gap: '8px' }}>
-                <button type="button" onClick={closeManagePin} disabled={managePinBusy} style={{ flex: 1, minHeight: '44px', border: '1px solid #cfc2c8', borderRadius: '11px', background: '#fff', color: '#4b4047', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}>
+                <button type="button" onClick={closeManagePin} style={{ flex: 1, minHeight: '44px', border: '1px solid #cfc2c8', borderRadius: '11px', background: '#fff', color: '#4b4047', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}>
                   Cancel
                 </button>
                 <button type="submit" disabled={managePinBusy || !managePin} style={{ flex: 1, minHeight: '44px', border: 0, borderRadius: '11px', background: '#39705d', color: '#fff', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}>

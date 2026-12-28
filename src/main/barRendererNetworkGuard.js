@@ -28,7 +28,11 @@ export function allowBarRendererRequest(url, workspace, dev) {
 
 /** @param {{http: string, socket: string} | null} dev */
 export function barRendererCsp(dev) {
-  return `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'${dev ? ` ${dev.socket}` : ''}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
+  // Vite's React plugin injects an inline module preamble during development.
+  // Only the exact loopback dev origin receives 'unsafe-inline'; packaged
+  // documents remain on the strict script-src 'self' policy.
+  const scriptSrc = dev ? "'self' 'unsafe-inline'" : "'self'"
+  return `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'${dev ? ` ${dev.socket}` : ''}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
 }
 
 /** @param {string} value @param {string} documentUrl @param {{http: string, socket: string} | null} dev */

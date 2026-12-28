@@ -42,11 +42,11 @@ test('reversal review requires approval and recovers the original operation afte
     import CataloguePriceBatch from './src/renderer/src/components/hospitality-pos/bar-local/CataloguePriceBatch.jsx';
     const f=window.fixture, sourceId='${sourceId}', productId='${productId}';
     const bridge={getOpenIntents:async()=>f.pending,
-      query:async(name,input)=>{f.queries.push({name,input});return {complete:true,scope:{business_id:'business',outlet_id:'outlet',actor_staff_id:'owner'},data:{source_operation_id:sourceId,scope:'business_wide',effective_date:'2026-12-22',preview_hash:'a'.repeat(64),rows:[{product_id:productId,name:'Water',expected_version:3,old_price:'19.80',new_price:'18.00'}]}}},
+      query:async(name,input)=>{f.queries.push({name,input});if(name==='audit.search')return {complete:true,unavailable:[],snapshot_watermark:1,pagination:{has_more:false},scope:{business_id:'business',outlet_id:'outlet',actor_staff_id:'owner'},data:[{action:'catalogue.price.batch',operation_id:sourceId,created_at:'2026-12-22T10:00:00Z',after:{effective_date:'2026-12-22',reason:'Water',rows:[{product_id:productId,price:'19.80',version:3}]}}]};return {complete:true,scope:{business_id:'business',outlet_id:'outlet',actor_staff_id:'owner'},data:{source_operation_id:sourceId,scope:'business_wide',effective_date:'2026-12-22',preview_hash:'a'.repeat(64),rows:[{product_id:productId,name:'Water',expected_version:3,old_price:'19.80',new_price:'18.00'}]}}},
       requestApprovalForCommand:async req=>{f.approvals.push(req);return {approval_id:'approval'}},
       command:async req=>{f.commands.push(req);f.pending=[{operation_id:req.operation_id,command:req.command,scope:{business_id:'business',outlet_id:'outlet',actor_staff_id:'owner'}}];return {outcome:'unknown'}},
       retryOperation:async id=>{f.retries.push(id);f.pending=[];return {outcome:'committed_local',receipt:{operation_id:id},result:{source_operation_id:sourceId,rows:[{product_id:productId,price:'18.00',version:4}]}}}};
-    createRoot(document.getElementById('root')).render(<CataloguePriceBatch bridge={bridge} items={[]} businessId="business" outletId="outlet" staffId="owner" onApplied={async()=>{f.applied++}}/>);`
+    createRoot(document.getElementById('root')).render(<CataloguePriceBatch bridge={bridge} items={[]} businessId="business" outletId="outlet" staffId="owner" catalogueVerified={true} onApplied={async()=>{f.applied++}}/>);`
   const bundle = await esbuild.build({ stdin: { contents: entry, loader: 'jsx', resolveDir: process.cwd() }, bundle: true,
     write: false, platform: 'browser', format: 'iife', jsx: 'automatic' })
   const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(
@@ -55,8 +55,7 @@ test('reversal review requires approval and recovers the original operation afte
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)) })
   const browser = await chromium.launch({ executablePath, headless: true }); t.after(() => browser.close())
   const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${server.address().port}`)
-  await page.getByText('Bulk price review').click()
-  await page.getByLabel('Original batch operation ID').fill(sourceId)
+  await page.getByLabel('Confirmed price batch').selectOption(sourceId)
   await page.getByRole('button', { name: 'Review reversal' }).click()
   await page.getByText('19.80 → 18.00', { exact: false }).waitFor()
   assert.equal(await page.evaluate(() => window.fixture.commands.length), 0)
@@ -65,7 +64,7 @@ test('reversal review requires approval and recovers the original operation afte
   await page.getByRole('button', { name: 'Approve and reverse' }).click()
   await page.getByRole('button', { name: 'Check original reversal' }).click()
   const f = await page.evaluate(() => window.fixture)
-  assert.deepEqual(f.queries[0], { name: 'catalogue.price_reversal_preview', input: { source_operation_id: sourceId } })
+  assert.deepEqual(f.queries.find(query => query.name === 'catalogue.price_reversal_preview'), { name: 'catalogue.price_reversal_preview', input: { source_operation_id: sourceId } })
   assert.equal(f.approvals.length, 1); assert.equal(f.commands.length, 1)
   assert.deepEqual(f.approvals[0].payload, { source_operation_id: sourceId, preview_hash: 'a'.repeat(64), reason: 'Correct the approved batch' })
   assert.equal(f.commands[0].payload.approval_id, 'approval')
@@ -82,11 +81,11 @@ test('late reversal reads and approvals cannot cross a scope switch and return',
     const response=()=>({complete:true,scope:{business_id:'business',outlet_id:'outlet',actor_staff_id:'owner'},
       data:{source_operation_id:'${sourceId}',scope:'business_wide',effective_date:'2026-12-22',preview_hash:'a'.repeat(64),
         rows:[{product_id:'${productId}',name:'Water',expected_version:3,old_price:'19.80',new_price:'18.00'}]}});
-    const bridge={getOpenIntents:async()=>[],query:async()=>{if (!f.delayed) {f.delayed=true;return new Promise(resolve=>{window.resolveQuery=()=>resolve(response())})} return response()},
+    const bridge={getOpenIntents:async()=>[],query:async(name)=>{if(name==='audit.search')return {complete:true,unavailable:[],snapshot_watermark:1,pagination:{has_more:false},scope:{business_id:'business',outlet_id:'outlet',actor_staff_id:'owner'},data:[]};if (!f.delayed) {f.delayed=true;return new Promise(resolve=>{window.resolveQuery=()=>resolve(response())})} return response()},
       requestApprovalForCommand:async()=>new Promise(resolve=>{window.resolveApproval=()=>resolve({approval_id:'approval'})}),
       command:async()=>{f.commands++;return {outcome:'unknown'}}};
     function App(){const [staff,setStaff]=useState('owner');window.switchStaff=setStaff;return <>
-      <span data-testid="staff">{staff}</span><CataloguePriceBatch bridge={bridge} items={[]} businessId="business" outletId="outlet" staffId={staff} onApplied={async()=>{}}/>
+      <span data-testid="staff">{staff}</span><CataloguePriceBatch bridge={bridge} items={[]} businessId="business" outletId="outlet" staffId={staff} catalogueVerified={true} onApplied={async()=>{}}/>
     </>};createRoot(document.getElementById('root')).render(<App/>);`
   const bundle = await esbuild.build({ stdin: { contents: entry, loader: 'jsx', resolveDir: process.cwd() }, bundle: true,
     write: false, platform: 'browser', format: 'iife', jsx: 'automatic' })
@@ -96,11 +95,11 @@ test('late reversal reads and approvals cannot cross a scope switch and return',
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)) })
   const browser = await chromium.launch({ executablePath, headless: true }); t.after(() => browser.close())
   const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${server.address().port}`)
-  await page.getByText('Bulk price review').click()
   const changeStaff = async staff => {
     await page.evaluate(value => window.switchStaff(value), staff)
     await page.getByTestId('staff').getByText(staff, { exact: true }).waitFor()
   }
+  await page.getByText('Find an older batch by reference').click()
   await page.getByLabel('Original batch operation ID').fill(sourceId)
   await page.getByRole('button', { name: 'Review reversal' }).click()
   await page.waitForFunction(() => typeof window.resolveQuery === 'function')

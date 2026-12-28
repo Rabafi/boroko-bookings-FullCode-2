@@ -19,6 +19,8 @@ test('local and unknown workspaces accept only packaged resources and the exact 
     assert.equal(allowBarRendererRequest(url, 'cloud', dev), true, url)
   }
   assert.match(barRendererCsp(dev), /connect-src 'self' ws:\/\/127\.0\.0\.1:5173/)
+  assert.match(barRendererCsp(dev), /script-src 'self' 'unsafe-inline'/)
+  assert.match(barRendererCsp(null), /script-src 'self'(?! 'unsafe-inline')/)
   assert.doesNotMatch(barRendererCsp(null), /https:|wss:|ws:/)
 })
 
@@ -83,6 +85,7 @@ test('development documents retain existing CSP headers and receive the local po
   headers({ url: devUrl, webContentsId: 9, resourceType: 'mainFrame',
     responseHeaders: { 'content-security-policy': ['existing'] } }, result => { response = result })
   assert.deepEqual(response.responseHeaders['content-security-policy'], ['existing', barRendererCsp(barRendererDevOrigins(devUrl))])
+  assert.match(response.responseHeaders['content-security-policy'][1], /script-src 'self' 'unsafe-inline'/)
   let cancelled
   before({ url: 'https://example.com', webContentsId: 9 }, result => { cancelled = result.cancel })
   assert.equal(cancelled, true)

@@ -71,11 +71,14 @@ try {
         }
         // Start on the actual click and finish when the expected mounted result appears.
         await page.evaluate(({ mode, result }) => {
-          window.__next38Sample = new Promise((resolve, reject) => {
-            let start, observer
-            const timeout = setTimeout(() => { observer?.disconnect(); reject(Error('Result timed out')) }, 15000)
+          window.__next38Sample = new Promise((resolve) => {
+            let start, observer, timeout
             const onClick = () => {
               start = performance.now()
+              timeout = setTimeout(() => {
+                observer?.disconnect()
+                resolve({ timedOut: true })
+              }, 15000)
               observer = new MutationObserver(() => {
                 const found = mode === 'payment'
                   ? [...document.querySelectorAll(result)].some(el => el.textContent.trim() === 'Retry this exact attempt')
@@ -94,6 +97,10 @@ try {
         }, { mode, result })
         await action.click()
         const sample = await page.evaluate(() => window.__next38Sample)
+        if (sample?.timedOut) {
+          const body = (await page.locator('body').innerText()).slice(0, 4000)
+          throw Error(`NEXT-38 ${mode} sample ${i + 1}: result timed out. Page errors: ${errors.join('; ') || 'none'}.\n${body}`)
+        }
         if (errors.length || blocked) throw Error(`Fixture errors ${errors.length}, external requests ${blocked}: ${errors.join('; ')}`)
         samples.push(sample)
       } finally { await context.close() }

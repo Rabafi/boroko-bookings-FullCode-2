@@ -1,4 +1,31 @@
-# Bar and Command Central qualification · 24 December 2026
+# Bar and Command Central qualification · 27 December 2026
+
+## Current candidate and limits
+
+The isolated 0297 A gate passed in 2,137.3 seconds. Free space fell from
+4,321,005,568 to 4,033,425,408 bytes. B was not started at 4,033,392,640 bytes,
+below the 4,294,967,296-byte safeguard. The most recent reading was 1,990,971,392
+bytes. No final build or installer has been qualified for the current source.
+The earlier unsigned installer below is historical evidence only.
+The [local results](qualification-20261227-local.json) include the [0297 A log](db-a-0297-20261226.log), stale-stage fingerprint and guide failure.
+
+Migration 0298 adds an explicit owner-consented accounting publication path.
+The source and generated SQL are integrated, but 0298 has not passed the full
+database, installed upgrade or packaged gates. The v2 projection releases only
+certified and reconciled expense, profit and product coverage. The focused
+projection and consent contracts passed 10/10 after the service and contract
+TypeScript build. This is local evidence only. Hosted receipt and independent
+desktop/phone readback remain unproved.
+
+Local changes cover the serving-operator identity and lock after failed PIN
+or deactivation, scoped shift readiness, reversible add-on controls, receipt
+settings, safe device diagnostics, price tools and recovery navigation. The
+local replenishment preview opens read-only review and creates no draft or
+order. These changes require final integrated and installed verification.
+The current draft guides and impact notes require independent approval and
+updated screenshots. The 0297 self-attendance change leaves manager-led
+operations capability-gated. Physical hardware, staged Cloud Sync, a signed
+newer GitHub release, approved guides and installed recovery remain open.
 
 ## Acceptance state
 

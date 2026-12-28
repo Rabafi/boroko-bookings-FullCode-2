@@ -55,7 +55,7 @@ const bridge = {
 const deny = new Proxy({}, { get(_, name) { throw Error('Cloud call: ' + String(name)) } })
 window.api = { barLocal: bridge, pos: deny, outlets: deny }
 const access = { capabilities: { 'pos.view': true, 'pos.manage': true }, entitlement: {
-  product_id: 'hospitality-pos', commercial_package_key: 'bar_pos', enterprise_addons: [], owned_addons: [], status: 'licensed' } }
+  product_id: 'hospitality-pos', commercial_package_key: 'bar_pos', enterprise_addons: [], owned_addons: [], status: 'licensed', local_entitlement_status: 'verified' } }
 function App() {
   const [model, setModel] = useState('personal_bank')
   const [route, setRoute] = useState(location.hash)

@@ -1122,7 +1122,7 @@ export class LegacyBarLocalClient {
         body = response.body;
       } catch { throw updateRequired(); }
       if (!body || typeof body !== 'object' || body.ok !== true || body.service !== 'bar-local'
-        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0296'
+        || typeof body.migration_version !== 'string' || !/^\d{4}_/.test(body.migration_version) || body.migration_version < '0298'
         || body.command_count !== 161 || body.query_count !== 109) {
         throw updateRequired();
       }

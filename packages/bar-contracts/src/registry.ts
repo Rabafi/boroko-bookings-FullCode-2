@@ -1136,12 +1136,16 @@ function validateExpenseVoid(payload: Payload) {
 
 function validateBriefingPublish(payload: Payload): Payload {
   object(payload, 'payload')
-  keys(payload, 'payload', ['business_date', 'comparison_dates', 'consent', 'calculation_version'])
+  keys(payload, 'payload', ['business_date', 'comparison_dates', 'consent', 'calculation_version', 'accounting_consent'])
   const dates = array(payload.comparison_dates, 'comparison_dates', { max: 4 })
     .map((value, index) => dateString(value, `comparison_dates[${index}]`))
   if (![0, 4].includes(dates.length) || new Set(dates).size !== dates.length) fail('comparison_dates', 'must contain zero or four distinct dates')
-  if (payload.consent !== true || payload.calculation_version !== 1) fail('payload', 'requires explicit consent and calculation version 1')
-  return { business_date: dateString(payload.business_date, 'business_date'), comparison_dates: dates, consent: true, calculation_version: 1 }
+  if (payload.consent !== true || ![1, 2].includes(payload.calculation_version as number)) fail('payload', 'requires explicit consent and a supported calculation version')
+  if (payload.calculation_version === 2 ? payload.accounting_consent !== true : payload.accounting_consent !== undefined) {
+    fail('accounting_consent', 'requires separate explicit consent for calculation version 2 only')
+  }
+  return { business_date: dateString(payload.business_date, 'business_date'), comparison_dates: dates, consent: true,
+    calculation_version: payload.calculation_version, ...(payload.calculation_version === 2 ? { accounting_consent: true } : {}) }
 }
 
 function validateRecurringExpense(payload: Payload): Payload {

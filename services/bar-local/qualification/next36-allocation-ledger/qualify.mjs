@@ -3,6 +3,59 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createHarness, sha256Json } from '../../tests/harness.mjs'
 
+test('competing returns cannot over-allocate the candidate ledger', async t => {
+  const h = await createHarness(t, { entitlementFeatures: ['bar_stock_purchasing_pro', 'bar_accounting_workforce'] })
+  await h.migrator.query(await readFile(new URL('./candidate.sql', import.meta.url), 'utf8'))
+  await h.migrator.query("INSERT INTO bar_local.accounting_accounts(code,name,type) VALUES ('1000','Cash','asset'),('1200','Inventory','asset'),('4000','Sales','revenue'),('5000','COGS','expense')")
+  const product = await h.call('cmd_catalogue_upsert', h.envelope('catalogue.upsert', {
+    sku: 'RACE-LEDGER', name: 'Race ledger', category: 'Stock', price: '1.00', tax_rate: '0', track_stock: true
+  }))
+  assert.equal(product.ok, true, JSON.stringify(product.error))
+  const productId = product.result.product_id
+  for (const [quantity, unit_cost, lot_code] of [['1', '0.3333', 'RACE-A'], ['2', '0.6667', 'RACE-B']]) {
+    const received = await h.call('cmd_stock_receive', h.envelope('stock.receive', { product_id: productId, quantity, unit_cost, lot_code }))
+    assert.equal(received.ok, true, JSON.stringify(received.error))
+  }
+  const shift = await h.openShift('0.00')
+  const sold = await h.call('cmd_sale_commit', h.envelope('sale.commit', {
+    shift_id: shift, items: [{ product_id: productId, quantity: '3' }],
+    tenders: [{ method: 'cash', amount: '3.00', tendered: '3.00' }]
+  }))
+  assert.equal(sold.ok, true, JSON.stringify(sold.error))
+  const saleId = sold.result.receipt?.sale_id ?? sold.result.sale_id
+  const line = (await h.migrator.query('SELECT id FROM bar_local.sale_lines WHERE sale_id=$1', [saleId])).rows[0]
+  async function prepare(quantity) {
+    const payload = { sale_id: saleId, lines: [{ sale_line_id: line.id, quantity }], reason: 'Concurrent qualification', disposition: 'restock' }
+    const hash = sha256Json(payload)
+    const approval_id = await h.approve('pos.void', hash, { targetType: 'sale', targetId: saleId })
+    return { env: h.envelope('sale.return', { ...payload, approval_id }), hash }
+  }
+  const send = (client, p) => h.callWith(client, 'cmd_sale_return', p.env, { hash: p.hash, approvalHash: p.hash })
+  const [a, b] = await Promise.all([h.newRuntimeClient(), h.newRuntimeClient()])
+  const requests = await Promise.all([prepare('2'), prepare('2')])
+  const results = await Promise.all([send(a, requests[0]), send(b, requests[1])])
+  assert.equal(results.filter(r => r.ok).length, 1)
+  const winnerIndex = results.findIndex(r => r.ok)
+  const replay = await send(h.runtime, requests[winnerIndex])
+  assert.equal(replay.ok, true, JSON.stringify(replay.error))
+  assert.equal(replay.replayed, true)
+  const before = (await h.migrator.query(`SELECT sum(quantity)::text AS qty FROM bar_local.next36_return_allocations
+    WHERE source_event_id IN (SELECT source_event_id FROM bar_local.next36_source_allocations WHERE original_sale_id=$1)`, [saleId])).rows[0]
+  assert.equal(Number(before.qty), 2, 'the loser and replay must not consume more lot quantity')
+  const last = await send(h.runtime, await prepare('1'))
+  assert.equal(last.ok, true, JSON.stringify(last.error))
+  const ledger = (await h.migrator.query(`SELECT sum(a.quantity)::text AS qty,sum(a.cents)::text AS cents
+    FROM bar_local.next36_return_allocations a JOIN bar_local.next36_source_allocations s ON s.source_event_id=a.source_event_id
+    WHERE s.original_sale_id=$1`, [saleId])).rows[0]
+  assert.equal(Number(ledger.qty), 3)
+  assert.equal(Number(ledger.cents), 167)
+  const posted = (await h.migrator.query(`SELECT sum(l.credit-l.debit)*100 AS cents
+    FROM bar_local.journal_entries j JOIN bar_local.journal_lines l ON l.entry_id=j.id
+    WHERE j.source_id IN (SELECT return_sale_id FROM bar_local.next36_return_allocations)
+      AND l.description='Cost of goods sold'`)).rows[0]
+  assert.equal(Number(posted.cents), 167)
+})
+
 // Candidate only. Run solely with the project's guarded disposable database
 // harness after the 0296 baseline. Never apply to a customer database.
 test('multi-product, multi-lot returns preserve posted cents and operation replay', async t => {

@@ -59,6 +59,17 @@ test('Hospitality POS fallback uses the original Welcome colours and logo', { ti
   }
 })
 
+test('development HTML allows Vite React preamble while production HTML keeps strict script CSP', async () => {
+  process.env.BOROKO_PRODUCT = 'hospitality-pos'
+  const exported = (await import('../../electron.vite.config.js')).default
+  const configFor = async (command) => typeof exported === 'function'
+    ? await exported({ command, mode: command === 'serve' ? 'development' : 'production' }) : exported
+  const transformFor = async (command) => (await configFor(command)).renderer.plugins
+    .find((plugin) => plugin.name === 'startup-product-style').transformIndexHtml(html)
+  assert.match(await transformFor('serve'), /script-src 'self' 'unsafe-inline'/)
+  assert.doesNotMatch(await transformFor('build'), /script-src 'self' 'unsafe-inline'/)
+})
+
 test('cold offline renderer paints local progress before the application module and replaces it on first UI commit', { timeout: 120000 }, async () => {
   let allowModule
   let moduleStarted

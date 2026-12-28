@@ -230,3 +230,23 @@ every page is marked unapproved. Independent approval and installed review
 remain open. The approved manifest and canonical PDF locations were unchanged.
 
 S59 records the visually reviewed synthetic Practice setup with product styles. Source and image hashes are in `assets/screenshots/practice-controls-capture-20261223-v1.json`. The visible banner and reset controls are covered by a rendered regression. Independent guide approval and installed verification remain open.
+
+### Staff clock-in and Till unlock, 26 December 2026
+
+Draft manual and Quick Start wording was updated. Focused roster checks passed 3/3. Capture the current fictional roster and unlock flow, inspect changed pages and pagination, and obtain independent approval before replacing approved PDFs. Installed offline guide access remains unverified.
+
+### Products price tools, 26 December 2026
+
+The draft manual covers More and verified price history. Focused history and component parsing checks passed 3/3. Screenshot recapture, visual review, approval and installed offline guide checks remain pending.
+
+### Settings, Today and Sell, 26 December 2026
+
+Draft manual and Quick Start guidance was updated. Recapture the changed screens with fictional data, inspect annotations and pagination, and obtain independent approval before packaging. Installed offline guide verification remains open.
+
+### Synthetic Bar review, 27 December 2026
+
+Today, product price review, Devices and Sell focused rendered checks passed.
+The 1366 × 768 raw and annotated review captures are recorded under
+`assets/screenshots/review-20261227`. These captures do not qualify installed
+behavior, physical equipment or guide approval. Pagination and approved PDF
+packaging require a fresh review of the updated drafts.

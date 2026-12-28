@@ -1,0 +1,15 @@
+.bar-hours-settings { display: grid; gap: 12px; color: #35242c; }
+.bar-hours-settings h2 { font-size: 1.3rem; font-weight: 700; }
+.bar-hours-settings h3, .bar-hours-settings legend { font-weight: 700; }
+.bar-hours-settings p { font-size: .9rem; color: #62545c; }
+.bar-hours-settings fieldset { display: grid; gap: 12px; border: 1px solid #e3d8dc; border-radius: 12px; padding: 14px; min-width: 0; }
+.bar-hours-settings label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bar-hours-settings input:not([type=checkbox]), .bar-hours-settings textarea { border: 1px solid #cbbec4; border-radius: 7px; padding: 6px 9px; background: white; color: #35242c; min-height: 38px; }
+.bar-hours-settings button, .bar-hours-settings summary { cursor: pointer; font-size: .85rem; font-weight: 600; }
+.bar-hours-settings button { border: 1px solid #d7c9c8; border-radius: 8px; padding: 6px 10px; background: white; }
+.bar-hours-settings :focus-visible, .bar-today-details summary:focus-visible { outline: 3px solid #a9472f; outline-offset: 2px; }
+.bar-hours-row { display: grid; grid-template-columns: minmax(125px, 1fr) minmax(0, 3fr); gap: 10px; padding: 10px 0; border-bottom: 1px solid #ede4e7; }
+.bar-hours-toggle span, .bar-hours-range span { font-size: .8rem; color: #62545c; }
+.bar-hours-ranges, .bar-hours-range, .bar-hours-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bar-hours-ranges { flex-direction: column; align-items: flex-start; }
+@media (max-width: 700px) { .bar-hours-row { grid-template-columns: 1fr; } }

@@ -3,8 +3,11 @@ import { useEffect, useLayoutEffect, useState, useRef, useContext, useMemo, lazy
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Building2, Phone, Mail, MapPin, Globe, Hash, Save, Upload, X, Image, Moon, RefreshCw, CheckCircle2, AlertTriangle, Key, ShieldCheck, Clock, CreditCard, Copy, TrendingUp, ArrowUpCircle, Settings as SettingsIcon, MessageCircle, FileText, Info, Send, Sparkles, Download, RotateCcw, Sun, Monitor, Store } from 'lucide-react'
 import { useAccess, useAuth, useSettings, UnsavedChangesContext } from '../app-context'
+import TradingCalendarSettings from './hospitality-pos/bar-local/TradingCalendarSettings.jsx'
 import { Modal } from './shared/Modal'
 import BarTrialAddonToggles from './BarTrialAddonToggles'
+import { LOCAL_BAR_ADDON_CATALOG } from '../utils/barOwnerAddonPreferences'
+import { HPOS_LOCAL_RECOVERY_ROUTE } from './hospitality-pos/bar-local/hposRecoveryRoutes'
 import LocalBarReportingSetup from './hospitality-pos/LocalBarReportingSetup'
 import { useSelfHealingRetry } from '../utils/selfHealingRetry'
 import { ErrorNotice } from './shared/ErrorNotice'
@@ -3701,8 +3704,10 @@ function LocalBarSettings() {
   const access = useAccess()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const initialTab = searchParams.get('tab') === 'license' ? 'license' : 'general'
+  const initialTab = ['license', 'training', 'trading-hours'].includes(searchParams.get('tab') || '') ? searchParams.get('tab') : 'general'
   const [activeTab, setActiveTab] = useState(initialTab)
+  const activeTabRef = useRef(activeTab)
+  activeTabRef.current = activeTab
   const [grantState, setGrantState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
   const [grantError, setGrantError] = useState('')
   const [grantSnapshot, setGrantSnapshot] = useState(/** @type {LocalBarGrantSnapshot|null} */ (null))
@@ -3710,6 +3715,9 @@ function LocalBarSettings() {
   const [emailState, setEmailState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
   const [emailStatus, setEmailStatus] = useState(/** @type {LocalBarReceiptEmailStatus|null} */ (null))
   const [emailConfig, setEmailConfig] = useState(/** @type {LocalBarReceiptEmailConfig} */ ({ host: '', port: '587', user: '', password: '', from: '', reply_to: '' }))
+  const [emailDraftTouched, setEmailDraftTouched] = useState(false)
+  const emailRequestRef = useRef(0)
+  const emailDraftTouchedRef = useRef(false)
   const [localSettingsState, setLocalSettingsState] = useState(/** @type {'loading'|'verified'|'unavailable'} */ ('loading'))
   const [localSettingsError, setLocalSettingsError] = useState('')
   const [localSettingRows, setLocalSettingRows] = useState(/** @type {LocalBarSettingRows|null} */ (null))
@@ -3732,9 +3740,24 @@ function LocalBarSettings() {
   const [ownerEmailError, setOwnerEmailError] = useState('')
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
+  const [practiceBusy, setPracticeBusy] = useState(false)
+  const [practiceNotice, setPracticeNotice] = useState('')
   const isOwner = user?.role === 'owner'
   const canManage = isOwner && access?.capabilities?.['settings.manage_general'] === true
   const canManageCashModel = access?.capabilities?.['settings.manage'] === true
+  const canManageReceiptEmail = isOwner && canManageCashModel
+  const canUseTradingCalendar = isOwner && canManageCashModel && Array.isArray(access?.entitlement?.enterprise_addons)
+    && access.entitlement.enterprise_addons.includes('bar_stock_purchasing_pro')
+  const openPracticeBar = async () => {
+    if (!canManageCashModel || practiceBusy) return
+    setPracticeBusy(true); setPracticeNotice('')
+    try {
+      if (typeof window.api?.barLocal?.trainingLaunch !== 'function') throw new Error('Practice Bar is unavailable in this build.')
+      await window.api.barLocal.trainingLaunch()
+      setPracticeNotice('Practice Bar is opening in a separate window. Live trading stays here.')
+    } catch (error) { setPracticeNotice(error?.message || 'Practice Bar could not be opened.') }
+    finally { setPracticeBusy(false) }
+  }
   const scopeKey = `${settings?.id || ''}:${settings?.outlet_id || ''}:${user?.id || ''}`
   const scopeRef = useRef(scopeKey)
   scopeRef.current = scopeKey
@@ -3850,32 +3873,38 @@ function LocalBarSettings() {
       setGrantState('unavailable')
       // One section-specific message only (the Subscription card); the generic
       // top banner is not duplicated for this read.
-      setGrantError(localBarCapabilityMessage(error, 'add-on grant', 'The local add-on grant could not be verified.'))
+      setGrantError('The local add-on grant could not be verified. Refresh status or check the local Bar service.')
       return false
     }
   }
   const refreshEmail = async ({ silent = false } = {}) => {
     const requestedScope = scopeKey
+    const request = ++emailRequestRef.current
     if (!silent) setEmailState('loading')
     try {
       const [receipt, config] = await Promise.all([
         window.api?.barLocal?.receiptEmailStatus?.(),
-        canManage ? window.api?.barLocal?.receiptEmailConfigStatus?.() : Promise.resolve(null)
+        canManageReceiptEmail ? window.api?.barLocal?.receiptEmailConfigStatus?.() : Promise.resolve(null)
       ])
-      if (!receipt || !['configured', 'unset', 'unavailable'].includes(receipt.status)) throw new Error(receipt?.reason || 'Receipt email status could not be verified.')
-      if (scopeRef.current !== requestedScope) return
+      if (!receipt || !['configured', 'unset', 'unavailable'].includes(receipt.status)
+        || (canManageReceiptEmail && (!config || !['configured', 'unset'].includes(config.status)))) {
+        throw new Error('Receipt email settings could not be verified.')
+      }
+      if (scopeRef.current !== requestedScope || emailRequestRef.current !== request) return
       setEmailStatus(/** @type {LocalBarReceiptEmailStatus} */ (/** @type {LocalBarReceiptStatusExpectedView} */ (receipt)))
-      if (config) setEmailConfig((current) => ({
+      if (config && !emailDraftTouchedRef.current) setEmailConfig((current) => ({
         ...current,
         host: String(config.host || ''), port: String(config.port || 587), user: String(config.user || ''),
         from: String(config.from || ''), reply_to: String(config.reply_to || ''), password: ''
       }))
       setEmailState(receipt.status === 'unavailable' ? 'unavailable' : 'verified')
     } catch (error) {
-      if (scopeRef.current !== requestedScope) return
+      if (scopeRef.current !== requestedScope || emailRequestRef.current !== request) return
       setEmailStatus(null)
       setEmailState('unavailable')
-      if (!silent) setMessage(error?.message || 'Receipt email status could not be verified.')
+      if (!silent && !emailDraftTouchedRef.current) setEmailConfig({ host: '', port: '587', user: '', password: '', from: '', reply_to: '' })
+      // Keep this failure in the receipt section. IPC errors may include
+      // protected configuration details.
     }
   }
   // Exact decimal shifting on strings only — never Number(money), which the
@@ -4323,13 +4352,21 @@ function LocalBarSettings() {
     } finally { setBusy('') }
   }
   useEffect(() => {
-    if (isOwner) {
-      void refreshGrant().catch(() => {})
+    if (activeTab === 'license') {
+      if (isOwner) void refreshGrant().catch(() => {})
+      else setGrantState('unavailable')
+    }
+    if (activeTab === 'general') {
+      setEmailDraftTouched(false)
+      emailDraftTouchedRef.current = false
+      setEmailConfig({ host: '', port: '587', user: '', password: '', from: '', reply_to: '' })
       void refreshEmail().catch(() => {})
     } else {
-      setGrantState('unavailable')
-      setEmailState('unavailable')
+      setEmailConfig({ host: '', port: '587', user: '', password: '', from: '', reply_to: '' })
     }
+    return () => { emailRequestRef.current += 1 }
+  }, [activeTab, isOwner, canManageReceiptEmail, scopeKey])
+  useEffect(() => {
     void refreshLocalSettings().catch(() => {})
     void refreshLocalProfile().catch(() => {})
   }, [isOwner, canManage, scopeKey])
@@ -4337,14 +4374,14 @@ function LocalBarSettings() {
   // Self-healing Settings reads: retry only while a section is still in its
   // never-verified unavailable state (a verified section's drafts are never
   // touched by a silent retry).
-  useSelfHealingRetry({ active: isOwner && grantState === 'unavailable', retry: () => refreshGrant({ silent: true }) })
-  useSelfHealingRetry({ active: isOwner && emailState === 'unavailable', retry: () => refreshEmail({ silent: true }) })
+  useSelfHealingRetry({ active: activeTab === 'license' && isOwner && grantState === 'unavailable', retry: () => refreshGrant({ silent: true }) })
+  useSelfHealingRetry({ active: activeTab === 'general' && emailState === 'unavailable' && !emailDraftTouched, retry: () => refreshEmail({ silent: true }) })
   useSelfHealingRetry({ active: localSettingsState === 'unavailable', retry: () => refreshLocalSettings({ silent: true }) })
   useSelfHealingRetry({ active: localProfileState === 'unavailable', retry: () => refreshLocalProfile({ silent: true }) })
   useEffect(() => {
     const queryTab = searchParams.get('tab')
-    setActiveTab(queryTab === 'license' ? 'license' : 'general')
-    if (queryTab && queryTab !== 'license') {
+    setActiveTab(queryTab === 'license' || queryTab === 'training' || queryTab === 'trading-hours' ? queryTab : 'general')
+    if (queryTab && !['license', 'training', 'trading-hours'].includes(queryTab)) {
       setSearchParams((current) => { const next = new URLSearchParams(current); next.delete('tab'); return next }, { replace: true })
     }
   }, [searchParams, setSearchParams])
@@ -4354,7 +4391,7 @@ function LocalBarSettings() {
     setActiveTab(tab)
     setSearchParams((current) => {
       const next = new URLSearchParams(current)
-      if (tab === 'license') next.set('tab', 'license')
+      if (['license', 'training', 'trading-hours'].includes(tab)) next.set('tab', tab)
       else next.delete('tab')
       return next
     }, { replace: true })
@@ -4373,7 +4410,7 @@ function LocalBarSettings() {
       setMessage(grantVerified
         ? 'The local authority accepted the grant. Confirm the verified add-on list below before opening its workspace.'
         : 'The grant was installed, but its verified status could not be read back. Refresh status before opening add-on workspaces.')
-    } catch (error) { setMessage(error?.message || 'The signed grant could not be installed.') }
+    } catch { setMessage('The signed grant could not be installed. Check that the file belongs to this Bar and refresh the local licence status.') }
     finally { setBusy('') }
   }
   const refreshGrantFromAccount = async () => {
@@ -4388,21 +4425,29 @@ function LocalBarSettings() {
       setMessage(grantVerified
         ? (result.message || 'Your licence was received and verified.')
         : 'Your licence was received, but the verified local status could not be read back. Use Refresh status before relying on it.')
-    } catch (error) { setMessage(error?.message || 'The licence could not be received from your account.') }
+    } catch { setMessage('The licence could not be received from your account. Check the licence connection and try again.') }
     finally { setBusy('') }
   }
   const saveEmail = async (event) => {
     const requestedScope = scopeKey
+    if (!canManageReceiptEmail || busy) { event.preventDefault(); return }
     event.preventDefault(); setBusy('email'); setMessage('')
     try {
       const result = await window.api?.barLocal?.saveReceiptEmailConfig?.({ ...emailConfig, port: Number(emailConfig.port) })
-      if (!result?.success) throw new Error(result?.error || result?.reason || 'SMTP settings could not be verified after saving.')
-      if (scopeRef.current !== requestedScope) return
+      if (!result?.success) throw new Error('Receipt email settings could not be verified after saving.')
+      if (scopeRef.current !== requestedScope || activeTabRef.current !== 'general') return
       setEmailConfig((current) => ({ ...current, password: '' }))
+      setEmailDraftTouched(false)
+      emailDraftTouchedRef.current = false
       await refreshEmail()
-      setMessage(result.message || 'Local receipt email settings were saved securely.')
-    } catch (error) { if (scopeRef.current === requestedScope) setMessage(error?.message || 'SMTP settings could not be saved.') }
+      setMessage('Local receipt email settings were saved securely.')
+    } catch (error) { if (scopeRef.current === requestedScope) setMessage('Receipt email settings could not be saved or verified. Refresh the receipt settings before trying again.') }
     finally { setBusy('') }
+  }
+  const updateReceiptEmailField = (key, value) => {
+    setEmailDraftTouched(true)
+    emailDraftTouchedRef.current = true
+    setEmailConfig((current) => ({ ...current, [key]: value }))
   }
   const saveLocalSetting = async (event, key) => {
     event.preventDefault(); setBusy(key); setMessage(''); setLocalSettingsError('')
@@ -4492,7 +4537,9 @@ function LocalBarSettings() {
           : localLicense.reason === 'trial_expired'
             ? 'Trial expired — new trading is locked. Refresh from your account or import a signed grant below; existing records and backups stay available.'
             : 'Local trial/licence status unavailable — the grant status above is shown separately.'
-  const installedAddons = grantFeatures
+  const ownedAddonKeys = Array.isArray(access?.entitlement?.owned_addons) ? access.entitlement.owned_addons : []
+  const enabledAddonKeys = Array.isArray(access?.entitlement?.enterprise_addons) ? access.entitlement.enterprise_addons : []
+  const ownedAddons = LOCAL_BAR_ADDON_CATALOG.filter((addon) => ownedAddonKeys.includes(addon.addonKey))
   const cashModelStorageKey = `bar-local-cash-model-v1:${scopeKey}`
   const verifiedOutletCashModel = localOutletCashModel?.scopeKey === scopeKey ? localOutletCashModel : null
   const currentCashModelIntent = pendingCashModelIntent?.storageKey === cashModelStorageKey ? pendingCashModelIntent : null
@@ -4501,26 +4548,35 @@ function LocalBarSettings() {
   return <div className="hpos-settings-workspace mx-auto max-w-5xl p-4 md:p-6">
     <header className="hpos-settings-hero mb-5 flex items-center justify-between gap-4 rounded-2xl border border-[#eadfe4] bg-[#fffaf7] p-5">
       <div><p className="hpos-eyebrow">Manage · local Bar</p><h1 className="text-2xl font-bold text-gray-800">Settings</h1><p className="mt-1 text-sm text-gray-600">These controls use the authenticated local Bar authority for {settings?.business_name || settings?.lodge_name || 'this business'}.</p></div>
-      <button type="button" onClick={() => { setMessage(''); void refreshGrant(); void refreshEmail(); void refreshLocalSettings() }} disabled={busy !== ''} className="rounded-xl border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e] disabled:opacity-50">Refresh status</button>
+      <button type="button" onClick={() => { setMessage(''); if (activeTab === 'license' && isOwner) void refreshGrant(); if (activeTab === 'general') { void refreshEmail(); void refreshLocalSettings() } }} disabled={busy !== ''} className="rounded-xl border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e] disabled:opacity-50">Refresh status</button>
     </header>
     <nav className="hpos-settings-tabs mb-5 flex gap-2 overflow-x-auto" aria-label="Settings sections">
-      {[['general', 'General & receipts'], ['license', 'Subscription & Access']].map(([key, label]) => <button key={key} type="button" onClick={() => chooseTab(key)} aria-current={activeTab === key ? 'page' : undefined} className={`rounded-xl px-4 py-2 text-sm font-bold ${activeTab === key ? 'bg-[#c95635] text-white' : 'border border-[#e5d9de] bg-white text-[#5d464e]'}`}>{label}</button>)}
+      {[['general', 'General & receipts'], ['license', 'Subscription & Access'], ['training', 'Training'], ['trading-hours', 'Trading hours']].filter(([key]) => (key !== 'training' || canManageCashModel) && (key !== 'trading-hours' || canUseTradingCalendar)).map(([key, label]) => <button key={key} type="button" onClick={() => chooseTab(key)} aria-current={activeTab === key ? 'page' : undefined} className={`rounded-xl px-4 py-2 text-sm font-bold ${activeTab === key ? 'bg-[#c95635] text-white' : 'border border-[#e5d9de] bg-white text-[#5d464e]'}`}>{label}</button>)}
     </nav>
     {activeTab === 'general' && <nav aria-label="Local Bar system pages" className="mb-5 flex flex-wrap gap-2 rounded-xl border border-[#e5d9de] bg-white p-3">
       <button type="button" onClick={() => navigate('/hpos/system-health?tab=devices')} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Devices & system health</button>
-      <button type="button" onClick={() => navigate('/hpos/system-health?tab=recovery')} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Local Recovery</button>
-      <button type="button" onClick={() => navigate('/data-management')} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Data & backups</button>
+      <button type="button" onClick={() => navigate(HPOS_LOCAL_RECOVERY_ROUTE)} className="rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-semibold text-[#5d464e]">Backups & recovery</button>
     </nav>}
     {message && <p role="status" className="mb-4 rounded-xl border border-[#efd09e] bg-[#fff3df] px-4 py-3 text-sm text-[#794017]">{message}</p>}
-    {activeTab === 'license' ? <section className={sectionClass}>
-      <div className="flex items-start gap-3"><CreditCard className="mt-1 text-[#c95635]"/><div><h2 className="text-lg font-bold text-[#35242c]">Subscription & Access</h2><p className="mt-1 text-sm text-[#806d73]">Local Bar add-ons are activated only by a signed grant verified by this Bar’s local service. No cloud plan or price is changed here.</p></div></div>
+    {activeTab === 'trading-hours' ? <section className={sectionClass}>
+      {canUseTradingCalendar && (settings?.lodge_id || settings?.id) && settings?.outlet_id && user?.id
+        ? <TradingCalendarSettings businessId={String(settings.lodge_id || settings.id)} outletId={String(settings.outlet_id)} staffId={String(user.id)} />
+        : <p>Trading hours are unavailable for this session.</p>}
+    </section> : activeTab === 'training' ? <section className={sectionClass}>
+      <h2 className="text-lg font-bold">Training</h2>
+      {canManageCashModel ? <><h3 className="mt-3 font-semibold">Practice Bar</h3>
+        <p className="mt-1 text-sm">Open the separate practice database for training. Live trading stays in this window.</p>
+        <button type="button" className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold" onClick={() => void openPracticeBar()} disabled={practiceBusy}>{practiceBusy ? 'Opening…' : 'Open Practice Bar'}</button>
+        {practiceNotice && <p role="status" className="mt-2 text-sm">{practiceNotice}</p>}</> : <p>Ask an authorized manager to open Practice Bar.</p>}
+    </section> : activeTab === 'license' ? <section className={sectionClass}>
+      <div className="flex items-start gap-3"><CreditCard className="mt-1 text-[#c95635]"/><div><h2 className="text-lg font-bold text-[#35242c]">Subscription & Access</h2><p className="mt-1 text-sm text-[#806d73]">Your trial includes the commissioned add-ons. After the trial, your verified licence determines which add-ons are available. The owner can switch included add-ons on or off for this Bar.</p></div></div>
       <BarTrialAddonToggles />
       <div className="mt-4 rounded-xl border border-[#e5d9de] bg-[#faf5f7] p-4">
         {grantState === 'loading' ? <p className="text-sm text-[#806d73]">Checking local grant status…</p> : grantState === 'unavailable' ? <div><p role="alert" className="text-sm text-[#8b3027]">{grantError || 'Local grant status could not be verified.'}</p><button type="button" onClick={() => void refreshGrant()} className="mt-2 rounded-lg border border-[#d7c9c8] bg-white px-3 py-1.5 text-xs font-bold text-[#5d464e]">Retry grant status</button></div> : <>
           <p className="text-sm font-semibold text-[#35242c]">Authority status: {grantStatus}</p>
           <p className="mt-2 text-sm text-[#5d464e]">{licenseLine}</p>
           {grantSnapshot?.trust?.configured === false && <p className="mt-2 text-sm text-[#8b3027]">Offline grant installation is unavailable because this local service has no pinned entitlement signing key configured.</p>}
-          {installedAddons.length ? <ul className="mt-2 list-disc pl-5 text-sm text-[#5d464e]">{installedAddons.map((name) => <li key={String(name)}>{String(name)}</li>)}</ul> : <p className="mt-2 text-sm text-[#806d73]">This verified local response contains no enabled add-on features.</p>}
+          {ownedAddons.length ? <ul className="mt-2 list-disc pl-5 text-sm text-[#5d464e]">{ownedAddons.map((addon) => <li key={addon.addonKey}>{addon.displayName} · {enabledAddonKeys.includes(addon.addonKey) ? 'Enabled' : 'Off or waiting for a required add-on'}</li>)}</ul> : <p className="mt-2 text-sm text-[#806d73]">No commissioned add-ons are currently included in the verified access shown here.</p>}
         </>}
       </div>
       {isOwner && <button type="button" onClick={refreshGrantFromAccount} disabled={busy !== ''} className="mt-4 mr-2 rounded-xl border border-[#c95635] bg-white px-4 py-2.5 text-sm font-bold text-[#c95635] disabled:opacity-50">{busy === 'grant-refresh' ? 'Checking your account…' : 'Refresh licence from account'}</button>}
@@ -4626,15 +4682,15 @@ function LocalBarSettings() {
         <div className="mt-4 rounded-xl border border-[#e5d9de] bg-[#faf5f7] p-4">
           <p className="text-sm font-semibold text-[#35242c]">Receipt delivery: {emailState === 'loading' ? 'Checking…' : emailState === 'unavailable' ? 'Unavailable' : emailStatus?.status === 'configured' ? 'Configured' : 'Not configured'}</p>
           {emailStatus?.from && <p className="mt-1 text-sm text-[#5d464e]">Sender: {emailStatus.from}</p>}
-          {emailStatus?.reason && <p className="mt-1 text-sm text-[#806d73]">{emailStatus.reason}</p>}
+          {emailState === 'unavailable' && <p role="alert" className="mt-1 text-sm text-[#8b3027]">Receipt email settings could not be verified. Refresh status or check the local Bar service.</p>}
         </div>
-        {canManage ? <form onSubmit={saveEmail} className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="text-sm font-semibold text-[#5d464e]">SMTP host<input required autoComplete="off" value={emailConfig.host} onChange={(event) => setEmailConfig({ ...emailConfig, host: event.target.value })} className={inputClass}/></label>
-          <label className="text-sm font-semibold text-[#5d464e]">Port<input required type="number" min="1" max="65535" value={emailConfig.port} onChange={(event) => setEmailConfig({ ...emailConfig, port: event.target.value })} className={inputClass}/></label>
-          <label className="text-sm font-semibold text-[#5d464e]">SMTP username<input required autoComplete="off" value={emailConfig.user} onChange={(event) => setEmailConfig({ ...emailConfig, user: event.target.value })} className={inputClass}/></label>
-          <label className="text-sm font-semibold text-[#5d464e]">SMTP password<input required type="password" autoComplete="new-password" value={emailConfig.password} onChange={(event) => setEmailConfig({ ...emailConfig, password: event.target.value })} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">Enter it when saving; the saved password is never read back into this form.</small></label>
-          <label className="text-sm font-semibold text-[#5d464e]">From address<input required type="email" autoComplete="off" value={emailConfig.from} onChange={(event) => setEmailConfig({ ...emailConfig, from: event.target.value })} className={inputClass}/></label>
-          <label className="text-sm font-semibold text-[#5d464e]">Reply-to address<input type="email" autoComplete="off" value={emailConfig.reply_to} onChange={(event) => setEmailConfig({ ...emailConfig, reply_to: event.target.value })} className={inputClass}/></label>
+        {canManageReceiptEmail ? <form onSubmit={saveEmail} className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm font-semibold text-[#5d464e]">SMTP host<input required autoComplete="off" value={emailConfig.host} onChange={(event) => updateReceiptEmailField('host', event.target.value)} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">Port<input required type="number" min="1" max="65535" value={emailConfig.port} onChange={(event) => updateReceiptEmailField('port', event.target.value)} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">SMTP username<input required autoComplete="off" value={emailConfig.user} onChange={(event) => updateReceiptEmailField('user', event.target.value)} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">SMTP password<input required type="password" autoComplete="new-password" value={emailConfig.password} onChange={(event) => updateReceiptEmailField('password', event.target.value)} className={inputClass}/><small className="mt-1 block font-normal text-[#806d73]">Enter it when saving; the saved password is never read back into this form.</small></label>
+          <label className="text-sm font-semibold text-[#5d464e]">From address<input required type="email" autoComplete="off" value={emailConfig.from} onChange={(event) => updateReceiptEmailField('from', event.target.value)} className={inputClass}/></label>
+          <label className="text-sm font-semibold text-[#5d464e]">Reply-to address<input type="email" autoComplete="off" value={emailConfig.reply_to} onChange={(event) => updateReceiptEmailField('reply_to', event.target.value)} className={inputClass}/></label>
           <button type="submit" disabled={busy !== ''} className="sm:col-span-2 w-fit rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy === 'email' ? 'Saving securely…' : 'Save local email settings'}</button>
         </form> : <p className="mt-4 text-sm text-[#806d73]">SMTP details are available only to an owner with local settings permission.</p>}
       </section>

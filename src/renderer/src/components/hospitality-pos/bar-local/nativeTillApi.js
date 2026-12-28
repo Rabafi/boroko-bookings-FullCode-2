@@ -822,7 +822,9 @@ export function createLocalHposTillApi(bridge, user) {
             if (!Array.isArray(roster)) throw new Error('The local staff roster could not be verified. Refresh the Till before choosing an operator.')
             return roster
               .filter((row) => row && typeof row.id === 'string' && LOCAL_UUID.test(row.id) && typeof row.display_name === 'string' && row.display_name.trim() && row.locked !== true)
-              .map((row) => ({ id: row.id, name: row.display_name, role: String(row.role || 'staff'), status: 'active' }))
+              // Local Bar requires a PIN hash for every staff row (schema pin_hash NOT NULL);
+              // the service verifies it on operator activation. The narrow roster carries no PIN material.
+              .map((row) => ({ id: row.id, name: row.display_name, role: String(row.role || 'staff'), status: 'active', has_pin: true }))
           }
           try {
             const fallback = await bridge.query('staff.list', { include_suspended: false })
@@ -836,7 +838,7 @@ export function createLocalHposTillApi(bridge, user) {
                 || (row.status !== undefined && !['active', 'suspended'].includes(String(row.status)))) {
                 throw new Error('invalid fallback roster')
               }
-              return { id: row.staff_id, name: row.display_name, role: String(row.role || 'staff'), status: String(row.status || 'active') }
+              return { id: row.staff_id, name: row.display_name, role: String(row.role || 'staff'), status: String(row.status || 'active'), has_pin: true }
             }).filter((row) => row.status === 'active')
           } catch {
             throw new Error('Staff list needs a Bar service update. Ask support to update the Bar service (System Health), then retry Unlock Till.')

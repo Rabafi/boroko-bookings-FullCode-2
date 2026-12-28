@@ -19,7 +19,7 @@ After setup, the app reopens. Sign in with the owner email and password you chos
 
 ## Page 2 — saved receipt printing
 
-At **Who is taking this order?**, use Tab or Shift+Tab to select your name, type your private PIN and choose **Unlock Till**. Backspace removes the last digit. Escape closes the dialog when it is not checking the PIN.
+At **Who is taking this order?**, choose your name and enter your private Staff PIN, then choose **Unlock Till**. Use Tab or Shift+Tab to move within the dialog. Backspace removes the last digit. Escape closes the dialog when it is not checking the PIN. If attendance is required, open **My Shift**, enter your own PIN and choose **Clock in for attendance**. Use **Staff shift close** for shared-drawer opening and handover.
 
 For a read-only product price, choose **Price check** on the Till card. Close the check to return to the same basket. Stock is not reserved.
 
@@ -54,7 +54,7 @@ In **Ready to trade**, **Unknown** means unverified. Choose **Refresh**. For a b
 
 An owner can defer licence connection and continue within the access already installed. After local owner sign-in, open Ready to trade and resume the licence task. Review consent before connecting. Signed licence import remains available in Settings > Subscription & Access.
 
-Open Manage > System Health > Local Recovery. Read Your protection at a glance and follow its next step. If a copy cannot be checked, reconnect the registered drive and choose Check copy status under Protection controls and advanced details. Use I need to recover my Bar if the main PC is lost. Preserve every till and its saved operations. On the replacement PC, check the device time zone and choose the restore time explicitly. If the saved escrow key is unavailable, preserve the candidate and saved request and contact authorised support. Do not start another restore. See the manual for clock-change guidance. Offline recovery help is available at sign-in.
+Open Manage > Backups & recovery, or Manage > System Health > Backups & recovery. Read Your protection at a glance and follow its next step. If a copy cannot be checked, reconnect the registered drive and choose Check copy status under Protection controls and advanced details. Use I need to recover my Bar if the main PC is lost. Preserve every till and its saved operations. On the replacement PC, check the device time zone and choose the restore time explicitly. If the saved escrow key is unavailable, preserve the candidate and saved request and contact authorised support. Do not start another restore. See the manual for clock-change guidance. Offline recovery help is available at sign-in.
 
 For an approved software update, an authorised manager can open Manage > System Health > Desktop application update. Check online when connected or select a signed local package. Review the version, resolve pending work and follow the backup and installation prompts. Trading remains available offline.
 
@@ -74,7 +74,7 @@ Use Template for editable defaults, then enter a new identity and choose a stock
 
 ### Local Bar · owner sales briefing
 
-In Manage > Today, choose Publish owner summary and review the confirmation. Cloud Sync and an approved owner connection are required. Select the matching To date in the Manager owner view. Retry the saved publication in the same owner session if the result is uncertain.
+In Manage > Today, choose Publish owner summary and review the confirmation. Owners with verified Accounting access can opt in to expense and profit figures when available. Cloud Sync and an approved owner connection are required. Select the matching To date in the Manager owner view. Retry the saved publication in the same owner session if the result is uncertain.
 
 ### If first-owner setup was interrupted
 
@@ -85,3 +85,17 @@ Resume saved owner setup with the original PIN and password. If they are unavail
 With Stock & Purchasing Pro, open **Manage > Outlet trading calendar** as owner. Set hours, exceptions, zone, boundary, date and reason. Choose **Preview calendar**, then **Save reviewed calendar**. Retry the saved request if uncertain. Hours are planned.
 
 In the separate Practice window, sign in with the practice owner ID and PIN. Use Reset practice and type RESET_TRAINING to reset Practice only. Choose Close practice window to return to live work.
+
+## Practice and display help
+
+An authorized manager can open **Settings > Training > Open Practice Bar**. Check the amber TRAINING banner. **Reset practice** requires typing **RESET_TRAINING** and confirming. Choose **Close practice window** to return to live trading.
+
+On Sell, use **Full screen** in the top bar and **Exit full screen** to return. Under **More**, authorized managers can switch Quick-add suggestions on or off. **Cancel** on the manager PIN prompt leaves Manage locked. A failed operator PIN or a locked Till requires a valid operator PIN or fresh sign-in. Use **Unlock with manager PIN** to try again.
+
+### Local Bar · device and receipt checks
+
+Open **Manage > System Health > Devices**. Choose **Find devices** to refresh the local printer and display list. Review any suggested printer before selecting it, then save the printer and paper settings. Choose **Preview receipt** to inspect the sample. Preview does not print or verify the printer. Choose **Identify** beside a display to match its temporary number. Check scanner input with a product label. Keyboard input can also pass this check.
+
+On site, check the actual printer and paper, print a saved receipt and verify its number, scan a product label in Sell without completing a sale, and confirm the customer display. Arrange drawer and terminal checks with the installer. Record physical results separately.
+
+The owner can configure receipt email in **Settings > General & receipts > Receipt email delivery**. Enter the SMTP password when saving. If status is unavailable, refresh and check the local Bar service. Keep the password out of support messages.

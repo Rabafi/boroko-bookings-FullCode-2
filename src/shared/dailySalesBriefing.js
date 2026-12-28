@@ -73,6 +73,40 @@ function closedCoverage(data, timezone, date) {
 
 // The authority supplies the current business date and the same certified
 // definitions used by Sales. No transaction rows are retained by this view.
+export async function loadCurrentDaySalesBriefing(query, expectedScope, isCurrent = () => true) {
+  const read = async (name, filters = {}) => {
+    if (!isCurrent()) throw new Error('The briefing session changed.')
+    const result = await query(name, filters)
+    if (!isCurrent() || !validEnvelope(result) || result.scope.business_id !== expectedScope?.businessId
+      || result.scope.outlet_id !== expectedScope?.outletId || result.scope.actor_staff_id !== expectedScope?.actorStaffId) {
+      throw new Error('The current business-day evidence is incomplete or belongs to another session.')
+    }
+    return result
+  }
+  const bootstrap = await read('bootstrap')
+  const business = bootstrap.data?.business
+  const profile = resolveMarketProfile(business?.currency)
+  const timezone = configuredBusinessTimezone(bootstrap)
+  if (business?.id !== expectedScope.businessId || !profile || profile.minorScale !== 2 || !timezone) {
+    throw new Error('The current business-day currency or timezone is unavailable.')
+  }
+  const current = await read('reports.sales_controls')
+  if (current.data?.dataset_complete !== true || !validDate(current.data?.to)) throw new Error('The current business date is unavailable.')
+  const result = await read('reports.sales_controls', { from: current.data.to, to: current.data.to })
+  const data = result.data
+  if (scopeKey(result.scope) !== scopeKey(bootstrap.scope) || scopeKey(result.scope) !== scopeKey(current.scope)
+    || result.snapshot_watermark !== bootstrap.snapshot_watermark || result.snapshot_watermark !== current.snapshot_watermark
+    || data?.dataset_complete !== true || data.to !== current.data.to || data.from !== data.to) {
+    throw new Error('The current business-day sales changed or are incomplete. Refresh to retry.')
+  }
+  const amounts = Object.fromEntries(['net_recorded_sales', 'returns', 'tax', 'tips', 'gross_sales'].map(key => [key, signedCents(data[key])]))
+  if (Object.values(amounts).some(value => value === null) || !/^\d+$/.test(String(data.completed_sale_count ?? ''))
+    || !Number.isSafeInteger(Number(data.completed_sale_count)) || amounts.gross_sales < 0 || amounts.returns < 0
+    || amounts.net_recorded_sales !== amounts.gross_sales - amounts.returns) throw new Error('The current sales totals are invalid.')
+  return { businessDate: data.to, currency: profile.currency, timezone, scope: result.scope,
+    watermark: result.snapshot_watermark, asOf: result.as_of, count: Number(data.completed_sale_count), amounts }
+}
+
 export async function loadDailySalesBriefing(query, expectedScope, isCurrent = () => true) {
   const check = () => { if (!isCurrent()) throw new Error('The briefing session changed. Refresh before continuing.') }
   const read = async (name, filters = {}) => { check(); const result = await query(name, filters); check();
