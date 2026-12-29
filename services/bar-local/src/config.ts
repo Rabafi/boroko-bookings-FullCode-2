@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import type { NetworkRole } from './operations/network.js'
 import type { ReplicationCoordinator, ReplicationSettings } from './operations/replication.js'
+import { cloudSyncReceiverOrigin } from './cloudSyncReceiver.js'
 
 export const SERVICE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_SERVICE_VERSION = '0.1.0'
@@ -104,6 +105,8 @@ export interface CloudSyncSettings {
   /** `disabled` starts no uploader. `local_test` accepts loopback receivers only.
    *  `approved` is reserved for a separately authorised hosted receiver. */
   readonly transport: 'disabled' | 'local_test' | 'approved'
+  /** Exact server-provisioned HTTPS origin. Absent means no approved egress. */
+  readonly receiverOrigin: string | null
   readonly keyId: string | null
   readonly secret: string | null
   readonly requestTimeoutMs: number
@@ -936,6 +939,7 @@ export function loadConfig(env: Environment = process.env, options: { root?: str
     }),
     cloudSync: Object.freeze({
       transport: cloudSyncTransport(env.BAR_LOCAL_CLOUD_SYNC_TRANSPORT),
+      receiverOrigin: cloudSyncReceiverOrigin(text(env.BAR_LOCAL_CLOUD_SYNC_RECEIVER_ORIGIN)),
       keyId: text(env.BAR_LOCAL_CLOUD_SYNC_KEY_ID),
       secret: readCloudSyncSecret(env, root),
       requestTimeoutMs: integer(env.BAR_LOCAL_CLOUD_SYNC_TIMEOUT_MS, 20000, { min: 1000, max: 120000, field: 'BAR_LOCAL_CLOUD_SYNC_TIMEOUT_MS' }),

@@ -295,3 +295,9 @@ annotation script refuses to overwrite its review directory.
 After capture, the briefing retry confirmation was updated to disclose the
 saved accounting consent. The capture manifest retains the source hashes from
 the review set. The Today layout shown was unchanged.
+
+### Cloud Sync connection guidance, 29 December 2026
+
+The draft guides describe the owner connection code, approval and reporting
+enablement. The server-provisioned receiver is optional. New screenshots,
+independent guide approval, packaging and installed offline checks remain open.

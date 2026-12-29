@@ -379,7 +379,7 @@ export interface DesktopApi {
     adminCloudRecoveryLink(jwt: string): Promise<unknown>;
     adminCloudRecoveryUpload(jwt: string, requestId: string): Promise<unknown>;
     adminCloudSyncConfig(request: unknown): Promise<unknown>;
-    adminCloudSyncClaimOwnerLink(request: { receiver_base_url: string; enrollment_code: string }): Promise<unknown>;
+    adminCloudSyncClaimOwnerLink(request: { receiver_base_url?: string; enrollment_code: string }): Promise<unknown>;
     adminCloudSyncRun(request?: unknown): Promise<unknown>;
     refreshReadiness(): Promise<unknown>;
     getCatalogueSnapshot(options?: unknown): Promise<unknown>;

@@ -4,6 +4,7 @@ import { useAuth } from '../app-context'
 import { client360Scope } from './command-central/client360Scope'
 import { createCcReadFence } from './command-central/readFence'
 import SupportEvidencePanel from './command-central/SupportEvidencePanel'
+import { projectRecentCaseStatuses } from './command-central/supportCaseStatus'
 import { Building2, CreditCard, LifeBuoy, Activity, Server, FileText, Clock, CheckCircle, AlertTriangle, AlertCircle, XCircle, RefreshCw, Mail, Phone, MapPin, Calendar, TrendingUp, Users, ArrowLeft, Banknote, Download } from 'lucide-react'
 import { safeLoadAll, hasPartialFailures, getFailureSummary } from '../utils/safeLoad'
 import { useScopedRead } from '../utils/useScopedRead'
@@ -14,7 +15,7 @@ import { ErrorNotice } from './shared/ErrorNotice'
 /** @typedef {{id: string, invoice_number: string|null, issued_date: string|null, created_at: string|null, amount: number|string|null, currency: string|null, status: string|null}} Client360InvoiceExpectedView */
 /** @typedef {{id: string, title: string, status: string|null, priority: string|null, created_at: string|null, lodge_id: string|null}} Client360TicketExpectedView */
 /** @typedef {{id:string,createdAt:string|null,asOf:string}} SupportPageCursor */
-/** @typedef {{rows:Client360TicketExpectedView[],total:number,open_count:number,high_count:number,filtered_total:number,nextCursor:SupportPageCursor|null}} SupportPage */
+/** @typedef {{rows:Client360TicketExpectedView[],total:number,open_count:number,high_count:number,filtered_total:number,nextCursor:SupportPageCursor|null,as_of:string,has_more:boolean}} SupportPage */
 /** @typedef {{id: string, action: string, actor_email: string|null, details: unknown, created_at: string|null}} Client360ActivityExpectedView */
 /** @typedef {{device_id: string, lodge_id: string, client_type: string|null, stale: boolean, failed_queue: number, pending_queue: number, reported_at: string|null}} Client360DeviceExpectedView */
 /** @typedef {{lodge_id: string, total_revenue: number|string, total_collected: number|string, total_outstanding: number|string, unpaid_count: number|string, paid_count: number|string, partial_count: number|string}} Client360FinancialLodgeExpectedView */
@@ -186,6 +187,7 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
 
   const invoices = detail?.invoices || []
   const tickets = supportPage?.rows || []
+  const caseStatusReview = !supportLoading && !supportError && supportPage ? projectRecentCaseStatuses(lodgeId, supportPage) : null
   const activityLogs = detail?.activityLogs || []
   const devices = detail?.devices || []
   const financialSummary = detail?.financialSummary || null
@@ -430,6 +432,11 @@ function Client360Scoped({ scope, company, licenses, onBack }) {
             </label>
             <span className="text-gray-400">{supportPage ? `${supportPage.filtered_total} matching · page ${supportCursors.length}` : ''}</span>
           </div>
+          {caseStatusReview && <p className="text-xs text-gray-400 mb-3">
+            Current page statuses · resolved {caseStatusReview.rows.filter(row => row.status === 'resolved').length} · closed {caseStatusReview.rows.filter(row => row.status === 'closed').length}
+            {caseStatusReview.unavailable ? ` · ${caseStatusReview.unavailable} unavailable` : ''} · creation cutoff {caseStatusReview.asOf}.
+            {' '}Counts cover this filtered page only. Verified resolution and version match are unknown.
+          </p>}
           {supportLoading ? <p className="text-xs text-gray-400">Loading scoped cases…</p> : supportError ? <div>
             <ErrorNotice className="text-xs text-red-300">{supportError}</ErrorNotice>
             <button type="button" onClick={reloadSupport} className="text-xs underline text-purple-300">Retry support</button>

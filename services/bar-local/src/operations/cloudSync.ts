@@ -5,6 +5,7 @@ import type { ServiceConfig } from '../config.js'
 import { callFunction } from '../db.js'
 import type { JsonRecord } from '../db.js'
 import type { AuthorityGate } from './failover.js'
+import { approvedCloudSyncReceiverUrl, matchesApprovedCloudSyncReceiver } from '../cloudSyncReceiver.js'
 
 /**
  * Durable, server-only cloud synchronisation worker.
@@ -402,6 +403,13 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
   function receiverUrlFor(worker: CloudSyncWorkerConfig): string {
     const raw = stringValue(worker.receiver_url)
     if (raw === null) throw Object.assign(new Error('No cloud receiver URL is configured.'), { code: 'CLOUD_SYNC_RECEIVER_MISSING' })
+    if (transport === 'approved') {
+      const expected = approvedCloudSyncReceiverUrl(config.cloudSync.receiverOrigin)
+      if (!matchesApprovedCloudSyncReceiver(raw, config.cloudSync.receiverOrigin)) {
+        throw Object.assign(new Error('The configured receiver does not match the server-pinned HTTPS endpoint. No data was sent.'), { code: 'CLOUD_SYNC_RECEIVER_NOT_PINNED' })
+      }
+      return expected
+    }
     let url: URL
     try {
       url = new URL(raw)
@@ -727,12 +735,10 @@ export function createCloudSyncController(options: CloudSyncControllerOptions): 
       const detail = await recordRun(false, final, 'disabled', 'CLOUD_SYNC_DISABLED', 'Cloud synchronisation transport is disabled on this installation.', null)
       return { ...base, status: 'disabled', final_state: 'disabled', last_error_code: 'CLOUD_SYNC_DISABLED', last_error_message: 'Cloud synchronisation transport is disabled on this installation.', status_detail: detail }
     }
-    if (transport === 'approved') {
-      // Reserved for a separately authorised hosted deployment. Refusing here
-      // guarantees that a configuration toggle cannot start live ingestion.
-      const message = 'The approved cloud transport is reserved and requires a separate hosted activation authorisation.'
-      const detail = await recordRun(false, final, 'failed', 'CLOUD_SYNC_TRANSPORT_NOT_AUTHORISED', message, nextDueAt('fifteen_minutes', null, now))
-      return { ...base, status: 'failed', final_state: 'failed', last_error_code: 'CLOUD_SYNC_TRANSPORT_NOT_AUTHORISED', last_error_message: message, status_detail: detail }
+    if (transport === 'approved' && !config.cloudSync.receiverOrigin) {
+      const message = 'The approved cloud transport requires a server-provisioned HTTPS receiver origin.'
+      const detail = await recordRun(false, final, 'failed', 'CLOUD_SYNC_RECEIVER_NOT_PINNED', message, null)
+      return { ...base, status: 'failed', final_state: 'failed', last_error_code: 'CLOUD_SYNC_RECEIVER_NOT_PINNED', last_error_message: message, status_detail: detail }
     }
     // F42/RS12 egress matrix: the admin run route already refuses reporting
     // under the 'offline' network policy, but scheduled passes and cash-up

@@ -1,4 +1,10 @@
-# 27 December continuation checkpoint
+# Continuation checkpoint
+
+Latest source continuation and disk recovery measurements are in
+[29 December](checkpoint-20261229.md). The earlier qualification results below
+retain their original dates.
+
+## 27 December
 
 The 0297 isolated A gate passed in 2,137.3 seconds with free space moving from
 4,321,005,568 to 4,033,425,408 bytes. B was blocked before starting at

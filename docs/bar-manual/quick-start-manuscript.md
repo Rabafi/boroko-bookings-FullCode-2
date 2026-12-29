@@ -76,6 +76,10 @@ Use Template for editable defaults, then enter a new identity and choose a stock
 
 In Manage > Today, choose Publish owner summary and review the confirmation. Owners with verified Accounting access can opt in to expense and profit figures when available. Cloud Sync and an approved owner connection are required. Select the matching To date in the Manager owner view. Retry the saved publication in the same owner session if the result is uncertain.
 
+To connect optional reporting, open **Settings > Subscription & Access** as the owner. Enter the one-time owner connection code, request the connection, approve the Bar in the owner portal, then choose **Enable reporting after approval**. Review status for the last acknowledged delivery.
+
+To connect optional reporting, open **Settings > Subscription & Access** as the owner. Enter the one-time owner connection code, request the connection, approve the Bar in the owner portal, then choose **Enable reporting after approval**. Review status for the last acknowledged delivery.
+
 ### If first-owner setup was interrupted
 
 Resume saved owner setup with the original PIN and password. If they are unavailable, preserve the saved setup and contact authorised support.

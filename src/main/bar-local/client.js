@@ -2679,16 +2679,16 @@ export class BarLocalClient {
     return this.#adminRequest('POST', '/v1/admin/cloud-sync/config', body)
   }
 
-  /** @param {{receiver_base_url: string, enrollment_code: string}} request */
+  /** @param {{receiver_base_url?: string, enrollment_code: string}} request */
   async adminCloudSyncClaimOwnerLink(request) {
     const payload = requirePayload(request, 'owner connection request')
-    const receiverBaseUrl = requireString(payload.receiver_base_url, 'receiver_base_url', { max: 500 })
+    const receiverBaseUrl = payload.receiver_base_url === undefined ? undefined : requireString(payload.receiver_base_url, 'receiver_base_url', { max: 500 })
     const enrollmentCode = requireString(payload.enrollment_code, 'enrollment_code', { min: 44, max: 100 })
     if (!/^bol_[A-Za-z0-9_-]{40,96}$/.test(enrollmentCode)) {
       throw new BarLocalAdapterError('VALIDATION_FAILED', 'The one-time owner connection code is invalid.')
     }
     return this.#adminRequest('POST', '/v1/admin/cloud-sync/link', {
-      receiver_base_url: receiverBaseUrl,
+      ...(receiverBaseUrl === undefined ? {} : { receiver_base_url: receiverBaseUrl }),
       enrollment_code: enrollmentCode
     })
   }

@@ -13,6 +13,7 @@ const qualificationOnly = new Set([
  'db-qualification-next35-reviewed-draft.test.mjs',
  'db-qualification-next36-partial-returns.test.mjs',
  'db-qualification-next36-allocation-ledger.test.mjs',
+ 'db-qualification-next36-recipe-evidence.test.mjs',
  'db-qualification-next36-briefing-v2.test.mjs'
 ])
 const discovered=readdirSync(path.join(root,'tests')).filter(name=>name.endsWith('.test.mjs')&&!qualificationOnly.has(name)).sort()

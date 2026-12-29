@@ -105,6 +105,34 @@ test('account transport restricts endpoints, policy, input and secret return', a
   assert.equal(accountModule.cloudSyncLicenceProject({ ...config, cloudRecovery: { ...config.cloudRecovery, projectOrigin: 'https://evil.example' } }), null)
 })
 
+test('licence delivery dispatches only the pinned versioned action and maps stale requests', async () => {
+  const calls = []
+  let failure = null
+  const module = await loadSource('cloudSyncLicenceAccount', {
+    './cloudRecovery.js': { requestRecoveryAction: async request => {
+      calls.push(request)
+      if (failure) throw new Error(failure)
+      return { data: { delivery_id: device, request_digest: 'a'.repeat(64) } }
+    } },
+    './cloudSyncLicenceWorker.js': { CloudSyncLicenceError: LicenceError }
+  })
+  const input = { purpose: 'licence_delivery', action: 'sync_entitlement_grant_v2', scope: { ...scope, device_id: device },
+    delivery_id: device, request_digest: 'a'.repeat(64), supported_features: ['bar_stock_purchasing_pro'],
+    owner: { jwt: 'fixture.jwt.token' } }
+  const transport = module.createCloudSyncLicenceTransport(config)
+  assert.deepEqual(await transport.deliver(input), { data: { delivery_id: device, request_digest: 'a'.repeat(64) } })
+  assert.equal(calls[0].projectOrigin, 'https://fixture.supabase.co')
+  assert.equal(calls[0].jwt, input.owner.jwt)
+  assert.deepEqual(calls[0].action, { action: 'sync_entitlement_grant_v2', ...input.scope, delivery_id: device,
+    request_digest: input.request_digest, supported_features: input.supported_features })
+  await assert.rejects(module.createCloudSyncLicenceTransport({ ...config, networkPolicy: 'offline' }).deliver(input), { code: 'NETWORK_POLICY' })
+  assert.equal(calls.length, 1)
+  failure = 'terms changed since this delivery was reserved'
+  await assert.rejects(transport.deliver(input), { code: 'ENTITLEMENT_DELIVERY_STALE' })
+  failure = 'already bound to a different request'
+  await assert.rejects(transport.deliver(input), { code: 'ENTITLEMENT_DELIVERY_CONFLICT' })
+})
+
 test('enrollment requires owner consent and exact scope before auth, signs and stores without exposing tokens', async () => {
   const calls = []
   let current = true

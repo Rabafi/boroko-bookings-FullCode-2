@@ -7,6 +7,7 @@ import { BAR_LOCAL_ERROR_CODES, BarLocalError, CONTRACT_VERSION, canonicalJson, 
 import type { BarLocalErrorCode } from '@tsa-bonno/bar-contracts'
 import type { Pool } from './pg.js'
 import type { BackupSettings, ServiceConfig } from './config.js'
+import { approvedCloudSyncReceiverUrl, matchesApprovedCloudSyncReceiver } from './cloudSyncReceiver.js'
 import { callFunction } from './db.js'
 import { readJson as readHttpJson, sendJson, isLoopbackRequest } from './http.js'
 import {
@@ -982,12 +983,12 @@ function redactReceiverUrl(value: unknown): string | null {
   }
 }
 
-function cloudSyncStatusView(status: CloudSyncStatus | null, transport: string, secretConfigured: boolean): Record<string, unknown> {
+function cloudSyncStatusView(status: CloudSyncStatus | null, transport: string, secretConfigured: boolean, receiverProvisioned: boolean): Record<string, unknown> {
   if (!status) {
     return { available: false, transport, signing_secret_configured: secretConfigured }
   }
   return {
-    available: true,
+    available: transport !== 'approved' || (secretConfigured && receiverProvisioned),
     transport,
     signing_secret_configured: secretConfigured,
     ...status,
@@ -2352,23 +2353,35 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         sendJson(res, 200, {
           ok: true,
           command: 'cloud-sync-status',
-          status: cloudSyncStatusView(status, options.cloudSync.transport, Boolean(ctx.config.cloudSync.secret && ctx.config.cloudSync.secret.length >= 32))
+          status: cloudSyncStatusView(status, options.cloudSync.transport, Boolean(ctx.config.cloudSync.secret && ctx.config.cloudSync.secret.length >= 32), Boolean(ctx.config.cloudSync.receiverOrigin && ctx.config.cloudSync.keyId))
         }, correlationId)
         return true
       }
 
       if (pathname === '/v1/admin/cloud-sync/link' && method === 'POST') {
         requireCapability(auth, ADMIN_CAPABILITY)
-        if (ctx.config.cloudSync.transport !== 'local_test') {
-          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Owner linking is currently enabled only for the isolated local-test receiver. Hosted transport requires its separate deployment authorisation.', { httpStatus: 503 })
+        if (ctx.config.cloudSync.transport === 'approved' && auth.context.role !== 'owner') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'Only the local Bar owner can connect reporting.', { httpStatus: 403 })
         }
+        if (ctx.config.cloudSync.transport !== 'local_test' && ctx.config.cloudSync.transport !== 'approved') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Cloud Sync transport is disabled on this server.', { httpStatus: 503 })
+        }
+        assertNetworkPurpose(ctx, 'reporting', 'cloud_sync_upload')
         const secret = ctx.config.cloudSync.secret
         if (!secret || secret.length < 32) {
           throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The Bar server has no protected cloud signing secret. Ask the server administrator to provision it; no owner code was sent.', { httpStatus: 503 })
         }
         const body = await readJson(req, { limitBytes: 4096 })
         allowOnlyKeys(body, ['receiver_base_url', 'enrollment_code'])
-        const receiverBase = stringField(body, 'receiver_base_url', { max: 500 })
+        const receiverBase = ctx.config.cloudSync.transport === 'approved'
+          ? ctx.config.cloudSync.receiverOrigin
+          : stringField(body, 'receiver_base_url', { max: 500 })
+        if (ctx.config.cloudSync.transport === 'approved' && body.receiver_base_url !== undefined) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'The receiver address is provisioned by the server and cannot be supplied by the client.')
+        }
+        if (ctx.config.cloudSync.transport === 'approved' && !receiverBase) {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'The server has no approved Cloud Sync receiver origin.', { httpStatus: 503 })
+        }
         const enrollmentCode = stringField(body, 'enrollment_code', { min: 44, max: 100 })
         if (!receiverBase || !/^bol_[A-Za-z0-9_-]{40,96}$/.test(enrollmentCode ?? '')) {
           throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'Enter a valid owner receiver address and one-time connection code.')
@@ -2386,7 +2399,7 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         if (!loopback && base.protocol !== 'https:') {
           throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'A remote owner receiver must use HTTPS.')
         }
-        if (!loopback) {
+        if (ctx.config.cloudSync.transport === 'local_test' && !loopback) {
           throw new BarLocalError(BAR_LOCAL_ERROR_CODES.SERVICE_UNAVAILABLE, 'Remote owner receivers are not enabled in this release. Use only a loopback disposable receiver for local verification.', { httpStatus: 503 })
         }
         const current = await callFunction<Record<string, unknown>>(ctx.pool, 'bar_local.cloud_sync_status', [])
@@ -2405,7 +2418,9 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         if (ctx.config.cloudSync.keyId && ctx.config.cloudSync.keyId !== keyId) {
           throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'The service signing key identifier differs from the local Bar configuration. Reconcile the server configuration before linking.', { httpStatus: 409 })
         }
-        const uploadUrl = new URL('/v1/cloud/batches', base).toString()
+        const uploadUrl = ctx.config.cloudSync.transport === 'approved'
+          ? approvedCloudSyncReceiverUrl(ctx.config.cloudSync.receiverOrigin)
+          : new URL('/v1/cloud/batches', base).toString()
         // Persist a stable key ID and disabled receiver before the network call.
         // A lost claim response can then be retried with the same exact identity.
         await callFunction(ctx.pool, 'bar_local.cloud_sync_config_set', [
@@ -2452,6 +2467,9 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
 
       if (pathname === '/v1/admin/cloud-sync/config') {
         requireCapability(auth, ADMIN_CAPABILITY)
+        if (ctx.config.cloudSync.transport === 'approved' && auth.context.role !== 'owner') {
+          throw new BarLocalError(BAR_LOCAL_ERROR_CODES.CAPABILITY_DENIED, 'Only the local Bar owner can change reporting settings.', { httpStatus: 403 })
+        }
         const body = await readJson(req, { limitBytes: ctx.config.http.bodyLimitBytes })
         allowOnlyKeys(body, ['enabled', 'receiver_url', 'schedule_mode', 'daily_at', 'batch_limit', 'signing_key_id'])
         if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
@@ -2467,6 +2485,9 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         if (body.receiver_url !== undefined) {
           const receiverUrl = body.receiver_url === null ? null : stringField(body, 'receiver_url', { max: 500 })
           if (receiverUrl !== null) {
+            if (ctx.config.cloudSync.transport === 'approved' && !matchesApprovedCloudSyncReceiver(receiverUrl, ctx.config.cloudSync.receiverOrigin)) {
+              throw new BarLocalError(BAR_LOCAL_ERROR_CODES.VALIDATION_FAILED, 'The receiver must match the server-provisioned HTTPS endpoint.')
+            }
             let parsed: URL
             try {
               parsed = new URL(receiverUrl)
@@ -2514,7 +2535,7 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
         sendJson(res, 200, {
           ok: true,
           command: 'cloud-sync-config',
-          status: cloudSyncStatusView(status, ctx.config.cloudSync.transport, Boolean(ctx.config.cloudSync.secret && ctx.config.cloudSync.secret.length >= 32))
+          status: cloudSyncStatusView(status, ctx.config.cloudSync.transport, Boolean(ctx.config.cloudSync.secret && ctx.config.cloudSync.secret.length >= 32), Boolean(ctx.config.cloudSync.receiverOrigin && ctx.config.cloudSync.keyId))
         }, correlationId)
         return true
       }
@@ -2539,7 +2560,7 @@ export function createAdminHandler(authenticate: AdminAuthenticate, options: Adm
           ok: result.status !== 'failed',
           command: 'cloud-sync-run',
           ...publicResult,
-          status_detail: cloudSyncStatusView(detail, ctx.config.cloudSync.transport, Boolean(ctx.config.cloudSync.secret && ctx.config.cloudSync.secret.length >= 32))
+          status_detail: cloudSyncStatusView(detail, ctx.config.cloudSync.transport, Boolean(ctx.config.cloudSync.secret && ctx.config.cloudSync.secret.length >= 32), Boolean(ctx.config.cloudSync.receiverOrigin && ctx.config.cloudSync.keyId))
         }, correlationId)
         return true
       }

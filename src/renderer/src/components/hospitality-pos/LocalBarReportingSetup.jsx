@@ -38,7 +38,7 @@ export default function LocalBarReportingSetup({ isOwner = false, scope = null }
   const [phase, setPhase] = useState('loading')
   const [status, setStatus] = useState(null)
   const [error, setError] = useState('')
-  const [receiverUrl, setReceiverUrl] = useState('')
+  const [enrollmentCode, setEnrollmentCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   // Last VERIFIED reporting status. A failed refresh retains it (labelled
@@ -140,33 +140,42 @@ export default function LocalBarReportingSetup({ isOwner = false, scope = null }
   const hasReceipt = status?.receiver_acknowledged === true
     || (status?.receiver_acknowledged === undefined
       && status?.acknowledged_watermark !== null && status?.acknowledged_watermark !== undefined)
-  // F10: the approved transport is intentionally refused by the worker
-  // until a separately authorised hosted receiver is qualified. Until a
-  // real receiver acknowledgement exists, setup must say so plainly instead
-  // of inviting configuration that can never deliver.
+  // A configured link becomes active only after a receiver acknowledges a batch.
   const stateLabel = phase === 'loading' ? 'Checking…'
     : phase === 'unavailable' ? 'Status unavailable'
     : !status?.available || transport === 'disabled' ? 'Not set up on this service'
     : transport === 'local_test' ? 'Local test receiver only'
     : transport === 'approved' && status.configured === true && status.enabled === true && status.signing_secret_configured === true && hasReceipt ? 'Active'
-    : transport === 'approved' ? 'Transport not authorised yet'
+    : transport === 'approved' ? 'Setup required'
     : 'Setup required'
   const canConfigure = isOwner && transport === 'approved'
 
-  const saveAndEnable = async () => {
-    const url = receiverUrl.trim()
-    if (!url) { setError('Enter the reporting receiver address from your reporting provider.'); return }
+  const linkOwner = async () => {
+    const code = enrollmentCode.trim()
+    if (!/^bol_[A-Za-z0-9_-]{40,96}$/.test(code)) { setError('Enter a valid one-time owner connection code.'); return }
     setBusy(true); setError(''); setNotice('')
     try {
       const bridge = window.api?.barLocal
-      const response = record(await bridge.adminCloudSyncConfig({ receiver_url: url, enabled: true }))
-      if (response.ok !== true) throw new Error('Reporting setup was not saved by the local service.')
-      setReceiverUrl('')
-      setNotice('Reporting receiver saved and enabled. It becomes Active only after the receiver acknowledges uploaded sales.')
+      const response = record(await bridge.adminCloudSyncClaimOwnerLink({ enrollment_code: code }))
+      if (response.ok !== true) throw new Error('The owner connection was not confirmed by the local service.')
+      setEnrollmentCode('')
+      setNotice('Approve this Bar in the owner portal, then enable reporting here.')
       await refresh()
     } catch (cause) {
-      setError(safeMessage(cause, 'Reporting setup could not be saved.'))
+      setError(safeMessage(cause, 'The owner connection could not be confirmed.'))
     } finally { setBusy(false) }
+  }
+
+  const enableReporting = async () => {
+    if (!window.confirm('Enable optional reporting uploads to the server-provisioned receiver? Local trading will continue offline.')) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const response = record(await window.api?.barLocal?.adminCloudSyncConfig({ enabled: true }))
+      if (response.ok !== true) throw new Error('Reporting could not be enabled by the local service.')
+      setNotice('Reporting is enabled. The owner connection must be approved before uploads can be delivered.')
+      await refresh()
+    } catch (cause) { setError(safeMessage(cause, 'Reporting could not be enabled.')) }
+    finally { setBusy(false) }
   }
 
   const sendNow = async () => {
@@ -188,7 +197,7 @@ export default function LocalBarReportingSetup({ isOwner = false, scope = null }
     <div className="mt-4 rounded-xl border border-[#e5d9de] bg-[#faf5f7] p-4">
       <h3 className="text-base font-bold text-[#35242c]">Completed-sales reporting</h3>
       <p className="mt-1 text-sm text-[#806d73]">
-        Optional: upload signed completed-sales events to a reporting receiver you configure here.
+        Optional: upload signed reporting events to your server-provisioned owner receiver.
         This is separate from your licence (which only grants access) and from cloud disaster-recovery
         backups in Local Recovery (reporting uploads are not backups). Local trading never depends on it.
       </p>
@@ -204,16 +213,17 @@ export default function LocalBarReportingSetup({ isOwner = false, scope = null }
         {stateLabel === 'Active' && <p className="mt-1 text-sm text-[#5d464e]">Last receiver acknowledgement: {localDate(status.last_acknowledged_at)}{status.acknowledged_watermark !== null && status.acknowledged_watermark !== undefined ? ` · acknowledged watermark ${String(status.acknowledged_watermark)}` : ''}.</p>}
         {stateLabel === 'Not set up on this service' && <p className="mt-1 text-sm text-[#5d464e]">Reporting upload is not provisioned on this Bar service. Ask support to complete reporting setup; no receiver address is asked for until it is.</p>}
         {stateLabel === 'Local test receiver only' && <p className="mt-1 text-sm text-[#5d464e]">This service is limited to a loopback test receiver. Customer reporting is not active.</p>}
-        {stateLabel === 'Transport not authorised yet' && <p className="mt-1 text-sm text-[#5d464e]">The production reporting transport is not authorised on this service yet, so sales cannot be uploaded and no receiver address is asked for. Local trading is unaffected. When an authorised reporting receiver is qualified, this status will change.</p>}
 
         {canConfigure && stateLabel === 'Setup required' && <div className="mt-3">
-          <label className="block text-sm font-semibold text-[#35242c]">Reporting receiver address
-            <input type="url" value={receiverUrl} onChange={(event) => setReceiverUrl(event.target.value)} placeholder="https://…" autoComplete="off" spellCheck={false}
+          <label className="block text-sm font-semibold text-[#35242c]">One-time owner connection code
+            <input type="password" value={enrollmentCode} onChange={(event) => setEnrollmentCode(event.target.value)} autoComplete="off" spellCheck={false}
               className="mt-1 w-full rounded-lg border border-[#d7c9c8] bg-white px-3 py-2 text-sm font-normal text-[#35242c]" />
           </label>
-          <button type="button" onClick={() => void saveAndEnable()} disabled={busy || !receiverUrl.trim()} className="mt-2 rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">
-            {busy ? 'Saving…' : 'Save receiver and enable reporting'}
+          <button type="button" onClick={() => void linkOwner()} disabled={busy || !enrollmentCode.trim()} className="mt-2 rounded-xl bg-[#c95635] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+            {busy ? 'Connecting…' : 'Request owner connection'}
           </button>
+          {status?.configured === true && status.enabled !== true && <button type="button" onClick={() => void enableReporting()} disabled={busy} className="mt-2 ml-2 rounded-xl border border-[#d7c9c8] bg-white px-4 py-2.5 text-sm font-bold text-[#5d464e] disabled:opacity-50">Enable reporting after approval</button>}
+          {status?.configured === true && status.enabled === true && <button type="button" onClick={() => void sendNow()} disabled={busy} className="mt-2 ml-2 rounded-xl border border-[#d7c9c8] bg-white px-4 py-2.5 text-sm font-bold text-[#5d464e] disabled:opacity-50">Send sales now</button>}
         </div>}
         {canConfigure && stateLabel === 'Active' && <button
           type="button" onClick={() => void sendNow()} disabled={busy}
